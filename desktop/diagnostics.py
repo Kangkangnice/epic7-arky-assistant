@@ -263,6 +263,10 @@ def export_diagnostics(
     evidence_status, files = environment_entries(root, home)
     metadata["environment_evidence"] = evidence_status
     logs = root / "runtime_logs"
+    from auto_game_unified.core.emulator_adb import CAPTURE_FAILURE_FILENAME
+    failure_payload = logs / CAPTURE_FAILURE_FILENAME
+    if failure_payload.is_file() and failure_payload.stat().st_size <= archive_max_bytes:
+        files.append((f"environment/{failure_payload.name}", failure_payload.read_bytes()))
     log_paths = log_parts(logs / PREFLIGHT_LOG_NAME, backups=PREFLIGHT_LOG_BACKUPS)
     if mode is not None:
         log_paths.extend(log_parts(logs / f"epic7_{mode}.log", backups=DEFAULT_LOG_BACKUPS))

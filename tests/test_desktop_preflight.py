@@ -706,3 +706,91 @@ def test_manual_density_recheck_reads_only_selected_instance_and_never_changes_s
         # Simulate the owner clearing Android display-size override outside the assistant.
         readings["emulator-5566"] = b"\r\n  Physical density: 280\t\r\n"
     assert commands == [["adb", "-s", "emulator-5566", "shell", "wm density"]] * 2
+
+
+def test_pc_canvas_stale_detection_distinguishes_unfilled_surface():
+    from auto_game_unified.desktop.preflight import _stale_canvas_content
+
+    stale = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    stale[47:1080, 0:1902] = 128
+    full = np.full((1080, 1920, 3), 128, dtype=np.uint8)
+    dark = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    edge = np.full((1080, 1920, 3), 128, dtype=np.uint8)
+    edge[:3, :] = 0
+    edge[:, -3:] = 0
+    partial = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    partial[100:300, 200:500] = 255
+
+    assert _stale_canvas_content(stale) is True
+    assert _stale_canvas_content(full) is False
+    assert _stale_canvas_content(dark) is False
+    assert _stale_canvas_content(edge) is False
+    assert _stale_canvas_content(partial) is False
+
+
+def _stale_probe_window(frames):
+    stale = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    stale[47:1080, 0:1902] = 128
+    full = np.full((1080, 1920, 3), 128, dtype=np.uint8)
+    states = {"finish": None, "refresh": 0}
+
+    class Window:
+        def __init__(self):
+            self.frames = [stale if name == "stale" else full for name in frames]
+
+        def ensure_render_size(self):
+            return WindowCalibration(
+                WindowRect(0, 0, 1900, 1033), WindowRect(0, 0, 1920, 1080), True
+            )
+
+        def capture_content(self):
+            return self.frames.pop(0) if self.frames else stale
+
+        def refresh_canvas(self):
+            states["refresh"] += 1
+
+        def finish_window_probe(self, *, passed):
+            states["finish"] = passed
+
+    return Window(), states
+
+
+def test_pc_preflight_rejects_stale_canvas_and_restores_window(monkeypatch):
+    from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
+    from auto_game_unified.desktop import preflight
+
+    monkeypatch.setattr(preflight, "sleep", lambda _: None)
+    window, states = _stale_probe_window(["stale"] * 12)
+    with collect_environment(EnvironmentTrace("pc", "test")):
+        report = preflight._probe_pc(window)
+
+    assert report.status is PreflightStatus.BLOCK
+    assert report.error_code == "ENV-PC-005"
+    assert states["finish"] is False
+    assert states["refresh"] == 1
+
+
+def test_pc_preflight_recovers_stale_canvas_after_refresh(monkeypatch):
+    from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
+    from auto_game_unified.desktop import preflight
+
+    monkeypatch.setattr(preflight, "sleep", lambda _: None)
+    window, states = _stale_probe_window(["stale", "stale", "stale", "full"])
+    with collect_environment(EnvironmentTrace("pc", "test")):
+        report = preflight._probe_pc(window)
+
+    assert report.status is PreflightStatus.PASS
+    assert states["finish"] is True
+    assert states["refresh"] == 1
+
+
+def test_decode_failure_hint_does_not_blame_window_display():
+    from auto_game_unified.desktop.preflight import preflight_failure_hint
+
+    hint = preflight_failure_hint(
+        "模拟器窗口截图调用失败（连续 3 次取不到画面）：模拟器截图解码失败",
+        error_code="ENV-CAP-001",
+    )
+    assert "窗口正常显示" not in hint
+    assert "重启模拟器" in hint
+    assert "环境诊断包" in hint

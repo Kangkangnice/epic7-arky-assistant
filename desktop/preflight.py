@@ -6,6 +6,7 @@ from pathlib import Path
 import platform
 import re
 import struct
+from time import sleep
 from typing import Any, Callable
 
 import numpy as np
@@ -134,6 +135,8 @@ def preflight_failure_hint(
         return f"未连上模拟器。{step}之后点击「检测环境」。"
     if error_code in hints:
         return hints[error_code]
+    if "模拟器截图解码失败" in detail:
+        return "模拟器已送出画面，但助手无法读取。请重启模拟器实例后重新检测；仍失败时导出环境诊断包反馈。"
     pc_count = re.search(r"实际找到 (\d+) 个", detail)
     if "多个正在运行第七史诗的模拟器实例" in detail or (
         pc_count and int(pc_count[1]) > 1
@@ -232,6 +235,43 @@ def _has_legacy_contrast(screen: np.ndarray) -> bool:
     return count * squares - total * total >= count * count
 
 
+_CANVAS_SETTLE_ATTEMPTS = 10
+_CANVAS_SETTLE_DELAY = 0.2
+_CANVAS_EDGE_TOLERANCE = 4
+_CANVAS_MIN_COVERAGE = 0.9
+
+
+def _content_box(screen: np.ndarray, threshold: int = 8) -> tuple[int, int, int, int] | None:
+    """Measured bounds of the non-black game content inside a raw RGB frame."""
+    active = np.max(screen, axis=2) > threshold
+    rows = np.where(active.any(axis=1))[0]
+    cols = np.where(active.any(axis=0))[0]
+    if not rows.size or not cols.size:
+        return None
+    return int(cols[0]), int(rows[0]), int(cols[-1]) + 1, int(rows[-1]) + 1
+
+
+def _stale_canvas_content(screen: np.ndarray) -> bool:
+    """Detect a captured canvas whose content does not fill the calibrated client area.
+
+    A dark or fully black frame has no measurable content bounds and is left to
+    the existing contrast gate; ordinary edge pixels are covered by the tolerance.
+    """
+    if screen.ndim != 3 or screen.shape[2] != 3:
+        return False
+    box = _content_box(screen)
+    if box is None:
+        return False
+    target_w, target_h = frame_geometry.RENDER_SIZE
+    width, height = box[2] - box[0], box[3] - box[1]
+    return (
+        width >= target_w * _CANVAS_MIN_COVERAGE
+        and height >= target_h * _CANVAS_MIN_COVERAGE
+        and (width < target_w - _CANVAS_EDGE_TOLERANCE
+             or height < target_h - _CANVAS_EDGE_TOLERANCE)
+    )
+
+
 def _probe_content_frame(
     screen: np.ndarray, *, content_capture: bool,
 ) -> tuple[int, int] | PreflightReport:
@@ -274,8 +314,29 @@ def _probe_pc(window: Epic7PcWindow, *, content_capture: bool = False,
     stage("capture")
     finish = getattr(window, "finish_window_probe", None)
     try:
-        screen = window.capture_content()
-        checked = _probe_content_frame(screen, content_capture=content_capture)
+        stale = False
+        screen = None
+        for attempt in range(_CANVAS_SETTLE_ATTEMPTS):
+            screen = window.capture_content()
+            if not _stale_canvas_content(screen):
+                break
+            note("canvas_stale", attempt=attempt + 1)
+            if attempt == 2:
+                refresh = getattr(window, "refresh_canvas", None)
+                if refresh is not None:
+                    refresh()
+            else:
+                sleep(_CANVAS_SETTLE_DELAY)
+        else:
+            stale = True
+        checked = (
+            _blocked(
+                "PC 游戏画布未铺满：实际画面仍停留在调整前的尺寸。"
+                "请在游戏内手动切换一次全屏再切回普通窗口后重新检测环境。",
+                "ENV-PC-005",
+            )
+            if stale else _probe_content_frame(screen, content_capture=content_capture)
+        )
         if finish is not None:
             finish(passed=not isinstance(checked, PreflightReport))
     except Exception as error:

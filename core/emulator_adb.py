@@ -28,6 +28,7 @@ from . import frame_geometry
 from .adb_connection import is_loopback_serial
 from .adb_raw_frame import RawFrameError, decode_opaque_rgba_bgr
 from .capture_timing import capture_part
+from .data_paths import data_root
 from .environment_trace import ProbeError, device_alias, note
 from .emulator_discovery import androws_adb_paths, androws_install_roots, reported_ports
 from .emulator_rules import (
@@ -86,6 +87,9 @@ _ADB_TIMEOUT = 20.0
 #: 截图调用失败重试次数（调用失败≠黑屏；黑屏是正常画面，原样交判据）。
 _CAPTURE_ATTEMPTS = 3
 _CAPTURE_RETRY_SECONDS = 0.12
+#: 解码失败时保留最后一次原始画面，供环境诊断包定位画面格式问题。
+CAPTURE_FAILURE_FILENAME = "emulator-capture-failure.bin"
+_CAPTURE_FAILURE_LIMIT = 4 * 1024 * 1024
 _RAW_TRIAL_TIMEOUT = 3.0
 _RAW_TRIAL_MAX_PNG_RATIO = 0.85
 _RAW_TRIAL_MAX_ATTEMPTS = 3
@@ -719,6 +723,20 @@ def discover_game_device(
     return selected
 
 
+def _retain_failed_capture(data: bytes) -> None:
+    """保留无法解码的原始画面，供环境诊断包定位问题；写入失败不影响主报错。"""
+    if not data or len(data) > _CAPTURE_FAILURE_LIMIT:
+        return
+    try:
+        path = data_root() / "runtime_logs" / CAPTURE_FAILURE_FILENAME
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        note("adb_capture_failure_payload", file=path.name, bytes=len(data),
+             png_header=data[:8].hex(), tail=data[-8:].hex())
+    except OSError:
+        pass
+
+
 class AdbEmulatorClient:
     """封装单个 adb 设备的抓图与输入。仅负责 I/O，不碰任何游戏判据。"""
 
@@ -779,6 +797,7 @@ class AdbEmulatorClient:
     def screencap_bgr(self) -> np.ndarray:
         """抓一帧 BGR 画面（任意尺寸，供竖屏方向判定用）。调用失败重试。"""
         last_error: RuntimeError | None = None
+        last_payload: bytes | None = None
         for attempt in range(_CAPTURE_ATTEMPTS):
             with capture_part("adb_png", transport="PNG"):
                 result = self._runner(
@@ -788,6 +807,7 @@ class AdbEmulatorClient:
                 )
             if result.returncode == 0:
                 data = bytes(result.stdout)
+                last_payload = data
                 # exec-out PNG 头包含合法 CRLF，直接解码原始字节，禁止换行替换。
                 try:
                     with capture_part("decode"):
@@ -803,6 +823,8 @@ class AdbEmulatorClient:
                 )
             if attempt + 1 < _CAPTURE_ATTEMPTS:
                 self._sleep(_CAPTURE_RETRY_SECONDS)
+        if last_payload:
+            _retain_failed_capture(last_payload)
         raise RuntimeError(
             f"模拟器窗口截图调用失败（连续 {_CAPTURE_ATTEMPTS} 次取不到画面）：{last_error}"
         )

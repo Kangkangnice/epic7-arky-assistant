@@ -232,14 +232,14 @@ MAP_PAN_START = (300, 620)
 MAP_PAN_END = (676, 917)
 MAP_PAN_DURATION_MS = 600
 
-# 迷宫列表 / 区域列表「拖回顶部」：手指**向下**拖，列表内容才往上走。
-# 实测（列表停在最底）：向上拖两次画面不动；向下拖一次「混乱的提雷尔城」就进了视口。
-# 区域面板同理：手指向下拖时整列跟着走，固定的选中槽会依次套过每一行，
-# 拖到最顶时「1 区域」正好落进槽里（金色选中框与首行标签落差实测 69 ≤ 90）。
-LIST_SCROLL_START = (1700, 380)
-LIST_SCROLL_END = (1700, 900)
+# 从战斗菜单进入迷宫列表时先检查首屏；已完成的迷宫可能排在下方。
+# 手指向上拖以查看列表底部方向的条目，每次重新识别目标。
+LIST_SCROLL_START = (1700, 900)
+LIST_SCROLL_END = (1700, 380)
 LIST_SCROLL_DURATION_MS = 600
-MAX_LIST_SCROLLS = 3  # 列表拖回顶部最多几次
+MAX_LIST_SCROLLS = 3  # 向列表底部查找最多几次
+# 区域列表仍回顶部：手指向下拖，固定的选中槽会依次套过每一行。
+# 拖到顶部时「1 区域」落入选中槽；与迷宫列表的查找方向不同。
 REGION_SCROLL_START = (1180, 500)
 REGION_SCROLL_END = (1180, 920)
 REGION_SCROLL_DURATION_MS = 600
@@ -879,8 +879,8 @@ class LabyrinthStoneStateMachine:
 
     def _at_labyrinth_list(self, screen: np.ndarray):
         page = state_label(LabyrinthStoneState.LABYRINTH_LIST)
-        # 页面判据是 any_of(labyrinth_entry, labyrinth_list_header)。列表可能停在
-        # 任何位置：条目被滚出视口时只有标题栏「进行中的迷宫」在 ⇒ 先拖回顶部。
+        # 页面判据是 any_of(labyrinth_entry, labyrinth_list_header)。
+        # 目标不在当前视口时，以列表标题栏确认页面并向下查找已完成的迷宫。
         entry = self._locate_any(screen, ("labyrinth_entry", "labyrinth_entry_alt"))
         if entry is None:
             if self.list_scrolls < MAX_LIST_SCROLLS:
@@ -890,7 +890,7 @@ class LabyrinthStoneStateMachine:
                     point=header.center if header is not None else LIST_SCROLL_POINT,
                     source_page=page,
                     in_page_evidence="仍处于「进行中的迷宫」列表页",
-                    reason=f"列表里没看到「混乱的提雷尔城」，向下拖（列表回顶部）"
+                    reason=f"列表里没看到「混乱的提雷尔城」，向上拖（查找下方迷宫）"
                            f"第 {self.list_scrolls + 1}/{MAX_LIST_SCROLLS} 次",
                 )
             raise UnrecognizedScreen(
@@ -1731,7 +1731,7 @@ class LabyrinthStoneRunner(ModeRunnerBase):
             )
             return
         if action.name == "scroll-labyrinth-list":
-            # 手指向下拖 = 列表回顶部；条目被滚出视口时靠这一下把它带回视口。
+            # 手指向上拖，查看列表下方条目。
             self.runtime.swipe(
                 LIST_SCROLL_START,
                 LIST_SCROLL_END,

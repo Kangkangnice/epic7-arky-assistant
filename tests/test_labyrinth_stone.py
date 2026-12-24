@@ -1342,15 +1342,12 @@ def test_emulator_never_registers_the_pc_alt_anchor():
     assert "labyrinth_entry_alt" not in machine.templates.evidence.atoms
 
 
-# ---- ⑩ 入口段：列表 / 区域列表被滚离顶部（2026-12-12 实机）--------------------
-#
-# 列表条目的唯一锚点就是目标标题本身：列表停在任何位置都可能把「混乱的提雷尔城」
-# 滚出视口，页面随之整页认不出 ⇒ 主循环干等 60 秒后报「未识别」。
-# 固定标题栏「进行中的迷宫」跟着面板走，用来证明「列表页还在」，再靠一次向下的
-# 拖拽把列表拖回顶部。区域列表同理：固定选中槽套过每一行，拖到上顶正好选中 1 区。
+# ---- ⑩ 入口段：迷宫列表向下查找，区域列表回顶部 ----------------------------
+# 目标条目可能排在视口下方，固定标题栏用于确认仍在迷宫列表。
+# 目标未命中时向上拖以查看下方条目；区域列表仍向下拖回顶选 1 区。
 
 def list_without_entry() -> np.ndarray:
-    """盖掉条目与下方卡片，只留 y≤250 的固定标题栏：模拟「列表停在下半页」。"""
+    """盖掉条目与下方卡片，只留 y≤250 的固定标题栏：模拟「目标条目在当前视口外」。"""
     screen = frame("labyrinth_list").copy()
     screen[300:, 1500:] = 0
     return screen
@@ -1375,6 +1372,43 @@ def test_list_scroll_is_bounded_and_fails_closed():
 
     with pytest.raises(UnrecognizedScreen, match="未识别到「混乱的提雷尔城」入口"):
         machine.next_action(list_without_entry())
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_content_list_search_reuses_visible_target_and_stops_after_three_swipes(backend):
+    from auto_game_unified.core.matcher import matching_backend
+
+    visible = (frame("labyrinth_list") if backend == "emulator"
+               else pc_lab_frame("labyrinth_list_pc_20261104"))
+    hidden = visible.copy()
+    hidden[300:, 1500:] = 0
+    visible, hidden = (frame_geometry.render_view(img).copy() for img in (visible, hidden))
+
+    with matching_backend(backend):
+        machine = labyrinth_stone.LabyrinthStoneStateMachine(
+            resolve_template_dir(TEMPLATE_ROOT, backend) / "labyrinth_stone",
+            content_pixels=True,
+        )
+        runtime = FakeRuntime([])
+        runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None)
+        assert machine.next_action(visible).name == "open-labyrinth-entry"
+        assert machine.list_scrolls == 0
+        assert not runtime.swipes
+
+        for attempt in range(3):
+            action, _ = machine.preview(hidden)
+            assert machine.list_scrolls == attempt
+            assert action.name == "scroll-labyrinth-list"
+            runner._perform_action(action)
+            runner._after_action_click(action)
+            assert machine.list_scrolls == attempt + 1
+        assert len(runtime.swipes) == 3
+        assert all(start[1] > end[1] for start, end, _, _ in runtime.swipes)
+        with pytest.raises(UnrecognizedScreen, match="未识别到「混乱的提雷尔城」入口"):
+            machine.next_action(hidden)
+        # 最后一次滑动后出现目标时仍优先选择，不会因预算已耗尽误报。
+        assert machine.next_action(visible).name == "open-labyrinth-entry"
+        assert not runtime.clicks
 
 
 def test_region_scroll_is_bounded_and_fails_closed(monkeypatch):
@@ -1410,8 +1444,8 @@ def test_pc_list_header_is_recognised_through_the_text_fallback(monkeypatch):
         ) is None, name
 
 
-def test_runner_scrolls_the_list_back_to_top_before_clicking_the_entry():
-    """列表停在下半页时：先发一次向下拖的手势，再把条目带进视口后点击。"""
+def test_runner_scrolls_towards_list_bottom_before_clicking_the_entry():
+    """目标不在首屏时，手指向上拖以查找下方条目，再识别并点击目标。"""
     machine = build_machine()
     hidden = list_without_entry()
     runtime = FakeRuntime([
@@ -1423,10 +1457,12 @@ def test_runner_scrolls_the_list_back_to_top_before_clicking_the_entry():
         runner.run(max_cycles=1)
 
     assert machine.list_scrolls == 1
-    assert runtime.swipes == [
+    list_swipes = [swipe for swipe in runtime.swipes if swipe[3] == "labyrinth-list-scroll"]
+    assert list_swipes == [
         (labyrinth_stone.LIST_SCROLL_START, labyrinth_stone.LIST_SCROLL_END,
          labyrinth_stone.LIST_SCROLL_DURATION_MS, "labyrinth-list-scroll"),
     ]
+    assert list_swipes[0][0][1] > list_swipes[0][1][1]
     assert "open-labyrinth-entry" in [name for _, name in runtime.clicks]
 
 

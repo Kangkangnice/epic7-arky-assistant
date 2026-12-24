@@ -117,3 +117,46 @@ def test_click_failure_stops_the_thread_and_is_reported() -> None:
     clicker.start(ClickPlan(0, 0, MIN_INTERVAL_MS))
     assert _wait_until(lambda: not clicker.running)
     assert clicker.last_error == "桌面被锁了"
+
+
+def test_bound_dispatch_never_falls_back_to_foreground() -> None:
+    from auto_game_unified.core.autoclicker import FixedPointBinding
+    import numpy as np
+
+    sent = []
+    foreground = []
+    def dispatch(point, check_stop):
+        check_stop()
+        if sent:
+            raise RuntimeError("原目标失效")
+        sent.append(point)
+
+    binding = FixedPointBinding("test", np.zeros((1080, 1920, 3), dtype=np.uint8), dispatch)
+    clicker = AutoClicker(click=lambda x, y: foreground.append((x, y)), hotkey=_never_pressed)
+    clicker.start(ClickPlan(123, 456, MIN_INTERVAL_MS), binding=binding)
+    assert _wait_until(lambda: not clicker.running)
+    assert sent == [(123, 456)]
+    assert not foreground
+    assert clicker.count == 1
+    assert clicker.last_error == "原目标失效"
+    with pytest.raises(ValueError):
+        clicker.start(ClickPlan(1920, 456, MIN_INTERVAL_MS), binding=binding)
+
+
+def test_stop_after_binding_validation_prevents_dispatch() -> None:
+    from auto_game_unified.core.autoclicker import FixedPointBinding
+    import numpy as np
+
+    sent = []
+    clicker = AutoClicker(click=lambda x, y: sent.append((x, y)), hotkey=_never_pressed)
+
+    def dispatch(point, check_stop):
+        clicker.stop()  # Simulate stopping while the target was being verified.
+        check_stop()
+        sent.append(point)
+
+    binding = FixedPointBinding("test", np.zeros((1080, 1920, 3), dtype=np.uint8), dispatch)
+    clicker.start(ClickPlan(123, 456, MIN_INTERVAL_MS), binding=binding)
+    assert _wait_until(lambda: not clicker.running)
+    assert sent == [] and clicker.count == 0
+    assert clicker.last_error is None

@@ -1,39 +1,9 @@
-"""固定位置连点器：鼠标停在一个点上，按固定间隔一直点。
+"""Fixed-point click scheduling: one explicit input channel, no route recognition.
 
-## 它不是什么
-
-它**不是**一条自动化路线：不认识画面、不判断点到了什么、不做事后校验。
-你给它一个屏幕坐标和一个间隔，它就在那里点，直到长按 P 或者点界面上的「停止」。
-所以「点错地方」这件事它自己防不住 —— 这是它和 ``games/epic7/`` 里那些路线的
-本质区别，也是它被放在「实用工具」而不是「每日任务」里的原因。
-
-## 为什么直接调 Win32，不用 pyautogui
-
-两个理由：
-
-1. **坐标口径只能有一套**。Qt 6 的 ``QCursor.pos()`` 给的是**逻辑像素**
-   （受系统缩放影响），而 ``SetCursorPos`` / ``GetCursorPos`` 要的是**物理像素**。
-   125% 缩放的机器上两者差 1.25 倍，表现就是「拾取的是这里、点的是那里」。
-   这里取点与点击都走 Win32，同一套坐标，不经过 Qt 也不经过 pyautogui。
-2. pyautogui 自带全局 ``PAUSE``（默认 0.1 秒）与额外的状态检查。连点器要的是
-   「间隔由用户定、不许偷偷加料」。
-
-## 安全设计（改这个文件前必读）
-
-* **P 是急停，只在运行中有效，需长按约 0.8 秒触发**。连点一开，鼠标就被按在目标点上，用户点不到
-  界面上的「停止」—— 所以必须有一个不依赖鼠标的出口。反过来，P **不能**用来
-  启动：那样在别的页面误按一下就会开始在屏幕上乱点。
-* **停止必须在 50 毫秒内响应**。等待不是一整段 ``sleep(间隔)``，而是 50 毫秒
-  一片地等 —— 用户把间隔填成 30 秒时，长按 P 也要在 0.8 秒内停。
-* **点击抛异常就让线程退出，并把原因留下来**。静默继续点比停下来更糟：
-  界面会显示「正在连点」，而屏幕上其实什么都没发生。
-
-## P 的代价
-
-这里用 ``GetAsyncKeyState`` 轮询，**不注册**全局热键。注册会把 P 从系统层面
-吞掉（别处就按不到了），注册失败还得另设一条退路；轮询没有任何失败模式。
-代价有两个：运行中长按 P，游戏也会收到这个键；而且 P 是普通字母键，连点期间
-你在别处打字打到 P 也可能触发（需持续按住才生效）—— 急停设计如此，不用管。
+The foreground screen tool and a bound game-content tool share the same scheduler.
+A background binding never falls back to screen input. Counts are dispatched
+clicks, not proof of a game transaction. Stop prevents further dispatches;
+an already submitted click may finish its release or ADB command.
 """
 
 from __future__ import annotations
@@ -42,7 +12,10 @@ import ctypes
 import threading
 import time
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from numpy import ndarray
 
 from auto_game_unified.core.hotkey import WindowsPStopHotkey
 
@@ -118,6 +91,19 @@ def click_at(x: int, y: int) -> None:
 
 
 @dataclass(frozen=True)
+class FixedPointBinding:
+    """A read-only preview plus the explicitly bound content input channel."""
+
+    description: str
+    pixels: ndarray
+    dispatch: Callable[[tuple[int, int], Callable[[], None]], None]
+
+
+class _ClickStopped(Exception):
+    """Internal cooperative cancellation before input dispatch."""
+
+
+@dataclass(frozen=True)
 class ClickPlan:
     """一次连点任务的全部参数。校验放在这里：界面、脚本、测试都走同一个入口。"""
 
@@ -166,15 +152,22 @@ class AutoClicker:
         """上一次运行异常退出的原因；正常停止或没跑过是 ``None``。"""
         return self._error
 
-    def start(self, plan: ClickPlan) -> None:
+    def start(
+        self, plan: ClickPlan, *, binding: FixedPointBinding | None = None,
+    ) -> None:
         if self.running:
             raise RuntimeError("连点器已经在运行了")
+        if binding is not None:
+            from auto_game_unified.core.frame_geometry import is_content_point
+
+            if not is_content_point((plan.x, plan.y)):
+                raise ValueError("坐标不在 1920×1080 游戏内容区内")
         self._stop.clear()
         self._count = 0
         self._error = None
         self._thread = threading.Thread(
             target=self._loop,
-            args=(plan,),
+            args=(plan, binding),
             name="epic7-autoclicker",
             daemon=True,
         )
@@ -184,14 +177,20 @@ class AutoClicker:
         """请求停止。真正的退出在下一个 50 毫秒切片内发生。"""
         self._stop.set()
 
-    def _loop(self, plan: ClickPlan) -> None:
+    def _check_stop(self) -> None:
+        if self._stop.is_set() or self._hotkey():
+            raise _ClickStopped()
+
+    def _loop(self, plan: ClickPlan, binding: FixedPointBinding | None = None) -> None:
         interval = plan.interval_ms / 1000.0
         deadline = self._clock()
         try:
             while not self._stop.is_set():
-                if self._hotkey():
-                    break
-                self._click(plan.x, plan.y)
+                self._check_stop()
+                if binding is None:
+                    self._click(plan.x, plan.y)
+                else:
+                    binding.dispatch((plan.x, plan.y), self._check_stop)
                 self._count += 1
                 deadline += interval
                 now = self._clock()
@@ -208,5 +207,7 @@ class AutoClicker:
                     if self._hotkey():
                         self._stop.set()
                         break
+        except _ClickStopped:
+            pass
         except Exception as error:  # noqa: BLE001 —— 记下来给界面，别让线程无声死掉
             self._error = str(error) or error.__class__.__name__

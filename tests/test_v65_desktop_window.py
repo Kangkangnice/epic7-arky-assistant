@@ -1390,11 +1390,28 @@ def test_pc_recovery_runs_on_actual_close_not_while_detection_is_pending(desktop
         assert window._closing
 
 
+def _use_qt_window_state_on_windows_offscreen(window, monkeypatch):
+    """Offscreen Qt has synthetic winIds, not native HWNDs.
+
+    Substitute only the third-party native placement query, using the real Qt
+    state. Keep application event dispatch and minimize/restore assertions.
+    """
+    from PySide6.QtWidgets import QApplication
+
+    if os.name == "nt" and QApplication.platformName() == "offscreen":
+        from qframelesswindow.utils import win32_utils
+
+        monkeypatch.setattr(
+            win32_utils, "isMaximized", lambda _hwnd: window.isMaximized()
+        )
+
+
 def test_manual_minimize_return_restores_previous_page(desktop_window, monkeypatch):
     from PySide6.QtWidgets import QApplication
     from auto_game_unified.desktop.worker import WorkerController
 
     window = desktop_window
+    _use_qt_window_state_on_windows_offscreen(window, monkeypatch)
     initial = window.stackedWidget.currentWidget()
     window._enter_floating_mode((("arena", "竞技场"),))
     window._return_to_main_window()
@@ -1416,6 +1433,7 @@ def test_floating_minimize_uses_taskbar_without_stopping(desktop_window, monkeyp
     from auto_game_unified.desktop.worker import WorkerController
 
     window = desktop_window
+    _use_qt_window_state_on_windows_offscreen(window, monkeypatch)
     window._enter_floating_mode((("arena", "竞技场"),))
     with monkeypatch.context() as active:
         active.setattr(WorkerController, "running", property(lambda _self: True))

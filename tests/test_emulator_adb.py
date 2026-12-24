@@ -415,6 +415,19 @@ class AdbEmulatorClientTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "连续 3 次取不到画面"):
             self._client(lambda _a, _args, **_kw: _result(stdout=b"bad")).screencap_bgr()
 
+    def test_capture_decode_failure_retains_raw_payload(self):
+        import os
+        from tempfile import TemporaryDirectory
+
+        from auto_game_unified.core.emulator_adb import CAPTURE_FAILURE_FILENAME
+
+        payload = b"\x89PNG\r\n\x1a\n" + b"corrupted-png-bytes" * 8
+        with TemporaryDirectory() as directory, patch.dict(os.environ, {"EPIC7_DATA_DIR": directory}):
+            with self.assertRaisesRegex(RuntimeError, "模拟器截图解码失败"):
+                self._client(lambda _a, _args, **_kw: _result(stdout=payload)).screencap_bgr()
+            retained = Path(directory) / "runtime_logs" / CAPTURE_FAILURE_FILENAME
+            self.assertEqual(payload, retained.read_bytes())
+
     def test_display_density_reads_wm_density(self):
         def runner(_adb, args, **_kwargs):
             self.calls.append(args)

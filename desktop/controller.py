@@ -347,6 +347,9 @@ class DesktopController:
         # 检测结果属于上一个后端，切换后必须重新检测。
         self.preflight_report = None
 
+    def clear_preflight(self) -> None:
+        self.preflight_report = None
+
     def apply_preflight(self, report: PreflightReport) -> None:
         self.preflight_report = report
         if self.selected_backend == "emulator" and self.emulator_region is not None:

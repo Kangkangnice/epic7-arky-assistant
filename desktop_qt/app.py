@@ -621,6 +621,10 @@ class QtDesktopWindow(FluentWindow):
         status_row.addWidget(self.status_label)
         status_row.addStretch(1)
         layout.addLayout(status_row, 1)
+        self.restore_border_button = PushButton(brand.icon("repeat"), "恢复窗口边框", card)
+        self.restore_border_button.clicked.connect(self._on_restore_border_clicked)
+        self.restore_border_button.setVisible(False)
+        layout.addWidget(self.restore_border_button)
         self.check_button = PushButton(brand.icon("refresh"), "检测环境", card)
         self.check_button.clicked.connect(self._on_check_clicked)
         layout.addWidget(self.check_button)
@@ -1539,6 +1543,8 @@ class QtDesktopWindow(FluentWindow):
         # 等于让读者先去找它、再去读日志。
         self.log_stop_button.setVisible(running)
         self._refresh_diagnostic_button()
+        self.restore_border_button.setVisible(self._can_restore_border())
+        self.restore_border_button.setEnabled(not running and not self._checking)
         self.check_button.setEnabled(not running and not self._checking)
         editable = not running and not self._checking
         self.backend_combo.setEnabled(editable)
@@ -1933,6 +1939,30 @@ class QtDesktopWindow(FluentWindow):
         if self._pc_session_error is not None:
             raise RuntimeError(self._pc_session_error)
         return Epic7PcWindow()
+
+    def _can_restore_border(self) -> bool:
+        if self.controller.selected_backend != "pc":
+            return False
+        try:
+            return self._pc_window_for_check().can_restore_fitted_window()
+        except Exception:
+            return False
+
+    def _on_restore_border_clicked(self) -> None:
+        if self._checking or self.worker.running:
+            return
+        try:
+            self._pc_window_for_check().restore_desktop_window()
+        except Exception as error:
+            self._append_log(f"恢复窗口边框失败：{error}")
+            self._notify("error", "恢复窗口边框失败", str(error))
+            self._refresh_actions()
+            return
+        self.controller.clear_preflight()
+        self._append_log("窗口边框已恢复，游戏回到带标题栏的普通窗口。")
+        self._set_environment_status("pending", "等待环境检测")
+        self._notify("success", "窗口边框已恢复", "请重新检测环境。")
+        self._refresh_actions()
 
     def _on_check_clicked(self) -> None:
         if self._checking or self.worker.running:
@@ -2964,6 +2994,7 @@ def main() -> int:
                 Epic7PcWindow().restore_desktop_window()
             except Exception as error:
                 window._append_log(f"上次游戏窗口未恢复：{error}")
+    window._sync_from_controller()
     window.show()
     if os.environ.get("ARKY_UPDATE_READY"):
         window.setEnabled(False)

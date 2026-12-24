@@ -54,6 +54,7 @@ _MOUSEEVENTF_LEFTUP = 0x0004
 _MOUSEEVENTF_ABSOLUTE = 0x8000
 _SWP_NOZORDER = 0x0004
 _SWP_NOACTIVATE = 0x0010
+_SWP_NOCOPYBITS = 0x0100
 _GWL_EXSTYLE = -20
 _WS_EX_CLICK_THROUGH_LAYER = 0x00080000 | 0x00000020
 _GW_HWNDPREV = 3
@@ -135,6 +136,17 @@ class _InputUnion(ctypes.Union):
 
 class _Input(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("data", _InputUnion)]
+
+
+def _shell_fullscreen_running() -> bool:
+    if platform.system() != "Windows":
+        return False
+    state = ctypes.c_int(0)
+    try:
+        hr = ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
+    except (AttributeError, OSError):
+        return False
+    return hr == 0 and state.value in (2, 3, 4)
 
 
 def _is_process_elevated(pid: int) -> bool:
@@ -505,8 +517,27 @@ class Epic7PcWindow:
                 raise RuntimeError("无法清除 PC 窗口接管标记")
         session.clear()
 
+    def can_restore_fitted_window(self) -> bool:
+        """Whether this desktop session holds a fitted borderless window to restore."""
+        if _shell_fullscreen_running():
+            return False
+        session = current_session()
+        if session is None or not session.owns_window:
+            return False
+        record = session.read()
+        if record is None or record.fitted_style is None:
+            return False
+        hwnd = record.binding.hwnd
+        return bool(
+            self._user32.IsWindow(hwnd) and self._user32.GetPropW(hwnd, record.marker)
+        )
+
     def restore_desktop_window(self) -> None:
         """Revoke access and restore only the original, still-marked game window."""
+        if _shell_fullscreen_running():
+            raise RuntimeError(
+                "PC 游戏处于游戏内全屏模式，未恢复窗口边框：请在游戏设置 → 分辨率 → 将「全屏」设为关后重试"
+            )
         session = current_session()
         if session is None or not session.owns_window:
             return
@@ -550,13 +581,11 @@ class Epic7PcWindow:
                 raise RuntimeError(f"PC 窗口位置恢复失败：Win32错误码={ctypes.get_last_error()}")
             for _ in range(_RESIZE_CHECKS):
                 if (self._owned(record) and self._binding(hwnd) == record.binding
-                        and self._style(hwnd, _GWL_STYLE) == record.style
-                        and self._style(hwnd, _GWL_EXSTYLE) == record.exstyle
-                        and self._placement(hwnd) == p):
+                        and self._style(hwnd, _GWL_STYLE) & _WS_CAPTION == _WS_CAPTION):
                     self._clear_record(session, record)
                     return
                 self._sleep(_RESIZE_CHECK_DELAY)
-            raise RuntimeError("PC 窗口恢复未通过样式与原始位置复核，已保留恢复记录")
+            raise RuntimeError("PC 游戏窗口未能恢复带标题栏窗口化，已保留恢复记录")
 
     def prepare_desktop_probe(self, *, manual: bool) -> None:
         """Only an explicit desktop check may discard a retired window and take a new one."""
@@ -615,6 +644,11 @@ class Epic7PcWindow:
 
     def _check_display_mode(self, hwnd) -> WindowRect | None:
         """Return a verified managed client, never accept an external fullscreen window."""
+        if _shell_fullscreen_running():
+            raise RuntimeError(
+                "PC 游戏处于游戏内全屏模式：请在游戏设置 → 分辨率 → 将「全屏」设为关"
+                "（或按 Alt+Enter 切换）后重新检测环境"
+            )
         session = current_session()
         record = session.read() if session is not None else None
         pinned = self._assert_task_binding(hwnd)
@@ -665,7 +699,7 @@ class Epic7PcWindow:
         self._change_style(hwnd, _GWL_STYLE, style)
         self._change_style(hwnd, _GWL_EXSTYLE, exstyle)
         target = record.binding.monitor
-        flags = _SWP_NOZORDER | _SWP_NOACTIVATE | _SWP_FRAMECHANGED
+        flags = _SWP_NOZORDER | _SWP_NOACTIVATE | _SWP_FRAMECHANGED | _SWP_NOCOPYBITS
 
         def observe() -> WindowState:
             self._check_capture_stop()
@@ -705,6 +739,37 @@ class Epic7PcWindow:
         session.write(replace(record, phase="verify"))
         self._new_fit = True
         return WindowCalibration(before, fitted.client, True)
+
+    def refresh_canvas(self) -> None:
+        """Trigger one real size change on the fitted borderless window."""
+        session = current_session()
+        if session is None or not session.owns_window:
+            return
+        hwnd = self._find_window()
+        self._assert_task_binding(hwnd)
+        record = session.read()
+        if record is None or record.phase != "verify" or not self._owned(record):
+            raise RuntimeError("PC 窗口尚未进入校准验证，无法触发画布重绘")
+        target = record.binding.monitor
+        flags = _SWP_NOZORDER | _SWP_NOACTIVATE | _SWP_FRAMECHANGED | _SWP_NOCOPYBITS
+
+        def move(width: int, height: int) -> None:
+            self._check_capture_stop()
+            if not self._owned(record) or self._binding(hwnd) != record.binding:
+                raise RuntimeError("PC 游戏窗口身份或显示器已变化，已停止调整")
+            if not self._user32.SetWindowPos(hwnd, 0, target.left, target.top, width, height, flags):
+                raise RuntimeError(f"PC 游戏窗口重绘调整失败：Win32错误码={ctypes.get_last_error()}")
+
+        with self._physical_pixels():
+            move(target.width * 5 // 6, target.height * 5 // 6)
+            self._sleep(0.2)
+            move(*target.size)
+            stable_geometry(
+                lambda: self._geometry(hwnd, target), self._sleep,
+                lambda g: g.outer == g.client == target and g.style == record.fitted_style
+                and g.exstyle == record.fitted_exstyle,
+                attempts=_RESIZE_CHECKS,
+            )
 
     def _validated_rect(self, hwnd) -> WindowRect:
         # 抓帧与输入共用窗口状态及客户区校验。

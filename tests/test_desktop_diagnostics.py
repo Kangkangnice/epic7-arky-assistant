@@ -58,6 +58,23 @@ def test_export_without_runtime_files_still_contains_metadata(tmp_path):
         assert archive.namelist() == ["metadata.json"]
 
 
+def test_export_includes_retained_failed_capture_payload(tmp_path):
+    from auto_game_unified.core.emulator_adb import CAPTURE_FAILURE_FILENAME
+
+    root = tmp_path / "repo"
+    logs = root / "runtime_logs"
+    logs.mkdir(parents=True)
+    payload = b"\x89PNG\r\n\x1a\n" + b"broken-capture" * 16
+    (logs / CAPTURE_FAILURE_FILENAME).write_bytes(payload)
+
+    output = export_diagnostics(
+        None, root=root, output_dir=tmp_path / "exports", user_home=tmp_path,
+    )
+
+    with ZipFile(output) as archive:
+        assert archive.read(f"environment/{CAPTURE_FAILURE_FILENAME}") == payload
+
+
 def test_export_redacts_qqbot_credentials_and_openid(tmp_path):
     root = tmp_path / "repo"
     (root / "runtime_logs").mkdir(parents=True)

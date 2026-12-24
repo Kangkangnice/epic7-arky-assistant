@@ -475,10 +475,11 @@ class ModeRunnerBase:
         # 立即生效（如 close_filter），否则会被动画过渡帧打断。
         if preview_action is not None and self._is_instant_action(preview_action.name):
             committed_action = self.machine.next_action(screen)
+            if committed_action is not None and not same_point_space(preview_action, committed_action):
+                raise ConclusionGateBypassed("动作提交坐标来源与试算不一致，未发送输入")
             if (
                 committed_action is None
                 or committed_action.name != preview_action.name
-                or not same_point_space(preview_action, committed_action)
             ):
                 self._reset_observation(stable)
                 return self._dispatch(NOT_STABLE)
@@ -493,8 +494,9 @@ class ModeRunnerBase:
             return self._dispatch(NOT_STABLE)
         committed_action = self.machine.next_action(screen)
         if committed_action is not None and not same_point_space(preview_action, committed_action):
-            self._reset_observation(stable)
-            return self._dispatch(NOT_STABLE)
+            # next_action may already have changed business state. Continuing
+            # would treat the unsent operation as committed; fail closed instead.
+            raise ConclusionGateBypassed("动作提交坐标来源与试算不一致，未发送输入")
         return self._dispatch(committed_action)
 
     def _stable_next_action_checked(self, screen, stable: StableObservation):

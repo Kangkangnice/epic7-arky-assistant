@@ -97,7 +97,10 @@ FILES = {
     "tools/legacy_frame_archive.py": "default_raw_cutover_gate frame_geometry frame_geometry_check",
     "tools/lobby_battle_acceptance.py": "lobby_battle_acceptance content_target navigation",
     "tools/benchmark_pc_capture.py": "pc_window pc_window_background",
-    "tools/frame_geometry_check.py": "frame_geometry_check unicode_path_guard",
+    "tools/frame_geometry_check.py": "frame_geometry_check unicode_path_guard navigation_lobby_content_anchors",
+    "tools/shop_shelf_review.py": "shop_shelf_review",
+    "tools/shop_shelf_geometry.py": "shop_shelf_review",
+    "tools/shop_shelf_record.py": "shop_shelf_record",
     "tools/battle_return_probe.py": "battle_return_probe content_target navigation home_return_failure",
     ".github/workflows/package-smoke.yml": PACK,
     ".github/workflows/vision-baseline.yml": "vision_baseline vision_policy vision_category_probe",
@@ -337,6 +340,8 @@ def _module(result, path, symbols):
             _routes(result, TABS)
         if "_recover_arena_wrong_tab" in symbols:
             _routes(result, "arena")
+        if "_scan_activity_column" in symbols:
+            _routes(result, "community")
         if symbols & {"_locate", "_click_offset", "build_navigation_templates", "NavigationTemplates", "_REGIONS"}:
             result.add("vision_backend_parity resume_contracts shared_pc_daily_combo")
     elif path == "games/epic7/lobby_text_evidence.py":

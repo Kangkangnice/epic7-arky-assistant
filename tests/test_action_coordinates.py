@@ -9,7 +9,7 @@ from auto_game_unified.core.runtime import ManualStop, Runtime, SceneEvidenceUnc
 from auto_game_unified.core.supervisor import StableObservation
 from auto_game_unified.games.epic7 import arena
 from auto_game_unified.games.epic7.route_action import RouteAction
-from auto_game_unified.games.epic7.runner_base import NOT_STABLE, ModeRunnerBase
+from auto_game_unified.games.epic7.runner_base import NOT_STABLE, ConclusionGateBypassed, ModeRunnerBase
 from auto_game_unified.games.epic7.transactional_runner_base import TransactionalRunnerBase
 from auto_game_unified.tests import test_community_original_channel as community_tests
 from auto_game_unified.tests.test_default_raw_cutover_gate import _runtime
@@ -131,7 +131,8 @@ def test_shared_and_instant_clicks(landscape):
     runner._is_instant_action = lambda name: True
     runner._stable_next_action(runtime.last_frame(), Mock())
     machine.next_action.return_value = replace(action, content_pixels=False, point=(120, 82))
-    runner._stable_next_action(runtime.last_frame(), Mock())
+    with pytest.raises(ConclusionGateBypassed, match="坐标来源与试算不一致"):
+        runner._stable_next_action(runtime.last_frame(), Mock())
     assert window.click_content.call_args_list == [call((100, 20)), call((100, 100)), call((120, 30))]
 
 
@@ -147,9 +148,17 @@ def test_changed_space_requires_fresh_stable_decision(landscape):
     for _ in range(2):
         runner._stable_next_action(runtime.last_frame(), stable)
     machine.next_action.assert_not_called()
-    assert runner._stable_next_action(runtime.last_frame(), stable) is NOT_STABLE
-    assert runner._stable_next_action(runtime.last_frame(), stable) is NOT_STABLE
-    assert runner._stable_next_action(runtime.last_frame(), stable) is new
+    with pytest.raises(ConclusionGateBypassed, match="坐标来源与试算不一致"):
+        runner._stable_next_action(runtime.last_frame(), stable)
+    # The state machine may have already committed a new state, so the runner
+    # must not retry/continue it. A distinct, consistent fresh operation is fine.
+    fresh_machine = Mock()
+    fresh_machine.preview.return_value = new, None
+    fresh_machine.next_action.return_value = new
+    fresh_runner = ModeRunnerBase(fresh_machine, runtime)
+    stable = StableObservation()
+    assert fresh_runner._stable_next_action(runtime.last_frame(), stable) is NOT_STABLE
+    assert fresh_runner._stable_next_action(runtime.last_frame(), stable) is new
     window.click_content.assert_not_called()
 
 

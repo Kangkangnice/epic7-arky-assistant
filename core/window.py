@@ -192,6 +192,12 @@ class Epic7Window:
         """Return the shop-only Raw/PNG sample with its actual target and age."""
         self._bound_content.clear()
 
+        if self._bound_content.task_bound and self._client.shop_trial_has_unbound_png_fallback():
+            # Once qualification selected an unbound fallback, do not fetch a
+            # frame we cannot authorize and then fetch another on every poll.
+            check_stop()
+            return self._shop_target_operation(self.capture_content)
+
         def capture() -> np.ndarray:
             bgr = self._client.capture_render_trial(check_stop=check_stop, report=self._emit)
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)

@@ -1500,3 +1500,22 @@ def test_shop_trial_uses_actual_captured_target_and_age(adb, monkeypatch, case, 
         with pytest.raises((SceneEvidenceUnconfirmed, ManualStop)):
             send()
         assert not operations
+
+def test_task_shop_unbound_png_fallback_does_not_repeat_discarded_capture(adb, monkeypatch):
+    from dataclasses import replace
+    from auto_game_unified.core import content_target
+
+    window, _calls, _state = adb
+    client = window._client
+    target = replace(client.content_target(), physical_display="518")
+    client._render_trial = "png"
+    client._render_trial_target = None
+    discarded = MagicMock(side_effect=AssertionError("unbound shop PNG must not be recaptured"))
+    monkeypatch.setattr(client, "capture_render_trial", discarded)
+    bound = MagicMock(return_value=(np.zeros((1080, 1920, 3), np.uint8), target, content_target.perf_counter()))
+    monkeypatch.setattr(window, "_read_bound_content", bound)
+    window.bind_task_input(lambda: None)
+    window.capture_shop_trial(lambda: None)
+    window.capture_shop_trial(lambda: None)
+    assert bound.call_count == 2
+    discarded.assert_not_called()

@@ -825,6 +825,10 @@ class AdbEmulatorClient:
         """The shop-only capture and input target; never used by other routes."""
         return self._render_trial_target
 
+    def shop_trial_has_unbound_png_fallback(self) -> bool:
+        """An already-selected ordinary PNG path carries no shop target."""
+        return self._render_trial == "png" and self._render_trial_target is None
+
     def shop_trial_frame_started_at(self) -> float | None:
         """Start time of the exact returned bound shop sample, not the calibration batch."""
         return self._render_trial_frame_started_at

@@ -53,12 +53,16 @@ COLLOQUIAL = (
     "这时候",
     "这边",
     "那样",
+    "觉得",
+    "说白了",
+    "绝对是",
+    "绝对不会",
+    "做了",
     "吧",
     "啦",
     "呢",
     "啊",
     "嘛",
-    "请",
 )
 
 #: 先剔除这些业务复合词，再判口语 —— 否则「请求 / 区别 / 挂机」会整片误报。
@@ -161,6 +165,32 @@ def _all_user_facing_texts() -> list[tuple[str, str]]:
 # --------------------------------------------------------------------------
 # ① 口语 / 对话式表述
 # --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", ["请重新检测环境", "请确认购买数量", "请先完成 PC 环境检测"])
+def test_polite_instruction_is_allowed(text):
+    """礼貌的操作指引不因单独的「请」被判为口语。"""
+    assert not _offending(text)
+
+
+def test_polite_instruction_does_not_exempt_other_colloquial_words():
+    assert _offending("请你重新检测环境") == ["你"]
+
+
+@pytest.mark.parametrize(("text", "word"), [
+    ("我觉得可以运行", "觉得"),
+    ("说白了就是重试", "说白了"),
+    ("绝对是环境问题", "绝对是"),
+    ("绝对不会出错", "绝对不会"),
+    ("重复做了两次", "做了"),
+])
+def test_added_colloquial_phrases_are_rejected(text, word):
+    assert _offending(text) == [word]
+
+
+@pytest.mark.parametrize("text", ["绝对路径", "绝对坐标", "重复执行两次"])
+def test_precise_phrases_do_not_reject_neutral_terms(text):
+    assert not _offending(text)
 
 
 def test_no_colloquial_wording_in_user_facing_copy():

@@ -439,6 +439,8 @@ def _enter_mode(
     navigator: Epic7Navigator,
     runtime: Runtime,
     home_return: HomeReturn,
+    *,
+    allow_resume: bool = True,
 ) -> None:
     """把游戏送进本路线的起始位置。
 
@@ -447,7 +449,7 @@ def _enter_mode(
     落在别的支线页面上就照旧一路返回，而且**每返回一页都再看一眼**，中途扫到接力点就地接管，
     否则一直返回到大厅再走老流程。
     """
-    if spec.resume_probe is None:
+    if spec.resume_probe is None or not allow_resume:
         lobby_screen = home_return()
         navigator.navigate(spec.name, lobby_screen=lobby_screen)
         return
@@ -723,6 +725,8 @@ def run_mode(
     # 安全性：runner 的超时判断读 ``runtime.now``，回放里那是按帧数推进的虚拟时钟
     # （``monotonic=lambda: ticks / 4``），sleep 不参与任何判断 —— 换掉它只去掉真实等待。
     sleep: Callable[[float], None] | None = None,
+    # 每日任务只对第一条路线开接力；其余路线一律回大厅从头走。单路线运行默认允许。
+    allow_resume: bool = True,
 ) -> RunResult:
     # 路线级的运行前闸门（比如「刷书签会真花钱，没实证过就不许实跑」）。
     # ⚠️ 必须留在建 runtime **之前**：闸门拦下的路线，不该先开一个窗口再报错。
@@ -808,7 +812,10 @@ def run_mode(
             else:
                 home_return = HomeReturn(navigator, runtime, mode=spec.name)
             try:
-                _enter_mode(spec, machine, navigator, runtime, home_return)
+                _enter_mode(
+                    spec, machine, navigator, runtime, home_return,
+                    allow_resume=allow_resume,
+                )
             except ManualStop:
                 if os.environ.get(FAILURE_WINDOW_ENV):
                     runtime.record_snapshot("stopped")

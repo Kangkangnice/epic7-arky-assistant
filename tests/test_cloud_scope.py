@@ -311,3 +311,12 @@ def test_export_targeted_plan_binds_exact_post_governance_paths(tmp_path, monkey
     planned = json.loads(values["targeted_plan"])
     assert planned == ["auto_game_unified/tests/test_arena.py::test_selected", "auto_game_unified/tests/test_navigation.py"]
     assert hashlib.sha256(values["targeted_plan"].encode("ascii")).hexdigest() == values["targeted_hash"]
+
+
+def test_run_event_transport_includes_producers_and_desktop_consumers():
+    result = scope.select(["core/run_events.py"])
+    assert not result.unknown
+    assert not result.full
+    assert {"run_progress", "runtime", "desktop_worker", "v65_run_strip",
+            "v65_desktop_window"} <= result.tests
+    assert ci.decision(result, "submit") == "targeted"

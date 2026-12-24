@@ -812,9 +812,10 @@ def run_mode(
             else:
                 home_return = HomeReturn(navigator, runtime, mode=spec.name)
             try:
+                # 仅在禁止接力时显式传参，兼容 monkeypatch 的旧签名替身。
+                enter_kwargs = {} if allow_resume else {"allow_resume": False}
                 _enter_mode(
-                    spec, machine, navigator, runtime, home_return,
-                    allow_resume=allow_resume,
+                    spec, machine, navigator, runtime, home_return, **enter_kwargs
                 )
             except ManualStop:
                 if os.environ.get(FAILURE_WINDOW_ENV):

@@ -65,7 +65,7 @@ def test_original_foreground_only_reports_confirmed_evidence(profile, name, page
     with matching_backend(profile):
         original = guard.inspect_original(render)
         match, observed, _, _, _ = guard._find_popup(
-            screen, allow_battle_start=False, allow_unknown_popup=False,
+            screen, allow_battle_start=False,
         )
         if page == "unknown_popup":
             assert observed is None and match is None
@@ -90,7 +90,8 @@ def test_original_foreground_guard_does_not_clear_when_legacy_unknown_can_match(
     # Even though the full legacy guard can interpret the generic gray label
     # when explicitly permitted, it is never a pass or action in the read-only gate.
     with matching_backend("emulator"):
-        assert guard._find_popup(screen, allow_unknown_popup=True)[1] == "unknown_popup"
+        assert guard._find_popup(screen)[1] is None
+        assert guard.find_unknown_close(screen, original_pixels=False) is not None
         assert guard.inspect_original(frame_geometry.render_view(screen)) == popups.OriginalPopupEvidence(
             "unsafe", "unknown_popup", "untyped-close-label",
         )

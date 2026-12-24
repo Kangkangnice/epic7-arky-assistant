@@ -56,7 +56,7 @@ from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.template_paths import TemplateDir
-from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 
 
 DEFAULT_CYCLES = 20
@@ -700,7 +700,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
         if page is None:
             self.state = CraftPage.UNKNOWN
             self._confirmed_page = ""
-            raise UnrecognizedScreen(
+            raise UnknownPage(
                 "装备制作画面未通过页面识别"
             )
         self.state = page

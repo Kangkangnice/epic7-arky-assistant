@@ -33,6 +33,8 @@ MAX_STACK_FRAMES = 32
 SESSION_ARCHIVE_BYTES = 50_000_000
 EXTRA_EVIDENCE_BYTES = 12_000_000
 CHECKPOINT_BYTES = 5_000_000
+UNKNOWN_POPUP_ARCHIVE = "unknown_popup_recovery.zip"
+UNKNOWN_POPUP_EVIDENCE_BYTES = 12_000_000
 StackFrame = dict[str, str | int]
 
 
@@ -329,6 +331,59 @@ def save_crash_checkpoint(first: Path, route: str, screen: "np.ndarray") -> None
     }
     _publish_incident(destination, metadata, {"frames/checkpoint.png": encode_rgb_png(screen)}, available)
 
+
+
+def save_unknown_popup_evidence(first: Path, context: str, screen: "np.ndarray") -> str:
+    """Persist the exact pre-close frame for the *whole* worker session.
+
+    Never replace old evidence on overflow. No input is admitted until this
+    returns successfully; unlike rotating diagnostic samples, later routes
+    and snapshots cannot evict these images.
+    """
+    destination = first.with_name(UNKNOWN_POPUP_ARCHIVE)
+    now = datetime.now()
+    image = encode_rgb_png(screen)
+    with spool_capacity(destination, SESSION_ARCHIVE_BYTES) as available:
+        entries: dict[str, bytes] = {}
+        if destination.exists():
+            with ZipFile(destination) as previous:
+                entries = {name: previous.read(name) for name in previous.namelist()}
+        stem = f"unknown_popups/{now:%Y%m%d_%H%M%S_%f}_{len(entries)//2 + 1:03d}"
+        path = stem + ".png"
+        entries[path] = image
+        entries[stem + ".json"] = json.dumps({
+            "context": context,
+            "captured_at": now.isoformat(timespec="microseconds"),
+            "image": path,
+            "image_coordinate_space": "content" if screen.shape[:2] == (1080, 1920) else "legacy",
+        }, ensure_ascii=False).encode("utf-8")
+        with BytesIO() as buffer:
+            with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+                for name, data in entries.items():
+                    archive.writestr(name, data, compress_type=ZIP_STORED if name.endswith(".png") else ZIP_DEFLATED)
+            data = buffer.getvalue()
+        old_size = destination.stat().st_size if destination.exists() else 0
+        if len(data) > UNKNOWN_POPUP_EVIDENCE_BYTES or len(data) + old_size > available:
+            raise OSError("未知弹窗证据容量不足，未允许关闭")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=destination.parent, suffix=STAGING_SUFFIX, delete=False) as tmp:
+            staging = Path(tmp.name)
+        try:
+            staging.write_bytes(data)
+            staging.replace(destination)
+        finally:
+            staging.unlink(missing_ok=True)
+    return path
+
+
+def read_unknown_popup_evidence(first: Path) -> dict[str, bytes]:
+    """Read session-wide before-close evidence, independent of latest_run."""
+    destination = first.with_name(UNKNOWN_POPUP_ARCHIVE)
+    if not destination.is_file():
+        return {}
+    with ZipFile(destination) as archive:
+        return {name: archive.read(name) for name in archive.namelist()
+                if name.startswith("unknown_popups/")}
 
 def _publish_incident(destination: Path, metadata: dict, entries: dict[str, bytes],
                       available: int) -> None:

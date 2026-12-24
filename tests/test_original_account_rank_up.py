@@ -48,7 +48,7 @@ def test_original_account_rank_keeps_legacy_title_and_close_evidence(guard, name
         pytest.fail("account Rank evidence must not embed a full old canvas")
 
     monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
-    match, old, _, _, _ = guard._find_popup(legacy, allow_battle_start=False, allow_unknown_popup=False)
+    match, old, _, _, _ = guard._find_popup(legacy, allow_battle_start=False)
     evidence = guard.inspect_original(raw)
     assert evidence.name == old == expected
     assert evidence.status == ("confirmed" if expected else "not_covered")

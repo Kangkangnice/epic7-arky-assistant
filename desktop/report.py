@@ -37,7 +37,9 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from auto_game_unified.core.account import ACCOUNT_ENV, normalize
 from auto_game_unified.core.build_identity import current_build_identity
-from auto_game_unified.core.failure_history import MAX_FRAMES, MAX_OPERATIONS, additional_incident_paths
+from auto_game_unified.core.failure_history import (
+    MAX_FRAMES, MAX_OPERATIONS, additional_incident_paths, read_unknown_popup_evidence,
+)
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION, route_by_name
 from auto_game_unified.desktop.diagnostics import PREFLIGHT_LOG_NAME, _redact_home, environment_entries
 from auto_game_unified.core.logging_service import log_parts, PREFLIGHT_LOG_BACKUPS
@@ -140,6 +142,7 @@ _INVESTIGATE = f"""# 亚卡助手诊断包：分析提示词
 - `recognition_trace`：故障前有限条实际匹配测量；frame 为运行内采集序号，未关联原始采集对象时为空；不是重新计算的失败帧分数。
 - `exception_stack`：实际异常的调用位置（最多32帧），没有堆栈证据时为空；不包含局部变量或源码文本。
 - `frames_compressed`：帧已转为 JPG，尺寸不变。
+- `unknown_popup_recoveries`：本次运行未知弹窗兜底点击前的原始截图索引；`unknown_popups/` 内同名 JSON 标记路线状态、时间及坐标域；正常结束亦可用于补充具名弹窗。
 - `additional_incidents`：同次运行其他失败路线的现场索引；各子目录内 incident.json 独立记录该路线的操作与识别证据，图片路径相对子目录。不能把不同路线的帧或分数混用。
 - `omitted_entries`：因单包容量限制未收入的文件；缺失图片不能当作识别失败。
 
@@ -356,6 +359,18 @@ def export_failure_report(
 
     entries.extend(operation_entries)
     entries.extend(sample_entries)
+    if incident_path is not None:
+        recovery = read_unknown_popup_evidence(incident_path)
+        payload["unknown_popup_recoveries"] = [
+            _redact_json(json.loads(content), home, account)
+            for name, content in sorted(recovery.items()) if name.endswith(".json")
+        ]
+        for name, content in recovery.items():
+            if name.endswith(".json"):
+                content = _encode(json.dumps(
+                    _redact_json(json.loads(content), home, account), ensure_ascii=False,
+                ))
+            entries.append((name, content))
     additional, secondary_entries = _additional_incidents(incident_path, home)
     payload["additional_incidents"] = additional
     entries.extend(secondary_entries)
@@ -753,7 +768,8 @@ def _bounded_archive(prefix: str, payload: dict, entries: list[tuple[str, bytes]
     optional = sorted(
         (name for name in remaining if name not in {
             "README.txt", "investigate.md", "config/run.json", "config/environment.txt"
-        } and not name.endswith(("/evidence.json", "/incident.json"))),
+        } and not name.startswith("unknown_popups/")
+         and not name.endswith(("/evidence.json", "/incident.json"))),
         key=priority,
     )
     while True:

@@ -68,7 +68,7 @@ from auto_game_unified.games.epic7.story_star_cards import (
     point_in_screen,
 )
 from auto_game_unified.games.epic7.template_paths import is_pc
-from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 
 # ---- 布局常量（全部量自 2026-11-09 的真机帧，基准画布 1982x1132）----------
 
@@ -500,7 +500,7 @@ class StoryStarStateMachine:
                 )
         page = self.observe_page(screen)
         if page is None:
-            raise UnrecognizedScreen("主线补星：认不出当前页面")
+            raise UnknownPage("主线补星：认不出当前页面")
         self.state = page
         # 确认页面用于主循环核对上一动作的目标页。
         self._confirmed_page = page.value

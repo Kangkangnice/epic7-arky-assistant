@@ -15,7 +15,7 @@ from typing import Callable, Mapping
 from auto_game_unified.core.adb_connection import CONNECTION_ENV, AdbConnection
 from auto_game_unified.core.pc_window import PC_INPUT_ENV, PC_INPUT_MODES
 from auto_game_unified.core.pc_window_recovery import apply_worker_session
-from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV
+from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, UNKNOWN_POPUP_ARCHIVE
 from auto_game_unified.core.diagnostic_spool import create_session
 from auto_game_unified.core.logging_service import (
     DEFAULT_LOG_BACKUPS, DEFAULT_LOG_BYTES, LogLevel, LogWriter, format_log_line,
@@ -372,7 +372,8 @@ class WorkerController:
                     # A real failure may have occurred earlier in the same run.
                     self._emit_failure_report(exit_code)
                 elif self._force_stopped:
-                    if checkpoint.is_file() or latest.is_file():
+                    if (checkpoint.is_file() or latest.is_file()
+                            or self.stop_file.with_name(UNKNOWN_POPUP_ARCHIVE).is_file()):
                         self._emit_failure_report(
                             exit_code, latest_snapshot=True,
                             incident_override=checkpoint if checkpoint.is_file() else latest,
@@ -382,7 +383,7 @@ class WorkerController:
                     self._emit_failure_report(exit_code, incident_override=(
                         checkpoint if checkpoint.is_file() else None
                     ))
-                elif latest.is_file():
+                elif latest.is_file() or self.stop_file.with_name(UNKNOWN_POPUP_ARCHIVE).is_file():
                     self._emit_failure_report(exit_code, latest_snapshot=True)
             self._events.put(
                 WorkerEvent(

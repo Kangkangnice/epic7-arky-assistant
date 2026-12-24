@@ -86,12 +86,7 @@ def test_full_search_without_legacy_input_stops_instead_of_silently_cropping() -
     legacy = _screen("equipment_bag_full_dismissed_emulator_live_20261118.png")
     raw = frame_geometry.render_view(legacy)
     guard = _guard("emulator")
-    with pytest.raises(ValueError, match="generic close requires legacy"):
-        guard._find_popup(raw, content_render=raw, allow_unknown_popup=True)
-    assert (
-        guard._find_popup(legacy, content_render=raw, allow_unknown_popup=True)
-        == guard._find_popup(legacy, allow_unknown_popup=True)
-    )
+    assert guard._find_popup(raw, content_render=raw) == guard._find_popup(legacy)
     assert guard.templates.message is not None
     guard.templates = replace(guard.templates, retry_button=guard.templates.message)
     with pytest.raises(ValueError, match="custom network retry requires legacy"):
@@ -156,7 +151,7 @@ def test_original_guard_is_runtime_entrypoint_and_uses_its_own_recaptures(backen
     assert all(e["coordinate_space"] == "game_content_px" for e in hits)
 
 
-@pytest.mark.parametrize("failure", ["legacy_recap", "unknown", "custom"])
+@pytest.mark.parametrize("failure", ["legacy_recap", "custom"])
 def test_original_guard_rejects_unsupported_capture_or_roi_without_input(failure):
     from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
 
@@ -168,8 +163,6 @@ def test_original_guard_rejects_unsupported_capture_or_roi_without_input(failure
     guard = _guard("pc")
     guard.sleep = lambda _: None
     runtime.set_capture_guard(guard.handle_original)
-    if failure == "unknown":
-        runtime.note_unknown_popup_allowed(True)
     if failure == "custom":
         guard.templates = replace(guard.templates, retry_button=guard.templates.message)
     with matching_backend("pc"), pytest.raises(SceneEvidenceUnconfirmed):

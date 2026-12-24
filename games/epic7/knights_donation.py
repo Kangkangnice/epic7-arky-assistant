@@ -61,7 +61,7 @@ from auto_game_unified.games.epic7.shared_text import (
 )
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
-from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
 
 
@@ -973,7 +973,7 @@ class KnightsDonationStateMachine:
         if page is None:
             # 认不出就不点：把「已确认页面」作废，免得主循环拿过期页面去对账转场契约。
             self._confirmed_page = ""
-            raise UnrecognizedScreen(
+            raise UnknownPage(
                 f"骑士团捐赠画面[{state_label(self.state)}]未识别"
             )
         if self.request_pending and page == KnightsDonationState.RESOURCE_SUPPORT:

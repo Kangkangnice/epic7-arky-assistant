@@ -89,7 +89,7 @@ from auto_game_unified.games.epic7.stamina import (
     load_stamina_templates,
     next_stamina_decision,
 )
-from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+from auto_game_unified.games.epic7.unknown_screen import UnknownPage
 from auto_game_unified.games.epic7.template_paths import is_template_root
 
 
@@ -1183,7 +1183,7 @@ class WorldBossStateMachine:
         # 认不出画面时清空对账依据：下一帧站在哪一页是未知的，拿旧页面去比对
         # 只会产生假契约（story 同样是清空后抛）。
         self._confirmed_page = ""
-        raise UnrecognizedScreen(f"世界首领战画面[{state_label(self.state)}]未识别")
+        raise UnknownPage(f"世界首领战画面[{state_label(self.state)}]未识别")
 
     def preview(self, screen: np.ndarray):
         snapshot = (

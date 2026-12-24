@@ -49,7 +49,7 @@ def test_inspector_confirms_actual_blocker_but_never_authorizes_input(guard, nam
 
     monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     match, legacy_name, _, _, _ = guard._find_popup(
-        legacy, allow_battle_start=False, allow_unknown_popup=False,
+        legacy, allow_battle_start=False,
     )
     evidence = guard.inspect_original(raw)
     assert evidence.name == legacy_name == expected

@@ -46,7 +46,7 @@ from auto_game_unified.games.epic7.hero_transition import (
     CardSwitchMotionObserver,
     SafetyClass,
 )
-from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 from auto_game_unified.games.epic7.evidence.common import EvidenceProfile
 from auto_game_unified.games.epic7.evidence.hero_synthesis import (
     FILTER_ATTRIBUTE_SMALL_THRESHOLD,
@@ -1402,9 +1402,10 @@ class HeroSynthStateMachine(HeroVisionMixin):
         # 按钮结构匹配不上（视觉变种如绿色菱形）时，只接受明确的 SSS/普通证据；
         # 未知帧停等。
         if not self._hero_list_ready(screen):
-            raise UnrecognizedScreen(
-                f"英雄合成画面[{state_label(self.state)}]未识别"
-            )
+            # Only the ordinary list stage can represent a foreign notification;
+            # imprint/transmit stages retain their existing evidence contract.
+            failure = UnknownPage if self.state is HeroSynthState.HERO_LIST else UnrecognizedScreen
+            raise failure(f"英雄合成画面[{state_label(self.state)}]未识别")
         if hero_class is SafetyClass.UNKNOWN:
             return None
         if not self.filter_verified:

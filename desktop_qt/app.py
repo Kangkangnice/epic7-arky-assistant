@@ -125,7 +125,7 @@ from auto_game_unified.desktop_qt.typography import set_label_color
 from auto_game_unified.desktop_qt.mascot import ArkyAnimation, ArkyMascot
 from auto_game_unified.desktop_qt.route_options_dialog import RouteOptionsDialog
 from auto_game_unified.desktop_qt.qqbot_dialog import QQNotifyDialog
-from auto_game_unified.games.epic7.route_options import options_for
+from auto_game_unified.games.epic7.route_options import CUSTOM_COUNT_MAX, options_for
 from auto_game_unified.desktop_qt.floating import FloatingRunner
 from auto_game_unified.desktop_qt.onboarding import prompt_consent
 from auto_game_unified.desktop_qt.style import (
@@ -862,7 +862,7 @@ class QtDesktopWindow(FluentWindow):
             palette.setColor(QPalette.Base, QColor("#101e34"))
             palette.setColor(QPalette.Text, QColor("#f1f5ff"))
             spin.setPalette(palette)
-            spin.setRange(route.min_cycles, 999)
+            spin.setRange(route.min_cycles, CUSTOM_COUNT_MAX)
             spin.setButtonSymbols(QSpinBox.NoButtons)
             editor = spin.findChild(QLineEdit)
             editor.setStyleSheet(
@@ -871,7 +871,7 @@ class QtDesktopWindow(FluentWindow):
                 "QLineEdit:focus { border-color: #f3c86d; }"
                 "QLineEdit:disabled { color: #adbed4; }"
             )
-            spin.setFixedSize(44, 24)
+            spin.setFixedSize(64, 24)
             spin.setAccessibleName(f"{route.display_label}次数")
             spin.setEnabled(route.selectable)
             spin.valueChanged.connect(lambda value: self._on_cycles_changed(mode, value))
@@ -916,7 +916,14 @@ class QtDesktopWindow(FluentWindow):
         self._route_columns = 2 if compact else 3
         box_width = 16 if compact else 18
         icon_width = 24
-        param_width, settings_width = ((64, 51) if compact else (79, 68)) if list_view else (69, 58)
+        param_width, settings_width = ((77, 51) if compact else (87, 68)) if list_view else (82, 58)
+        # 以实际平台字体为准统一次数列，四位数字加上输入框边框和留白仍须完整展示。
+        field_width = 64
+        for field in self._route_spins.values():
+            editor = field.findChild(QLineEdit)
+            editor.ensurePolished()
+            field_width = max(field_width, editor.fontMetrics().horizontalAdvance(str(CUSTOM_COUNT_MAX)) + 16)
+        param_width += field_width - (52 if list_view and not compact else 48)
         gap = 3 if compact else 5
         for header in self._list_heads:
             layout = header.layout()
@@ -938,7 +945,7 @@ class QtDesktopWindow(FluentWindow):
             param, settings = self._route_params[mode], self._route_setting_cells[mode]
             field = self._route_spins.get(mode)
             if field is not None:
-                field.setFixedWidth(44 if list_view and not compact else 35)
+                field.setFixedWidth(field_width)
             param.setFixedWidth(param_width)
             settings.setFixedSize(settings_width, 24 if list_view else 26)
             if isinstance(settings, QPushButton):
@@ -1189,8 +1196,6 @@ class QtDesktopWindow(FluentWindow):
         title_row = QHBoxLayout()
         self.run_title = SubtitleLabel("尚无运行结果", status)
         title_row.addWidget(self.run_title, 1)
-        self.run_meta = CaptionLabel("", status)
-        title_row.addWidget(self.run_meta)
         self.run_percent = _panel_title("0%", status)
         title_row.addWidget(self.run_percent)
         status_text.addLayout(title_row)
@@ -1211,7 +1216,8 @@ class QtDesktopWindow(FluentWindow):
         self.run_progress_bar.setAccessibleName("路线处理进度")
         status_text.addWidget(self.run_progress_bar)
         status_layout.addLayout(status_text, 1)
-        self.export_button = PushButton(brand.icon("export"), "导出环境诊断", status)
+        self.export_button = QPushButton(brand.icon("export"), "导出环境诊断", status)
+        self.export_button.setIconSize(QSize(18, 18))
         self.export_button.setMinimumWidth(136)
         self.export_button.clicked.connect(self._on_export_clicked)
         status_layout.addWidget(self.export_button, 0, Qt.AlignVCenter)
@@ -1226,6 +1232,9 @@ class QtDesktopWindow(FluentWindow):
         result_heading = QHBoxLayout()
         self.result_title = _panel_title("本次运行结果", self.result_card)
         result_heading.addWidget(self.result_title, 1)
+        self.run_meta = CaptionLabel("", self.result_card)
+        self.run_meta.hide()
+        result_heading.addWidget(self.run_meta)
         self.result_count = CaptionLabel("0/0 项", self.result_card)
         result_heading.addWidget(self.result_count)
         result_layout.addLayout(result_heading)
@@ -2295,7 +2304,7 @@ class QtDesktopWindow(FluentWindow):
             style = """QPushButton:enabled {
                 background: #e2b75f; color: #152640;
                 border: 1px solid #ffdfa0; border-radius: 6px;
-                padding: 7px 12px 7px 30px;
+                padding: 7px 12px;
             } QPushButton:hover:enabled { background-color: #efc674; }"""
         else:
             style = ""
@@ -2576,7 +2585,7 @@ class QtDesktopWindow(FluentWindow):
         self.run_title.setText(text)
         set_label_color(self.run_title, color)
         elapsed = elapsed_of(headline)
-        parts = [f"用时 {elapsed}"] if elapsed else []
+        parts = [f"总用时 {elapsed}"] if elapsed else []
         self.run_meta.setText(" · ".join(parts))
         self.run_meta.setVisible(bool(parts))
         culprit = next(

@@ -1389,6 +1389,16 @@ def test_main_daily_cycles_parser_allows_zero_for_shop_refresh():
         _parse_daily_cycles("shop_refresh:-1")
 
 
+def test_main_daily_cycles_parser_checks_custom_maximum():
+    from auto_game_unified.main import _parse_daily_cycles
+
+    assert _parse_daily_cycles("arena:9999,shop_refresh:9999,world_boss:2") == {
+        "arena": 9999, "shop_refresh": 9999, "world_boss": 2,
+    }
+    with pytest.raises(SystemExit, match="9999"):
+        _parse_daily_cycles("shop_refresh:10000")
+
+
 def test_main_run_daily_passes_the_edited_cycles(monkeypatch):
     """接线：``_run_daily`` 必须把解析出来的次数覆盖表传下去。"""
     from auto_game_unified.main import _run_daily, parse_args

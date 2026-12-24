@@ -55,7 +55,7 @@ from auto_game_unified.games.epic7.hero_catalog import (
     hero_meta,
     unclassified_count,
 )
-from auto_game_unified.games.epic7.route_options import options_for
+from auto_game_unified.games.epic7.route_options import options_for_ui
 
 
 _TILE_WIDTH = 104
@@ -545,7 +545,7 @@ class RouteOptionsDialog(QDialog):
         self.setMinimumWidth(self._CARD_WIDTH)
         self._mode = mode
         self._on_accept = on_accept
-        self._options = options_for(mode)
+        self._options = options_for_ui(mode, values)
         self._controls: dict[str, object] = {}
         self._rows: dict[str, QWidget] = {}
         self._dividers: dict[str, QFrame] = {}

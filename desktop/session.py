@@ -18,6 +18,8 @@ from auto_game_unified.core.pc_window import (
     PC_INPUT_MODES,
 )
 
+from auto_game_unified.games.epic7.route_options import CUSTOM_COUNT_MAX
+
 SESSION_FILENAME = "session.json"
 SESSION_VERSION = 2
 
@@ -85,13 +87,16 @@ def _clean_selection(raw: object, specs: Mapping[str, Any]) -> tuple[str, ...]:
 
 def _clean_cycles(raw: object, specs: Mapping[str, Any]) -> dict[str, int]:
     """次数：只读路线、越界值一律退回该路线的默认值 —— 不让坏文件带出非法状态。"""
+    from auto_game_unified.games.epic7.modes import OFFLINE_ROUTES
+
     cycles: dict[str, int] = {}
     if isinstance(raw, dict):
         for name, value in raw.items():
             spec = specs.get(name) if isinstance(name, str) else None
             if spec is None or isinstance(value, bool) or not isinstance(value, int):
                 continue
-            if not spec.cycles_editable or value < spec.min_cycles:
+            if (not spec.cycles_editable or value < spec.min_cycles
+                or (name not in OFFLINE_ROUTES and value > CUSTOM_COUNT_MAX)):
                 cycles[name] = spec.default_cycles
             else:
                 cycles[name] = value

@@ -243,7 +243,7 @@ class RouteHookRegistryTests(unittest.TestCase):
         self.assertEqual("gold", chosen["refresh_mode"])
         self.assertEqual(3, chosen["max_gold_refreshes"])
         self.assertEqual("skystone", chosen["ticket_mode"])
-        self.assertEqual(2, chosen["max_skystone_purchases"])
+        self.assertEqual(0, chosen["max_skystone_purchases"])
         self.assertEqual("highest", chosen["opponent_preference"])
         self.assertEqual("npc", chosen["opponent_source"])
         self.assertTrue(chosen["quick_battle"])

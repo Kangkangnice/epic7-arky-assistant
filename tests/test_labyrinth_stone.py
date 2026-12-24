@@ -1342,9 +1342,9 @@ def test_emulator_never_registers_the_pc_alt_anchor():
     assert "labyrinth_entry_alt" not in machine.templates.evidence.atoms
 
 
-# ---- ⑩ 入口段：迷宫列表向下查找，区域列表回顶部 ----------------------------
+# ---- ⑩ 入口段：迷宫列表双向查找，区域列表回顶部 ----------------------------
 # 目标条目可能排在视口下方，固定标题栏用于确认仍在迷宫列表。
-# 目标未命中时向上拖以查看下方条目；区域列表仍向下拖回顶选 1 区。
+# 目标未命中先向列表头查找一次，再向尾部最多两次；区域列表仍回顶选 1 区。
 
 def list_without_entry() -> np.ndarray:
     """盖掉条目与下方卡片，只留 y≤250 的固定标题栏：模拟「目标条目在当前视口外」。"""
@@ -1403,7 +1403,9 @@ def test_content_list_search_reuses_visible_target_and_stops_after_three_swipes(
             runner._after_action_click(action)
             assert machine.list_scrolls == attempt + 1
         assert len(runtime.swipes) == 3
-        assert all(start[1] > end[1] for start, end, _, _ in runtime.swipes)
+        assert [start[1] < end[1] for start, end, _, _ in runtime.swipes] == [True, False, False]
+        assert all(abs(start[1] - end[1]) == 520 and duration == 600
+                   for start, end, duration, _ in runtime.swipes)
         with pytest.raises(UnrecognizedScreen, match="未识别到「混乱的提雷尔城」入口"):
             machine.next_action(hidden)
         # 最后一次滑动后出现目标时仍优先选择，不会因预算已耗尽误报。
@@ -1444,25 +1446,25 @@ def test_pc_list_header_is_recognised_through_the_text_fallback(monkeypatch):
         ) is None, name
 
 
-def test_runner_scrolls_towards_list_bottom_before_clicking_the_entry():
-    """目标不在首屏时，手指向上拖以查找下方条目，再识别并点击目标。"""
+@pytest.mark.parametrize("misses", [1, 2, 3])
+def test_runner_searches_list_head_then_tail_before_clicking_entry(misses):
+    """首屏未命中先看列表头，再查列表尾；找到即选择。"""
     machine = build_machine()
     hidden = list_without_entry()
     runtime = FakeRuntime([
-        *([hidden] * 2), *_script("labyrinth_list", "labyrinth_detail"),
-    ])
+        *([hidden] * (2 * misses)), *_script("labyrinth_list", "labyrinth_detail"),
+    ], step=5.0)
     runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
 
     with pytest.raises(RuntimeError):
         runner.run(max_cycles=1)
 
-    assert machine.list_scrolls == 1
+    assert machine.list_scrolls == misses
     list_swipes = [swipe for swipe in runtime.swipes if swipe[3] == "labyrinth-list-scroll"]
-    assert list_swipes == [
-        (labyrinth_stone.LIST_SCROLL_START, labyrinth_stone.LIST_SCROLL_END,
-         labyrinth_stone.LIST_SCROLL_DURATION_MS, "labyrinth-list-scroll"),
-    ]
-    assert list_swipes[0][0][1] > list_swipes[0][1][1]
+    assert len(list_swipes) == misses
+    assert [start[1] < end[1] for start, end, _, _ in list_swipes] == [True, False, False][:misses]
+    assert all(abs(start[1] - end[1]) == 520 and duration == 600
+               for start, end, duration, _ in list_swipes)
     assert "open-labyrinth-entry" in [name for _, name in runtime.clicks]
 
 

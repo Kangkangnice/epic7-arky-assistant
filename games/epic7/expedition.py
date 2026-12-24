@@ -49,7 +49,7 @@ from auto_game_unified.games.epic7.shared_text import (
 from auto_game_unified.games.epic7.transactional_runner_base import (
     TransactionalRunnerBase,
 )
-from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 from auto_game_unified.games.epic7.evidence.common import EvidenceProfile
 from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.evidence.expedition import (
@@ -875,7 +875,10 @@ class ExpeditionStateMachine:
                 self.state = ExpeditionState.POSTERS
                 return self._posters_action(screen)
             if match is None:
-                raise UnrecognizedScreen("远征主页未识别")
+                error_type = (UnrecognizedScreen if any(
+                    self.is_in_state(screen, page) for page in ExpeditionState
+                ) or self._locate(screen, "difficulty_title") is not None else UnknownPage)
+                raise error_type("远征主页未识别")
             return self._action(
                 "open-my-posters", match.center,
                 source_page="远征主页",

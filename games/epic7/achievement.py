@@ -45,7 +45,7 @@ from auto_game_unified.games.epic7.story import (
     find_story_skip_confirm,
 )
 from auto_game_unified.games.epic7.template_paths import is_pc
-from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 
 REFERENCE_SIZE = (1982, 1132)
 
@@ -264,7 +264,7 @@ class AchievementStateMachine:
             return self._last_action
         page = self.observe_page(screen)
         if page is None:
-            raise UnrecognizedScreen(
+            raise UnknownPage(
                 "成就画面未识别（既不是成就页，也不是奖励/升级弹窗，更不是剧情）"
             )
         self.state = page

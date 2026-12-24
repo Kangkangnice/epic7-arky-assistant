@@ -45,6 +45,8 @@ from auto_game_unified.core.supervisor import (
 )
 from auto_game_unified.games.epic7.unknown_screen import (
     UnrecognizedScreen,
+    UnknownPage,
+    UnknownPopupObserver,
     UnknownScreenWake,
     UnknownWakeResult,
 )
@@ -125,6 +127,7 @@ class TransactionalRunnerBase:
         self.unknown_screen_wake = UnknownScreenWake(
             runtime, recovery_gate=self.recovery_gate
         )
+        self.unknown_popup = UnknownPopupObserver(runtime, self.recovery_gate)
         self.resource_exhausted = False
         # 资源退出的可信事实：自然终点还是资源限制、缺的是什么（每日汇总用）。
         self.natural_end = False
@@ -627,6 +630,8 @@ class TransactionalRunnerBase:
                 try:
                     preview, _ = self.machine.preview(screen)
                 except RuntimeError as error:
+                    if not isinstance(error, UnknownPage):
+                        self.unknown_popup.reset()
                     stable.reset()
                     # 结论也要两帧：单帧就宣布「传单没了 / 认不出画面」会提前收工。
                     if not conclusion_gate.admit(error):
@@ -638,6 +643,7 @@ class TransactionalRunnerBase:
                         continue
                     raise
                 conclusion_gate.reset()
+                self.unknown_popup.reset()
                 signature = (
                     preview.name
                     if preview is not None
@@ -667,6 +673,15 @@ class TransactionalRunnerBase:
                 return self.machine.completed_cycles
             except UnrecognizedScreen as error:
                 freeze_before_retry(self.runtime, "页面识别异常", f"页面识别异常：{error}")
+                if (
+                    isinstance(error, UnknownPage)
+                    and self.now() - state_started < self._timeout_for(state_before)
+                    and self.unknown_popup.handle(screen, context=f"{self._MODE_LABEL}:{self._state_label(state_before)}")
+                ):
+                    stable.reset()
+                    conclusion_gate.reset()
+                    self.sleep(self.poll_seconds)
+                    continue
                 wake = self.unknown_screen_wake.handle(
                     screen, context=f"{self._MODE_LABEL}:{self._state_label(state_before)}"
                 )

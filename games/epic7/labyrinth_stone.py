@@ -82,7 +82,7 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
 from auto_game_unified.games.epic7.shared_text import (
     confirm_text_template, find_exact_content_text, find_exact_text,
 )
-from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
 
 
@@ -1505,7 +1505,7 @@ class LabyrinthStoneStateMachine:
         page = self.observe_page(screen)
         if page is None:
             self._confirmed_page = ""
-            raise UnrecognizedScreen(f"迷宫强化石画面[{state_label(self.state)}]未识别")
+            raise UnknownPage(f"迷宫强化石画面[{state_label(self.state)}]未识别")
         self.state = page
         self._confirm_page(state_label(page))
         if page is LabyrinthStoneState.LOBBY:

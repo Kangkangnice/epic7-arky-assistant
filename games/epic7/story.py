@@ -65,7 +65,7 @@ from auto_game_unified.games.epic7.shared_text import (
     corroborate_text_candidate,
     find_exact_text,
 )
-from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 from auto_game_unified.games.epic7.evidence.common import EvidenceProfile
 from auto_game_unified.games.epic7.evidence.story import (
     BATTLE_GUIDE_DONT_SHOW_REGION,
@@ -1495,9 +1495,11 @@ class StoryStateMachine:
         ):
             self.state = StoryState.STORY_CUTSCENE
             return None
-        raise UnrecognizedScreen(
-            f"主线画面[{state_label(self.state)}]未识别"
-        )
+        # The stamina dialog may be recognized while its next action is not
+        # available. It is not an unknown page eligible for a generic close.
+        failure = (UnrecognizedScreen if self.templates.stamina_popup is not None
+                   and self._locate(screen, "stamina_popup") is not None else UnknownPage)
+        raise failure(f"主线画面[{state_label(self.state)}]未识别")
 
     def preview(self, screen: np.ndarray):
         """Observe a frame without committing optimistic state changes."""

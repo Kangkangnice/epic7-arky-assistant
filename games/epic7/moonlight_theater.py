@@ -81,7 +81,7 @@ from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.template_paths import is_template_root
-from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 
 
 class MoonlightCleared(ResourceExhausted):
@@ -1101,6 +1101,9 @@ class MoonlightStateMachine:
         )
         try:
             action = self.next_action(screen)
+            if (action is None and not self._confirmed_page
+                    and self._ticket_submitted_at is None and self._claim_sent_at is None):
+                raise UnknownPage("月光剧场画面未识别")
             return action, (self.state, self.completed_cycles)
         finally:
             (
@@ -1292,19 +1295,12 @@ class MoonlightRunner(ModeRunnerBase):
             if self.machine._ticket_submitted_at is not None:
                 raise PurchaseReceiptUnclear("剧场门票使用已提交，未确认观览开始，停止等待核对")
             self.machine._ticket_submitted_at = self.now()
-            # 回执未确认时关闭未知弹窗输入权限，避免改变交易现场。
-            note = getattr(self.runtime, "note_unknown_popup_allowed", None)
-            if callable(note):
-                note(False)
         super()._perform_action(action)
 
     def _transition_completed(self, previous_action, current_action, confirmed_page) -> bool:
         completed = super()._transition_completed(previous_action, current_action, confirmed_page)
         if completed and previous_action.name == "accept-ticket":
             self.machine._ticket_submitted_at = None
-            note = getattr(self.runtime, "note_unknown_popup_allowed", None)
-            if callable(note) and not self.machine._content_pixels:
-                note(True)
         if completed and previous_action.name == "close-reward" and self.machine._content_pixels:
             self.machine._claim_sent_at = None
             self.machine._claim_dismiss_sent = False

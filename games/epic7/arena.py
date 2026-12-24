@@ -78,6 +78,7 @@ from auto_game_unified.games.epic7.transactional_runner_base import (
 )
 from auto_game_unified.games.epic7.unknown_screen import (
     UnrecognizedScreen,
+    UnknownPage,
     UnknownWakeResult,
 )
 from auto_game_unified.games.epic7.template_paths import is_pc
@@ -2397,9 +2398,19 @@ class ArenaStateMachine:
                 )
 
         if not self.is_in_state(screen, self.state):
-            raise UnrecognizedScreen(
-                f"竞技场画面[{state_label(self.state)}]未识别"
+            # Do not confuse another known arena page or a purchase/refresh
+            # overlay with an unrelated modal notification.
+            overlay = (self._has_overlay(screen) if self._content_pixels else (
+                self._ticket_popup_visible(screen) or self._shared_refresh_popup_visible(screen)
+                or self._visible(screen, "purchase_title")
+                or self._visible(screen, "quick_count_cancel")
+            ))
+            known = overlay or any(
+                self.is_in_state(screen, page)
+                for page in (*self._STATE_TEMPLATE, ArenaState.QUICK_WAIT)
             )
+            failure = UnrecognizedScreen if known else UnknownPage
+            raise failure(f"竞技场画面[{state_label(self.state)}]未识别")
 
         template_name = self._STATE_TEMPLATE[self.state]
         match = self._locate(screen, template_name)
@@ -3423,6 +3434,8 @@ class ArenaRunner(TransactionalRunnerBase):
                 try:
                     preview_action, _ = self.machine.preview(screen)
                 except RuntimeError as error:
+                    if not isinstance(error, UnknownPage):
+                        self.unknown_popup.reset()
                     # 结论也要两帧：单帧就宣布「票没了 / 认不出画面」会提前结束整轮。
                     if not conclusion_gate.admit(error):
                         self.runtime.log(
@@ -3432,6 +3445,7 @@ class ArenaRunner(TransactionalRunnerBase):
                         self.sleep(self.poll_seconds)
                         continue
                     raise
+                self.unknown_popup.reset()
                 if not stable.update(preview_action.name):
                     self.sleep(self.poll_seconds)
                     continue
@@ -3466,6 +3480,14 @@ class ArenaRunner(TransactionalRunnerBase):
                 raise
             except RuntimeError as error:
                 freeze_before_retry(self.runtime, "页面识别异常", f"页面识别异常：{error}")
+                if isinstance(error, UnknownPage) and (
+                    self.now() - state_started < self._TIMEOUT_SECONDS[self.machine.state]
+                    and self.unknown_popup.handle(screen, context=f"竞技场:{state_label(self.machine.state)}")
+                ):
+                    stable.reset()
+                    conclusion_gate.reset()
+                    self.sleep(self.poll_seconds)
+                    continue
                 if isinstance(error, UnrecognizedScreen):
                     wake_result = self.unknown_screen_wake.handle(
                         screen,

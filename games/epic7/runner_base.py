@@ -33,6 +33,8 @@ from auto_game_unified.core.supervisor import (
 )
 from auto_game_unified.games.epic7.unknown_screen import (
     UnrecognizedScreen,
+    UnknownPage,
+    UnknownPopupObserver,
     UnknownScreenWake,
     UnknownWakeResult,
 )
@@ -115,6 +117,7 @@ class ModeRunnerBase:
         self.unknown_screen_wake = UnknownScreenWake(
             runtime, recovery_gate=self.recovery_gate
         )
+        self.unknown_popup = UnknownPopupObserver(runtime, self.recovery_gate)
         self.resource_exhausted = False
         # 资源退出的可信事实：是不是自然终点、缺的到底是什么。给每日汇总的
         # 「完成 / 未完成」用，不在本层做展示。
@@ -439,6 +442,8 @@ class ModeRunnerBase:
             # 用户按了停止键：不是程序下的结论，不受门槛约束。
             raise
         except RuntimeError as error:
+            if not isinstance(error, UnknownPage):
+                self.unknown_popup.reset()
             self._preserve_scene_observation_pending = isinstance(
                 error, self._PRESERVE_SCENE_ERRORS,
             )
@@ -461,6 +466,7 @@ class ModeRunnerBase:
             self.conclusion_gate.reset()
             self._preserve_scene_observation_pending = False
         self.unknown_screen_wake.reset()
+        self.unknown_popup.reset()
         signature = self._stable_action_signature(preview_action, outcome)
         # 一次性副作用动作：直接 click 跳过 stable——这种动作的副作用必须
         # 立即生效（如 close_filter），否则会被动画过渡帧打断。
@@ -664,6 +670,7 @@ class ModeRunnerBase:
 
             black_timeout = self._BLACK_SCREEN_TIMEOUT_SECONDS
             if black_timeout is not None and self._is_black_screen(screen):
+                self.unknown_popup.reset()
                 current = self.now()
                 if black_started is None:
                     black_started = current
@@ -805,6 +812,17 @@ class ModeRunnerBase:
                 raise
             except RuntimeError as error:
                 freeze_before_retry(self.runtime, "页面识别异常", f"页面识别异常：{error}")
+                if (
+                    isinstance(error, UnknownPage)
+                    and self.now() - state_started < self._timeout_for(self.machine.state)
+                    and self.unknown_popup.handle(
+                        screen, context=f"{self._MODE_LABEL}:{self._state_label(self.machine.state)}",
+                    )
+                ):
+                    # Resume the original state; do not reset its timeout or count a receipt.
+                    self._reset_observation(stable)
+                    self.sleep(self.poll_seconds)
+                    continue
                 if (
                     isinstance(error, UnrecognizedScreen)
                     and self._ALLOW_UNKNOWN_SCREEN_WAKE

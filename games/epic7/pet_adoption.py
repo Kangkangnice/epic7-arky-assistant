@@ -66,7 +66,7 @@ from auto_game_unified.games.epic7.shared_text import (
     find_exact_text,
 )
 from auto_game_unified.games.epic7.template_paths import is_template_root
-from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 
 
 class PetAdoptionState(Enum):
@@ -695,7 +695,7 @@ class PetAdoptionStateMachine:
         page = self.observe_page(screen)
         if page is None:
             self._confirmed_page = ""
-            raise UnrecognizedScreen(
+            raise UnknownPage(
                 f"宠物领养画面[{state_label(self.state)}]未识别；"
                 "已停止并保留诊断证据"
             )

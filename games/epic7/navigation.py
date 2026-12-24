@@ -121,6 +121,7 @@ from auto_game_unified.games.epic7.shared_text import (
 from auto_game_unified.games.epic7.unknown_screen import (
     LobbySpectatorWake,
     SpectatorWakeResult,
+    UnknownPopupObserver,
     UnknownScreenWake,
     UnknownWakeResult,
 )
@@ -989,6 +990,7 @@ class Epic7Navigator:
         self.poll_seconds = poll_seconds
         self.transition_frames = transition_frames
         self.unknown_screen_wake = UnknownScreenWake(runtime)
+        self.unknown_popup = UnknownPopupObserver(runtime)
         # 大厅观赏模式唤醒：只在「等大厅」上下文启用，有界（2 次），点完由本层
         # 正常的 observe 链路验收是否恢复 UI。与 unknown_screen_wake 分开持有状态。
         self.lobby_spectator_wake = LobbySpectatorWake(runtime)
@@ -1830,6 +1832,8 @@ class Epic7Navigator:
         if self.runtime.diagnostic_dir is not None:
             self.runtime.save_current_frame(screen)
         observation = self.observe(screen)
+        if observation.name != "unknown":
+            self.unknown_popup.reset()
         return screen, observation
 
     def _dismiss_global_popup(
@@ -2124,6 +2128,7 @@ class Epic7Navigator:
         scroll_before_retry: Optional[str] = None,
     ) -> np.ndarray:
         self.unknown_screen_wake.reset()
+        self.unknown_popup.reset()
         self.lobby_spectator_wake.reset()
         # 等待来源页身份；仅已确认页面内允许对缺失点击目标扫描。
         source_screen = (
@@ -2316,8 +2321,15 @@ class Epic7Navigator:
                             screen, context="等大厅"
                         )
                         if spectator is SpectatorWakeResult.CLICKED:
+                            self.unknown_popup.reset()
                             self.sleep(self.poll_seconds)
                             continue
+                    if self.unknown_popup.handle(
+                        screen, context=f"导航:{page_label(source)}→{target_label}",
+                    ):
+                        stable.reset()
+                        self.sleep(self.poll_seconds)
+                        continue
                     wake_result = self.unknown_screen_wake.handle(
                         screen,
                         context=f"导航:{page_label(source)}→{target_label}",
@@ -2499,6 +2511,7 @@ class Epic7Navigator:
 
     def _wait_for_page(self, expected: str) -> np.ndarray:
         self.unknown_screen_wake.reset()
+        self.unknown_popup.reset()
         self.lobby_spectator_wake.reset()
         stable = StableObservation(required=2)
         story_recovery = _StoryRecoveryAttempts()
@@ -2525,8 +2538,13 @@ class Epic7Navigator:
                         screen, context="等大厅"
                     )
                     if spectator is SpectatorWakeResult.CLICKED:
+                        self.unknown_popup.reset()
                         self.sleep(self.poll_seconds)
                         continue
+                if self.unknown_popup.handle(screen, context=f"导航:等待{page_label(expected)}"):
+                    stable.reset()
+                    self.sleep(self.poll_seconds)
+                    continue
                 wake_result = self.unknown_screen_wake.handle(
                     screen,
                     context=f"导航:等待{page_label(expected)}",

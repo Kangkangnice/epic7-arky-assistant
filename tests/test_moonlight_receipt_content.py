@@ -41,13 +41,12 @@ def test_original_receipt_does_not_inherit_generic_close(backend, monkeypatch):
             frame = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)[:1132, :1982]
             raw = frame_geometry.render_view(frame).copy()
             local_close = machine._locate(frame, "reward_popup_close")
-            generic_point, classification, *_ = guard._find_popup(frame, allow_unknown_popup=True)
+            generic_point = guard.find_unknown_close(frame, original_pixels=False)
             assert local_close is not None and generic_point is not None
-            assert classification == "unknown_popup"
-            assert guard._find_popup(frame, allow_unknown_popup=False)[0] is None
+            assert guard._find_popup(frame)[0] is None
             if viewing_receipt:
                 # Receipt and generic closure are not interchangeable actions.
-                assert local_close.center[1] < generic_point.center[1]
+                assert local_close.center[1] < generic_point[1]
             assert moonlight_viewing_receipt_content(raw) is viewing_receipt
 
 def _original_receipt_runner(backend, frame_box, clicks, *, emit=lambda _: None):
@@ -137,7 +136,7 @@ def test_original_moonlight_receipt_accepts_only_bound_claim_and_verified_exit(b
         assert machine._confirmed_page == state_label(MoonlightState.EPISODE)
         assert runner._transition_completed(close, None, machine._confirmed_page)
         assert machine.claimed_current and machine._claim_sent_at is None
-        assert not runtime.unknown_popup_allowed
+        assert runtime.find_unknown_popup(runtime.last_frame()) is None
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
@@ -181,7 +180,7 @@ def test_original_moonlight_runner_dispatches_owned_reward_once(backend, monkeyp
         assert calls.count((1307, 932)) == calls.count((964, 842)) == 1
         assert any("完成=close-reward" in line for line in logs)
         assert machine._claim_sent_at is None and machine.claimed_current
-        assert not runtime.unknown_popup_allowed
+        assert runtime.find_unknown_popup(runtime.last_frame()) is None
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
@@ -243,4 +242,4 @@ def test_original_moonlight_runner_ticket_to_owned_reward(backend, monkeypatch):
         assert names.count("claim-reward") == names.count("close-reward") == 1
         assert machine._ticket_submitted_at is None
         assert machine._claim_sent_at is None and machine.claimed_current
-        assert not runtime.unknown_popup_allowed
+        assert runtime.find_unknown_popup(runtime.last_frame()) is None

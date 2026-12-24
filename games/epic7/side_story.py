@@ -1051,7 +1051,7 @@ class SideStoryStateMachine(StoryStateMachine):
         try:
             action = super().next_action(screen)
         except UnrecognizedScreen as error:
-            raise UnrecognizedScreen(
+            raise type(error)(
                 f"支线故事画面[{state_label(self.state)}]未识别"
             ) from error
         return self._widen_results_confirm_targets(action)

@@ -33,7 +33,7 @@ from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.sanctuary import SANCTUARY_HOME_PAGE
 from auto_game_unified.games.epic7.template_paths import is_template_root
-from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 
 
 DEFAULT_CYCLES = 10
@@ -340,7 +340,7 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
         if page is None:
             self.state = PenguinPage.UNKNOWN
             self._confirmed_page = ""
-            raise UnrecognizedScreen(
+            raise UnknownPage(
                 f"{ROUTE_LABEL}画面未通过页面识别"
             )
         self.state = page

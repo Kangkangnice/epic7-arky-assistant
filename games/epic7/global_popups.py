@@ -1776,8 +1776,6 @@ POPUP_KINDS: frozenset[str] = frozenset(
         "weekly_rank_select",
         "knights_growth_rank",
         "pet_gift",
-        # 通用关闭兜底始终位于匹配链末尾，使用独立点击预算。
-        "unknown_popup",
     }
 )
 

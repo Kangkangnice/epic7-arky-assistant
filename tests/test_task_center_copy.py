@@ -31,10 +31,10 @@ EXPECTED_DESCRIPTIONS = {
         "自动完成竞技场挑战、对手刷新及周结算奖励领取。\n"
         "· 支持玩家对战和 NPC 对战\n"
         "· 玩家对战支持英雄避战名单、优先名单及积分偏好\n"
-        "· 支持设置对手刷新方式、旗帜补充方式及周结算奖励\n"
+        "· 支持设置对手刷新方式及周结算奖励\n"
         "注意事项\n"
         "· 默认仅免费刷新、使用友情点购买旗帜\n"
-        "· 金币刷新按设置的次数上限执行；天空石购旗暂不支持\n"
+        "· 金币刷新最多30次；不使用天空石购买旗帜\n"
         "· 刷新对手会中断连胜"
     ),
     "expedition": (
@@ -246,11 +246,11 @@ EXPECTED_OPTIONS = {
         "refresh_mode": ("对手刷新方式", "free", "刷新对手会中断连胜。金币刷新按设置的次数上限执行。",
                          ("仅免费刷新", "允许金币刷新"), None, None, "资源设置"),
         "max_gold_refreshes": ("金币刷新次数上限", 0, "本次任务最多使用金币刷新的次数；0 表示不额外消费。",
-                               (), 0, 9999, "资源设置"),
-        "ticket_mode": ("旗帜补充方式", "friendship", "挑战旗帜不足时的购买方式。天空石购旗暂不支持：开启后按证据不足安全停止。",
-                        ("仅友情点购买", "允许天空石购买（暂不支持）"), None, None, "资源设置"),
+                               (), 0, 30, "资源设置"),
+        "ticket_mode": ("旗帜补充方式", "friendship", "天空石购旗已停用；旧设置在缺少旗帜时停止，可改为仅友情点购买。",
+                        ("仅友情点购买", "旧设置已停用（缺旗时停止）"), None, None, "资源设置"),
         "max_skystone_purchases": ("天空石购买次数上限", 0, "本次任务最多使用天空石购买旗帜的次数；0 表示不额外消费。",
-                                   (), 0, 9999, "资源设置"),
+                                   (), 0, 10, "资源设置"),
     },
     "story": {
         "stamina_enabled": ("使用生命之叶", "yes", "体力不足时，自动使用生命之叶补充体力。",
@@ -318,7 +318,7 @@ def test_option_copy_defaults_and_ranges_match_the_confirmed_copy():
             assert option.group == group, f"{mode}.{key} 分段"
 
 
-def test_stamina_options_are_shared_by_the_six_confirmed_routes():
+def test_stamina_options_are_shared_by_online_routes_and_keep_retired_range():
     expected = EXPECTED_OPTIONS["story"]
     for mode in STAMINA_MODES:
         options = options_for(mode)
@@ -334,7 +334,7 @@ def test_stamina_options_are_shared_by_the_six_confirmed_routes():
             if minimum is not None:
                 assert option.minimum == minimum
             if maximum is not None:
-                assert option.maximum == maximum
+                assert option.maximum == (99 if mode == "story_star" else maximum)
 
 
 def test_removed_redundant_lines_do_not_come_back():

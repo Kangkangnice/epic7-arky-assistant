@@ -139,14 +139,14 @@ class WorkerController:
             raise ValueError(f"未知 PC 输入通道：{request.pc_input_mode!r}")
         # 次数下限由路线的 ``ModeSpec.min_cycles`` 决定（正常是 1；「刷书签」是 0
         # —— 只扫一遍、不付费刷新）。延迟 import 避免 desktop ⇄ games 模块成环。
-        from auto_game_unified.games.epic7.modes import MODE_SPECS
+        from auto_game_unified.games.epic7.modes import MODE_SPECS, OFFLINE_ROUTES
         from auto_game_unified.games.epic7.route_options import CUSTOM_COUNT_MAX
 
         for mode in request.modes:
             spec = MODE_SPECS[mode]
             minimum = spec.min_cycles
             cycles = request.cycles.get(mode, 1)
-            if spec.cycles_editable and cycles > CUSTOM_COUNT_MAX:
+            if spec.cycles_editable and mode not in OFFLINE_ROUTES and cycles > CUSTOM_COUNT_MAX:
                 raise ValueError(f"运行次数不能超过 {CUSTOM_COUNT_MAX}")
             if cycles < minimum:
                 raise ValueError(

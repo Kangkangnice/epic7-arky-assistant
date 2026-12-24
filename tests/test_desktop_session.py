@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from auto_game_unified.desktop import session
-from auto_game_unified.games.epic7.modes import MODE_SPECS
+from auto_game_unified.games.epic7.modes import MODE_SPECS, OFFLINE_ROUTES
 
 
 def _write(path: Path, payload: object) -> Path:
@@ -126,7 +126,7 @@ def test_custom_cycle_limit_round_trip_and_fixed_defaults(tmp_path: Path) -> Non
         loaded = session.load(path)
         assert loaded is not None
         for name, spec in MODE_SPECS.items():
-            expected = count if spec.cycles_editable and count <= 9999 else spec.default_cycles
+            expected = count if spec.cycles_editable and (name in OFFLINE_ROUTES or count <= 9999) else spec.default_cycles
             assert loaded.cycles[name] == expected
 
 

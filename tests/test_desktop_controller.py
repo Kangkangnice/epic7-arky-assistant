@@ -154,7 +154,7 @@ class DesktopControllerTest(unittest.TestCase):
             self.controller.set_cycles("expedition", 0)
 
     def test_custom_cycle_maximum(self) -> None:
-        for mode in ("arena", "expedition", "repeat", "shop_refresh", "survivor",
+        for mode in ("arena", "expedition", "repeat", "shop_refresh",
                      "penguin_purchase", "craft_equipment"):
             self.controller.set_cycles(mode, 9999)
             self.assertEqual(9999, self.controller.cycles[mode])

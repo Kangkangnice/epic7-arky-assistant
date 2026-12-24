@@ -6,7 +6,7 @@ key 为执行参数名，缺字段按 default 清洗。固定业务规则或资�
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Mapping
 
 
@@ -161,7 +161,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             kind="count",
             default=0,
             minimum=0,
-            maximum=CUSTOM_COUNT_MAX,
+            maximum=30,
             note="本次任务最多使用金币刷新的次数；0 表示不额外消费。",
             depends_on=("refresh_mode", "gold"),
             group="资源设置",
@@ -171,10 +171,10 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             label="旗帜补充方式",
             kind="choice",
             default="friendship",
-            note="挑战旗帜不足时的购买方式。天空石购旗暂不支持：开启后按证据不足安全停止。",
+            note="天空石购旗已停用；旧设置在缺少旗帜时停止，可改为仅友情点购买。",
             choices=(
                 ("friendship", "仅友情点购买"),
-                ("skystone", "允许天空石购买（暂不支持）"),
+                ("skystone", "旧设置已停用（缺旗时停止）"),
             ),
             group="资源设置",
         ),
@@ -184,7 +184,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             kind="count",
             default=0,
             minimum=0,
-            maximum=CUSTOM_COUNT_MAX,
+            maximum=10,
             note="本次任务最多使用天空石购买旗帜的次数；0 表示不额外消费。",
             depends_on=("ticket_mode", "skystone"),
             group="资源设置",
@@ -192,7 +192,8 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
     ),
     # 主线向后推进，重复同一副本由 repeat 路线负责。
     "story": _STAMINA_OPTIONS,
-    "story_star": _STAMINA_OPTIONS,
+    # 已下线路线保留原配置范围，不随在线任务提高上限。
+    "story_star": (_STAMINA_OPTIONS[0], replace(_STAMINA_OPTIONS[1], maximum=99)),
     "repeat": _STAMINA_OPTIONS,
     "world_boss": _STAMINA_OPTIONS,
     "side_story": _STAMINA_OPTIONS,
@@ -325,6 +326,18 @@ def options_for(mode: str) -> tuple[RouteOption, ...]:
     return ROUTE_OPTIONS.get(mode, ())
 
 
+def options_for_ui(mode: str, values: Mapping[str, Any]) -> tuple[RouteOption, ...]:
+    """只展示在用选项；旧购旗设置保留明确切换到友情点的入口。"""
+    options = options_for(mode)
+    if mode != "arena":
+        return options
+    return tuple(
+        option for option in options
+        if option.key != "max_skystone_purchases"
+        and (option.key != "ticket_mode" or values.get("ticket_mode") == "skystone")
+    )
+
+
 def defaults_for(mode: str) -> dict[str, Any]:
     return {option.key: option.default for option in options_for(mode)}
 
@@ -349,6 +362,9 @@ def clean(mode: str, raw: object) -> dict[str, Any]:
     for option in options_for(mode):
         if option.depends_on and values.get(option.depends_on[0]) != option.depends_on[1]:
             values[option.key] = option.default
+    if mode == "arena":
+        # 历史天空石模式仍保留停止语义，不自动切换资源，也不再提供购旗预算。
+        values["max_skystone_purchases"] = 0
     return values
 
 

@@ -13,6 +13,7 @@ from auto_game_unified.games.epic7.route_options import (
     clean_all,
     defaults_for,
     options_for,
+    options_for_ui,
 )
 
 
@@ -82,7 +83,7 @@ class OptionDeclarationTests(unittest.TestCase):
         values = clean(
             "arena", {"refresh_mode": "gold", "max_gold_refreshes": 10000}
         )
-        self.assertEqual(9999, values["max_gold_refreshes"])
+        self.assertEqual(30, values["max_gold_refreshes"])
 
     def test_user_quantity_limits_cover_all_count_settings(self):
         for mode, options in ROUTE_OPTIONS.items():
@@ -90,14 +91,26 @@ class OptionDeclarationTests(unittest.TestCase):
                 if option.kind != "count":
                     continue
                 with self.subTest(mode=mode, key=option.key):
-                    if option.key == "hours":
-                        self.assertEqual(99, option.maximum)
+                    exceptions = {"hours": 99, "max_gold_refreshes": 30, "max_skystone_purchases": 10}
+                    if option.key in exceptions or mode == "story_star":
+                        self.assertEqual(exceptions.get(option.key, 99), option.maximum)
                         continue
                     self.assertEqual(9999, option.maximum)
                     enabled = dict([option.depends_on]) if option.depends_on else {}
                     for requested, expected in ((0, 0), (99, 99), (999, 999), (9999, 9999), (10000, 9999)):
                         values = clean(mode, {**enabled, option.key: requested})
                         self.assertEqual(expected, values[option.key])
+
+    def test_retired_skystone_settings_are_not_offered_or_activated(self):
+        ordinary = {option.key for option in options_for_ui("arena", {})}
+        self.assertNotIn("ticket_mode", ordinary)
+        self.assertNotIn("max_skystone_purchases", ordinary)
+        legacy = clean("arena", {"ticket_mode": "skystone", "max_skystone_purchases": 10})
+        self.assertEqual("skystone", legacy["ticket_mode"])
+        self.assertEqual(0, legacy["max_skystone_purchases"])
+        legacy_keys = {option.key for option in options_for_ui("arena", legacy)}
+        self.assertIn("ticket_mode", legacy_keys)
+        self.assertNotIn("max_skystone_purchases", legacy_keys)
 
     def test_old_session_without_params_gets_defaults(self):
         expected = {mode: defaults_for(mode) for mode in ROUTE_OPTIONS}

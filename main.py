@@ -1043,7 +1043,7 @@ def _parse_daily_cycles(raw: str) -> dict[str, int]:
                 else f"每日任务的次数必须是正整数：{name}:{count}"
             )
         spec = MODE_SPECS.get(name)
-        if spec is not None and spec.cycles_editable and value > CUSTOM_COUNT_MAX:
+        if spec is not None and spec.cycles_editable and name not in OFFLINE_ROUTES and value > CUSTOM_COUNT_MAX:
             raise SystemExit(f"每日任务的次数不能超过 {CUSTOM_COUNT_MAX}：{name}:{count}")
         overrides[name] = value
     return overrides
@@ -1530,7 +1530,7 @@ def _validate_live_args(args: argparse.Namespace) -> None:
     from auto_game_unified.games.epic7.route_options import CUSTOM_COUNT_MAX
 
     spec = MODE_SPECS.get(args.mode)
-    if spec is not None and spec.cycles_editable and args.max_cycles > CUSTOM_COUNT_MAX:
+    if spec is not None and spec.cycles_editable and args.mode not in OFFLINE_ROUTES and args.max_cycles > CUSTOM_COUNT_MAX:
         raise SystemExit(f"实跑模式的 --max-cycles 不能超过 {CUSTOM_COUNT_MAX}")
     if args.start_state is not None:
         raise SystemExit("--start-state 仅在空跑诊断模式可用")

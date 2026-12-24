@@ -770,11 +770,10 @@ def test_arena_options_are_grouped_and_npc_greys_player_preferences(desktop_wind
             "weekly_reward", "opponent_source", "quick_battle",
             "opponent_preference", "hero_blacklist", "hero_whitelist",
             "hero_list_conflict",
-            "refresh_mode", "max_gold_refreshes", "ticket_mode",
-            "max_skystone_purchases",
+            "refresh_mode", "max_gold_refreshes",
         )
         assert [option.group for option in dialog._options] == (
-            ["基础设置"] * 3 + ["玩家对战偏好"] * 4 + ["资源设置"] * 4
+            ["基础设置"] * 3 + ["玩家对战偏好"] * 4 + ["资源设置"] * 2
         )
 
         source.setCurrentIndex(source.findData("npc"))
@@ -787,12 +786,14 @@ def test_arena_options_are_grouped_and_npc_greys_player_preferences(desktop_wind
             assert not dialog._rows[key].isEnabled(), key
         for key in (
             "weekly_reward", "opponent_source", "quick_battle",
-            "refresh_mode", "ticket_mode",
+            "refresh_mode",
         ):
             assert dialog._rows[key].isEnabled(), key
-        # 资源默认「仅免费刷新 / 仅友情点」，对应次数上限仍置灰。
-        for key in ("max_gold_refreshes", "max_skystone_purchases"):
-            assert not dialog._rows[key].isEnabled(), key
+        # 资源默认仅免费刷新，次数上限仍置灰；天空石购旗不再展示。
+        assert not dialog._rows["max_gold_refreshes"].isEnabled()
+        assert dialog._controls["max_gold_refreshes"].maximum() == 30
+        assert "ticket_mode" not in dialog._controls
+        assert "max_skystone_purchases" not in dialog._controls
         assert dialog._player_pref_note is not None
         assert not dialog._player_pref_note.isHidden()
 
@@ -803,6 +804,24 @@ def test_arena_options_are_grouped_and_npc_greys_player_preferences(desktop_wind
         ):
             assert dialog._rows[key].isEnabled(), key
         assert dialog._player_pref_note.isHidden()
+    finally:
+        dialog.close()
+
+
+def test_retired_skystone_legacy_settings_require_explicit_currency_change(desktop_window):
+    from auto_game_unified.desktop_qt.route_options_dialog import RouteOptionsDialog
+    from auto_game_unified.games.epic7.route_options import clean
+
+    dialog = RouteOptionsDialog(desktop_window, "arena", "竞技场",
+                                {"ticket_mode": "skystone", "max_skystone_purchases": 10}, lambda *_: None)
+    try:
+        assert "max_skystone_purchases" not in dialog._controls
+        ticket = dialog._controls["ticket_mode"]
+        assert ticket.currentData() == "skystone"
+        assert clean("arena", dialog._collect())["max_skystone_purchases"] == 0
+        assert clean("arena", dialog._collect())["ticket_mode"] == "skystone"
+        ticket.setCurrentIndex(ticket.findData("friendship"))
+        assert clean("arena", dialog._collect())["ticket_mode"] == "friendship"
     finally:
         dialog.close()
 

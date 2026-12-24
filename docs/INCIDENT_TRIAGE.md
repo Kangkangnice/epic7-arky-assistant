@@ -13,6 +13,7 @@
 | `investigate.md` | 包内分析提示词、完整时间线及七项证据范例；唯一交付自包含 HTML，全部原始日志可展开，留存图、原始模板与现场局部直接展示并可放大 |
 | `logs/` | 失败路线的日志（本体与一份轮转）、外层进程日志 |
 | `operations/` | 最近 5 次输入尝试的无损图，引用见 report.json 的 operations；相同像素复用同一文件 |
+| `unknown_popups/` | 未知画面兜底点击前保存的无损游戏截图与同名 JSON（路线状态、时间、画面坐标域）；索引 `report.json.unknown_popup_recoveries`。跨路线保存，正常完成或异常结束都保留；证据容量不足时不关闭陌生弹窗。 |
 | `frames/` | 失败画面；证据目录（名称见 `report.json` 的 `failure.evidence_dir`）内为 `evidence.json`、`screen.png`、`source.png`、`target.png` |
 | `config/` | `run.json` 运行条件、`environment.txt` 版本与系统信息 |
 | `incidents/` | 同次编排其他失败路线独立留证；索引为 additional_incidents，各子目录内操作图片引用相对本目录 |

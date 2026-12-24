@@ -46,7 +46,7 @@ from auto_game_unified.core.visual_evidence import EvidenceProfile, EvidenceStat
 from auto_game_unified.games.epic7.evidence.blacksmith import build_blacksmith_evidence
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
-from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 
 MODE_LABEL = "铁匠之路"
 
@@ -376,7 +376,7 @@ class BlacksmithStateMachine:
                 page = "blacksmith.challenge_failed"
         self._page = page
         if page is None:
-            raise UnrecognizedScreen("铁匠之路画面未识别")
+            raise UnknownPage("铁匠之路画面未识别")
 
         state, label = _PAGE_TABLE[page]
         # 首次启动闸门：只有主页可以直接接手。保管箱、技能面板、

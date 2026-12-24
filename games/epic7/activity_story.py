@@ -368,7 +368,7 @@ class ActivityStoryStateMachine(StoryStateMachine):
         try:
             action = super().next_action(screen)
         except UnrecognizedScreen as error:
-            raise UnrecognizedScreen(
+            raise type(error)(
                 f"活动剧情画面[{_page_label(self.state)}]未识别"
             ) from error
         return self._with_return_target(action)

@@ -14,6 +14,7 @@ from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.capture_timing import capture_part
 from auto_game_unified.core.failure_history import (
     DISABLED_SESSION, FAILURE_WINDOW_ENV, FailureHistory, exception_stack, save_crash_checkpoint,
+    save_unknown_popup_evidence,
 )
 from auto_game_unified.core.recognition_trace import CONTENT_PIXELS, recognition_snapshot, note_frame
 from auto_game_unified.core.image_io import imwrite as write_image
@@ -171,8 +172,6 @@ class Runtime:
         # **点下去就是提交开战**，不属于任何路线的业务上下文。窗口由 Runner 在
         # 移交战斗监督的那一小段里置位，见 ``note_battle_entry_committed``。
         self.battle_entry_committed: bool = False
-        # 未知弹窗守卫默认关闭，路线显式授权；回执待确认期间须关闭以保留对账现场。
-        self.unknown_popup_allowed: bool = False
         # 「战斗开始」确认的提交记录按**本次开战操作**保存。由
         # ``note_battle_entry_committed(True)`` 的开窗沿重置 —— 不依赖守卫恰好采到
         # 「授权关闭」那一帧（上一局关、下一局开之间可能一帧都没有）。
@@ -184,6 +183,7 @@ class Runtime:
         self._monotonic = monotonic
         self._paused_seconds = 0.0
         self._capture_guard: CaptureGuard | None = None
+        self._unknown_popup_finder: Callable[[np.ndarray], tuple[int, int] | None] | None = None
         # 停止请求可能来自 **边沿**（P 键按一次）也可能是 **电平**（桌面界面的
         # stop.signal 文件一旦写出就一直在）。日志和诊断图只在第一次报一次，
         # 否则一次停止会按轮询频率刷屏、每秒写一张 1.4MB 的截图。
@@ -327,13 +327,16 @@ class Runtime:
         """记下「这条弹窗出现后不能继续」的事实，由主循环转成正常收工。"""
         self.blocking_popup = label
 
-    def note_unknown_popup_allowed(self, allowed: bool) -> None:
-        """设置未知弹窗守卫授权（默认关闭）。
+    def set_unknown_popup_finder(self, finder: Callable[[np.ndarray], tuple[int, int] | None]) -> None:
+        """Install a separate read-only capability; capture never invokes it."""
+        self._unknown_popup_finder = finder
 
-        通用关闭文字不排他，可能命中路线奖励弹窗。需要此兜底的路线显式授权，
-        由路线读取回执期间必须关闭。
-        """
-        self.unknown_popup_allowed = bool(allowed)
+    def find_unknown_popup(self, screen: np.ndarray) -> tuple[int, int] | None:
+        # The route must identify UNKNOWN first; accept only the actual current frame.
+        if (self.dry_run or self._unknown_popup_finder is None or screen is not self._last_screen
+                or self._input_capture_space == PORTRAIT_PIXELS):
+            return None
+        return self._unknown_popup_finder(screen)
 
     def note_battle_entry_committed(self, committed: bool) -> None:
         """进出「已承诺开战」窗口：本轮已经发出开战动作、正在等这一局的开战确认。
@@ -510,6 +513,20 @@ class Runtime:
         self._prune_diagnostics()
         self.log(f"已保存诊断 {path}")
         return path
+
+    def retain_unknown_popup(self, context: str, screen: np.ndarray) -> bool:
+        """Only admit a close after the exact current frame is in session ZIP."""
+        session_file = os.environ.get(FAILURE_WINDOW_ENV)
+        if (self.dry_run or not session_file or session_file == DISABLED_SESSION
+                or screen is not self._last_screen):
+            return False
+        try:
+            name = save_unknown_popup_evidence(Path(session_file), context, screen)
+        except Exception as error:
+            self.log(f"未知弹窗截图保存失败，未关闭 详情={error}")
+            return False
+        self.log(f"未知弹窗已保存截图 页面={context} 现场={name}")
+        return True
 
     def record_failure(self, error: BaseException) -> None:
         if self.failure_history is None or self.diagnostic_dir is None:

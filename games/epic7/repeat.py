@@ -57,7 +57,7 @@ from auto_game_unified.games.epic7.stamina import (
     load_stamina_templates,
     next_stamina_decision,
 )
-from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+from auto_game_unified.games.epic7.unknown_screen import UnknownPage
 
 
 class RepeatState(Enum):
@@ -437,7 +437,7 @@ class RepeatStateMachine:
             self.state = RepeatState.BATTLE
             return None
 
-        raise UnrecognizedScreen(f"重复刷图画面[{state_label(self.state)}]未识别")
+        raise UnknownPage(f"重复刷图画面[{state_label(self.state)}]未识别")
 
     def preview(self, screen: np.ndarray):
         snapshot = (

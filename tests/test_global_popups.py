@@ -2380,30 +2380,19 @@ def test_generic_click_close_point_lands_on_the_arrow_not_the_label(fixture):
     assert 880 <= match.center[1] <= 895, f"落点不在箭头开关上：{match.center}"
 
 
-def test_unknown_popup_is_dismissed_when_nothing_else_matches():
-    """显式授权且登记类别均未命中时才清理未知通知，关闭后返回正常业务页。"""
+def test_unknown_popup_is_not_dismissed_by_capture_guard():
+    """The generic close is a read-only capability, never a capture side effect."""
     popup = load_screen("unregistered_click_close_with_arrow_live_20261122.png")
-    normal = np.asarray(
-        Image.open(STORY_FIXTURES / "battle_auto_on_live_20260809.png").convert("RGB")
-    )
-    screens = iter([popup, popup, normal])
     clicks: list[tuple[int, int]] = []
-    logs: list[str] = []
-    clock = FakeClock()
-    runtime = Runtime(
-        lambda: next(screens), clicks.append, monotonic=clock.now, emit=logs.append
-    )
-    runtime.set_capture_guard(_unknown_close_guard(clock))
-    # 兜底默认关闭（路线自己的奖励弹窗也命中那行灰字）：用例显式打开。
-    runtime.note_unknown_popup_allowed(True)
+    runtime = Runtime(lambda: popup, clicks.append)
+    guard = _unknown_close_guard(FakeClock())
+    runtime.set_capture_guard(guard)
+    runtime.set_unknown_popup_finder(lambda screen: guard.find_unknown_close(screen, original_pixels=False))
 
-    received = runtime.capture()
-
-    assert np.array_equal(received, normal)
-    assert len(clicks) == 1, clicks
-    # 落点在箭头开关上（文字行 y≈834，箭头 y≈887）。
-    assert 880 <= clicks[0][1] <= 895, clicks
-    assert any("动作=dismiss-unknown-popup" in line for line in logs)
+    assert np.array_equal(runtime.capture(), popup)
+    assert clicks == []
+    point = runtime.find_unknown_popup(popup)
+    assert point is not None and 880 <= point[1] <= 895
 
 
 def test_unknown_popup_does_not_fire_on_normal_business_pages():
@@ -2422,8 +2411,6 @@ def test_unknown_popup_does_not_fire_on_normal_business_pages():
         lambda: next(screens), clicks.append, monotonic=clock.now, emit=logs.append
     )
     runtime.set_capture_guard(_unknown_close_guard(clock))
-    # 兜底默认关闭（路线自己的奖励弹窗也命中那行灰字）：用例显式打开。
-    runtime.note_unknown_popup_allowed(True)
 
     runtime.capture()
 
@@ -2454,56 +2441,14 @@ def test_unknown_popup_skipped_without_worldboss_template():
     assert clicks == []
 
 
-def test_unknown_popup_gives_up_after_two_clicks():
-    """点 2 次还在 ⇒ 抛「已尝试清理未成功」，不再继续点（预算就是 2）。
-
-    这是「封锁类弹窗」的收口：点掉也没用的时候，不能变成点-撞-点的死循环，
-    要让整条路线按失败收工，并把口径写进异常文案。
-    """
+def test_unknown_popup_finder_is_read_only_even_on_repeat_observations():
     popup = load_screen("unregistered_click_close_with_arrow_live_20261122.png")
-    screens = iter([popup] * 6)
     clicks: list[tuple[int, int]] = []
-    logs: list[str] = []
-    clock = FakeClock()
-    runtime = Runtime(
-        lambda: next(screens), clicks.append, monotonic=clock.now, emit=logs.append
-    )
-    runtime.set_capture_guard(
-        Epic7GlobalPopupGuard(
-            load_network_reconnect_templates(TEMPLATES),
-            worldboss_support_reward_templates=load_worldboss_support_reward_templates(
-                NAVIGATION_TEMPLATES
-            ),
-            sleep=clock.sleep,
-            now=clock.now,
-            poll_seconds=0.1,
-            retry_interval_seconds=0.0,
-            failure_seconds=0.0,
-        )
-    )
-    runtime.note_unknown_popup_allowed(True)
-
-    with pytest.raises(RuntimeError, match="已尝试清理未成功"):
-        runtime.capture()
-
-    assert len(clicks) == 2, clicks
-
-
-def test_unknown_popup_can_be_switched_off_by_runtime():
-    """``unknown_popup_allowed=False``（月光剧场票提交窗口）⇒ 队尾兜底整段不参与。"""
-    popup = load_screen("unregistered_click_close_with_arrow_live_20261122.png")
-    screens = iter([popup, popup, popup])
-    clicks: list[tuple[int, int]] = []
-    logs: list[str] = []
-    clock = FakeClock()
-    runtime = Runtime(
-        lambda: next(screens), clicks.append, monotonic=clock.now, emit=logs.append
-    )
-    runtime.set_capture_guard(_unknown_close_guard(clock))
-    runtime.note_unknown_popup_allowed(False)
-
-    runtime.capture()
-
+    runtime = Runtime(lambda: popup, clicks.append)
+    guard = _unknown_close_guard(FakeClock())
+    runtime.set_capture_guard(guard)
+    for _ in range(5):
+        assert np.array_equal(runtime.capture(), popup)
     assert clicks == []
 
 
@@ -3316,7 +3261,7 @@ def test_production_content_date_notice_with_unreadable_close_still_blocks():
         date_change_templates=popups_module.load_date_change_templates(templates),
     )
     with matching_backend("pc"), pytest.raises(popups_module.SharedNoticeCloseUnconfirmed, match="关闭标签"):
-        guard._find_popup(screen, allow_unknown_popup=True)
+        guard._find_popup(screen)
 
 
 @pytest.mark.parametrize(("backend", "name"), [

@@ -18,7 +18,9 @@ from auto_game_unified.core.countdown import (
     save_ended,
 )
 from auto_game_unified.core.data_paths import data_root
-from auto_game_unified.core.failure_history import DISABLED_SESSION, FAILURE_WINDOW_ENV, FailureHistory
+from auto_game_unified.core.failure_history import (
+    DISABLED_SESSION, FAILURE_WINDOW_ENV, FailureHistory, UNKNOWN_POPUP_ARCHIVE,
+)
 from auto_game_unified.core.diagnostic_spool import create_session
 from auto_game_unified.core.matcher import find_template, load_template
 from auto_game_unified.core.vision_session import current_tracker, route_vision_execution, vision_execution
@@ -780,6 +782,9 @@ def run_mode(
             spec, params, template_root, allow_battle_start_confirm=allow_battle_start_confirm,
         )
         runtime.set_capture_guard(guard.handle_original if raw_landscape_capture else guard)
+        runtime.set_unknown_popup_finder(
+            lambda screen: guard.find_unknown_close(screen, original_pixels=raw_landscape_capture)
+        )
         if spec.needs_navigation:
             navigator = Epic7Navigator(
                 build_navigation_templates(template_root),
@@ -1681,6 +1686,8 @@ def cli_entry(argv: list[str] | None = None) -> int:
             latest = first.with_name("latest_run.zip")
             checkpoint = first.with_name("current_checkpoint.zip")
             incident = next((path for path in (first, latest, checkpoint) if path.is_file()), None)
+            if incident is None and first.with_name(UNKNOWN_POPUP_ARCHIVE).is_file():
+                incident = latest
             if incident is not None:
                 try:
                     from auto_game_unified.desktop.report import export_failure_report

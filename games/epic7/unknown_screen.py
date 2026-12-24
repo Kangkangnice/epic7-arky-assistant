@@ -6,6 +6,7 @@ import numpy as np
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import valid_game_frame, valid_game_frame_content
 from auto_game_unified.core.recovery import RecoveryGate
+from auto_game_unified.core.failure_history import operation_basis
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
@@ -61,6 +62,104 @@ def _valid_content_shape(render: np.ndarray) -> bool:
 
 class UnrecognizedScreen(RuntimeError):
     """The current mode cannot recognize the page required by its state."""
+
+
+class UnknownPage(UnrecognizedScreen):
+    """All route page candidates were rejected, not merely a missing control.
+
+    A known page with an uncertain receipt, action point or value must continue
+    to use its existing business error. Generic recovery is not a substitute
+    for a complete page recognizer.
+    """
+
+
+class UnknownPopupRecovery:
+    """One bounded recovery episode, strictly after route page recognition."""
+
+    WAIT_SECONDS = 10.0
+    RETRY_SECONDS = 5.0
+    MAX_ATTEMPTS = 2
+
+    def __init__(self, *, now: Callable[[], float], find_close, retain, click):
+        self.now = now
+        self.find_close = find_close
+        self.retain = retain
+        self.click = click
+        self.reset()
+
+    def reset(self) -> None:
+        self._context: str | None = None
+        self._started: float | None = None
+        self._last_point: tuple[int, int] | None = None
+        self._last_click: float | None = None
+        self._attempts = 0
+
+    def handle(self, screen: np.ndarray, *, context: str, eligible: bool) -> bool:
+        """Return true only after a real, evidence-backed close was submitted."""
+        if not eligible:
+            self.reset()
+            return False
+        current = self.now()
+        if context != self._context or self._started is None:
+            self.reset()
+            self._context, self._started = context, current
+            return False
+        if current - self._started < self.WAIT_SECONDS:
+            return False
+        if self._attempts >= self.MAX_ATTEMPTS:
+            return False
+        if self._last_click is not None and current - self._last_click < self.RETRY_SECONDS:
+            return False
+        point = self.find_close(screen)
+        if point is None:
+            self._last_point = None
+            return False
+        # Two independent, current UNKNOWN observations must agree on the close
+        # location. No capture or business decision is made inside this helper.
+        if self._last_point != point:
+            self._last_point = point
+            return False
+        self._last_point = None
+        if not self.retain(context, screen):
+            return False
+        self._attempts += 1
+        self._last_click = current
+        self.click(point, "dismiss-unknown-popup")
+        return True
+
+
+class UnknownPopupObserver:
+    """Route-side wiring: recognize first, then consider a bounded recovery."""
+
+    def __init__(self, runtime: Runtime, recovery_gate: RecoveryGate | None = None):
+        self.runtime = runtime
+        self.recovery_gate = recovery_gate
+        self.recovery = UnknownPopupRecovery(
+            now=lambda: runtime.now(),
+            find_close=lambda screen: runtime.find_unknown_popup(screen),
+            retain=lambda context, screen: runtime.retain_unknown_popup(context, screen),
+            click=lambda point, action: runtime.click(point, action),
+        )
+
+    def reset(self) -> None:
+        self.recovery.reset()
+
+    def handle(self, screen: np.ndarray, *, context: str) -> bool:
+        runtime = self.runtime
+        if (not isinstance(runtime, Runtime) or runtime.dry_run
+                or (self.recovery_gate is not None and self.recovery_gate.locked)):
+            self.reset()
+            return False
+        if runtime.raw_landscape_capture:
+            eligible = (_valid_content_shape(screen) and valid_game_frame_content(screen)
+                        and observe_battle_controls_content(
+                            screen, dark_manual_corroboration=lambda: True,
+                        ) is BattleControls.TRANSITION)
+        else:
+            eligible = (_valid_render_canvas(screen) and valid_game_frame(screen)
+                        and observe_battle_controls(screen) is BattleControls.TRANSITION)
+        with operation_basis(runtime, screen):
+            return self.recovery.handle(screen, context=context, eligible=eligible)
 
 
 class UnknownWakeResult(Enum):

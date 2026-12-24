@@ -366,9 +366,6 @@ _REFERENCE_SIZE = frame_geometry.REFERENCE_SIZE
 # 实测点击时间 1/4/7/10 秒，25 秒熔断；保留 adb 偶发丢点容错。
 _MAX_POPUP_CLICKS = 4
 
-# 未知弹窗无专有标题，使用独立两次点击预算；耗尽后失败收尾。
-_UNKNOWN_POPUP_CLICKS = 2
-
 _MESSAGE_REGION = (700, 450, 600, 180)
 # 文案排他门槛，标定跨页最高 0.5543。
 _NETWORK_THRESHOLD = 0.88
@@ -1411,7 +1408,7 @@ def find_worldboss_support_reward_close(
     return Match(close.center, min(title.score, close.score))
 
 
-# 未知弹窗为匹配链最后一档：专有判据优先，受授权、稳定确认及独立预算约束。
+# 未知页面恢复模块在业务页面连续未知后调用此关闭控件判据。
 # 通用关闭字样不排他：515张夹具中22张过0.85、27张过0.80，均为弹窗或结果框。
 # 关闭 y 跨弹窗约770~1040，故全屏搜索；正例0.9025，落点(902,820)。
 # 原样 RGB 匹配；灰字峰值171低于白掩膜200，不能使用白掩膜。
@@ -1428,8 +1425,7 @@ def find_generic_click_close(
     """未知模态弹窗底部的「点击关闭」→ 返回**箭头开关**的落点；没有就 None。
 
     本函数只回答「画面上有没有那行灰字、点哪」，**不回答**「这是不是弹窗」。
-    它作为守卫匹配链的最后一档（``unknown_popup``）被调用，
-    「是不是弹窗」由「前 27 种全部落空」这个位置保证 —— 见上方三条口径。
+    仅供未知页面恢复的后置流程与只读前景阻断检测调用。
 
     落点含 ``_GENERIC_CLOSE_ARROW_OFFSET_Y`` 下移：灰字本身不响应点击，下方 ∨ 才是开关。
     """
@@ -1444,6 +1440,27 @@ def find_generic_click_close(
     offset = round(_GENERIC_CLOSE_ARROW_OFFSET_Y * screen.shape[0] / _REFERENCE_SIZE[1])
     return Match((match.center[0], match.center[1] + offset), match.score)
 
+
+
+def find_generic_close_content(
+    render: np.ndarray, close_template: np.ndarray
+) -> Match | None:
+    """Reuse the existing close template/offset on native game pixels.
+
+    Return a legacy input point because Runtime.click still owns that explicit
+    mapping. Never scale the 1920px game into the old padded canvas.
+    """
+    frame_geometry.require_render_frame(render)
+    match = _locate_text(
+        render, close_template, _GENERIC_CLOSE_THRESHOLD,
+        reference_size=frame_geometry.RENDER_SIZE,
+    )
+    if match is None:
+        return None
+    point = frame_geometry.to_legacy_point(
+        (match.center[0], match.center[1] + _GENERIC_CLOSE_ARROW_OFFSET_Y)
+    )
+    return None if point is None else Match(point, match.score)
 
 def find_arena_rank_reward_close(
     screen: np.ndarray,
@@ -1759,8 +1776,6 @@ POPUP_KINDS: frozenset[str] = frozenset(
         "weekly_rank_select",
         "knights_growth_rank",
         "pet_gift",
-        # 通用关闭兜底始终位于匹配链末尾，使用独立点击预算。
-        "unknown_popup",
     }
 )
 
@@ -1998,11 +2013,16 @@ class Epic7GlobalPopupGuard:
         try:
             frame_geometry.render_view(screen)  # Require the legacy domain, never infer it.
             match, *_ = self._find_popup(
-                screen, allow_battle_start=True, allow_unknown_popup=True,
+                screen, allow_battle_start=True,
             )
         except (ValueError, SharedNoticeCloseUnconfirmed):
             return True
-        return match is not None
+        templates = self.worldboss_support_reward_templates
+        # Read-only foreground veto remains conservative even if the arrow
+        # offset itself would leave the usable game region.
+        return match is not None or (
+            templates is not None and find_generic_click_close(screen, templates.close) is not None
+        )
 
     def _find_light_popup(
         self, screen: np.ndarray, *, content_render: np.ndarray | None = None,
@@ -2071,7 +2091,6 @@ class Epic7GlobalPopupGuard:
         screen: np.ndarray,
         *,
         allow_battle_start: bool = True,
-        allow_unknown_popup: bool = False,
         content_render: np.ndarray | None = None,
         light: bool = False,
     ) -> tuple[Match | None, str | None, str | None, str | None, str | None]:
@@ -2083,9 +2102,6 @@ class Epic7GlobalPopupGuard:
 
         ``content_render`` opts into matching bounded controls from original pixels.
         Returned Match points stay in the route reference coordinates.
-
-        ``allow_unknown_popup`` 仅授权队尾未知弹窗兜底，默认关闭。月光剧场在
-        门票已提交、观览未确认期间禁止此类输入，保留 ``PurchaseReceiptUnclear`` 对账现场。
 
         ``light`` 仅用于秘密商店作用域，限制为该路线登记的四类通知；
         默认 False 保持公共完整检查。
@@ -2473,26 +2489,20 @@ class Epic7GlobalPopupGuard:
                     "pet_gift_failed",
                     f"宠物小屋礼物角标点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
-        # 队尾最后一档：前面 27 种都没命中，才用通用「点击关闭」判据兜底。
-        # 不认标题、不认文案，只回答「画面上有没有那行关闭控件、点哪」。
-        # ⚠️ 顺序是安全性的一部分：已登记的弹窗（含二选一的「每周排名选择奖励」）
-        # 永远排在上面，兜底碰不到它们，不会被抢点成默认选项。
-        if allow_unknown_popup and self.worldboss_support_reward_templates is not None:
-            if native_only:
-                raise ValueError("generic close requires legacy full-frame evidence")
-            match = find_generic_click_close(
-                screen, self.worldboss_support_reward_templates.close
-            )
-            if match is not None:
-                return (
-                    match,
-                    "unknown_popup",
-                    "dismiss-unknown-popup",
-                    "unknown_popup_failed",
-                    "未知弹窗：已尝试清理未成功"
-                    f"（点击关闭{_UNKNOWN_POPUP_CLICKS}次后画面仍未变化）",
-                )
         return None, None, None, None, None
+
+    def find_unknown_close(self, screen: np.ndarray, *, original_pixels: bool) -> tuple[int, int] | None:
+        """Read-only generic close capability for confirmed UNKNOWN pages only."""
+        templates = self.worldboss_support_reward_templates
+        if templates is None:
+            return None
+        if original_pixels:
+            match = find_generic_close_content(screen, templates.close)
+        else:
+            match = find_generic_click_close(screen, templates.close)
+        if match is None or frame_geometry.to_render_point(match.center) is None:
+            return None
+        return match.center
 
     def __call__(
         self, runtime: "Runtime", screen: np.ndarray
@@ -2530,12 +2540,7 @@ class Epic7GlobalPopupGuard:
         # 守卫**不认它、也不点它**（点「不再显示」= 替用户白打一场）。
         window_open = bool(getattr(runtime, "battle_entry_committed", False))
         allow_battle_start = window_open
-        # 「未知弹窗」兜底默认关闭：通用那行灰字不排他，路线自己的奖励弹窗也命中。
-        # 需要这条兜底的路线显式打开（见 ``Runtime.note_unknown_popup_allowed``）。
-        allow_unknown_popup = bool(
-            getattr(runtime, "unknown_popup_allowed", False)
-        )
-        if original_pixels and (allow_unknown_popup or self.templates.retry_button is not None):
+        if original_pixels and self.templates.retry_button is not None:
             # No unsupported whole-image fallback can silently become a miss.
             raise SceneEvidenceUnconfirmed("原图弹窗尚不支持当前整图关闭判据，未发出输入")
         # 只有秘密商店 Runner 设置轻量标志；首次商店抓帧消耗完整检查标志。
@@ -2558,7 +2563,6 @@ class Epic7GlobalPopupGuard:
             match, popup, action, diagnostic_label, failure_message = self._find_popup(
                 screen,
                 allow_battle_start=allow_battle_start,
-                allow_unknown_popup=allow_unknown_popup,
                 content_render=content_render,
                 light=light,
             )
@@ -2598,15 +2602,7 @@ class Epic7GlobalPopupGuard:
             # 提交一遍（点完画面还在时，坐标底下已经不是那颗按钮了）。所以它的点击
             # 预算是 1，之后只等画面自己推进；等不到就按 ``failure_seconds`` 失败关闭，
             # 绝不补点。已登记的其余弹窗仍是 4 次预算（模拟器卡顿会吞掉转场期间的输入）。
-            # 「未知弹窗」是 2 次：没有标题锚点可对账，只能靠「点完还在不在」判断，
-            # 第 2 次还在就是封锁不是路障，再点没有收益（理由见
-            # ``_UNKNOWN_POPUP_CLICKS``）。
-            if popup == "battle_start_confirm":
-                click_budget = 1
-            elif popup == "unknown_popup":
-                click_budget = _UNKNOWN_POPUP_CLICKS
-            else:
-                click_budget = _MAX_POPUP_CLICKS
+            click_budget = 1 if popup == "battle_start_confirm" else _MAX_POPUP_CLICKS
             if stable_frames >= 2:
                 # 本次开战已经提交过这道确认 ⇒ 画面里再出现同一层也只等，不补点。
                 # 提交记录保存在守卫实例上（跨抓帧），不是这里的局部变量。

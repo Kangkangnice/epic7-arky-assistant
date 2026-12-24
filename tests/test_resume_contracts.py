@@ -352,3 +352,38 @@ def test_the_registered_probe_adopts_each_witness_state(name: str):
                 f"{name} 的探针报了落点状态 {expected_state}，但状态机还停在 "
                 f"{machine.state.value} —— resume_from 没接上。"
             )
+
+
+def test_enter_mode_does_not_probe_when_resume_disabled():
+    """非首条路线不接力：入场不碰探针，直接按路线从头导航。"""
+    from types import SimpleNamespace
+
+    spec = SimpleNamespace(name="story", resume_probe=MagicMock(return_value=None))
+    navigator = MagicMock()
+    home_return = MagicMock(return_value=BLANK_FRAME)
+
+    main_module._enter_mode(
+        spec, MagicMock(), navigator, MagicMock(), home_return, allow_resume=False
+    )
+
+    spec.resume_probe.assert_not_called()
+    home_return.assert_called_once_with()
+    navigator.navigate.assert_called_once_with("story", lobby_screen=BLANK_FRAME)
+
+
+def test_daily_tasks_allows_resume_only_on_first_route():
+    """顺序执行多条路线时，只有第一条允许接力，其余一律从头走。"""
+    from types import SimpleNamespace
+
+    from auto_game_unified.games.epic7.daily_tasks import run_daily_tasks
+
+    seen = []
+
+    def fake_run_mode(**kwargs):
+        seen.append((kwargs["spec"].name, kwargs.get("allow_resume")))
+        return SimpleNamespace()
+
+    run_daily_tasks(
+        selected=["arena", "world_boss"], dry_run=True, run_mode=fake_run_mode
+    )
+    assert seen == [("arena", True), ("world_boss", False)]

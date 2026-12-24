@@ -746,6 +746,7 @@ def run_daily_tasks(
         return probe
 
     overrides = dict(cycles_override or {})
+    allow_resume = True
 
     for mode in modes:
         segment_started = time.monotonic()
@@ -797,6 +798,8 @@ def run_daily_tasks(
 
         if on_start is not None:
             on_start(mode)
+        current_allow_resume = allow_resume
+        allow_resume = False
         try:
             result = run_mode(
                 spec=spec,
@@ -806,6 +809,7 @@ def run_daily_tasks(
                 window_backend=window_backend,
                 stop_file=stop_file,
                 params=(params or {}).get(mode),
+                allow_resume=current_allow_resume,
             )
         except ManualStop as error:
             # 用户按了 P：停下来的语义是「别跑了」，整轮到此为止，

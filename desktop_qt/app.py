@@ -867,7 +867,7 @@ class QtDesktopWindow(FluentWindow):
                 "QLineEdit:focus { border-color: #f3c86d; }"
                 "QLineEdit:disabled { color: #adbed4; }"
             )
-            spin.setFixedSize(52, 24)
+            spin.setFixedSize(64, 24)
             spin.setAccessibleName(f"{route.display_label}次数")
             spin.setEnabled(route.selectable)
             spin.valueChanged.connect(lambda value: self._on_cycles_changed(mode, value))
@@ -913,6 +913,13 @@ class QtDesktopWindow(FluentWindow):
         box_width = 16 if compact else 18
         icon_width = 24
         param_width, settings_width = ((77, 51) if compact else (87, 68)) if list_view else (82, 58)
+        # 以实际平台字体为准统一次数列，四位数字加上输入框边框和留白仍须完整展示。
+        field_width = 64
+        for field in self._route_spins.values():
+            editor = field.findChild(QLineEdit)
+            editor.ensurePolished()
+            field_width = max(field_width, editor.fontMetrics().horizontalAdvance(str(CUSTOM_COUNT_MAX)) + 16)
+        param_width += field_width - (52 if list_view and not compact else 48)
         gap = 3 if compact else 5
         for header in self._list_heads:
             layout = header.layout()
@@ -934,7 +941,7 @@ class QtDesktopWindow(FluentWindow):
             param, settings = self._route_params[mode], self._route_setting_cells[mode]
             field = self._route_spins.get(mode)
             if field is not None:
-                field.setFixedWidth(52 if list_view and not compact else 48)
+                field.setFixedWidth(field_width)
             param.setFixedWidth(param_width)
             settings.setFixedSize(settings_width, 24 if list_view else 26)
             if isinstance(settings, QPushButton):

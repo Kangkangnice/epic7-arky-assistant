@@ -364,7 +364,9 @@ def run_preflight(
     finish_stage(effective=density.effective)
     stage("capture")
     try:
-        screen = probe.capture_content()
+        # A task-capable backend must pass the same guarded read as live input.
+        preview = getattr(probe, "capture_task_preview", probe.capture_content)
+        screen = preview()
         checked = _probe_content_frame(screen, content_capture=content_capture)
         if isinstance(checked, PreflightReport):
             return checked

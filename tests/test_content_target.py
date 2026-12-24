@@ -68,6 +68,34 @@ def adb():
     return Epic7Window(client=client), calls, state
 
 
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("attempt", ["click", "swipe", "duration"])
+def test_invalid_default_attempt_still_cancels_a_pending_bound_frame(pc, adb, backend, attempt):
+    window = pc[0] if backend == "pc" else adb[0]
+    frame = window.capture_bound_content()
+    with pytest.raises((RuntimeError, ValueError)):
+        if attempt == "click":
+            window.click_content((-1, 0))
+        elif attempt == "swipe":
+            window.swipe_content((0, 0), (0, 1080), 100)
+        else:
+            window.swipe_content((0, 0), (0, 10), 0)
+    with pytest.raises(SceneEvidenceUnconfirmed, match="没有同一后端"):
+        window.click_bound_content(frame, (0, 0))
+    pc[0]._user32.PostMessageW.assert_not_called()
+    assert not any("exec input" in " ".join(command) for command in adb[1])
+
+
+def test_task_preview_does_not_authorize_or_keep_an_old_action(adb):
+    window, calls, _ = adb
+    window.bind_task_input(lambda: None)
+    window.capture_content()
+    assert window.capture_task_preview().shape == (1080, 1920, 3)
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        window.back()
+    assert not any("exec input" in " ".join(command) for command in calls)
+
+
 def test_adb_bound_playback_has_same_transport_and_one_dispatch(adb):
     window, calls, _ = adb
     frame = window.capture_bound_content()
@@ -144,6 +172,35 @@ def pc(monkeypatch):
     monkeypatch.setattr(game, "_read_client_wgc", read)
     monkeypatch.setattr(game, "_ensure_input_allowed", MagicMock())
     return game, state, raw
+
+
+@pytest.mark.parametrize("message", [pc_window._WM_LBUTTONDOWN, 0x0100])
+def test_task_input_never_releases_to_a_recycled_window(pc, message):
+    game, state, _ = pc
+    game._find_window.side_effect = None
+    game._find_window.return_value = 123
+    game.bind_task_input(lambda: None)
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        game.back()
+    game.capture_content()
+
+    def post(hwnd, msg, key, point):
+        if msg == message:
+            state["started"] += 1
+        return True
+
+    game._user32.PostMessageW.side_effect = post
+    with pytest.raises((PurchaseReceiptUnclear, SceneEvidenceUnconfirmed)):
+        if message == 0x0100:
+            game.back()
+        else:
+            game.click_content((100, 100))
+    posts = game._user32.PostMessageW.call_args_list
+    assert posts[-1].args[1] == message
+    state["started"] -= 1
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        game.back()
+    assert len(posts) == (1 if message == 0x0100 else 2)
 
 
 def test_pc_bound_click_sends_to_the_capture_hwnd_without_reselecting(pc):
@@ -291,9 +348,11 @@ def test_adb_generated_remote_guard_checks_boot_pid_and_foreground_before_input(
     assert (wrong_pid.returncode, wrong_pid.stdout) == (43, "")
     wrong_app = run(focus="com.example.other")
     assert (wrong_app.returncode, wrong_app.stdout) == (44, "")
+    # Ordinary task viewport remains strict; the shop-only and fixed-point
+    # channels verify their own explicitly authorized landscape variants.
     for rotation in ("1", "3"):
-        accepted = run(rotation=rotation)
-        assert (accepted.returncode, accepted.stdout) == (0, expected)
+        rejected = run(rotation=rotation)
+        assert (rejected.returncode, rejected.stdout) == (45, "")
     for kwargs, code in (({"display": "2"}, 44), ({"multi": "1"}, 44), ({"rotation": "2"}, 45), ({"physical": "519"}, 45)):
         rejected = run(**kwargs)
         assert (rejected.returncode, rejected.stdout) == (code, "")
@@ -1325,3 +1384,119 @@ def test_adb_bound_click_stop_rechecked_after_revalidating_device(adb):
     assert not any("input touchscreen" in " ".join(call) for call in calls)
     with pytest.raises(SceneEvidenceUnconfirmed):
         window.click_bound_content(frame, (0, 0), check_stop=check_stop)
+
+
+def test_exact_measurements_reuse_only_the_same_frame_inputs():
+    from auto_game_unified.core import matcher
+
+    search = np.arange(8 * 8 * 3, dtype=np.uint8).reshape((8, 8, 3))
+    template = search[:3, :3].copy()
+    changed = search.copy()
+    changed[1, 2, 0] ^= 1
+    with patch.object(matcher, "_compute_best_match", wraps=matcher._compute_best_match) as compute:
+        with matcher.FrameTemplateMeasurements().use():
+            best = matcher.best_match(search, template)
+            assert matcher.best_match(search.copy(), template.copy()) == best
+            assert compute.call_count == 1
+            matcher.best_match(changed, template)
+            matcher.best_match(search, template, mode=matcher.MATCH_MODE_SMOOTH)
+            assert compute.call_count == 3
+        with matcher.FrameTemplateMeasurements().use():
+            assert matcher.best_match(search, template) == best
+        assert compute.call_count == 4
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+def test_review_keeps_the_two_frames_and_matcher_backend_independent(tracked, monkeypatch, actual_lobby_render):
+    from contextlib import nullcontext
+    from threading import get_ident
+    from types import SimpleNamespace
+
+    from auto_game_unified.core import matcher
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+    from auto_game_unified.tools import lobby_battle_acceptance
+
+    first, second = actual_lobby_render.copy(), actual_lobby_render.copy()
+    first[0, 0, 0] = 17
+    second[0, 0, 0] = 42
+    first.flags.writeable = second.flags.writeable = False
+    observed_native = []
+    observed_legacy = []
+    main_thread = get_ident()
+
+    def observe_original(frame):
+        observed_native.append((int(frame[0, 0, 0]), matcher.active_backend(), get_ident()))
+        return SimpleNamespace(status="not_covered", reason="unverified-foreground")
+
+    def observe_legacy(frame):
+        assert len(observed_native) == 2
+        native = frame_geometry.render_view(frame)
+        observed_legacy.append((int(native[0, 0, 0]), matcher.active_backend(), get_ident()))
+        return False
+
+    guard = MagicMock(inspect_original=observe_original, legacy_navigation_is_blocked=observe_legacy)
+    navigator = MagicMock()
+    navigator.observe_navigation_blocker_content.return_value = None
+    navigator.observe_lobby_anchors_content.return_value = 1
+    navigator._locate.return_value = matcher.Match((1818, 538), 1.0)
+    navigator._observe_page.return_value = SimpleNamespace(name="lobby")
+    navigator._click_offset.return_value = (0, 0)
+    monkeypatch.setattr(lobby_battle_acceptance, "prepare_literal_ocr", lambda: None)
+    step = MODE_SPECS["expedition"].navigation_plan.steps[0]
+    with matcher.matching_backend("emulator"), (matcher.observe_match_entries() if tracked else nullcontext()):
+        assert make_lobby_battle_review(navigator, guard, step)(first, second) == (1818, 486)
+
+    for recorded in (observed_native, observed_legacy):
+        assert sorted((value, backend) for value, backend, _ in recorded) == [(17, "emulator"), (42, "emulator")]
+        assert all((thread == main_thread) is tracked for _, _, thread in recorded)
+
+
+@pytest.mark.parametrize("case", ["fresh", "expired", "changed", "stopped", "missing"])
+@pytest.mark.parametrize("action", ["click", "swipe", "back"])
+def test_shop_trial_uses_actual_captured_target_and_age(adb, monkeypatch, case, action):
+    from dataclasses import replace
+    from auto_game_unified.core import content_target as ct
+
+    window, calls, _state = adb
+    client = window._client
+    target = replace(client.content_target(), physical_display="518")
+    clock = 10.0
+    monkeypatch.setattr(ct, "perf_counter", lambda: clock)
+    monkeypatch.setattr(client, "shop_trial_target", lambda: target)
+    monkeypatch.setattr(client, "shop_trial_frame_started_at", lambda: 9.0)
+    monkeypatch.setattr(client, "capture_render_trial",
+                        lambda **_: np.zeros((1080, 1920, 3), dtype=np.uint8))
+    def check_stop():
+        if case == "stopped" and clock > 10:
+            raise ManualStop("stopped")
+    window.bind_task_input(check_stop)
+    if case != "missing":
+        window.capture_shop_trial(check_stop)
+    if case == "expired":
+        clock = 15.01
+    if case == "stopped":
+        clock = 10.01
+    if case == "changed":
+        target = replace(target, physical_display="519")
+    operations = []
+    def submit(*args, after_validation, shop_trial):
+        assert shop_trial
+        after_validation()
+        operations.append(args)
+    monkeypatch.setattr(client, "click_content_target", submit)
+    monkeypatch.setattr(client, "swipe_content_target", submit)
+    monkeypatch.setattr(client, "back_content_target", submit)
+    def send():
+        if action == "click":
+            window.click_shop_trial((100, 28), check_stop)
+        elif action == "swipe":
+            window.swipe_shop_trial((1300, 798), (1300, 168), 500, check_stop)
+        else:
+            window.back_shop_trial(check_stop)
+    if case == "fresh":
+        send()
+        assert len(operations) == 1 and operations[0][0] == target
+    else:
+        with pytest.raises((SceneEvidenceUnconfirmed, ManualStop)):
+            send()
+        assert not operations

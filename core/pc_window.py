@@ -1,9 +1,7 @@
 """Window capture and input for the Epic Seven PC client (GLFW/OpenGL).
 
-The business layer uses the emulator's legacy 1982x1132 coordinate space.  The
-real game content is 1920x1080 at x=0, y=52 inside that canvas; this backend
-preserves those pixels without interpolation and translates clicks back to the
-real client area.
+Task captures and inputs share native 1920x1080 client pixels. Only the
+legacy click and swipe entry points translate historical coordinates.
 """
 
 import ctypes
@@ -11,7 +9,7 @@ import ctypes.wintypes as wintypes
 import os
 import platform
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import weakref
 from dataclasses import dataclass, replace
 from time import perf_counter, sleep
@@ -52,6 +50,11 @@ _MOUSEEVENTF_MOVE = 0x0001
 _MOUSEEVENTF_LEFTDOWN = 0x0002
 _MOUSEEVENTF_LEFTUP = 0x0004
 _MOUSEEVENTF_ABSOLUTE = 0x8000
+_MOUSEEVENTF_VIRTUALDESK = 0x4000
+_SM_XVIRTUALSCREEN = 76
+_SM_YVIRTUALSCREEN = 77
+_SM_CXVIRTUALSCREEN = 78
+_SM_CYVIRTUALSCREEN = 79
 _SWP_NOZORDER = 0x0004
 _SWP_NOACTIVATE = 0x0010
 _GWL_EXSTYLE = -20
@@ -181,6 +184,7 @@ class _PcContentTarget:
     rect: WindowRect
     managed_borderless: bool
     session: WgcSession | None
+    desktop: WindowRect | None
 
 
 class Epic7PcWindow:
@@ -235,6 +239,9 @@ class Epic7PcWindow:
     def _emit(self, message: str) -> None:
         if self._event_sink is not None:
             self._event_sink(message)
+
+    def bind_task_input(self, check_stop: Callable[[], None]) -> None:
+        self._bound_content.bind_task(check_stop)
 
     def set_capture_stop_check(self, check: Callable[[], None]) -> None:
         """Use the Runtime's existing stop/report path while waiting for a frame."""
@@ -950,7 +957,8 @@ class Epic7PcWindow:
         rect = native or self._rect(hwnd, require_projection=True)
         if (rect.width, rect.height) != RENDER_SIZE:
             raise SceneEvidenceUnconfirmed("原 PC 客户区尺寸已变化")
-        return _PcContentTarget(hwnd, *owner, rect, native is not None, session)
+        desktop = self._virtual_desktop() if self._input_mode == PC_INPUT_FOREGROUND else None
+        return _PcContentTarget(hwnd, *owner, rect, native is not None, session, desktop)
 
     def _assert_content_target(self, target: _PcContentTarget) -> None:
         self._check_capture_stop()
@@ -1013,6 +1021,36 @@ class Epic7PcWindow:
 
         return FixedPointBinding("PC 客户端（后台）", pixels, dispatch)
 
+    @contextmanager
+    def _input_target(self) -> Iterator[tuple[_PcContentTarget | None, Callable[[], None]]]:
+        mode = self._input_mode
+        pixels = self._physical_pixels() if mode == PC_INPUT_FOREGROUND else nullcontext()
+        with self._bound_content.task_action() as source, pixels:
+            if source is not None:
+                target, check = source
+                if self._find_window() != target.hwnd:
+                    raise SceneEvidenceUnconfirmed("截图后 PC 目标窗口已变化")
+            elif getattr(self, "_task_approval", None) is not None:
+                target = self._content_target(self._find_window())
+                check = self._check_capture_stop
+            else:
+                yield None, self._check_capture_stop
+                return
+
+            def verify() -> None:
+                if self._input_mode != mode:
+                    raise SceneEvidenceUnconfirmed("PC 输入通道已变化")
+                self._assert_content_target(target)
+                if mode == PC_INPUT_FOREGROUND:
+                    rect = target.rect
+                    self._check_visible_client(target.hwnd, (
+                        rect.left, rect.top, rect.left + rect.width, rect.top + rect.height,
+                    ))
+                check()
+
+            verify()
+            yield target, verify
+
     def capture_bound_content(self) -> BoundContentFrame:
         """Read raw pixels and bind them to the one HWND used for capture."""
         self._bound_content.clear()
@@ -1050,6 +1088,9 @@ class Epic7PcWindow:
         self._bound_content.check_age(started)
         self._check_capture_stop()
 
+        self._escape_target(target)
+
+    def _escape_target(self, target: _PcContentTarget) -> None:
         def ensure_release_owner() -> None:
             # Key-up completes an already posted key-down; do not send it to a new owner.
             if self._content_owner(target.hwnd) != (
@@ -1138,12 +1179,25 @@ class Epic7PcWindow:
             self._check_capture_stop()
             self._validated_rect(hwnd)
             self._last_capture_reason = "UNKNOWN"
-            frame = self._capture_client_wgc(hwnd)
+            target = None
+            if self._bound_content.task_bound:
+                before = self._content_target(hwnd)
+                captured_at = perf_counter()
+                sample = self._read_client_wgc(hwnd)
+                frame = None
+                if sample is not None:
+                    frame, session = sample
+                    target = replace(before, session=session)
+            else:
+                frame = self._capture_client_wgc(hwnd)
             note("pc_capture_attempt", attempt=attempt, channel="WGC",
                  result="frame" if frame is not None else self._last_capture_reason)
             self._check_capture_stop()
             if frame is not None:
                 frame_geometry.require_render_frame(frame)
+                if target is not None:
+                    self._assert_content_target(target)
+                    self._bound_content.record_source(target, captured_at)
                 if attempt > 1:
                     self._emit(
                         f"模式=PC截图 事件=抓帧恢复 第={attempt}/{CAPTURE_ATTEMPTS}次 "
@@ -1190,12 +1244,17 @@ class Epic7PcWindow:
             rect = self._validated_rect(hwnd)
             box = (rect.left, rect.top, rect.left + rect.width, rect.top + rect.height)
             self._check_visible_client(hwnd, box)
+            target = self._content_target(hwnd) if self._bound_content.task_bound else None
+            captured_at = perf_counter()
             frame = ImageGrab.grab(bbox=box, all_screens=True)
             self._check_visible_client(hwnd, box)
             if self._rect(hwnd) != rect:
                 raise RuntimeError("前台截图期间游戏窗口发生移动或缩放")
             rgb = np.asarray(frame.convert("RGB"))
             frame_geometry.require_render_frame(rgb)
+            if target is not None:
+                self._assert_content_target(target)
+                self._bound_content.record_source(target, captured_at)
             return rgb
         finally:
             dpi_context(previous)
@@ -1230,8 +1289,10 @@ class Epic7PcWindow:
 
     def close(self) -> None:
         cleanup = getattr(self, "_wgc_cleanup", None)
+        slot = getattr(self, "_bound_content", None)
+        if slot is not None:
+            slot.clear()
         if cleanup is not None:
-            self._bound_content.clear()
             self._wgc_cleanup = None
             self._wgc = None
             cleanup()
@@ -1298,7 +1359,8 @@ class Epic7PcWindow:
         try:
             if self._wgc is None or self._wgc.hwnd != hwnd:
                 with capture_part("wgc_start"):
-                    self.close()
+                    if self._wgc is not None or self._wgc_cleanup is not None:
+                        self.close()
                     session = self._start_wgc(hwnd)
             else:
                 session = self._wgc
@@ -1331,7 +1393,7 @@ class Epic7PcWindow:
     def drag_background(
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
     ) -> None:
-        self._bound_content.clear()
+        self._bound_content.begin_legacy_input()
         self._drag_background(start, end, duration_ms)
 
     def _drag_background(
@@ -1414,16 +1476,19 @@ class Epic7PcWindow:
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
     ) -> None:
         """Swipe between raw client pixels using the configured PC channel."""
-        self._bound_content.clear()
+        self._bound_content.discard_review()
         self._require_content(start, "滑动")
         self._require_content(end, "滑动")
         if type(duration_ms) is not int or duration_ms <= 0:
             raise ValueError("滑动时长必须为正整数")
         self._check_capture_stop()
-        if self._input_mode == PC_INPUT_BACKGROUND:
-            self._drag_background(start, end, duration_ms, content_coordinates=True)
-        else:
-            self._swipe_foreground(start, end, duration_ms, content_coordinates=True)
+        with self._input_target() as (target, check):
+            if self._input_mode == PC_INPUT_BACKGROUND:
+                self._drag_background(start, end, duration_ms, content_coordinates=True,
+                                      target=target, before_post=check)
+            else:
+                self._swipe_foreground(start, end, duration_ms, content_coordinates=True,
+                                       target=target, check=check)
 
     def swipe(
         self,
@@ -1432,22 +1497,24 @@ class Epic7PcWindow:
         duration_ms: int,
     ) -> None:
         """按所选通道发送手势，后台只向游戏窗口投递消息。"""
-        self._bound_content.clear()
+        self._bound_content.begin_legacy_input()
         if self._input_mode == PC_INPUT_BACKGROUND:
             return self._drag_background(start, end, duration_ms)
-        self._swipe_foreground(start, end, duration_ms)
+        with self._physical_pixels():
+            self._swipe_foreground(start, end, duration_ms)
 
     def _swipe_foreground(
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int, *,
         content_coordinates: bool = False,
+        target: _PcContentTarget | None = None, check: Callable[[], None] | None = None,
     ) -> None:
         previous_foreground = self._user32.GetForegroundWindow()
         hwnd = None
         succeeded = False
         try:
-            hwnd = self.activate()
+            hwnd = self.activate() if target is None else target.hwnd
             self._ensure_input_allowed(hwnd)
-            rect = self._validated_rect(hwnd)
+            rect = self._validated_rect(hwnd) if target is None else target.rect
             points = []
             for point in (start, end):
                 render_point = point if content_coordinates else frame_geometry.to_render_point(point)
@@ -1458,7 +1525,7 @@ class Epic7PcWindow:
                 )
             self._last_input_at = perf_counter()
             if content_coordinates:
-                self._send_swipe(points[0], points[1], duration_ms, check_stop=self._check_capture_stop)
+                self._send_swipe(points[0], points[1], duration_ms, check_stop=check)
             else:
                 self._send_swipe(points[0], points[1], duration_ms)
             succeeded = True
@@ -1474,6 +1541,25 @@ class Epic7PcWindow:
                 f"前台已还原={'是' if restored else '否'}"
             )
 
+    def _virtual_desktop(self) -> WindowRect:
+        metric = self._user32.GetSystemMetrics
+        rect = WindowRect(metric(_SM_XVIRTUALSCREEN), metric(_SM_YVIRTUALSCREEN),
+                          metric(_SM_CXVIRTUALSCREEN), metric(_SM_CYVIRTUALSCREEN))
+        if rect.width <= 1 or rect.height <= 1:
+            raise SceneEvidenceUnconfirmed("无法确认虚拟桌面范围")
+        return rect
+
+    @staticmethod
+    def _desktop_move(point: tuple[int, int], desktop: WindowRect) -> _MouseInput:
+        x, y = point[0] - desktop.left, point[1] - desktop.top
+        if not (0 <= x < desktop.width and 0 <= y < desktop.height):
+            raise SceneEvidenceUnconfirmed("拒绝在虚拟桌面外输入")
+        return _MouseInput(
+            round(x * 65535 / (desktop.width - 1)),
+            round(y * 65535 / (desktop.height - 1)),
+            0, _MOUSEEVENTF_MOVE | _MOUSEEVENTF_ABSOLUTE | _MOUSEEVENTF_VIRTUALDESK, 0, 0,
+        )
+
     def _send_swipe(
         self,
         start: tuple[int, int],
@@ -1483,26 +1569,16 @@ class Epic7PcWindow:
         check_stop: Callable[[], None] | None = None,
     ) -> None:
         """按下 → 分步移动 → 抬起。步数与间隔照 ``duration_ms`` 均分（约 16ms 一步）。"""
-        desktop_width = self._user32.GetSystemMetrics(0)
-        desktop_height = self._user32.GetSystemMetrics(1)
+        desktop = self._virtual_desktop()
+        first = self._desktop_move(start, desktop)
+        self._desktop_move(end, desktop)  # Validate both endpoints before pressing.
         total = max(int(duration_ms), 16)
         steps = max(int(total / 16), 2)
         delay = total / steps / 1000.0
 
-        def absolute(point: tuple[int, int]) -> _MouseInput:
-            x, y = point
-            return _MouseInput(
-                round(x * 65535 / (desktop_width - 1)),
-                round(y * 65535 / (desktop_height - 1)),
-                0,
-                _MOUSEEVENTF_MOVE | _MOUSEEVENTF_ABSOLUTE,
-                0,
-                0,
-            )
-
         if check_stop is not None:
             check_stop()
-        self._send_mouse_input(absolute(start))
+        self._send_mouse_input(first)
         if check_stop is not None:
             check_stop()
         self._send_mouse_input(_MouseInput(0, 0, 0, _MOUSEEVENTF_LEFTDOWN, 0, 0))
@@ -1515,39 +1591,42 @@ class Epic7PcWindow:
                     round(start[0] + (end[0] - start[0]) * ratio),
                     round(start[1] + (end[1] - start[1]) * ratio),
                 )
-                self._send_mouse_input(absolute(point))
+                self._send_mouse_input(self._desktop_move(point, desktop))
                 self._sleep(delay)
         finally:
             self._send_mouse_input(_MouseInput(0, 0, 0, _MOUSEEVENTF_LEFTUP, 0, 0))
 
     def click(self, point: tuple[int, int]) -> None:
-        self._bound_content.clear()
+        self._bound_content.begin_legacy_input()
         if self._input_mode == PC_INPUT_BACKGROUND:
             self._background_click(point)
             return
-        self._foreground_click(point)
+        with self._physical_pixels():
+            self._foreground_click(point)
 
     def click_content(self, point: tuple[int, int]) -> None:
         """Click a raw client pixel through the configured input channel."""
-        self._bound_content.clear()
+        self._bound_content.discard_review()
         self._require_content(point, "点击")
         self._check_capture_stop()
-        if self._input_mode == PC_INPUT_BACKGROUND:
-            self._background_click(point, content_coordinates=True)
-        else:
-            self._foreground_click(point, content_coordinates=True)
+        with self._input_target() as (target, check):
+            if self._input_mode == PC_INPUT_BACKGROUND:
+                self._background_click(point, content_coordinates=True, target=target, check_target=check)
+            else:
+                self._foreground_click(point, content_coordinates=True, target=target, check=check)
 
     def _foreground_click(
         self, point: tuple[int, int], *, content_coordinates: bool = False,
+        target: _PcContentTarget | None = None, check: Callable[[], None] | None = None,
     ) -> None:
         # 前台点击不主动还原原窗口；抓帧本身不要求置前。
         previous_foreground = self._user32.GetForegroundWindow()
         hwnd = None
         succeeded = False
         try:
-            hwnd = self.activate()
+            hwnd = self.activate() if target is None else target.hwnd
             self._ensure_input_allowed(hwnd)
-            rect = self._validated_rect(hwnd)
+            rect = self._validated_rect(hwnd) if target is None else target.rect
             render_point = point if content_coordinates else frame_geometry.to_render_point(point)
             if render_point is None:
                 raise RuntimeError(f"拒绝在 PC 游戏渲染区外点击：{point}")
@@ -1556,7 +1635,7 @@ class Epic7PcWindow:
                 self._check_capture_stop()
             self._last_input_at = perf_counter()
             if content_coordinates:
-                self._send_click(screen_point, check_stop=self._check_capture_stop)
+                self._send_click(screen_point, check_stop=check)
             else:
                 self._send_click(screen_point)
             succeeded = True
@@ -1633,17 +1712,7 @@ class Epic7PcWindow:
         self, point: tuple[int, int], *, check_stop: Callable[[], None] | None = None,
     ) -> None:
         """用 SendInput 注入 PC 点击，避免 mouse_event 在高 DPI 客户端错位。"""
-        desktop_width = self._user32.GetSystemMetrics(0)
-        desktop_height = self._user32.GetSystemMetrics(1)
-        x, y = point
-        move = _MouseInput(
-            round(x * 65535 / (desktop_width - 1)),
-            round(y * 65535 / (desktop_height - 1)),
-            0,
-            _MOUSEEVENTF_MOVE | _MOUSEEVENTF_ABSOLUTE,
-            0,
-            0,
-        )
+        move = self._desktop_move(point, self._virtual_desktop())
         down = _MouseInput(0, 0, 0, _MOUSEEVENTF_LEFTDOWN, 0, 0)
         up = _MouseInput(0, 0, 0, _MOUSEEVENTF_LEFTUP, 0, 0)
         if check_stop is not None:
@@ -1683,9 +1752,17 @@ class Epic7PcWindow:
         self._emit("模式=PC输入 类型=后台返回 结果=已投递")
 
     def back(self) -> None:
-        self._bound_content.clear()
+        with self._input_target() as (target, check):
+            self._back(target, check)
+
+    def _back(self, target: _PcContentTarget | None, check: Callable[[], None]) -> None:
         # 后台发送目标窗口键盘消息；前台使用系统 Esc。
         if self._input_mode == PC_INPUT_BACKGROUND:
+            if target is not None:
+                self._ensure_input_allowed(target.hwnd)
+                check()
+                self._escape_target(target)
+                return
             hwnd = self._find_window()
             self._ensure_input_allowed(hwnd)
             self._validated_rect(hwnd)
@@ -1696,8 +1773,9 @@ class Epic7PcWindow:
         hwnd = None
         succeeded = False
         try:
-            hwnd = self.activate()
+            hwnd = self.activate() if target is None else target.hwnd
             self._ensure_input_allowed(hwnd)
+            check()
             self._last_input_at = perf_counter()
             pyautogui.press("esc")
             succeeded = True

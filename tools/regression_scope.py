@@ -133,15 +133,15 @@ FILES = {
     "games/epic7/pc_canvas_evidence.py": "pc_window_fit desktop_preflight pc_capture_wgc",
     "core/pc_window_fit.py": "pc_window_fit pc_window desktop_preflight",
     "core/pc_window_recovery.py": "pc_window_fit pc_window desktop_preflight desktop_worker desktop_qt_arky",
-    "core/pc_window.py": "pc_window pc_window_background pc_live_precondition manual_stop_propagation window_capture content_target",
-    "core/window.py": "window_capture emulator_adb manual_stop_propagation content_target",
+    "core/pc_window.py": "pc_window pc_window_background pc_live_precondition manual_stop_propagation window_capture content_target default_input_guards",
+    "core/window.py": "window_capture emulator_adb manual_stop_propagation content_target default_input_guards",
     "core/pc_capture_wgc.py": "pc_capture_wgc pc_window window_capture manual_stop_propagation",
     "core/pc_capture_gdi.py": "pc_capture_gdi pc_window window_capture",
     "core/adb_raw_frame.py": "emulator_adb benchmark_shop_adb_capture",
     "core/capture_timing.py": "runtime emulator_adb pc_window pc_capture_wgc shop_refresh_runner analyze_shop_timing",
     "tools/benchmark_shop_adb_capture.py": "benchmark_shop_adb_capture",
     "tools/analyze_shop_timing.py": "analyze_shop_timing",
-    "core/emulator_adb.py": "emulator_adb emulator_discovery desktop_preflight",
+    "core/emulator_adb.py": "emulator_adb emulator_discovery desktop_preflight content_target default_input_guards",
     "core/pc_client_rules.py": "pc_client_rules desktop_preflight",
     "desktop/controller.py": "desktop_controller desktop_session desktop_worker desktop_preflight desktop_qt_arky",
     "desktop/worker.py": "desktop_worker desktop_controller desktop_qt_arky pc_window_fit",
@@ -162,15 +162,17 @@ GLOBAL = {
     "core/vision_session.py": ("F1", "invalidate note_capture vision_execution route_vision_execution", "vision_tracking"),
     "core/visual_evidence.py": ("F1", "evaluate evaluate_strict evaluate_pages truth", "visual_evidence"),
     "core/image_io.py": ("F1", "imread", "matcher unicode_paths"),
-    "core/runtime.py": ("F2", "_stop_if_requested check_stop click swipe back capture capture_unguarded "
-                        "set_capture_guard ensure_input_channel", "runtime " + SAFETY),
+    "core/content_target.py": ("F2", "task_action bind_task record_source begin_legacy_input clear discard_review _check_frame_age "
+                               "_MAX_AGE_SECONDS", "content_target default_input_guards " + SAFETY),
+    "core/runtime.py": ("F2", "_stop_if_requested check_stop check_landscape_input click swipe back capture capture_unguarded "
+                        "set_capture_guard ensure_input_channel", "runtime default_input_guards " + SAFETY),
     "games/epic7/global_popups.py": ("F2", "__call__ _find_popup", "global_popups " + SAFETY),
     "core/supervisor.py": ("F3", "can_retry record_retry admit update observe", "supervisor conclusion_gate"),
     "games/epic7/navigation.py": ("F3", "_observe_page observe navigate _transition _wait_for_page", "navigation"),
     "games/epic7/daily_tasks.py": ("F3", "ensure_at_lobby run_daily_tasks", "daily_tasks shared_pc_daily_combo"),
     "games/epic7/home_return.py": ("F3", "return_home_v2 _at_lobby", "finish_at_home home_return_failure"),
     "main.py": ("F3", "_run_daily_scoped _build_runtime",
-                "daily_tasks main_story manual_stop_propagation shared_pc_business_replay pc_window_background window_capture community"),
+                "daily_tasks main_story manual_stop_propagation shared_pc_business_replay pc_window_background window_capture community default_input_guards"),
 }
 # 测试执行和签发入口。单独的业务映射表由选测契约测试验证。
 EXECUTION = {
@@ -258,6 +260,10 @@ def _module(result, path, symbols):
         for symbol in symbols:
             if symbol == "import:frame_geometry":
                 result.add("frame_geometry vision_backend_parity")
+            elif symbol in {"FrameTemplateMeasurements", "_FrameMatchKey", "_FrameMatchValue",
+                            "_FRAME_TEMPLATE_MEASUREMENTS", "__init__", "use", "lookup", "store",
+                            "matching_extensions_active"}:
+                result.add("content_target default_input_guards lobby_battle_acceptance recognition_trace")
             elif symbol == "scan_unique_content_template":
                 result.add("content_search")
             elif symbol == "measure_raw_template_peaks":

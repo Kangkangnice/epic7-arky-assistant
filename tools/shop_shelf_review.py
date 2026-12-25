@@ -68,7 +68,8 @@ class ShelfScrollReview(Enum):
     SHELF_LOST = "shelf_lost"
 
 
-_START, _END = (1380, 798), (1380, 168)
+# Same original-content coordinates and duration as the production runner.
+_START, _END = ShopRefreshRunner._SCROLL_START, ShopRefreshRunner._SCROLL_END
 _DURATION_MS = ShopRefreshRunner._SCROLL_DURATION_MS
 
 

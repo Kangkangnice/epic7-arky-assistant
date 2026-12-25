@@ -87,6 +87,8 @@ def _runtime(
     clicks: list[tuple[tuple[int, int], str]],
     swipes: list[tuple[tuple[int, int], tuple[int, int], int]],
     logs: list[str],
+    raw_landscape_capture: bool = False,
+    landscape_input_is_content: bool = False,
 ) -> Runtime:
     frames = iter(screens)
     runtime = Runtime(
@@ -95,6 +97,8 @@ def _runtime(
         swipe=lambda start, end, duration: swipes.append((start, end, duration)),
         emit=logs.append,
         monotonic=clock.now,
+        raw_landscape_capture=raw_landscape_capture,
+        landscape_input_is_content=landscape_input_is_content,
     )
     original_click = runtime.click
 
@@ -690,8 +694,7 @@ def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
         else:
             assert 2 < len(observations) <= capture_count
             assert observations[-1] == id(frames[0])
-        return machine.phase, [(frame_geometry.to_render_point(a), frame_geometry.to_render_point(b), ms)
-                               for a, b, ms in swipes]
+        return machine.phase, [(a, b, ms) for a, b, ms in swipes]
 
     original = [replace(result, list_fingerprint=raw_list_fingerprint(image, SHOP_LIST_CONTENT_REGION))
                 for result, image in zip(measured, raw, strict=True)]
@@ -1041,6 +1044,7 @@ def test_runner_hands_off_stable_transaction_frames_to_next_scan(
         emit=logs.append,
         monotonic=clock.now,
         raw_landscape_capture=True,
+        landscape_input_is_content=True,
         stop_requested=lambda: stop_after_scroll and any(
             "目标=商店底部" in line for line in logs
         ),
@@ -1063,7 +1067,10 @@ def test_runner_hands_off_stable_transaction_frames_to_next_scan(
     else:
         assert runner.run(max_cycles=1) == 1
         assert machine.phase is ShopPhase.COMPLETE
-        assert sent_clicks == [(330, 1045), (1120, 742)]
+        assert sent_clicks == [
+            frame_geometry.to_render_point((330, 1045)),
+            frame_geometry.to_render_point((1120, 742)),
+        ]
         assert len(swipes) == 2
         assert sum("批次底部=扫描完成" in line for line in logs) == 2
     assert len(reads) == expected_reads
@@ -1159,7 +1166,7 @@ def test_scroll_only_credits_work_after_eligible_fresh_candidate(invalid_page, w
     assert result is bottom
     assert frame is frames[2] and frame is not frames[1]
     assert machine.phase is ShopPhase.SCAN_BOTTOM
-    assert swipes == [((1380, 850), (1380, 220), 500)]
+    assert swipes == [((1380, 798), (1380, 168), 500)]
     assert capture_starts[1] - capture_returns[0] == pytest.approx(work_seconds)
     assert capture_starts[2] - capture_returns[1] == pytest.approx(work_seconds)
 
@@ -1262,7 +1269,7 @@ def test_steady_shop_round_credits_capture_time_against_poll_waits(
     round_waits = 3 if stage_wait > 0 else 0
     assert (after[1] - before[1], after[2] - before[2]) == (6, round_waits)
     assert after[0] - before[0] == pytest.approx(expected)
-    assert actions[3:6] == [((1380, 850), (1380, 220), 500), (330, 1045), (1120, 742)]
+    assert actions[3:6] == [((1380, 798), (1380, 168), 500), (330, 1045), (1120, 742)]
     if timing_enabled:
         parsed = analyze(log_lines)
         assert parsed["rounds"] == 1
@@ -1761,8 +1768,11 @@ def test_scroll_strict_evidence_stops_on_rebound_or_unreadable_frame(backend, ca
         else [covered, covered, covered]
     )
     clock, clicks, swipes, logs = _Clock(), [], [], []
-    runtime = _runtime(frames, clock=clock, clicks=clicks, swipes=swipes, logs=logs)
-    runtime.raw_landscape_capture = True
+    runtime = _runtime(
+        [source, *frames], clock=clock, clicks=clicks, swipes=swipes, logs=logs,
+        raw_landscape_capture=True, landscape_input_is_content=True,
+    )
+    assert runtime.capture() is source  # 绑定当前原图帧，滑动前需已有同空间画面
     observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
     source_observation = observer.observe(source, content_pixels=True)
     assert source_observation.page is ShopPage.SHOP

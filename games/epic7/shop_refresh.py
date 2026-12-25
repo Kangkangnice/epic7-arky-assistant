@@ -477,12 +477,15 @@ class _ShopTiming:
 
     def swipe(
         self, runtime: Runtime, start: tuple[int, int], end: tuple[int, int],
-        duration_ms: int, action: str,
+        duration_ms: int, action: str, *, content_pixels: bool = False,
     ) -> None:
         started = perf_counter_ns()
         self.dispatch_attempts += 1
         try:
-            runtime.swipe(start, end, duration_ms, action)
+            if content_pixels:
+                runtime.swipe(start, end, duration_ms, action, content_pixels=True)
+            else:
+                runtime.swipe(start, end, duration_ms, action)
         finally:
             self.dispatch_ns += perf_counter_ns() - started
 
@@ -556,10 +559,12 @@ class _ShopTiming:
 
 
 class ShopRefreshRunner:
-    # 参考空间声明；经 Runtime 一次投影为内容坐标 (1380,798)->(1380,168)。
-    # x=1380 是离线双端归档验证过的无障碍列（x=1300 会被真实 PC 长商品名截断）。
-    _SCROLL_START = (1380, 850)
-    _SCROLL_END = (1380, 220)
+    # 原图内容坐标（1920×1080）声明；原图通道通过 Runtime.swipe(..., content_pixels=True)
+    # 显式发送，业务层不再依赖旧参考画布的 52px 偏移。
+    # x=1380 是双端归档验证过的货架安全列（x=1300 会被真实 PC 长商品名截断），
+    # 起终点落在货架行范围内，发送前仍按当前帧几何与整段走廊逐次校验。
+    _SCROLL_START = (1380, 798)
+    _SCROLL_END = (1380, 168)
     _SCROLL_DURATION_MS = 500
 
     def __init__(
@@ -1078,8 +1083,8 @@ class ShopRefreshRunner:
         divider = getattr(self.observer, "shelf_divider", None) if strict else None
         initial_geometry = None
         if strict:
-            content_start = frame_geometry.to_render_point(self._SCROLL_START)
-            content_end = frame_geometry.to_render_point(self._SCROLL_END)
+            content_start = self._SCROLL_START
+            content_end = self._SCROLL_END
             initial_geometry = (
                 read_geometry(source_screen, divider) if divider is not None else None
             )
@@ -1097,15 +1102,18 @@ class ShopRefreshRunner:
                     evidence={"scroll_source": source_screen},
                 )
         self.runtime.log("模式=刷书签 动作候选=scroll_bottom 尝试=1/1")
+        content_swipe = self._uses_original_capture()
+        swipe_kwargs = {"content_pixels": True} if content_swipe else {}
         with operation_basis(self.runtime, source_screen):
             if timing is None:
                 self.runtime.swipe(
-                    self._SCROLL_START, self._SCROLL_END, self._SCROLL_DURATION_MS, "shop-scroll-bottom",
+                    self._SCROLL_START, self._SCROLL_END, self._SCROLL_DURATION_MS,
+                    "shop-scroll-bottom", **swipe_kwargs,
                 )
             else:
                 timing.swipe(
                     self.runtime, self._SCROLL_START, self._SCROLL_END,
-                    self._SCROLL_DURATION_MS, "shop-scroll-bottom",
+                    self._SCROLL_DURATION_MS, "shop-scroll-bottom", **swipe_kwargs,
                 )
         deadline = self.now() + self.transaction_timeout
         motion_seen = False

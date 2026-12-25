@@ -8,7 +8,7 @@ import numpy as np
 
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.supervisor import StableObservation, meaningful_change
 
 
@@ -160,6 +160,16 @@ class BattleSupervisor:
         self.label = config.mode_label or config.mode
         self.now = now
         self.sleep = sleep
+
+    def _click(self, point: tuple[int, int], action: str) -> None:
+        """Send original-frame battle actions through the explicit content interface."""
+        if getattr(self.runtime, "raw_landscape_capture", False) is not True:
+            self.runtime.click(point, action)
+            return
+        content_point = frame_geometry.to_render_point(point)
+        if content_point is None:
+            raise SceneEvidenceUnconfirmed(f"战斗动作点落在原图之外，未发出输入：{action}")
+        self.runtime.click(content_point, action, content_pixels=True)
 
     def _fail(self, label: str, message: str, screen: np.ndarray) -> NoReturn:
         """记录诊断并抛出异常；NoReturn 表明调用点在此终止，
@@ -396,7 +406,7 @@ class BattleSupervisor:
                             )
                             if callable(note):
                                 note(True)
-                        self.runtime.click(action_point, action_name)
+                        self._click(action_point, action_name)
                         allowed_action_clicked_at = current
                         business_at = current
                     elif (
@@ -496,7 +506,7 @@ class BattleSupervisor:
                                 f"尝试={auto_clicks}/4 依据=自动关闭来源连续=2 "
                                 f"证据={observation.auto_evidence or '未标注'}"
                             )
-                            self.runtime.click(
+                            self._click(
                                 observation.auto_point, "enable-auto-battle"
                             )
                             auto_clicked_at = current

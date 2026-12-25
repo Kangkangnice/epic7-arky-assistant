@@ -1,5 +1,6 @@
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -15,7 +16,7 @@ from auto_game_unified.core.battle_supervisor import (
     valid_game_frame_content,
 )
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 
 
 @pytest.mark.parametrize(("dark", "light", "expected"), [(2, 13, True), (3, 12, False), (0, 0, False)])
@@ -53,6 +54,107 @@ def test_content_validity_keeps_legacy_physical_edges_without_building_canvas(mo
     assert not valid_game_frame_content(np.zeros_like(render))
     with pytest.raises(ValueError, match="raw game RGB"):
         valid_game_frame_content(legacy)
+
+
+def _raw_battle_runtime(clicks):
+    base = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    base[::40, ::40] = 200
+    counter = iter(range(200))
+
+    def frame():
+        index = next(counter)
+        current = base.copy()
+        current[40:80, 40:80] = (index * 23) % 255
+        return current
+
+    runtime = Runtime(
+        frame, clicks.append, raw_landscape_capture=True,
+        landscape_input_is_content=True, emit=lambda _: None,
+    )
+    runtime.failure_history = Mock()
+    runtime.capture()
+    return runtime
+
+
+def _raw_supervisor(runtime, observations):
+    clock = FakeClock()
+    config = BattleConfig(
+        mode="test",
+        poll_seconds=1,
+        entry_absolute_seconds=5,
+        no_activity_seconds=5,
+        no_business_progress_seconds=15,
+        absolute_seconds=20,
+        unrecognized_seconds=3,
+        black_seconds=3,
+        heartbeat_seconds=2,
+    )
+    supervisor = BattleSupervisor(
+        runtime, RecoveryGate(), config, now=clock.now, sleep=clock.sleep,
+    )
+    iterator = iter(observations)
+    return supervisor, lambda screen, previous: next(iterator)
+
+
+def test_raw_supervisor_sends_auto_and_allowed_action_as_content_points():
+    manual = BattleObservation(
+        False, True, False, True, AutoBattleState.MANUAL, auto_point=(1690, 96),
+    )
+    auto = replace(manual, auto_state=AutoBattleState.AUTO, auto_point=None)
+    result = replace(auto, battle_visible=False, result_visible=True)
+    clicks = []
+    runtime = _raw_battle_runtime(clicks)
+    supervisor, observe = _raw_supervisor(
+        runtime, [manual, manual, auto, auto, result, result],
+    )
+    assert supervisor.run(observe, cycle=1) is BattleOutcome.RESULT_REACHED
+    assert clicks == [(1690, 44)]
+    ops = runtime.failure_history.record_operation.call_args_list
+    assert [(op.args[2]["point"], op.kwargs["point_coordinate_space"]) for op in ops] == [
+        ((1690, 44), "game_content_px"),
+    ]
+
+    start = BattleObservation(
+        True, False, False, True, AutoBattleState.UNKNOWN,
+        allowed_action=("battle-start", (1258, 1043)),
+    )
+    auto_start = BattleObservation(False, True, False, True, AutoBattleState.AUTO)
+    result_start = replace(auto_start, battle_visible=False, result_visible=True)
+    clicks = []
+    runtime = _raw_battle_runtime(clicks)
+    supervisor, observe = _raw_supervisor(
+        runtime, [start, start, auto_start, auto_start, result_start, result_start],
+    )
+    assert supervisor.run(observe, cycle=1) is BattleOutcome.RESULT_REACHED
+    assert clicks == [(1258, 991)]
+    ops = runtime.failure_history.record_operation.call_args_list
+    assert [(op.args[2]["point"], op.kwargs["point_coordinate_space"]) for op in ops] == [
+        ((1258, 991), "game_content_px"),
+    ]
+
+
+def test_raw_supervisor_rejects_point_outside_original_content_without_input():
+    bad = BattleObservation(
+        False, True, False, True, AutoBattleState.MANUAL, auto_point=(1690, 30),
+    )
+    clicks = []
+    runtime = _raw_battle_runtime(clicks)
+    supervisor, observe = _raw_supervisor(runtime, [bad, bad, bad])
+    with pytest.raises(SceneEvidenceUnconfirmed, match="原图之外"):
+        supervisor.run(observe, cycle=1)
+    assert clicks == []
+
+
+def test_auto_already_on_ignores_a_stray_auto_point():
+    auto = BattleObservation(
+        False, True, False, True, AutoBattleState.AUTO, auto_point=(1690, 96),
+    )
+    result = replace(auto, battle_visible=False, result_visible=True, auto_point=None)
+    supervisor, gate, observe, clicks, _logs, _diagnostics = make_supervisor(
+        [auto, auto, result, result],
+    )
+    assert supervisor.run(observe, cycle=1) is BattleOutcome.RESULT_REACHED
+    assert clicks == []
 
 def test_default_battle_budgets():
     config = BattleConfig(mode="test")

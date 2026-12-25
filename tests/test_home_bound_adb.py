@@ -120,7 +120,7 @@ class _Replay:
         elif args[:3] == ["-t", "11", "exec-out"] and args[3].endswith('exec screencap -d "$physical" -p'):
             phase = self.transient.pop(0) if self.transient else self.phase
             self.captures.append((phase, None))
-            data = b"518\n" + self.pngs[phase]
+            data = b"518|a11:4321:u0a10178\n" + self.pngs[phase]
         elif args[:3] == ["-t", "11", "shell"] and args[3].endswith("exec input keyboard -d 0 keyevent 4"):
             self.sent_keys += 1
             assert '[ "$physical" = "518" ]' in args[3]

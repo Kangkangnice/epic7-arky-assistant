@@ -27,7 +27,7 @@ import numpy as np
 import psutil
 
 from . import frame_geometry
-from .adb_connection import is_loopback_serial
+from .adb_connection import PNG_FILE_BINDING_PATTERN, WINDOW_SESSION_PATTERN, is_loopback_serial
 from .adb_png_recovery import decode_verified_png, recover_png
 from .adb_raw_frame import RawFrameError, decode_opaque_rgba_bgr
 from .capture_timing import capture_part
@@ -416,14 +416,36 @@ class AdbDeviceSpec:
 
 @dataclass(frozen=True, slots=True)
 class AdbContentTarget:
-    """Selected ADB server transport, boot and game process used by native content."""
+    """The game window session on one ADB transport, Android boot and display."""
 
     serial: str
     transport_id: int
     boot: str
     package: str
-    pid: int
     physical_display: str = ""
+    window_session: str = ""
+
+
+def _bound_content_response(
+    target: AdbContentTarget, response: bytes,
+) -> tuple[AdbContentTarget, bytes]:
+    """Accept a display and exact WindowManager session marker before any payload."""
+    marker, separator, payload = response.partition(b"\n")
+    display, delim, session = marker.removesuffix(b"\r").partition(b"|")
+    if not separator or not delim or not re.fullmatch(rb"[0-9]{1,20}", display):
+        raise RuntimeError("同会话抓图未返回有效显示器及窗口身份")
+    try:
+        session_text = session.decode("ascii")
+    except UnicodeDecodeError:
+        raise RuntimeError("同会话抓图未返回有效窗口身份") from None
+    if not re.fullmatch(WINDOW_SESSION_PATTERN, session_text):
+        raise RuntimeError("同会话抓图未返回有效窗口身份")
+    actual = replace(target, physical_display=display.decode("ascii"), window_session=session_text)
+    if (target.physical_display and target.physical_display != actual.physical_display) or (
+        target.window_session and target.window_session != actual.window_session
+    ):
+        raise RuntimeError("模拟器同会话取图目标变化，停止运行")
+    return actual, payload
 
 
 def _boot_identity_digest(result: subprocess.CompletedProcess) -> str:
@@ -869,16 +891,21 @@ class AdbEmulatorClient:
 
     def png_file_binding(self) -> str:
         target = self._png_file_target
-        return f"{target.transport_id}:{target.pid}:{target.physical_display}" if target else ""
+        return (
+            f"{target.transport_id}:{target.physical_display}:{target.window_session}"
+            if target else ""
+        )
 
     def restore_png_file_binding(self, binding: str) -> None:
         """Reuse the proven preflight transport only for that same live session."""
-        if not binding or not self.boot_identity:
+        if not self.boot_identity or not re.fullmatch(PNG_FILE_BINDING_PATTERN, binding):
             return
-        transport, pid, display = binding.split(":")
+        transport, display, window_session = binding.split(":", 2)
         target = self.content_target()
-        if (str(target.transport_id), str(target.pid)) == (transport, pid):
-            self._png_file_target = replace(target, physical_display=display)
+        if str(target.transport_id) == transport:
+            self._png_file_target = replace(
+                target, physical_display=display, window_session=window_session,
+            )
 
     def _capture_png_file(self, target: AdbContentTarget) -> np.ndarray:
         """Capture a new file on the guarded game display, then pull via the same transport."""
@@ -894,12 +921,9 @@ class AdbEmulatorClient:
         try:
             with capture_part("adb_png", transport="PNG文件"):
                 result = self._run_content_target(target, command, read=True, timeout=_ADB_TIMEOUT, png_recovery=True)
-                display, _, receipt = (result.stdout or b"").partition(b"\n")
-                display = display.removesuffix(b"\r")
-                if (not re.fullmatch(rb"[0-9]+", display) or receipt != b"ARKY_CAPTURE_OK"
-                        or result.stderr or (target.physical_display and display.decode("ascii") != target.physical_display)):
+                bound, receipt = _bound_content_response(target, result.stdout or b"")
+                if receipt != b"ARKY_CAPTURE_OK" or result.stderr:
                     raise RuntimeError("模拟器文件截图未返回有效回执")
-                bound = replace(target, physical_display=display.decode("ascii"))
                 with TemporaryDirectory(prefix="arky-png-") as directory:
                     local = Path(directory) / "frame.png"
                     pulled = self._runner(
@@ -913,8 +937,9 @@ class AdbEmulatorClient:
                 # Revalidate the same display after transfer, not a different
                 # game instance that happens to have the same resolution.
                 verified = self._run_content_target(bound, "true", read=True, timeout=_ADB_TIMEOUT, png_recovery=True)
-                if (verified.stdout or b"").strip() != display or verified.stderr:
-                    raise RuntimeError("模拟器文件截图的显示器已变化")
+                confirmed, extra = _bound_content_response(bound, verified.stdout or b"")
+                if confirmed != bound or extra or verified.stderr:
+                    raise RuntimeError("模拟器文件截图的显示器或窗口会话已变化")
             with capture_part("decode"):
                 frame = decode_verified_png(data)
             if frame is None or tuple(frame.shape[1::-1]) != frame_geometry.RENDER_SIZE:
@@ -1032,10 +1057,10 @@ class AdbEmulatorClient:
                 )
         except (OSError, subprocess.SubprocessError):
             raise RawFrameError("模拟器同会话取图调用失败") from None
-        returned_display, _, raw = (result.stdout or b"").partition(b"\n")
-        # Old ADB servers may not propagate remote exit status. A missing or
-        # different identity marker is not a format failure and may not fall back.
-        if returned_display != display.encode("ascii"):
+        # Identity is separate from frame format; an unconfirmed target may
+        # not fall back to a different PNG capture.
+        actual, raw = _bound_content_response(target, result.stdout or b"")
+        if actual != target:
             raise RuntimeError("秘密商店取图目标变化，停止运行")
         if result.stderr:
             raise RawFrameError("模拟器同会话取图失败")
@@ -1067,10 +1092,10 @@ class AdbEmulatorClient:
         boot = _boot_identity_digest(result)
         if not boot or (self.boot_identity and boot != self.boot_identity):
             raise RuntimeError("无法确认原模拟器的 Android 启动身份")
-        package, pid = self.device.game_package, self.device.game_pid
-        if package not in GAME_PACKAGES or type(pid) is not int or pid <= 0:
-            raise RuntimeError("无法确认内容输入的游戏进程")
-        return AdbContentTarget(self.device.serial, transport_id, boot, package, pid)
+        package = self.device.game_package
+        if package not in GAME_PACKAGES:
+            raise RuntimeError("无法确认内容输入的游戏应用")
+        return AdbContentTarget(self.device.serial, transport_id, boot, package)
 
     def _run_content_target(
         self, target: AdbContentTarget, command: str, *, read: bool = False,
@@ -1080,78 +1105,105 @@ class AdbEmulatorClient:
     ) -> subprocess.CompletedProcess:
         """公共同会话契约；商店与固定点工具仅显式选用横屏视口兼容，其他调用不变。"""
         if (
-            (target.serial, target.package, target.pid)
-            != (self.device.serial, self.device.game_package, self.device.game_pid)
+            (target.serial, target.package)
+            != (self.device.serial, self.device.game_package)
             or self._content_transport() != target.transport_id
             or (self.boot_identity and self.boot_identity != target.boot)
             or not re.fullmatch(r"[0-9a-f]{64}", target.boot)
             or target.package not in GAME_PACKAGES
-            or type(target.pid) is not int or target.pid <= 0
+            or (target.window_session and not re.fullmatch(WINDOW_SESSION_PATTERN, target.window_session))
+            or (not read and not target.window_session)
         ):
             raise RuntimeError("模拟器的内容目标已变化，已拒绝抓图或输入")
-        # Check boot and process on the same shell and -t transport as the
-        # operation; a stale transport must not fall back to a serial or reconnect.
+        # The operation and identity checks share one shell and transport.
+        # ADB exec-out does not reliably carry a remote shell exit status.
         guard = (
-            'read -r boot < /proc/sys/kernel/random/boot_id || exit 41; '
-            'sum=$(printf "%s" "$boot" | sha256sum) || exit 41; '
-            f'[ "${{sum%% *}}" = "{target.boot}" ] || exit 42; '
-            f'[ "$(pidof {target.package})" = "{target.pid}" ] || exit 43; '
+            'guard_fail() { printf "ARKY_GUARD_%s\\n" "$1"; exit "$1"; }; '
+            'read -r boot < /proc/sys/kernel/random/boot_id || guard_fail 41; '
+            'sum=$(printf "%s" "$boot" | sha256sum) || guard_fail 41; '
+            f'[ "${{sum%% *}}" = "{target.boot}" ] || guard_fail 42; '
         )
         # This pilot only understands one unscaled landscape default display.
         # Refuse absent or multiple display/focus records rather than guessing
         # which display was captured or allowing Android to choose the tap target.
         guard += (
-            'window_dump=$(dumpsys window) || exit 44; '
-            'focus=$(printf "%s\\n" "$window_dump" | grep -E "^ *mCurrentFocus=") || exit 44; '
-            'top=$(printf "%s\\n" "$window_dump" | grep -E "^ *mTopFocusedDisplayId=") || exit 44; '
-            'case "$top" in *mTopFocusedDisplayId=0) ;; *) exit 44;; esac; '
-            '[ "$(printf "%s\\n" "$top" | wc -l)" -eq 1 ] || exit 44; '
-            '[ "$(printf "%s\\n" "$focus" | wc -l)" -eq 1 ] || exit 44; '
-            f'case "$focus" in *" {target.package}/"*) ;; *) exit 44;; esac; '
+            'window_dump=$(dumpsys window) || guard_fail 44; '
+            'focus=$(printf "%s\\n" "$window_dump" | grep -E "^ *mCurrentFocus=") || guard_fail 44; '
+            'top=$(printf "%s\\n" "$window_dump" | grep -E "^ *mTopFocusedDisplayId=") || guard_fail 44; '
+            'case "$top" in *mTopFocusedDisplayId=0) ;; *) guard_fail 44;; esac; '
+            '[ "$(printf "%s\\n" "$top" | wc -l)" -eq 1 ] || guard_fail 44; '
+            '[ "$(printf "%s\\n" "$focus" | wc -l)" -eq 1 ] || guard_fail 44; '
+            f'case "$focus" in *" {target.package}/"*) ;; *) guard_fail 44;; esac; '
         )
+        # Reuse the already-read WindowManager dump. The focus window ID
+        # selects its own display, Session and package records (AOSP WindowState.dump).
+        # Do not bind a window title or ID across frames; the session survives
+        # legitimate activity/window changes within the same app process.
+        guard += (
+            'focused=${focus#*=}; win=${focused#Window\\{}; win=${win%% *}; '
+            'case "$win" in ""|*[!0-9a-fA-F]*) guard_fail 46;; esac; '
+            'record=$(printf "%s\\n" "$window_dump" | grep -A 2 -E '
+            '"^[[:space:]]*Window #[0-9]+ Window\\{$win ") || guard_fail 46; '
+            'nl=\'\n\'; header=${record%%"$nl"*}; tail=${record#*"$nl"}; '
+            '[ "$tail" != "$record" ] || guard_fail 46; '
+            'session_line=${tail%%"$nl"*}; owner_line=${tail#*"$nl"}; '
+            '[ "$owner_line" != "$tail" ] || guard_fail 46; '
+            'case "$owner_line" in *"$nl"*) guard_fail 46;; esac; '
+            'header=${header#"${header%%[![:space:]]*}"}; header=Window${header#* Window}; '
+            '[ "$header" = "$focused:" ] || guard_fail 46; '
+            'session_line=${session_line#"${session_line%%[![:space:]]*}"}; '
+            'case "$session_line" in "mDisplayId=0 "*"mSession=Session{"*"} "*) ;; *) guard_fail 46;; esac; '
+            'session=${session_line#*mSession=Session\\{}; session=${session%%\\}*}; '
+            'case "$session" in *" "*) ;; *) guard_fail 46;; esac; '
+            'session="${session%% *}:${session#* }"; '
+            'owner_line=${owner_line#"${owner_line%%[![:space:]]*}"}; '
+            f'case "$owner_line" in "mOwnerUid="*" package={target.package} "*) ;; *) guard_fail 46;; esac; '
+        )
+        if target.window_session:
+            guard += f'[ "$session" = "{target.window_session}" ] || guard_fail 46; '
         if shop_trial or fixed_point or png_recovery:
             # 显式选用的横屏视口兼容：归一化前导空格和重复记录，校验实际画布及方向；
             # 不区分模拟器品牌，普通绑定内容调用保持公共判据。
             guard += (
-                'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=" | sed "s/^ *//") || exit 45; '
-                'viewports=$(printf "%s\\n" "$viewports" | sort -u) || exit 45; '
-                '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || exit 45; '
+                'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=" | sed "s/^ *//") || guard_fail 45; '
+                'viewports=$(printf "%s\\n" "$viewports" | sort -u) || guard_fail 45; '
+                '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || guard_fail 45; '
                 'vp_ok=0; for o in 0 1 3; do '
                 'case "$viewports" in *"Viewport INTERNAL: displayId=0, "*'
                 '"orientation=$o, logicalFrame=[0, 0, 1920, 1080], "'
                 '"physicalFrame=[0, 0, 1920, 1080], "*) vp_ok=1;; esac; '
-                'done; [ "$vp_ok" = 1 ] || exit 45; '
+                'done; [ "$vp_ok" = 1 ] || guard_fail 45; '
             )
         else:
             guard += (
-                'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=") || exit 45; '
-                '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || exit 45; '
+                'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=") || guard_fail 45; '
+                '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || guard_fail 45; '
                 'case "$viewports" in *"Viewport INTERNAL: displayId=0, "*'
                 '"orientation=0, logicalFrame=[0, 0, 1920, 1080], "'
-                '"physicalFrame=[0, 0, 1920, 1080], "*) ;; *) exit 45;; esac; '
+                '"physicalFrame=[0, 0, 1920, 1080], "*) ;; *) guard_fail 45;; esac; '
             )
         guard += (
-            'case "$viewports" in *"uniqueId=local:"*) ;; *) exit 45;; esac; '
+            'case "$viewports" in *"uniqueId=local:"*) ;; *) guard_fail 45;; esac; '
             'physical=${viewports#*uniqueId=local:}; physical=${physical%%,*}; '
-            'case "$physical" in ""|*[!0-9]*) exit 45;; esac; '
+            'case "$physical" in ""|*[!0-9]*) guard_fail 45;; esac; '
         )
         if not read or ((shop_trial or fixed_point or png_recovery) and target.physical_display):
             if not re.fullmatch(r"[0-9]+", target.physical_display):
                 raise RuntimeError("模拟器缺少同一内容显示器的抓图证明")
-            guard += f'[ "$physical" = "{target.physical_display}" ] || exit 45; '
+            guard += f'[ "$physical" = "{target.physical_display}" ] || guard_fail 45; '
         if fixed_point:
             # The user picks from the approved 280-DPI image. Reject a later
             # Android density change before sending to that fixed pixel.
             guard += (
-                'density=$(wm density) || exit 45; '
+                'density=$(wm density) || guard_fail 45; '
                 'base=$(printf "%s\\n" "$density" | sed -n "s/^Physical density: //p"); '
                 'over=$(printf "%s\\n" "$density" | sed -n "s/^Override density: //p"); '
-                'case "$base" in ""|*[!0-9]*) exit 45;; esac; '
-                'case "$over" in *[!0-9]*) exit 45;; esac; '
-                f'[ "${{over:-$base}}" = "{REQUIRED_DISPLAY_DENSITY}" ] || exit 45; '
+                'case "$base" in ""|*[!0-9]*) guard_fail 45;; esac; '
+                'case "$over" in *[!0-9]*) guard_fail 45;; esac; '
+                f'[ "${{over:-$base}}" = "{REQUIRED_DISPLAY_DENSITY}" ] || guard_fail 45; '
             )
         if read:
-            guard += 'printf "%s\\n" "$physical"; '
+            guard += 'printf "%s|%s\\n" "$physical" "$session"; '
         if after_validation is not None:
             after_validation()
         # A positive shell receipt avoids counting a rejected guard as a click
@@ -1166,6 +1218,19 @@ class AdbEmulatorClient:
                        guarded_command],
             **({"timeout": timeout} if timeout is not None else {}),
         )
+        # Some exec-out transports report success even when the guard stopped.
+        # A stage marker is emitted only on rejection, never with valid pixels.
+        marker = (result.stdout or b"")[:32].partition(b"\n")[0].removesuffix(b"\r")
+        stages = {
+            b"ARKY_GUARD_41": "启动身份读取",
+            b"ARKY_GUARD_42": "启动身份不一致",
+            b"ARKY_GUARD_44": "前台窗口或逻辑显示器",
+            b"ARKY_GUARD_45": "物理显示器或画布",
+            b"ARKY_GUARD_46": "前台窗口会话",
+        }
+        if marker in stages:
+            note("adb_content_guard_rejected", stage=stages[marker])
+            raise RuntimeError(f"模拟器同会话操作失败，校验阶段={stages[marker]}，未重试")
         # Do not leak boot identity, script text, or client stderr from this path.
         if result.returncode != 0 or (not read and any(
             marker in _output_bytes(result).lower() for marker in _INPUT_FAILURE_MARKERS
@@ -1183,15 +1248,13 @@ class AdbEmulatorClient:
             **_shop_binding_options(shop_trial),
             **_fixed_point_binding_options(fixed_point),
         )
-        display, _, raw = (result.stdout or b"").partition(b"\n")
-        # Some older exec-out implementations don't propagate a remote exit
-        # status. A guard failure still yields no valid PNG and cannot authorize.
-        if not re.fullmatch(rb"[0-9]+", display) or not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        actual, raw = _bound_content_response(target, result.stdout or b"")
+        if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
             raise RuntimeError("同会话抓图未返回 PNG")
         frame = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
         if frame is None or tuple(frame.shape[1::-1]) != frame_geometry.RENDER_SIZE:
             raise RuntimeError("同会话画面不符合横屏内容尺寸")
-        return frame, replace(target, physical_display=display.decode("ascii"))
+        return frame, actual
 
     def click_content_target(
         self, target: AdbContentTarget, point: tuple[int, int], *,

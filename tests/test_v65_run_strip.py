@@ -306,7 +306,7 @@ def test_bubble_dismissal_waits_for_the_pointer_to_leave_the_bridge(qt_app, monk
     from PySide6.QtCore import QEvent, QPoint
     from PySide6.QtGui import QCursor
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QLabel, QWidget
+    from PySide6.QtWidgets import QTextEdit, QWidget
 
     from auto_game_unified.desktop_qt import brand
     from auto_game_unified.desktop_qt.floating import FloatingRunner
@@ -322,11 +322,11 @@ def test_bubble_dismissal_waits_for_the_pointer_to_leave_the_bridge(qt_app, monk
         QTest.mouseMove(runner.panel, QPoint(60, 40))
         bubble = runner.panel.findChild(QWidget, "runStripBubble")
         log_bubble = runner.panel.findChild(QWidget, "runStripLogBubble")
-        log_line = log_bubble.findChild(QLabel, "runStripLogLine")
+        log_line = log_bubble.findChild(QTextEdit, "runStripLogText")
         assert bubble is not None and bubble.isVisible()
         assert log_bubble.isVisible() and not log_line.isVisible()
         QTest.qWait(390)
-        assert log_line.isVisible() and log_line.text() == "10:20:30  进入路线"
+        assert log_line.isVisible() and log_line.toPlainText() == "10:20:30  进入路线"
         assert log_bubble.grab().toImage().pixelColor(log_bubble.rect().center()).alpha() > 0
         QCursor.setPos(bubble.frameGeometry().topLeft() - QPoint(3, 3))
         qt_app.sendEvent(runner.panel, QEvent(QEvent.Leave))
@@ -347,7 +347,7 @@ def test_hover_log_shows_only_the_last_five_received_lines_and_resets(qt_app, mo
 
     from PySide6.QtCore import QPoint
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QLabel, QWidget
+    from PySide6.QtWidgets import QTextEdit, QWidget
 
     from auto_game_unified.desktop_qt import brand
     from auto_game_unified.desktop_qt.floating import FloatingRunner
@@ -366,17 +366,18 @@ def test_hover_log_shows_only_the_last_five_received_lines_and_resets(qt_app, mo
         actions = runner.panel.findChild(QWidget, "runStripBubble")
         logs = runner.panel.findChild(QWidget, "runStripLogBubble")
         assert actions.isVisible() and logs.isVisible()
-        rows = logs.findChildren(QLabel, "runStripLogLine")
-        assert [row.text() for row in rows] == [
+        text = logs.findChild(QTextEdit, "runStripLogText")
+        assert text.toPlainText().splitlines() == [
             f"10:01:0{number}  运行日志 {number}" for number in range(2, 7)
         ]
         runner.append_log("<运行结束>\n11:15:09 最后一条")
-        assert rows[-1].text() == "11:15:09  最后一条"
-        assert re.fullmatch(r"\d{2}:\d{2}:\d{2}  <运行结束>", rows[-2].text())
-        assert rows[0].text() == "10:01:04  运行日志 4"
+        rows = text.toPlainText().splitlines()
+        assert rows[-1] == "11:15:09  最后一条"
+        assert re.fullmatch(r"\d{2}:\d{2}:\d{2}  <运行结束>", rows[-2])
+        assert rows[0] == "10:01:04  运行日志 4"
 
         runner.start_run(ROUTES)
-        assert all(not row.text() for row in rows)
+        assert not text.toPlainText()
         runner.hide_all()
         assert not actions.isVisible() and not logs.isVisible()
     finally:
@@ -489,7 +490,7 @@ def test_hover_log_fits_by_the_plaque_and_stays_open_across_the_gap(qt_app, monk
 def test_hover_log_keeps_fixed_height_and_wraps_long_lines(qt_app, monkeypatch):
     from PySide6.QtCore import QPoint
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QLabel, QWidget
+    from PySide6.QtWidgets import QTextEdit, QWidget
 
     from auto_game_unified.desktop_qt import brand
     from auto_game_unified.desktop_qt.floating import _LOG_HEIGHT, FloatingRunner
@@ -505,17 +506,129 @@ def test_hover_log_keeps_fixed_height_and_wraps_long_lines(qt_app, monkeypatch):
         QTest.mouseMove(runner.panel, QPoint(61, 44))
         qt_app.processEvents()
         logs = runner.panel.findChild(QWidget, "runStripLogBubble")
-        rows = logs.findChildren(QLabel, "runStripLogLine")
+        text = logs.findChild(QTextEdit, "runStripLogText")
         assert logs.isVisible()
         assert logs.height() == _LOG_HEIGHT
 
         runner.append_log(long_line)
         qt_app.processEvents()
         assert logs.height() == _LOG_HEIGHT
-        long_row = next(row for row in rows if row.accessibleName() == long_line)
-        assert long_row.wordWrap()
-        assert long_row.text() == long_line
-        assert long_row.heightForWidth(long_row.width()) > 16
+        from PySide6.QtGui import QTextOption
+        assert text.wordWrapMode() == QTextOption.WrapAtWordBoundaryOrAnywhere
+        assert text.toPlainText().splitlines()[-1] == long_line
+        assert text.document().lastBlock().layout().lineCount() > 1
+    finally:
+        runner.hide_all()
+        runner.animation.stop()
+
+
+def test_indeterminate_ring_uses_time_based_animation_only_while_visible(qt_app, monkeypatch):
+    from PySide6.QtCore import QVariantAnimation
+    from PySide6.QtWidgets import QWidget
+    from auto_game_unified.desktop_qt import brand
+    from auto_game_unified.desktop_qt.floating import _ProgressRing
+
+    monkeypatch.setattr(brand, "motion_enabled", lambda: True)
+    parent = QWidget()
+    ring = _ProgressRing(parent, 38, "当前任务进度")
+    try:
+        ring.set_value("运行", None, "#e2b964", moving=True)
+        assert ring._spin.state() == QVariantAnimation.Stopped
+        parent.show()
+        qt_app.processEvents()
+        assert ring._spin.state() == QVariantAnimation.Running
+        assert ring._spin.duration() == 1300
+        assert ring._spin.loopCount() == -1
+        ring._spin.setCurrentTime(325)
+        assert ring._angle == pytest.approx(90)
+        ring.set_value("运行", None, "#e2b964", moving=True)
+        assert ring._spin.currentTime() == 325  # Refresh does not reset the revolution.
+        ring._spin.setCurrentTime(650)
+        assert ring._angle == pytest.approx(180)
+        parent.hide()
+        qt_app.processEvents()
+        assert ring._spin.state() == QVariantAnimation.Stopped
+        parent.show()
+        qt_app.processEvents()
+        assert ring._spin.state() == QVariantAnimation.Running
+        ring.set_value("50%", .5, "#e2b964", moving=True)
+        assert ring._spin.state() == QVariantAnimation.Stopped
+        ring.set_value("100%", 1.0, "#e2b964")
+        assert ring._spin.state() == QVariantAnimation.Stopped
+        assert ring.accessibleDescription() == "100%"
+    finally:
+        parent.close()
+
+
+def test_indeterminate_ring_respects_reduced_motion(qt_app, monkeypatch):
+    from PySide6.QtCore import QVariantAnimation
+    from PySide6.QtWidgets import QWidget
+    from auto_game_unified.desktop_qt import brand
+    from auto_game_unified.desktop_qt.floating import _ProgressRing
+
+    monkeypatch.setattr(brand, "motion_enabled", lambda: False)
+    parent = QWidget()
+    ring = _ProgressRing(parent, 38, "当前任务进度")
+    try:
+        parent.show()
+        ring.set_value("运行", None, "#e2b964", moving=True)
+        qt_app.processEvents()
+        assert ring._spin.state() == QVariantAnimation.Stopped
+        assert ring.accessibleDescription() == "运行"
+    finally:
+        parent.close()
+
+
+def test_log_bubble_keeps_all_records_and_follows_latest_when_full(qt_app, monkeypatch):
+    from PySide6.QtGui import QTextCursor
+    from PySide6.QtTest import QTest
+    from auto_game_unified.desktop_qt import brand
+    from auto_game_unified.desktop_qt.floating import _LOG_HEIGHT, _LOG_ROW_HEIGHT, FloatingRunner
+
+    monkeypatch.setattr(brand, "motion_enabled", lambda: False)
+    runner = FloatingRunner((240, 100))
+    lines = [
+        "12:00:01  较短记录",
+        "12:00:02  " + "上一条长日志不能被隐藏" * 5,
+        "12:00:03  " + "a" * 200,  # A token without whitespace must also wrap.
+        "12:00:04  " + "最新长日志应当完整换行" * 7,
+        "12:00:05  处理完毕",
+    ]
+    try:
+        runner.start_run(ROUTES)
+        runner.show_strip()
+        runner.panel._show_actions()
+        bubble = runner.panel._log_bubble
+        bubble.set_lines(lines)
+        QTest.qWait(50)
+        text = bubble._scroll
+        assert bubble.height() == _LOG_HEIGHT
+        assert text.toPlainText().splitlines() == lines
+        assert text.document().size().width() <= text.viewport().width() + 1
+        assert text.document().findBlockByNumber(2).layout().lineCount() > 1
+        bar = text.verticalScrollBar()
+        assert bar.maximum() > 0
+        assert bar.value() == bar.maximum()
+        end = QTextCursor(text.document())
+        end.movePosition(QTextCursor.End)
+        assert abs(text.cursorRect(end).bottom() - text.viewport().height()) <= 5
+        bar.setValue(0)
+        qt_app.processEvents()
+        first = text.cursorRect(QTextCursor(text.document()))
+        assert bar.value() == bar.minimum()
+        # Native font leading differs between Windows and Linux. The first
+        # record must be fully visible without wasting an entire row.
+        assert text.viewport().rect().contains(first)
+        assert 0 <= first.top() < _LOG_ROW_HEIGHT
+        more = lines[1:] + ["12:00:06  新日志"]
+        bubble.set_lines(more)
+        QTest.qWait(50)
+        assert text.toPlainText().splitlines() == more
+        assert bar.value() == 0
+        bar.setValue(bar.maximum())
+        bubble.set_lines(more[1:] + ["12:00:07  更新一条"])
+        QTest.qWait(50)
+        assert bar.value() == bar.maximum()
     finally:
         runner.hide_all()
         runner.animation.stop()

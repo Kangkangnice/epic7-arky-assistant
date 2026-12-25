@@ -583,7 +583,7 @@ def test_log_bubble_keeps_all_records_and_follows_latest_when_full(qt_app, monke
     from PySide6.QtGui import QTextCursor
     from PySide6.QtTest import QTest
     from auto_game_unified.desktop_qt import brand
-    from auto_game_unified.desktop_qt.floating import _LOG_HEIGHT, FloatingRunner
+    from auto_game_unified.desktop_qt.floating import _LOG_HEIGHT, _LOG_ROW_HEIGHT, FloatingRunner
 
     monkeypatch.setattr(brand, "motion_enabled", lambda: False)
     runner = FloatingRunner((240, 100))
@@ -614,7 +614,12 @@ def test_log_bubble_keeps_all_records_and_follows_latest_when_full(qt_app, monke
         assert abs(text.cursorRect(end).bottom() - text.viewport().height()) <= 5
         bar.setValue(0)
         qt_app.processEvents()
-        assert text.cursorRect(QTextCursor(text.document())).top() <= 2
+        first = text.cursorRect(QTextCursor(text.document()))
+        assert bar.value() == bar.minimum()
+        # Native font leading differs between Windows and Linux. The first
+        # record must be fully visible without wasting an entire row.
+        assert text.viewport().rect().contains(first)
+        assert 0 <= first.top() < _LOG_ROW_HEIGHT
         more = lines[1:] + ["12:00:06  新日志"]
         bubble.set_lines(more)
         QTest.qWait(50)

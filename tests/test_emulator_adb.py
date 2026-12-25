@@ -470,8 +470,10 @@ class AdbEmulatorClientTests(unittest.TestCase):
         raw = _png_bytes()
         transport = 11
         display = b"1234"
+        session = b"a11:4321:u0a10178"
+        marker = display + b"|" + session + b"\n"
         game = self.device
-        target = AdbContentTarget(game.serial, transport, boot, game.game_package, game.game_pid)
+        target = AdbContentTarget(game.serial, transport, boot, game.game_package)
 
         def runner(_adb, args, **_kw):
             self.calls.append(args)
@@ -492,9 +494,10 @@ class AdbEmulatorClientTests(unittest.TestCase):
             self.assertTrue(kw["read"] and kw["png_recovery"])
             if command == "true":
                 self.assertEqual(t.physical_display, display.decode())
-                return _result(stdout=display + b"\n")
+                self.assertEqual(t.window_session, session.decode())
+                return _result(stdout=marker)
             self.assertIn("screencap", command)
-            return _result(stdout=display + b"\nARKY_CAPTURE_OK")
+            return _result(stdout=marker + b"ARKY_CAPTURE_OK")
 
         client = self._client(runner)
         client.boot_identity = boot
@@ -504,7 +507,7 @@ class AdbEmulatorClientTests(unittest.TestCase):
             first = client.screencap_bgr()
             second = client.screencap_bgr()
         self.assertTrue(np.array_equal(first, second))
-        self.assertEqual(client.png_file_binding(), "11:%d:1234" % game.game_pid)
+        self.assertEqual(client.png_file_binding(), "11:1234:a11:4321:u0a10178")
         self.assertEqual(sum(c[0] == "-s" for c in self.calls), 3)
         self.assertEqual(sum(c[2] == "pull" for c in self.calls), 2)
         self.assertEqual(guard.call_count, 4)
@@ -530,26 +533,26 @@ class AdbEmulatorClientTests(unittest.TestCase):
         from auto_game_unified.core.emulator_adb import AdbContentTarget
         boot_id = b"12345678-1234-5678-9abc-123456789abc"
         boot = sha256(boot_id).hexdigest()
-        target = AdbContentTarget(self.device.serial, 11, boot, self.device.game_package, self.device.game_pid)
+        target = AdbContentTarget(self.device.serial, 11, boot, self.device.game_package)
         def runner(_a, args, **_kw):
             self.calls.append(args)
             return _result(stdout=boot_id if args[3] == "cat" else b"")
         client = self._client(runner)
         client.boot_identity = boot
         with patch.object(client, "_run_content_target", return_value=_result(stdout=b"1234\n")):
-            with self.assertRaisesRegex(RuntimeError, "有效回执"):
+            with self.assertRaisesRegex(RuntimeError, "有效显示器及窗口身份"):
                 client._capture_png_file(target)
         self.assertFalse(any(c[2] == "pull" for c in self.calls))
         self.assertEqual(client.png_file_binding(), "")
 
-    def test_restore_file_mode_requires_matching_transport_and_pid(self):
+    def test_restore_file_mode_requires_matching_transport_and_window_session(self):
         from auto_game_unified.core.emulator_adb import AdbContentTarget
         client = self._client(lambda *_a, **_kw: _result())
         client.boot_identity = "a" * 64
         target = AdbContentTarget(self.device.serial, 12, client.boot_identity,
-                                  self.device.game_package, self.device.game_pid)
+                                  self.device.game_package)
         with patch.object(client, "content_target", return_value=target):
-            client.restore_png_file_binding(f"11:{target.pid}:1234")
+            client.restore_png_file_binding("11:1234:a11:4321:u0a10178")
         self.assertEqual(client.png_file_binding(), "")
 
     def test_empty_failure_cannot_retain_previous_payload(self):
@@ -924,7 +927,7 @@ def test_shop_trial_binds_every_frame_and_fallback(monkeypatch, outcome):
             clock += 1
             if outcome == "lost-source":
                 return _result(returncode=42)
-            return _result(b"8\n" + png.tobytes())
+            return _result(b"8|a11:4321:u0a10178\n" + png.tobytes())
         assert 'screencap -d "$1"' in command
         assert '[ "$physical" = "8" ]' in command
         raw_calls.append(command)
@@ -934,10 +937,10 @@ def test_shop_trial_binds_every_frame_and_fallback(monkeypatch, outcome):
         if outcome == "lost-after" and len(raw_calls) == 2:
             return _result(returncode=42)
         if outcome == "raw-fallback" and len(raw_calls) == 2:
-            return _result(b"8\n" + header + b"short")
+            return _result(b"8|a11:4321:u0a10178\n" + header + b"short")
         if outcome == "animated":
-            return _result(b"8\n" + header + bytes((97, 98, 97, 255)) * (1920 * 1080))
-        return _result(b"8\n" + raw)
+            return _result(b"8|a11:4321:u0a10178\n" + header + bytes((97, 98, 97, 255)) * (1920 * 1080))
+        return _result(b"8|a11:4321:u0a10178\n" + raw)
 
     client = AdbEmulatorClient(Path("adb.exe"), AdbDeviceSpec("emulator-5554", 4321, "com.stove.epic7.google"), runner=runner)
     client.boot_identity = sha256(boot).hexdigest()
@@ -952,6 +955,8 @@ def test_shop_trial_binds_every_frame_and_fallback(monkeypatch, outcome):
         return
     assert np.array_equal(capture(), image)
     assert client.shop_trial_target().physical_display == "8"
+    assert client.shop_trial_target().window_session == "a11:4321:u0a10178"
+    assert all("pidof" not in command for command in png_calls + raw_calls)
     if outcome == "lost-after":
         with pytest.raises(RuntimeError, match="同会话操作失败"):
             capture()
@@ -1032,7 +1037,7 @@ def test_shop_viewport_profile_does_not_change_public_bound_capture_policy(monke
     )
     client.boot_identity = boot
     monkeypatch.setattr(client, "_content_transport", lambda: 19)
-    target = AdbContentTarget("emulator-5554", 19, boot, "com.stove.epic7.google", 4321, "8")
+    target = AdbContentTarget("emulator-5554", 19, boot, "com.stove.epic7.google", "8", "a11:4321:u0a10178")
     client._run_content_target(target, "true", read=True)
     client._run_content_target(target, "true", read=True, shop_trial=True)
     client._run_content_target(target, "true", read=True, fixed_point=True)
@@ -1065,9 +1070,31 @@ def test_fixed_point_requires_positive_adb_dispatch_receipt(monkeypatch):
     )
     client.boot_identity = boot
     monkeypatch.setattr(client, "_content_transport", lambda: 19)
-    target = AdbContentTarget("emulator-5554", 19, boot, "com.stove.epic7.google", 4321, "8")
+    target = AdbContentTarget("emulator-5554", 19, boot, "com.stove.epic7.google", "8", "a11:4321:u0a10178")
     with pytest.raises(RuntimeError, match="未重试"):
         client.click_content_target(target, (10, 20), after_validation=lambda: None, fixed_point=True)
     client.click_content_target(target, (10, 20), after_validation=lambda: None, fixed_point=True)
     assert len(commands) == 2
     assert all("input touchscreen -d 0 tap 10 20" in cmd and "ARKY_FIXED_POINT_SENT" in cmd for cmd in commands)
+
+@pytest.mark.parametrize("marker", [b"ARKY_GUARD_46\n", b"518|b22:9876:u0a10178\n", b"518\n"])
+def test_bound_capture_never_accepts_unknown_or_replaced_window(marker, monkeypatch):
+    from auto_game_unified.core.emulator_adb import AdbContentTarget
+    boot = "a" * 64
+    target = AdbContentTarget("emulator-5554", 11, boot, GAME_PACKAGES[0], "518", "a11:4321:u0a10178")
+    client = AdbEmulatorClient(Path("adb.exe"), AdbDeviceSpec(target.serial, 123, target.package),
+                               runner=lambda *_a, **_kw: _result(marker))
+    client.boot_identity = boot
+    monkeypatch.setattr(client, "_content_transport", lambda: 11)
+    with pytest.raises(RuntimeError, match="会话"):
+        client.capture_content_target(target, shop_trial=True)
+
+
+def test_bound_input_refuses_target_without_observed_window_session(monkeypatch):
+    from auto_game_unified.core.emulator_adb import AdbContentTarget
+    target = AdbContentTarget("emulator-5554", 11, "a" * 64, GAME_PACKAGES[0], "518")
+    client = AdbEmulatorClient(Path("adb.exe"), AdbDeviceSpec(target.serial, 999, target.package),
+                               runner=lambda *_a, **_kw: pytest.fail("unbound input dispatched"))
+    monkeypatch.setattr(client, "_content_transport", lambda: 11)
+    with pytest.raises(RuntimeError, match="内容目标已变化"):
+        client.click_content_target(target, (10, 20), after_validation=lambda: None)

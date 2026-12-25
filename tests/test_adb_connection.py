@@ -217,3 +217,15 @@ def test_guided_window_reuses_shared_identity_validation(tmp_path, monkeypatch):
     assert calls[1]["selected_serial"] == ""
     assert result.serial == "emulator-5554" and result.expected_boot_identity
     assert not result.discovery_brand and not result.install_directory
+
+def test_png_file_connection_binds_window_session_not_discovery_pid(tmp_path):
+    from dataclasses import replace
+    config = AdbConnection(
+        str(tmp_path / "adb.exe"), "emulator-5554",
+        expected_package=emulator_adb.GAME_PACKAGES[0], expected_boot_identity="a" * 64,
+        png_file_target="11:1234:a11:4321:u0a10178",
+    )
+    assert AdbConnection.decode(config.encode()) == config
+    for binding in ("11:4321:1234", "11:1234:a11:4321:u0a10178;input", "11:1234:"):
+        with pytest.raises(ValueError, match="文件截图连接身份无效"):
+            replace(config, png_file_target=binding)

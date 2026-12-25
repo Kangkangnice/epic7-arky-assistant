@@ -28,7 +28,7 @@ BOOT = b"12fafdd5-9be6-4332-a53b-829be93e2ec5"
 @pytest.fixture
 def adb():
     calls = []
-    state = {"transport": 11, "dispatch_code": 0, "physical_id": b"518"}
+    state = {"transport": 11, "dispatch_code": 0, "physical_id": b"518", "window_session": b"a11:4321:u0a10178"}
     bgr = np.zeros((1080, 1920, 3), dtype=np.uint8)
     bgr[0, 0] = [3, 2, 1]
     _, png = cv2.imencode(".png", bgr)
@@ -45,7 +45,7 @@ def adb():
         if args[2:] == ["shell", "cat", "/proc/sys/kernel/random/boot_id"]:
             return subprocess.CompletedProcess(args, 0, BOOT, b"")
         if args[2] == "exec-out":
-            response = state["physical_id"] + b"\n" + state["png"]
+            response = state["physical_id"] + b"|" + state["window_session"] + b"\n" + state["png"]
             after_capture = state.get("after_capture")
             if after_capture is not None:
                 after_capture()
@@ -79,7 +79,8 @@ def test_adb_bound_playback_has_same_transport_and_one_dispatch(adb):
     ]
     assert operations[-2][3].endswith('exec screencap -d "$physical" -p')
     assert '[ "$physical" = "518" ]' in operations[-1][3]
-    assert "pidof" in operations[-1][3] and "mCurrentFocus" in operations[-1][3]
+    assert "pidof" not in operations[-1][3] and "mCurrentFocus" in operations[-1][3]
+    assert '[ "$session" = "a11:4321:u0a10178" ]' in operations[-1][3]
     assert "boot_id" in operations[-1][3] and "sha256sum" in operations[-1][3]
     assert operations[-1][3].endswith("exec input touchscreen -d 0 tap 0 0")
     with pytest.raises(SceneEvidenceUnconfirmed):
@@ -241,65 +242,83 @@ def test_pc_foreground_request_does_not_silently_change_channels(pc):
 
 
 @pytest.mark.skipif(os.name == "nt" or not shutil.which("sha256sum"), reason="POSIX shell harness")
-@pytest.mark.parametrize("action", ["tap", "back", "swipe"])
-def test_adb_generated_remote_guard_checks_boot_pid_and_foreground_before_input(adb, tmp_path, action):
+@pytest.mark.parametrize("action", ["read", "tap", "back", "swipe"])
+def test_adb_generated_remote_guard_checks_boot_window_session_and_foreground_before_input(adb, tmp_path, action):
     window, calls, _ = adb
     frame = window.capture_bound_content()
     if action == "back":
         window.back_bound_content(frame)
     elif action == "swipe":
         window.swipe_bound_content(frame, (0, 1079), (1919, 0), 350, check_stop=lambda: None)
-    else:
+    elif action == "tap":
         window.click_bound_content(frame, (0, 0))
     script = calls[-1][3]
+    assert "pidof" not in script
     boot = tmp_path / "boot"
     boot.write_bytes(BOOT + b"\n")
     script = script.replace("/proc/sys/kernel/random/boot_id", str(boot), 1)
     for name, content in {
-        "pidof": 'printf "%s\n" "$TEST_PID"',
+        "pidof": 'exit 99',
         "dumpsys": (
             'if [ "$1" = "window" ]; then '
             'printf "mTopFocusedDisplayId=%s\n" "$TEST_DISPLAY"; '
-            'printf "mCurrentFocus=Window{ u0 %s/.Activity }\n" "$TEST_FOCUS"; '
-            'if [ "$TEST_MULTI" = 1 ]; then printf "mCurrentFocus=Window{ u0 other/.Activity }\n"; fi; '
+            'printf "mCurrentFocus=Window{%s u0 %s/.Activity}\n" "$TEST_WIN" "$TEST_FOCUS"; '
+            'if [ "$TEST_MULTI" = 1 ]; then printf "mCurrentFocus=Window{f9 u0 other/.Activity}\n"; fi; '
+            'if [ "$TEST_KEEP_WINDOW" = 1 ]; then '
+            'printf "  Window #0 Window{%s u0 %s/.Activity}:\n" "$TEST_WIN" "$TEST_FOCUS"; '
+            'printf "    mDisplayId=0 mSession=Session{%s %s:u0a10178} mClient=test\n" "$TEST_SESSION" "$TEST_OWNER_PID"; '
+            'printf "    mOwnerUid=10178 package=%s appop=NONE\n" "$TEST_OWNER_PKG"; fi; '
             'else printf "Viewport INTERNAL: displayId=0, uniqueId=local:%s, port=0, orientation=%s, " "$TEST_PHYSICAL" "$TEST_ROTATION"; '
             'printf "logicalFrame=[0, 0, 1920, 1080], physicalFrame=[0, 0, 1920, 1080], deviceSize=[1920, 1080]\n"; fi'
         ),
         "input": 'printf "%s" "$*"',
+        "screencap": 'printf "SIM_PNG"',
     }.items():
         path = tmp_path / name
         path.write_text(f"#!/bin/sh\n{content}\n", encoding="utf-8")
         path.chmod(0o700)
 
-    def run(pid="4321", focus=GAME_PACKAGES[0], display="0", rotation="0", multi="0", physical="518"):
+    def run(pid="4321", focus=GAME_PACKAGES[0], display="0", rotation="0", multi="0", physical="518",
+            session="a11", win="ab12", keep_window="1", owner_pkg=GAME_PACKAGES[0]):
         return subprocess.run(
             ["/bin/sh", "-c", script],
             env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
-                 "TEST_PID": pid, "TEST_FOCUS": focus, "TEST_DISPLAY": display,
-                 "TEST_ROTATION": rotation, "TEST_MULTI": multi, "TEST_PHYSICAL": physical},
+                 "TEST_OWNER_PID": pid, "TEST_FOCUS": focus, "TEST_DISPLAY": display,
+                 "TEST_ROTATION": rotation, "TEST_MULTI": multi, "TEST_PHYSICAL": physical,
+                 "TEST_SESSION": session, "TEST_WIN": win, "TEST_KEEP_WINDOW": keep_window,
+                 "TEST_OWNER_PKG": owner_pkg},
             capture_output=True, text=True, check=False,
         )
 
     good = run()
+    if action == "read":
+        assert (good.returncode, good.stdout) == (0, "518|a11:4321:u0a10178\nSIM_PNG")
+        # The first read learns the actual owner, independent of discovery order.
+        new = run(pid="9876", session="b22")
+        assert (new.returncode, new.stdout) == (0, "518|b22:9876:u0a10178\nSIM_PNG")
+        for kwargs, code in (({"keep_window": "0"}, 46), ({"owner_pkg": "com.other"}, 46),
+                             ({"focus": "com.other"}, 44), ({"display": "2"}, 44)):
+            rejected = run(**kwargs)
+            assert (rejected.returncode, rejected.stdout) == (code, f"ARKY_GUARD_{code}\n")
+        return
     expected = {
         "back": "keyboard -d 0 keyevent 4",
         "tap": "touchscreen -d 0 tap 0 0",
         "swipe": "touchscreen -d 0 swipe 0 1079 1919 0 350",
     }[action]
     assert (good.returncode, good.stdout) == (0, expected)
-    wrong_pid = run(pid="8765")
-    assert (wrong_pid.returncode, wrong_pid.stdout) == (43, "")
-    wrong_app = run(focus="com.example.other")
-    assert (wrong_app.returncode, wrong_app.stdout) == (44, "")
-    for rotation in ("1", "3"):
-        accepted = run(rotation=rotation)
-        assert (accepted.returncode, accepted.stdout) == (0, expected)
-    for kwargs, code in (({"display": "2"}, 44), ({"multi": "1"}, 44), ({"rotation": "2"}, 45), ({"physical": "519"}, 45)):
+    changed_window = run(win="cd34")
+    assert (changed_window.returncode, changed_window.stdout) == (0, expected)
+    for kwargs, code in (({"pid": "8765"}, 46), ({"session": "b22"}, 46),
+                         ({"keep_window": "0"}, 46), ({"owner_pkg": "com.other"}, 46),
+                         ({"focus": "com.example.other"}, 44), ({"display": "2"}, 44),
+                         ({"multi": "1"}, 44), ({"rotation": "2"}, 45), ({"physical": "519"}, 45),
+                         ({"rotation": "1"}, 45), ({"rotation": "3"}, 45)):
         rejected = run(**kwargs)
-        assert (rejected.returncode, rejected.stdout) == (code, "")
+        assert (rejected.returncode, rejected.stdout) == (code, f"ARKY_GUARD_{code}\n")
     boot.write_bytes(b"aaaaaaaa-9be6-4332-a53b-829be93e2ec5\n")
     wrong_boot = run()
-    assert (wrong_boot.returncode, wrong_boot.stdout) == (42, "")
+    assert (wrong_boot.returncode, wrong_boot.stdout) == (42, "ARKY_GUARD_42\n")
 
 def test_pc_window_recycled_after_down_does_not_send_up_to_new_owner(pc):
     game, state, _ = pc
@@ -584,7 +603,7 @@ def test_pc_read_only_pair_refuses_a_new_hwnd_when_game_process_is_the_same(pc):
     assert [call.args[0] for call in window._test_capture.call_args_list] == [123, 124]
 
 
-@pytest.mark.parametrize(("changed", "value"), [("transport", 12), ("physical_id", b"999")])
+@pytest.mark.parametrize(("changed", "value"), [("transport", 12), ("physical_id", b"999"), ("window_session", b"b22:4321:u0a10178")])
 def test_adb_read_only_pair_refuses_transport_or_physical_display_change(adb, changed, value):
     window, calls, state = adb
     state["after_capture"] = lambda: state.__setitem__(changed, value)

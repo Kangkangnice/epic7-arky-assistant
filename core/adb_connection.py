@@ -11,6 +11,10 @@ from .emulator_rules import EMULATOR_BRANDS
 
 
 CONNECTION_ENV = "EPIC7_ADB_CONNECTION"
+# WindowManager Session identity: object token, owning PID and Android UID.
+# Only an in-memory binding is transported from detection to the worker.
+WINDOW_SESSION_PATTERN = r"[0-9a-fA-F]{1,16}:[1-9][0-9]{0,10}:(?:u[0-9]{1,10}a[0-9]{1,10}|[0-9]{1,10})"
+PNG_FILE_BINDING_PATTERN = rf"[1-9][0-9]{{0,18}}:[0-9]{{1,20}}:{WINDOW_SESSION_PATTERN}"
 
 
 def is_loopback_serial(serial: str) -> bool:
@@ -74,7 +78,7 @@ class AdbConnection:
 
         if not isinstance(self.png_file_target, str) or (self.png_file_target and (
             not self.expected_boot_identity
-            or not re.fullmatch(r"[1-9][0-9]{0,18}:[1-9][0-9]{0,10}:[0-9]{1,20}", self.png_file_target)
+            or not re.fullmatch(PNG_FILE_BINDING_PATTERN, self.png_file_target)
         )):
             raise ValueError("文件截图连接身份无效")
 

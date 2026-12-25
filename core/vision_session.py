@@ -342,9 +342,10 @@ class VisionSession:
         invalid or ambiguous single targets are UNKNOWN, never negative.
 
         ``text_fallback`` is an explicit matching policy. It keeps
-        the raw representation as the first and authoritative measurement; on
-        PC, a finite raw near miss may be re-measured with the bounded text
-        scales. White-mask anchors never switch representation.
+        the raw representation as the first and authoritative measurement; PC
+        and the verified overseas emulator profile may re-measure a finite
+        raw near miss with their bounded text scales. White-mask anchors
+        never switch representation.
         """
         if cardinality not in ("single", "repeated"):
             raise ValueError("Unknown atom cardinality")
@@ -365,8 +366,9 @@ class VisionSession:
     ) -> NativeAtomReading:
         native = _locate(screen, anchor, anchor.mode, 1.0)
         attempts = [native]
+        scales = matcher.text_fallback_scales()
         if (
-            matcher.active_backend() == "pc"
+            scales
             and anchor.mode == matcher.MATCH_MODE_RAW
             and native.rejection is None
             and not _valid_hit(native.match, anchor.threshold)
@@ -376,7 +378,7 @@ class VisionSession:
             )
         ):
             with matcher.ladder_preparation():
-                for scale in matcher.TEXT_FALLBACK_SCALES:
+                for scale in scales:
                     if scale != 1.0:
                         attempts.append(_locate(
                             screen, anchor, matcher.MATCH_MODE_SMOOTH, scale,
@@ -624,7 +626,8 @@ def _profile_measurement(
         frame, Anchor(template, region, atom.threshold, reference_size, atom.match_mode),
         cardinality=atom.cardinality,
         # Smooth matching must not collapse distinct variants onto one template.
-        text_fallback=atom.text_fallback and not atom.alt_template_paths,
+        text_fallback=(atom.text_fallback or matcher.overseas_named_text(atom.key))
+        and not atom.alt_template_paths,
     )
     if legacy_offset == (0, 0):
         return reading
@@ -704,7 +707,7 @@ def vision_execution(backend: str) -> Iterator[VisionTracker]:
     tracker = VisionTracker()
     token = _TRACKER_SCOPE.set(tracker)
     try:
-        with matcher.matching_backend(backend), recognition_scope():
+        with matcher.matching_backend(backend), matcher.overseas_text_scope(), recognition_scope():
             yield tracker
     finally:
         _TRACKER_SCOPE.reset(token)

@@ -1253,3 +1253,33 @@ def test_run_mode_uses_declared_capture_trial_only_after_navigation(
     assert window.capture_shop_trial.call_count == expected
     assert guard.call_count == (0 if dry_run else 3)
     window.click_content.assert_not_called()
+
+
+@pytest.mark.parametrize("mode,package,backend,enabled", [
+    ("story", "com.stove.epic7.google", "emulator", True),
+    ("story", "com.stove.epic7.google.kbinstaller", "emulator", True),
+    ("story", "com.zlongame.cn.epicseven", "emulator", False),
+    ("story", "com.zlongame.cn.epicseven.bilibili", "emulator", False),
+    ("story", "com.stove.epic7.google.unknown", "emulator", False),
+    ("story", "", "emulator", False),
+    ("story", "com.stove.epic7.google", "pc", False),
+    ("shop_refresh", "com.stove.epic7.google", "emulator", False),
+])
+def test_runtime_selects_visual_profile_from_verified_package(monkeypatch, tmp_path, mode, package, backend, enabled):
+    from auto_game_unified.core import matcher
+    from auto_game_unified.core.vision_session import vision_execution
+
+    window = unittest.mock.MagicMock()
+    window.game_package = package
+    window.capture_content.return_value = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    monkeypatch.setattr(main_module, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main_module, "Epic7Window" if backend == "emulator" else "Epic7PcWindow", lambda: window)
+    with vision_execution(backend):
+        runtime = main_module._build_runtime(mode, dry_run=True, window_backend=backend)
+        assert matcher.active_backend() == backend
+        assert matcher.overseas_text_enabled() is enabled
+        # Identification never needs another screenshot or a separate ADB call.
+        window.capture_content.assert_not_called()
+        runtime.capture_unguarded()
+        window.capture_content.assert_called_once()
+    assert not matcher.overseas_text_enabled()

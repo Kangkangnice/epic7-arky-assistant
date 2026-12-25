@@ -21,6 +21,7 @@
 
 import tempfile
 import unittest
+import pytest
 from types import SimpleNamespace
 from dataclasses import replace
 from pathlib import Path
@@ -2174,3 +2175,42 @@ def test_route_note_stays_clean_when_every_row_was_identified():
     )
 
     assert "未确认文字" not in note
+
+
+def test_overseas_support_confirm_requires_real_button():
+    from auto_game_unified.core import matcher
+    from auto_game_unified.core.vision_session import vision_execution
+    from auto_game_unified.games.epic7.evidence.knights_donation import build_knights_donation_evidence
+    from auto_game_unified.core.visual_evidence import EvidenceState
+
+    root = Path(__file__).resolve().parents[1] / "games" / "epic7" / "templates" / "knights_donation"
+    with vision_execution("emulator"):
+        base = build_knights_donation_evidence(root)
+        assert base.page("knights_donation.support_confirm").required == ("support_confirm_title",)
+        matcher.configure_overseas_text(True)
+        profile = build_knights_donation_evidence(root)
+        page = profile.page("knights_donation.support_confirm")
+        assert page.evaluate({"support_confirm_title": True, "support_confirm_button": False}) is not EvidenceState.SAFE
+        assert page.evaluate({"support_confirm_title": True, "support_confirm_button": True}) is EvidenceState.SAFE
+    with vision_execution("pc"):
+        assert build_knights_donation_evidence(root).page("knights_donation.support_confirm").required == ("support_confirm_title",)
+
+
+@pytest.mark.parametrize("name", [
+    "unregistered_click_close_with_arrow_live_20261122.png",
+    "arena_rank_reward_live_20261020.png",
+])
+def test_overseas_title_false_positive_does_not_become_support_confirmation(name):
+    from auto_game_unified.core import matcher, frame_geometry
+    from auto_game_unified.core.vision_session import vision_execution
+    root = Path(__file__).resolve().parents[1] / "games" / "epic7" / "templates" / "knights_donation"
+    path = Path(__file__).parent / "fixtures" / "epic7_global" / name
+    image = matcher.load_template(str(path))
+    if image.shape[:2] == (1132, 1982):
+        image = frame_geometry.render_view(image)
+    with vision_execution("emulator"):
+        matcher.configure_overseas_text(True)
+        model = KnightsDonationStateMachine(root, content_pixels=True)
+        assert model._locate(image, "support_confirm_title") is not None
+        assert model._locate(image, "support_confirm_button") is None
+        assert model.observe_page(image) is not KnightsDonationState.SUPPORT_CONFIRM

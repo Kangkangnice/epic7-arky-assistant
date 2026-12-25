@@ -31,6 +31,7 @@ from auto_game_unified.core.supervisor import (
     ConclusionGate,
     StableObservation,
 )
+from auto_game_unified.games.epic7.route_action import coordinate_kwargs, same_point_space
 from auto_game_unified.games.epic7.unknown_screen import (
     UnrecognizedScreen,
     UnknownPage,
@@ -260,7 +261,7 @@ class ModeRunnerBase:
 
         需要滑动等不同输入方式的路线覆写此钩子，不能将滑动误发为起点点击。
         """
-        self.runtime.click(action.point, action.name)
+        self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
 
     def _transition_completed(
         self, previous_action: Any, current_action: Any, confirmed_page: str
@@ -468,10 +469,14 @@ class ModeRunnerBase:
         self.unknown_screen_wake.reset()
         self.unknown_popup.reset()
         signature = self._stable_action_signature(preview_action, outcome)
+        if getattr(preview_action, "content_pixels", False):
+            signature = f"game_content_px:{signature}"
         # 一次性副作用动作：直接 click 跳过 stable——这种动作的副作用必须
         # 立即生效（如 close_filter），否则会被动画过渡帧打断。
         if preview_action is not None and self._is_instant_action(preview_action.name):
             committed_action = self.machine.next_action(screen)
+            if committed_action is not None and not same_point_space(preview_action, committed_action):
+                raise ConclusionGateBypassed("动作提交坐标来源与试算不一致，未发送输入")
             if (
                 committed_action is None
                 or committed_action.name != preview_action.name
@@ -479,13 +484,20 @@ class ModeRunnerBase:
                 self._reset_observation(stable)
                 return self._dispatch(NOT_STABLE)
             with operation_basis(self.runtime, screen):
-                self.runtime.click(committed_action.point, committed_action.name)
+                self.runtime.click(
+                    committed_action.point, committed_action.name, **coordinate_kwargs(committed_action)
+                )
             self._reset_observation(stable)
             # 状态由真正 next_action 提交；下一帧重新观察点击结果。
             return self._dispatch(NOT_STABLE)
         if not stable.update(signature):
             return self._dispatch(NOT_STABLE)
-        return self._dispatch(self.machine.next_action(screen))
+        committed_action = self.machine.next_action(screen)
+        if committed_action is not None and not same_point_space(preview_action, committed_action):
+            # next_action may already have changed business state. Continuing
+            # would treat the unsent operation as committed; fail closed instead.
+            raise ConclusionGateBypassed("动作提交坐标来源与试算不一致，未发送输入")
+        return self._dispatch(committed_action)
 
     def _stable_next_action_checked(self, screen, stable: StableObservation):
         """调用子类实现，并确认交给主循环的结论真的过了门槛。
@@ -893,6 +905,7 @@ class ModeRunnerBase:
                     not transition_source_left
                     and action is not None
                     and action.name == last_transition_action.name
+                    and same_point_space(last_transition_action, action)
                     and source_page
                     and confirmed_page == source_page
                     and getattr(action, "source_page", "") == source_page

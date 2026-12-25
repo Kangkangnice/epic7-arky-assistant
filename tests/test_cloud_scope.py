@@ -113,6 +113,19 @@ def test_unknown_does_not_erase_known_work_or_start_full():
     assert ci.decision(scope.select([]), "submit") == "blocked"
 
 
+@pytest.mark.parametrize("path", [
+    "core/content_target.py", "core/pc_window.py", "core/window.py", "core/emulator_adb.py",
+])
+def test_input_target_selects_default_guards_and_shared_authority_requires_f2(path):
+    result = source(path, "def task_action(): pass", "def task_action(): return True")
+    assert {"default_input_guards", "content_target"} <= result.tests
+    assert not result.unknown
+    assert any("F2" in reason for reason in result.full) == (path == "core/content_target.py")
+    picked, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert {"test_default_input_guards.py", "test_content_target.py"} <= set(picked)
+    assert not warnings
+
+
 def test_versions_and_global_stop():
     version = source("desktop/catalog.py", 'PRODUCT_VERSION = "1"', 'PRODUCT_VERSION = "2"')
     assert {"update_check", "desktop_report", "packaging_build_gate"} <= version.tests

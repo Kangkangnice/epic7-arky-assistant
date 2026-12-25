@@ -4224,3 +4224,77 @@ def test_original_arena_label_rejects_other_modes_and_preserves_old_labels(backe
             assert nav.observe(screen).name != "arena_mode"
             assert nav._locate(screen, "novice_arena") is None
     assert not clicks
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("transition", ["initial_wrong_page", "after_swipe_wrong_page",
+                                        "after_swipe_exit_dialog", "already_selected",
+                                        "after_swipe_selected", "after_swipe_row_visible"])
+def test_original_activity_scan_rechecks_page_before_every_swipe(backend, transition):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
+    from auto_game_unified.games.epic7.activity_column import (
+        ACTIVITY_SCROLL_X, ACTIVITY_SCROLL_START_Y, ACTIVITY_SCROLL_END_Y, ACTIVITY_SCROLL_MS,
+    )
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    def native(name):
+        return frame_geometry.render_view(fixture(name)).copy()
+
+    detail = native("activity_menu_detail_live_20261030")
+    lobby = native("lobby")
+    dialog = native("exit_dialog")
+    selected = native("activity_web_promo_blue_selected_live_20261123")
+    visible = native("activity_menu_raised_live_20261018")
+    first, second, expected_page = {
+        "initial_wrong_page": (lobby, lobby, "lobby"),
+        "after_swipe_wrong_page": (detail, lobby, "lobby"),
+        "after_swipe_exit_dialog": (detail, dialog, "exit_dialog"),
+        "already_selected": (selected, selected, "activity_web_promo"),
+        "after_swipe_selected": (detail, selected, "activity_web_promo"),
+        "after_swipe_row_visible": (detail, visible, "activity_menu"),
+    }[transition]
+    swipes, clicks, backs = [], [], []
+    runtime = Runtime(
+        lambda: (second if swipes else first).copy(), clicks.append,
+        swipe=lambda *args: swipes.append(args), back=lambda: backs.append(1),
+        raw_landscape_capture=True, landscape_input_is_content=True,
+    )
+    root = resolve_template_dir(TEMPLATES, backend)
+    with matcher.matching_backend(backend):
+        nav = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)
+        assert nav.observe(second).name == expected_page
+        if first is detail:
+            assert nav.observe(detail).name == "activity_menu"
+            assert nav._locate(detail, "activity_more") is None
+            assert nav._locate(detail, "activity_more_selected") is None
+            assert nav._locate(detail, "activity_web_entry") is None
+
+        def scan():
+            return nav._scan_activity_column(
+                "activity_more", ("activity_web_promo",), "activity_menu",
+                "选中更多精彩活动",
+            )
+
+        if transition in ("initial_wrong_page", "after_swipe_wrong_page",
+                          "after_swipe_exit_dialog"):
+            with pytest.raises(SceneEvidenceUnconfirmed, match="活动页扫描期间页面身份变化"):
+                scan()
+        else:
+            result, found, reached = scan()
+            assert np.array_equal(result, second)
+            if transition == "after_swipe_row_visible":
+                assert not reached and found is not None
+                assert found == nav._locate(visible, "activity_more")
+            else:
+                assert reached and found is None
+
+    assert not clicks and not backs
+    if transition in ("initial_wrong_page", "already_selected"):
+        assert swipes == []
+    else:
+        assert swipes == [(
+            frame_geometry.to_render_point((ACTIVITY_SCROLL_X, ACTIVITY_SCROLL_START_Y)),
+            frame_geometry.to_render_point((ACTIVITY_SCROLL_X, ACTIVITY_SCROLL_END_Y)),
+            ACTIVITY_SCROLL_MS,
+        )]

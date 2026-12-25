@@ -41,6 +41,7 @@ from auto_game_unified.core.pc_window import (
     Epic7PcWindow,
 )
 from auto_game_unified.games.epic7.account_profile import read_account, read_account_content
+from auto_game_unified.games.epic7.shared_text import prepare_literal_ocr
 from auto_game_unified.games.epic7.daily_tasks import (
     DAILY_TASKS,
     DailyOutcome,
@@ -235,21 +236,11 @@ def _build_runtime(
         )
     stop_requested = _make_stop_requested(dry_run, stop_file)
 
-    def physical_point(point: tuple[int, int], action: str) -> tuple[int, int]:
-        # Only this landscape boundary takes old points. Community's portrait
-        # channel has its own callbacks and must not use this projection.
-        physical = frame_geometry.to_render_point(point)
-        if physical is None:
-            raise RuntimeError(f"拒绝在游戏内容外{action}：{point}")
-        return physical
-
-    def swipe_legacy(start: tuple[int, int], end: tuple[int, int], duration_ms: int) -> None:
-        first = physical_point(start, "滑动")
-        last = physical_point(end, "滑动")
+    def swipe_landscape(start: tuple[int, int], end: tuple[int, int], duration_ms: int) -> None:
         if shop_channel_active():
-            game_window.swipe_shop_trial(first, last, duration_ms, runtime.check_stop)
+            game_window.swipe_shop_trial(start, end, duration_ms, runtime.check_stop)
         else:
-            game_window.swipe_content(first, last, duration_ms)
+            game_window.swipe_content(start, end, duration_ms)
 
     def shop_channel_active() -> bool:
         # 路线注册、实跑模拟器、进店且商店作用域启用四者同时成立；离店恢复公共路径。
@@ -260,11 +251,10 @@ def _build_runtime(
         )
 
     def click_landscape(point: tuple[int, int]) -> None:
-        physical = physical_point(point, "点击")
         if shop_channel_active():
-            game_window.click_shop_trial(physical, runtime.check_stop)
+            game_window.click_shop_trial(point, runtime.check_stop)
         else:
-            game_window.click_content(physical)
+            game_window.click_content(point)
 
     def back_landscape() -> None:
         if shop_channel_active():
@@ -285,9 +275,10 @@ def _build_runtime(
 
     runtime = Runtime(
         capture=capture,
+        landscape_input_is_content=True,
         click=click_landscape,
-        swipe=swipe_legacy,
-        wake=lambda point: game_window.wake_content(physical_point(point, "唤醒")),
+        swipe=swipe_landscape,
+        wake=game_window.wake_content,
         back=back_landscape,
         dry_run=dry_run,
         diagnostic_dir=DATA_ROOT / "runtime_diagnostics" / f"epic7_{mode}",
@@ -308,6 +299,8 @@ def _build_runtime(
         runtime.log("模拟器文字识别=外服兼容")
     if window_backend == "pc" and stop_requested is not None:
         game_window.set_capture_stop_check(runtime.check_stop)
+    if not dry_run:
+        game_window.bind_task_input(runtime.check_landscape_input)
     if not dry_run and window_backend == "emulator":
         # 实跑模拟器需确认 adb 输入通道，画面可读不代表输入可用。
         # 在日志出口装配后执行自检，以保留探测及恢复过程。
@@ -459,6 +452,7 @@ def _enter_mode(
     落在别的支线页面上就照旧一路返回，而且**每返回一页都再看一眼**，中途扫到接力点就地接管，
     否则一直返回到大厅再走老流程。
     """
+    _prepare_navigation_ocr(runtime)
     if spec.resume_probe is None or not allow_resume:
         lobby_screen = home_return()
         navigator.navigate(spec.name, lobby_screen=lobby_screen)
@@ -490,6 +484,12 @@ def _enter_mode(
             lobby_screen=resume_screen,
             already_at=point.entry,
         )
+
+
+def _prepare_navigation_ocr(runtime: Runtime) -> None:
+    runtime.check_stop()
+    prepare_literal_ocr()
+    runtime.check_stop()
 
 
 def _install_finish_home(
@@ -1102,6 +1102,7 @@ def _build_daily_probe(
         # 段间回大厅也走同一个 `sleep`：回放里它是空函数，生产里是 `time.sleep`。
         sleep=time.sleep if sleep is None else sleep,
     )
+    _prepare_navigation_ocr(runtime)
     return runtime, navigator
 
 

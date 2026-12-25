@@ -34,6 +34,11 @@ def _engine(*, shop_fast_literal: bool = False):
     return get_ocr_engine(single_threaded=True)
 
 
+def prepare_literal_ocr() -> None:
+    """Load the existing navigation OCR profile before a decision frame is captured."""
+    _engine()
+
+
 @lru_cache(maxsize=48)
 def _read_region(pixels: bytes, shape: tuple, scale: float = 2.0, *, shop_fast_literal: bool = False):
     engine = _engine(shop_fast_literal=True) if shop_fast_literal else _engine()

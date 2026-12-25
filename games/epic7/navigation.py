@@ -20,7 +20,7 @@ from auto_game_unified.core.matcher import (
     locate_with_fallback,
 )
 from auto_game_unified.core.recognition_trace import trace_content_search, trace_reference_window
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.supervisor import (
@@ -106,7 +106,9 @@ from auto_game_unified.games.epic7.evidence.tower import (
 )
 from auto_game_unified.games.epic7.modes import MODE_LABELS, MODE_SPECS
 from auto_game_unified.games.epic7.lobby_text_evidence import (
+    BATTLE_CONTENT_REGION,
     LOBBY_TEXT_ANCHORS,
+    locate_battle_in_unpadded_render,
     locate_battle_on_content,
     locate_lobby_text_anchor,
 )
@@ -1046,6 +1048,12 @@ class Epic7Navigator:
             if content_render is None:
                 yield screen, region, REFERENCE_SIZE, (0, 0)
                 return
+            if raw_capture and name == "lobby_battle" and region == self._REGIONS[name]:
+                physical = BATTLE_CONTENT_REGION
+                x, y, w, h = physical.rect
+                with trace_content_search(content_render, physical) as pixels:
+                    yield pixels, (0, 0, w, h), (w, h), (x, y + frame_geometry.LEGACY_TOP)
+                return
             if name in _STRICT_CONTENT_SHADOW_ANCHORS:
                 physical = frame_geometry.ContentSearchRegion.from_legacy(region)
                 x, y, w, h = physical.rect
@@ -1163,6 +1171,12 @@ class Epic7Navigator:
             return search((145, 210, 115, 45), lambda pixels, box, size: find_exact_text(
                 pixels, box, "一般", size,
             ))
+        if raw_capture and lobby_text_fallback and name == "lobby_battle":
+            match = locate_battle_in_unpadded_render(screen, self.templates.lobby_battle)
+            if match is None:
+                return None
+            point = frame_geometry.to_legacy_point(match.center)
+            return Match(point, match.score, match.scale) if point is not None else None
         if content_render is not None:
             if lobby_text_fallback and name in LOBBY_TEXT_ANCHORS:
                 return locate_lobby_text_anchor(
@@ -2645,6 +2659,18 @@ class Epic7Navigator:
                如果第 3 步排在前面，选中态会被它抢走 ⇒ 点一下反而取消选中。
             """
             nonlocal fallback_logged
+            if self._raw_navigation_capture(frame):
+                # A guarded capture following a scroll is a new observation,
+                # not continued authority to use the old activity coordinates.
+                # The selected state is a valid destination, not a lost page.
+                observed = self._observe_page(frame).name
+                if observed in targets:
+                    return None, True
+                if observed != source:
+                    raise SceneEvidenceUnconfirmed(
+                        f"活动页扫描期间页面身份变化：预期[{page_label(source)}]，"
+                        f"识别到[{page_label(observed)}]，停止后续滑动"
+                    )
             found = self._locate(frame, anchor)
             if found is not None:
                 return found, False

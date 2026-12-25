@@ -320,3 +320,13 @@ def test_run_event_transport_includes_producers_and_desktop_consumers():
     assert {"run_progress", "runtime", "desktop_worker", "v65_run_strip",
             "v65_desktop_window"} <= result.tests
     assert ci.decision(result, "submit") == "targeted"
+
+
+@pytest.mark.parametrize(("old", "new"), [
+    ("_OVERSEAS_ARENA_STATE_TEXT = frozenset()", '_OVERSEAS_ARENA_STATE_TEXT = frozenset({"challenge"})'),
+    ("def overseas_arena_state_text(name): return False", 'def overseas_arena_state_text(name): return name == "challenge"'),
+])
+def test_overseas_arena_state_text_selects_actual_consumers(old, new):
+    result = source("core/matcher.py", old, new)
+    assert {"matcher", "vision_session", "vision_backend_scope", "navigation", "arena_evidence", "epic7_arena"} <= result.tests
+    assert not result.unknown and not result.full

@@ -892,7 +892,7 @@ class AdbEmulatorClient:
             f'sh "$physical" {remote}'
         )
         try:
-            with capture_part("adb_png_file", transport="PNG文件"):
+            with capture_part("adb_png", transport="PNG文件"):
                 result = self._run_content_target(target, command, read=True, timeout=_ADB_TIMEOUT, png_recovery=True)
                 display, _, receipt = (result.stdout or b"").partition(b"\n")
                 display = display.removesuffix(b"\r")

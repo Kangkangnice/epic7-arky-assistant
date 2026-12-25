@@ -1,18 +1,21 @@
 """Isolated archive-only Secret Shop review; never sends real game input."""
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from enum import Enum
 
-import cv2
 import numpy as np
 
 from auto_game_unified.core.failure_history import operation_basis
 from auto_game_unified.core.frame_geometry import require_render_frame
 from auto_game_unified.core.supervisor import StableObservation
 from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.games.epic7.evidence.shop_refresh import (
+    admits_stroke,
+    covered_slots,
+    measure_shelf_displacement,
+    read_geometry,
+)
 from auto_game_unified.games.epic7.shop_refresh import ShopRefreshRunner
-from auto_game_unified.tools.shop_shelf_geometry import admits_stroke, covered_slots, read_geometry
 
 
 class ShelfReplayRuntime(Runtime):
@@ -65,48 +68,8 @@ class ShelfScrollReview(Enum):
     SHELF_LOST = "shelf_lost"
 
 
-_START, _END = (1300, 798), (1300, 168)
+_START, _END = (1380, 798), (1380, 168)
 _DURATION_MS = ShopRefreshRunner._SCROLL_DURATION_MS
-
-
-@dataclass(frozen=True)
-class ShelfDisplacement:
-    shift_y: int
-    correlation: float
-    next_distinct_correlation: float
-
-    @property
-    def verified(self) -> bool:
-        return self.correlation >= .86 and self.correlation - self.next_distinct_correlation >= .10
-
-
-def measure_shelf_displacement(before: np.ndarray, after: np.ndarray) -> ShelfDisplacement | None:
-    """Inspect relative row overlap on original pixels; never infer an endpoint."""
-    require_render_frame(before)
-    require_render_frame(after)
-    # Use the icon/name side of the shelf. Price buttons and NPC chat do not
-    # participate. Compare real overlap, never wrap or repeat edge pixels.
-    first, second = [
-        cv2.cvtColor(frame[108:1048, 650:1200:10], cv2.COLOR_RGB2GRAY).astype(np.float32)
-        for frame in (before, after)
-    ]
-    scores: list[tuple[float, int]] = []
-    for shift in range(-480, 481):
-        start, end = max(0, -shift), min(len(first), len(first) - shift)
-        a = first[start:end:4]
-        b = second[start + shift:end + shift:4]
-        a = a - a.mean(axis=0)
-        b = b - b.mean(axis=0)
-        denominator = float(np.sqrt(np.sum(a * a) * np.sum(b * b)))
-        if denominator > 1.0:
-            scores.append((float(np.sum(a * b) / denominator), shift))
-    if not scores:
-        return None
-    score, shift = max(scores)
-    alternative = max((value for value, y in scores if abs(y - shift) > 8), default=-1.0)
-    # Replay calibration: real A/B/C ~.92, unrelated refresh substitute ~.68,
-    # other plausible peaks ~.69. Unknown/ambiguous shifts must not advance.
-    return ShelfDisplacement(shift, score, alternative)
 
 
 def _native_shelf_displacement(before: np.ndarray, after: np.ndarray) -> int | None:

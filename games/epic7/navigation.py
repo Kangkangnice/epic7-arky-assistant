@@ -1048,11 +1048,17 @@ class Epic7Navigator:
             if content_render is None:
                 yield screen, region, REFERENCE_SIZE, (0, 0)
                 return
-            if raw_capture and name == "lobby_battle" and region == self._REGIONS[name]:
-                physical = BATTLE_CONTENT_REGION
+            if raw_capture and name == "lobby_battle":
+                physical = (
+                    BATTLE_CONTENT_REGION
+                    if region == self._REGIONS[name]
+                    else frame_geometry.ContentSearchRegion.from_legacy(region)
+                )
                 x, y, w, h = physical.rect
                 with trace_content_search(content_render, physical) as pixels:
-                    yield pixels, (0, 0, w, h), (w, h), (x, y + frame_geometry.LEGACY_TOP)
+                    # Native Battle candidates are already content coordinates;
+                    # do not convert them back to the legacy reference space.
+                    yield pixels, (0, 0, w, h), (w, h), (x, y)
                 return
             if name in _STRICT_CONTENT_SHADOW_ANCHORS:
                 physical = frame_geometry.ContentSearchRegion.from_legacy(region)
@@ -1172,11 +1178,8 @@ class Epic7Navigator:
                 pixels, box, "一般", size,
             ))
         if raw_capture and lobby_text_fallback and name == "lobby_battle":
-            match = locate_battle_in_unpadded_render(screen, self.templates.lobby_battle)
-            if match is None:
-                return None
-            point = frame_geometry.to_legacy_point(match.center)
-            return Match(point, match.score, match.scale) if point is not None else None
+            # This reader already returns a game-content coordinate.
+            return locate_battle_in_unpadded_render(screen, self.templates.lobby_battle)
         if content_render is not None:
             if lobby_text_fallback and name in LOBBY_TEXT_ANCHORS:
                 return locate_lobby_text_anchor(
@@ -2276,7 +2279,14 @@ class Epic7Navigator:
                 f"动作={action} 尝试={attempt}/4"
             )
             with operation_basis(self.runtime, source_screen):
-                self.runtime.click(click_point, action)
+                content_click = (
+                    anchor == "lobby_battle"
+                    and fixed_point is None
+                    and self._raw_navigation_capture(source_screen)
+                )
+                self.runtime.click(
+                    click_point, action, **({"content_pixels": True} if content_click else {}),
+                )
             # 「点一次、验收一次」：记住点击时刻，循环里回头比一次页面身份。
             verify_started = self.now()
             stable = StableObservation(required=2)

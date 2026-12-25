@@ -6,3 +6,5 @@
 - `sold_out_0_of_1_current.png` is cropped from `mystic_purchased_row_live_20260831.png`. It marks the real post-purchase `0/1` slot as unavailable even though the dimmed purchase button remains visually present.
 - `covenant_candidate.png` is verified against `covenant_row_live_20260831.png` from the current client (score 0.9815). `covenant_price_current.png` is cropped from `covenant_purchase_confirm_live_20260831.png` and proves the 184,000 gold price. `covenant_purchased_row_live_20260831.png` verifies the shared `0/1` sold-state evidence.
 - Both target transactions now have current-client row, price and sold-state fixtures, so `LIVE_TRANSACTIONS_VERIFIED` is enabled. Any later template replacement must preserve these regression tests before live spending remains allowed.
+
+- `shelf_divider.png` 为 2026-12-25 从原图归档 `shop_scroll_top_live_20260914_a` 裁剪出的货架横向分隔纹（161×17 原像素，无商品名/图标/购买文字），仅用于定位货架行边界与校验拖动走廊；同一素材已对 PC/模拟器顶底、独立货架与遮挡合成反例回归。

@@ -110,7 +110,7 @@ def test_real_original_shop_runner_scroll_reads_actual_frames(sample):
     runner.machine.complete_top_scan()
     runner._scroll_to_bottom(raw[0], runner._observe(raw[0]))
     assert runner.machine.phase is ShopPhase.SCAN_BOTTOM
-    assert swipes == [((1300, 850), (1300, 220), 500)]
+    assert swipes == [((1380, 850), (1380, 220), 500)]
     assert clicks == []
 
 

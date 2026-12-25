@@ -45,7 +45,7 @@ def test_archived_same_batch_covers_fixture_six_slots(backend, sample, divider):
                       for part in ("top", "peak", "bottom")]
     runner, swipes, clicks = _pilot(backend, [top, peak, peak, end, end])
     assert review_native_shelf_descent(runner, divider=divider, expected_slots=6) is ShelfScrollReview.COVERAGE_CONFIRMED
-    assert swipes == [((1300, 798), (1300, 168), 500)]
+    assert swipes == [((1380, 798), (1380, 168), 500)]
     assert not clicks and runner.machine.phase is ShopPhase.SCAN_TOP
 
 
@@ -125,7 +125,7 @@ def test_distinct_pc_shelf_has_bounds_but_legacy_stroke_is_inconclusive(divider)
         assert admits_stroke(geometry, (1380,798), (1380,168), frame=raw)
         for color in ((0,0,0), (32,32,32), (255,255,255), (70,25,25)):
             blocked = raw.copy()
-            blocked[430:550,1366:1395] = color
+            blocked[200:320,1366:1395] = color
             assert read_geometry(blocked, divider) == geometry
             assert not admits_stroke(geometry, (1380,798), (1380,168), frame=blocked)
 
@@ -165,9 +165,9 @@ def test_pilot_withholds_stroke_on_corridor_local_occlusion(backend, case, divid
     blocked = raw.copy()
     if case == "darkened":
         # Explicit synthetic translucent counterexample (not a captured modal).
-        blocked[430:550,1286:1315] = np.uint8(blocked[430:550,1286:1315] * .8)
+        blocked[200:320,1366:1395] = np.uint8(blocked[200:320,1366:1395] * .8)
     else:
-        blocked[430:550,1286:1315] = {
+        blocked[200:320,1366:1395] = {
             "dark": (0,0,0), "colored": (70,25,25), "opaque_white": (255,255,255),
         }[case]
     assert read_geometry(blocked, divider) == read_geometry(raw, divider)
@@ -261,7 +261,7 @@ def test_later_valid_bottom_cannot_rescue_invalidated_review(backend, event, div
     runner, swipes, clicks = _pilot(backend, [top, *response, bottom, bottom])
     result = review_native_shelf_descent(runner, divider=divider, expected_slots=6)
     assert result is not ShelfScrollReview.COVERAGE_CONFIRMED
-    assert swipes == [((1300, 798), (1300, 168), 500)] and not clicks
+    assert swipes == [((1380, 798), (1380, 168), 500)] and not clicks
     assert runner.machine.phase is ShopPhase.SCAN_TOP
     # Re-invoking the same isolated review cannot manufacture another stroke.
     assert review_native_shelf_descent(runner, divider=divider, expected_slots=6) is ShelfScrollReview.PATH_UNCONFIRMED

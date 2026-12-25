@@ -504,7 +504,8 @@ def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
                     point = None
                 else:
                     point = source_review(first, second)
-            assert embed.call_count == (0 if case in {"unknown", "obstructed", "tutorial"} else 2)
+            # 旧版证据与原生识别并行做只读准备；失败场景也只读取、不发送输入。
+            assert embed.call_count == 2
         if case in {"unknown", "obstructed", "tutorial", "legacy veto"}:
             assert point is None
             return None
@@ -1446,7 +1447,6 @@ def test_review_keeps_the_two_frames_and_matcher_backend_independent(tracked, mo
         return SimpleNamespace(status="not_covered", reason="unverified-foreground")
 
     def observe_legacy(frame):
-        assert len(observed_native) == 2
         native = frame_geometry.render_view(frame)
         observed_legacy.append((int(native[0, 0, 0]), matcher.active_backend(), get_ident()))
         return False
@@ -1455,7 +1455,11 @@ def test_review_keeps_the_two_frames_and_matcher_backend_independent(tracked, mo
     navigator = MagicMock()
     navigator.observe_navigation_blocker_content.return_value = None
     navigator.observe_lobby_anchors_content.return_value = 1
-    navigator._locate.return_value = matcher.Match((1818, 538), 1.0)
+    # Native raw reads return game-content coordinates; legacy reads keep the
+    # historical reference canvas.
+    navigator._locate.side_effect = lambda _screen, _name, *args, **kwargs: matcher.Match(
+        (1818, 486) if kwargs.get("content_render") is not None else (1818, 538), 1.0,
+    )
     navigator._observe_page.return_value = SimpleNamespace(name="lobby")
     navigator._click_offset.return_value = (0, 0)
     monkeypatch.setattr(lobby_battle_acceptance, "prepare_literal_ocr", lambda: None)

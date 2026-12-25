@@ -60,8 +60,10 @@ def rig(monkeypatch, tmp_path, request):
             return subprocess.CompletedProcess(args, 0, b"", b"")
         assert args[:2] == ["-t", str(device["transport"])]
         script = args[3]
-        assert "boot_id" in script and "pidof" in script and '"4321"' in script
+        # 当前会话契约：启动摘要 + 前台窗口/显示 + WindowManager 会话段。
+        assert "boot_id" in script and "sha256sum" in script
         assert "mCurrentFocus" in script and "mTopFocusedDisplayId=0" in script
+        assert "mSession=Session{" in script
         assert "orientation=0, logicalFrame=[0, 0, 1920, 1080]" in script
         assert "physicalFrame=[0, 0, 1920, 1080]" in script
         if args[2] == "exec-out":

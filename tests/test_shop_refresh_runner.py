@@ -351,8 +351,9 @@ def test_scroll_low_motion_does_not_accept_hash_or_skip_terminal_review(terminal
     )
     with pytest.raises(RuntimeError, match="滚动到底部结果不明确"):
         runner._scroll_to_bottom(_frame(10), top)
-    assert len(swipes) == (2 if terminal_page is ShopPage.SHOP else 1)
-    assert seen == [11] * len(swipes)
+    # 旧行为在首轮未动后自动补拖第二次；没有新证据的重拖已禁止。
+    assert len(swipes) == 1
+    assert seen == [11]
     assert machine.phase is ShopPhase.STOPPED
 
 
@@ -683,10 +684,11 @@ def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
             assert capture_count == 3
             assert len(observations) == 2
         elif path == "unchanged":
-            assert capture_count > len(observations) == 2
-            assert observations == [id(frames[0]), id(frames[0])]
+            # 只发送一次手势：未动帧全部跳过识别，仅超时终检看一帧。
+            assert capture_count > len(observations) == 1
+            assert observations == [id(frames[0])]
         else:
-            assert 2 < len(observations) < capture_count
+            assert 2 < len(observations) <= capture_count
             assert observations[-1] == id(frames[0])
         return machine.phase, [(frame_geometry.to_render_point(a), frame_geometry.to_render_point(b), ms)
                                for a, b, ms in swipes]
@@ -695,7 +697,8 @@ def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
                 for result, image in zip(measured, raw, strict=True)]
     expected = ShopPhase.SCAN_BOTTOM if path == "ordered" else ShopPhase.STOPPED
     # SCAN_BOTTOM is the runner's next phase, not proof of the physical bottom.
-    planned = [((1300, 798), (1300, 168), 500)] * (1 if path == "ordered" else 2)
+    # 每次滚动只允许一个手势：未动/回弹超时后不再自动补拖。
+    planned = [((1380, 798), (1380, 168), 500)]
     assert replay(raw, original, native=True) == replay(legacy, measured, native=False) == (expected, planned)
 
 
@@ -1156,7 +1159,7 @@ def test_scroll_only_credits_work_after_eligible_fresh_candidate(invalid_page, w
     assert result is bottom
     assert frame is frames[2] and frame is not frames[1]
     assert machine.phase is ShopPhase.SCAN_BOTTOM
-    assert swipes == [((1300, 850), (1300, 220), 500)]
+    assert swipes == [((1380, 850), (1380, 220), 500)]
     assert capture_starts[1] - capture_returns[0] == pytest.approx(work_seconds)
     assert capture_starts[2] - capture_returns[1] == pytest.approx(work_seconds)
 
@@ -1259,7 +1262,7 @@ def test_steady_shop_round_credits_capture_time_against_poll_waits(
     round_waits = 3 if stage_wait > 0 else 0
     assert (after[1] - before[1], after[2] - before[2]) == (6, round_waits)
     assert after[0] - before[0] == pytest.approx(expected)
-    assert actions[3:6] == [((1300, 850), (1300, 220), 500), (330, 1045), (1120, 742)]
+    assert actions[3:6] == [((1380, 850), (1380, 220), 500), (330, 1045), (1120, 742)]
     if timing_enabled:
         parsed = analyze(log_lines)
         assert parsed["rounds"] == 1
@@ -1732,7 +1735,12 @@ def test_the_friendship_limit_is_ten():
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
 @pytest.mark.parametrize("case", ["bounce_then_settle", "unreadable_at_timeout"])
-def test_scroll_prefilter_keeps_full_replay_actions_and_receipt(backend, case):
+def test_scroll_strict_evidence_stops_on_rebound_or_unreadable_frame(backend, case):
+    """旧行为：回弹后仍补拖并接受到底、不可读帧只等到超时。
+
+    旧期望已不安全：同轮滚动出现回弹必须作废；异常/不可读前景立即停止，
+    且只发送一次手势。
+    """
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
     raw = [
@@ -1746,57 +1754,29 @@ def test_scroll_prefilter_keeps_full_replay_actions_and_receipt(backend, case):
     assert raw_list_fingerprint(covered, SHOP_LIST_CONTENT_REGION) == raw_list_fingerprint(
         top, SHOP_LIST_CONTENT_REGION,
     )
-
-    def replay(*, use_prefilter):
-        source, peak_frame, final = (top, peak, bottom)
-        frames = (
-            [peak_frame, source, source, final, source, final, final]
-            if case == "bounce_then_settle"
-            else [peak_frame, source, source, covered, covered] + [covered] * 8
-        )
-        clock, clicks, swipes, logs = _Clock(), [], [], []
-        runtime = _runtime(frames, clock=clock, clicks=clicks, swipes=swipes, logs=logs)
-        runtime.raw_landscape_capture = True
-        observations = []
-        observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
-        source_observation = observer.observe(source, content_pixels=True)
-        assert source_observation.page is ShopPage.SHOP
-        machine = ShopRefreshStateMachine(1)
-        machine.complete_top_scan()
-        runner = ShopRefreshRunner(
-            machine, runtime, observer=observer, sleep=clock.sleep, poll_seconds=.1,
-            transaction_timeout=.9 if case == "bounce_then_settle" else .4,
-        )
-        observe = runner._observe
-
-        def counted(screen):
-            observations.append(screen)
-            return observe(screen)
-
-        runner._observe = counted
-        if not use_prefilter:
-            runner._scroll_frame_cannot_confirm = lambda _frame, _source: False
-        if case == "bounce_then_settle":
-            screen, observed = runner._scroll_to_bottom(source, source_observation)
-            assert screen is final
-            outcome = observed
-        else:
-            with pytest.raises(RuntimeError, match="最终=unknown"):
-                runner._scroll_to_bottom(source, source_observation)
-            assert observations[-1] is covered
-            outcome = None
-        return (outcome, clicks, swipes, machine.phase, clock.now()), len(observations)
-
-    baseline, old_reads = replay(use_prefilter=False)
-    from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
-
-    with recognition_scope():
-        optimized, new_reads = replay(use_prefilter=True)
-        assert any(event["name"] == "shop_scroll_reject" for event in recognition_snapshot())
-    assert optimized == baseline
-    assert len(optimized[2]) == 1
-    assert optimized[1] == []
-    assert (old_reads, new_reads) == ((7, 4) if case == "bounce_then_settle" else (4, 2))
+    source, peak_frame, final = (top, peak, bottom)
+    frames = (
+        [peak_frame, source, source, final, source, final, final]
+        if case == "bounce_then_settle"
+        else [covered, covered, covered]
+    )
+    clock, clicks, swipes, logs = _Clock(), [], [], []
+    runtime = _runtime(frames, clock=clock, clicks=clicks, swipes=swipes, logs=logs)
+    runtime.raw_landscape_capture = True
+    observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
+    source_observation = observer.observe(source, content_pixels=True)
+    assert source_observation.page is ShopPage.SHOP
+    machine = ShopRefreshStateMachine(1)
+    machine.complete_top_scan()
+    runner = ShopRefreshRunner(
+        machine, runtime, observer=observer, sleep=clock.sleep, poll_seconds=.1,
+        transaction_timeout=.4,
+    )
+    expected = "回弹或反向位移" if case == "bounce_then_settle" else "滚动期间"
+    with pytest.raises(RuntimeError, match=expected):
+        runner._scroll_to_bottom(source, source_observation)
+    assert len(swipes) == 1 and not clicks
+    assert machine.phase is ShopPhase.STOPPED
 
 
 @pytest.mark.parametrize("capture,interval,expected", [(.05, .5, .15), (.3, .5, 0), (.62, .5, 0), (.3, .8, .2)])

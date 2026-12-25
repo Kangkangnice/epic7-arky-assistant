@@ -26,3 +26,7 @@ next_step: 复核候选完整 Windows 回归与双端实机导航。
 已完成本地双端归档三路径和错位／遮挡正反例、B025/B027、活动扫描等 49 项（含6个子项）；其他7类入口的双端原图与旧路径落点逐一对照14项通过；增加严格原图诊断坐标后相关10项通过。它们不是实机验收。
 
 复跑：`python -m pytest tests/test_navigation_lobby_content_anchors.py tests/test_navigation.py tests/test_frame_geometry_check.py tests/test_navigation_raw_capture.py tests/test_home_return_failure.py tests/test_home_return_unknown_escape.py -q`。
+
+## 2026-12-25 坐标来源收口修复
+
+原图 `lobby_battle` 的原生模板搜索（含 EVENT 角标等子区）与白字回退统一返回 1920×1080 内容坐标 `(1818,486)`，不再转回旧参考坐标 `(1818,538)`；`navigation._transition` 在原图通路携带 `content_pixels=True` 发送，业务点、识别点与平台接收点一致。符号空点/错位负例与默认入口 PC `PostMessageW lParam=(486<<16)|1818`、模拟器 `tap 1818 486` 已复核；B025/B027 与其余 7 类入口旧版本对照保持通过。

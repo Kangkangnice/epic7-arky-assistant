@@ -383,7 +383,7 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
         point = (x + dx, y + dy)
         return list(point) if geometry.is_content_point(point) else None
 
-    production_point = comparison_point(summarize(production_match, is_legacy=True))
+    production_point = comparison_point(summarize(production_match, is_legacy=False))
     if normal_page != shadow_page:
         status = "native_page_disagrees"
     elif page != "lobby":

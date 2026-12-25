@@ -1312,7 +1312,7 @@ def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_return
     )
     scroll = () if start == "bottom" else (
         Stage("top", top, (
-            InputEvent("swipe", "shop-scroll-bottom", start=(1300, 850), end=(1300, 220), duration_ms=500),
+            InputEvent("swipe", "shop-scroll-bottom", start=(1380, 850), end=(1380, 220), duration_ms=500),
         )),
         Stage("moving", peak, wait_captures=1),
     )

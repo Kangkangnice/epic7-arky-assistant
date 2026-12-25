@@ -83,6 +83,7 @@ _PLAQUE_TRIM = """
   <path d="M49 126H64L70 122L76 126H91L76 127L70 130L64 127Z"/>
 </g>
 <path fill="#fff6d0" d="M6 26L7 30L6 32L4 30Z M134 26L135 30L134 32L132 30Z"/>
+<path fill="none" stroke="{accent}" stroke-width="1.5" stroke-linecap="round" d="M11 104Q13 119 29 121M129 104Q127 119 111 121"/>
 <path fill="none" stroke="#b9d3e8" stroke-opacity="0.84" stroke-width="2.6" stroke-linecap="round" d="M120.26 12.89Q124.70 15.28 126.75 20.05"/>
 <circle cx="128.06" cy="24.59" r="1.65" fill="#b9d3e8" fill-opacity="0.8"/>
 """

@@ -428,6 +428,139 @@ class AdbEmulatorClientTests(unittest.TestCase):
             retained = Path(directory) / "runtime_logs" / CAPTURE_FAILURE_FILENAME
             self.assertEqual(payload, retained.read_bytes())
 
+    def test_healthy_png_never_invokes_recovery_or_file_capture(self):
+        raw = _png_bytes()
+        client = self._client(lambda _a, args, **_kw: (self.calls.append(args), _result(stdout=raw))[1])
+        with patch("auto_game_unified.core.emulator_adb.recover_png", side_effect=AssertionError), \
+                patch.object(client, "_capture_png_file", side_effect=AssertionError):
+            actual = client.screencap_bgr()
+        self.assertTrue(np.array_equal(actual, cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)))
+        self.assertEqual(self.calls, [["-s", self.device.serial, "exec-out", "screencap", "-p"]])
+
+    def test_decode_recovery_preserves_pixels_without_more_adb_calls(self):
+        raw = _png_bytes()
+        for payload in (b"WARNING: linker: test\n" + raw, raw.replace(b"\n", b"\r\n"),
+                        raw.replace(b"\n", b"\r\r\n")):
+            self.calls.clear()
+            client = self._client(lambda _a, args, payload=payload, **_kw: (self.calls.append(args), _result(stdout=payload))[1])
+            with patch("auto_game_unified.core.emulator_adb._retain_failed_capture") as retain:
+                actual = client.screencap_bgr()
+            self.assertTrue(np.array_equal(actual, cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)))
+            self.assertEqual(len(self.calls), 1)
+            retain.assert_called_once_with(payload)
+
+    def test_failed_data_never_blindly_repaired(self):
+        from auto_game_unified.core.adb_png_recovery import recover_png
+        raw = _png_bytes()
+        for payload in (
+            b"unknown\n" + raw, b"[Warning] Multiple displays found\n" + raw,
+            raw[:-12], b"WARNING: linker: display warning\n" + raw,
+            b"WARNING: linker: test\n" + raw[:-12],
+            b"WARNING: linker: test\n" + raw + raw,
+        ):
+            self.assertIsNone(recover_png(payload))
+
+    def test_file_fallback_binds_transport_and_reuses_successful_provider(self):
+        from auto_game_unified.core.emulator_adb import AdbContentTarget
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        import os
+        boot_id = b"12345678-1234-5678-9abc-123456789abc"
+        boot = sha256(boot_id).hexdigest()
+        raw = _png_bytes()
+        transport = 11
+        display = b"1234"
+        game = self.device
+        target = AdbContentTarget(game.serial, transport, boot, game.game_package, game.game_pid)
+
+        def runner(_adb, args, **_kw):
+            self.calls.append(args)
+            if args[:4] == ["-s", game.serial, "exec-out", "screencap"]:
+                return _result(stdout=b"invalid")
+            assert args[:2] == ["-t", "11"]
+            if args[2] == "pull":
+                Path(args[-1]).write_bytes(raw)
+                return _result()
+            if args[2:4] == ["shell", "cat"]:
+                return _result(stdout=boot_id)
+            if args[2:4] == ["shell", "rm"]:
+                return _result()
+            raise AssertionError(args)
+
+        def guarded(t, command, **kw):
+            self.assertEqual(t.transport_id, transport)
+            self.assertTrue(kw["read"] and kw["png_recovery"])
+            if command == "true":
+                self.assertEqual(t.physical_display, display.decode())
+                return _result(stdout=display + b"\n")
+            self.assertIn("screencap", command)
+            return _result(stdout=display + b"\nARKY_CAPTURE_OK")
+
+        client = self._client(runner)
+        client.boot_identity = boot
+        with TemporaryDirectory() as d, patch.dict(os.environ, {"EPIC7_DATA_DIR": d}), \
+                patch.object(client, "content_target", return_value=target), \
+                patch.object(client, "_run_content_target", side_effect=guarded) as guard:
+            first = client.screencap_bgr()
+            second = client.screencap_bgr()
+        self.assertTrue(np.array_equal(first, second))
+        self.assertEqual(client.png_file_binding(), "11:%d:1234" % game.game_pid)
+        self.assertEqual(sum(c[0] == "-s" for c in self.calls), 3)
+        self.assertEqual(sum(c[2] == "pull" for c in self.calls), 2)
+        self.assertEqual(guard.call_count, 4)
+        pulled = [c[3] for c in self.calls if c[2] == "pull"]
+        self.assertEqual(len(set(pulled)), 2)
+        worker = self._client(Mock())
+        worker.boot_identity = boot
+        with patch.object(worker, "content_target", return_value=target):
+            worker.restore_png_file_binding(client.png_file_binding())
+        self.assertEqual(worker.png_file_binding(), client.png_file_binding())
+
+    def test_mixed_connection_and_decode_failures_do_not_switch_provider(self):
+        replies = [_result(stdout=b"bad"), _result(returncode=1), _result(stdout=b"bad")]
+        client = self._client(lambda *_a, **_kw: replies.pop(0))
+        client.boot_identity = "a" * 64
+        with patch.object(client, "content_target", side_effect=AssertionError), \
+                patch("auto_game_unified.core.emulator_adb._retain_failed_capture"):
+            with self.assertRaisesRegex(RuntimeError, "连续 3 次"):
+                client.screencap_bgr()
+        self.assertEqual(client.png_file_binding(), "")
+
+    def test_file_fallback_rejects_missing_receipt_and_never_pulls(self):
+        from auto_game_unified.core.emulator_adb import AdbContentTarget
+        boot_id = b"12345678-1234-5678-9abc-123456789abc"
+        boot = sha256(boot_id).hexdigest()
+        target = AdbContentTarget(self.device.serial, 11, boot, self.device.game_package, self.device.game_pid)
+        def runner(_a, args, **_kw):
+            self.calls.append(args)
+            return _result(stdout=boot_id if args[3] == "cat" else b"")
+        client = self._client(runner)
+        client.boot_identity = boot
+        with patch.object(client, "_run_content_target", return_value=_result(stdout=b"1234\n")):
+            with self.assertRaisesRegex(RuntimeError, "有效回执"):
+                client._capture_png_file(target)
+        self.assertFalse(any(c[2] == "pull" for c in self.calls))
+        self.assertEqual(client.png_file_binding(), "")
+
+    def test_restore_file_mode_requires_matching_transport_and_pid(self):
+        from auto_game_unified.core.emulator_adb import AdbContentTarget
+        client = self._client(lambda *_a, **_kw: _result())
+        client.boot_identity = "a" * 64
+        target = AdbContentTarget(self.device.serial, 12, client.boot_identity,
+                                  self.device.game_package, self.device.game_pid)
+        with patch.object(client, "content_target", return_value=target):
+            client.restore_png_file_binding(f"11:{target.pid}:1234")
+        self.assertEqual(client.png_file_binding(), "")
+
+    def test_empty_failure_cannot_retain_previous_payload(self):
+        import os
+        from tempfile import TemporaryDirectory
+        from auto_game_unified.core.emulator_adb import _retain_failed_capture, CAPTURE_FAILURE_FILENAME
+        with TemporaryDirectory() as directory, patch.dict(os.environ, {"EPIC7_DATA_DIR": directory}):
+            _retain_failed_capture(b"old")
+            _retain_failed_capture(b"")
+            self.assertFalse((Path(directory) / "runtime_logs" / CAPTURE_FAILURE_FILENAME).exists())
+
     def test_display_density_reads_wm_density(self):
         def runner(_adb, args, **_kwargs):
             self.calls.append(args)

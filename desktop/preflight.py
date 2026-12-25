@@ -439,11 +439,12 @@ def run_preflight(
     stage("input_condition")
     warning = privilege_warning_for(probe) if probe is not None else None
     note("input_condition", status="warning" if warning else "not_live_tested")
+    confirmed = getattr(probe, "confirmed_connection", None)
     return PreflightReport(
         PreflightStatus.PASS,
         "模拟器和截图检查通过",
         checked,
         emulator_package=getattr(probe, "game_package", "") if probe is not None else "",
         warning=warning,
-        adb_connection=getattr(probe, "connection", None),
+        adb_connection=(confirmed() if callable(confirmed) else getattr(probe, "connection", None)),
     )

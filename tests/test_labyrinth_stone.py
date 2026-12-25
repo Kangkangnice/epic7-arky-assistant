@@ -314,6 +314,98 @@ def test_map_pan_budget_is_consumed_only_by_real_swipes(backend):
     assert not any("地图位移=已确认" in line for line in runtime.messages)
 
 
+
+@pytest.mark.parametrize(("target", "expected"), [
+    ((1160, 342), (-74, 0)),        # #261：右界仅超出10，向左拉回地图内侧
+    ((-10, 342), (74, 0)),
+    ((784, 45), (0, 75)),           # #261：第一帧，基准坐标上界外11
+    ((784, 1126), (0, -74)),
+    ((1160, 45), (-74, 75)),
+    ((1536, 342), (-376, 0)),       # 单次幅度不超过既有搜索手势
+    ((699, 130), (0, 0)),
+])
+def test_map_pan_correction_only_moves_outside_axes(target, expected):
+    assert labyrinth_stone._map_pan_correction(target) == expected
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_map_overflow_correction_reaches_clickable_exit_with_real_runner(backend, monkeypatch):
+    from auto_game_unified.core.matcher import Match, matching_backend
+    from auto_game_unified.core.runtime import ManualStop
+    from auto_game_unified.games.epic7.modes import get_mode
+
+    # Reported #261 coordinates, converted by the existing content-to-reference
+    # contract. The page is a real fixture, with just the merchant match injected.
+    screen = frame_geometry.render_view(frame("map_pinned"))
+    observed = {"pin": (989, 501)}
+
+    class ReplayedMap(FakeRuntime):
+        def swipe(self, start, end, duration_ms, name):
+            super().swipe(start, end, duration_ms, name)
+            observed["pin"] = tuple(p + e - a for p, a, e in zip(observed["pin"], start, end, strict=True))
+
+        def click(self, point, name):
+            super().click(point, name)
+            if name == "use-exit-pin":
+                raise ManualStop("exit point observed")
+
+    with matching_backend(backend):
+        spec = get_mode("labyrinth_stone")
+        machine = spec.build_content_machine(TEMPLATE_ROOT, spec.default_state)
+        machine.mark_entered()
+        locate = machine._locate
+        monkeypatch.setattr(
+            machine, "_locate",
+            lambda pixels, name, **kw: Match(observed["pin"], .9831)
+            if name == "map_pin_merchant" else locate(pixels, name, **kw),
+        )
+        runtime = ReplayedMap([screen], step=1.0)
+        runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
+        action = machine.preview(screen)[0]
+        assert action.name == "pan-map" and action.map_pan_delta == (-74, 0)
+        assert "(1160, 342)" in action.reason and "x=0~1150" in action.reason
+        assert machine.map_drags == 0
+        assert not machine.teleport_armed
+        with pytest.raises(ManualStop, match="exit point observed"):
+            runner.run(max_cycles=1)
+
+    assert runtime.swipes == [((575, 586), (501, 586), 600, "labyrinth-map-pan")]
+    assert runtime.clicks == [((1086, 342), "use-exit-pin")]
+    assert machine.map_drags == 1
+
+
+def test_map_correction_direction_is_part_of_stable_signature(monkeypatch):
+    from auto_game_unified.core.matcher import Match
+
+    machine = build_machine(entered=True)
+    runtime = FakeRuntime([])
+    runner = LabyrinthStoneRunner(machine, runtime)
+    screen = frame("map_pinned")
+    locate = machine._locate
+    predicted = {"pin": None}
+
+    def locate_for_test(pixels, name):
+        if name == "map_pin_merchant":
+            return Match(predicted["pin"], .98) if predicted["pin"] is not None else None
+        return locate(pixels, name)
+
+    monkeypatch.setattr(machine, "_locate", locate_for_test)
+    no_pin, outcome = machine.preview(screen)
+    assert no_pin.map_pan_delta is None
+    assert "未识别到商人标记" in no_pin.reason
+    predicted["pin"] = (989, 501)
+    overflow, outcome2 = machine.preview(screen)
+    assert runner._stable_action_signature(no_pin, outcome) != runner._stable_action_signature(overflow, outcome2)
+    predicted["pin"] = (-181, 501)
+    opposite, outcome3 = machine.preview(screen)
+    assert runner._stable_action_signature(overflow, outcome2) != runner._stable_action_signature(opposite, outcome3)
+    predicted["pin"] = (989, 501)
+    machine.map_drags = labyrinth_stone.MAX_MAP_DRAGS
+    closed = machine.next_action(screen)
+    assert closed.name == "close-map"
+    assert "出口候选(1160, 342)超出地图范围" in machine.blocked_reason
+    assert not runtime.swipes and not runtime.clicks
+
 def test_map_pan_exception_stops_without_confirming_input(monkeypatch):
     machine = build_machine(entered=True)
     runtime = FakeRuntime([frame("map")], step=1.0)

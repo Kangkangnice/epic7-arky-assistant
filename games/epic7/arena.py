@@ -27,6 +27,7 @@ from auto_game_unified.core.matcher import (
     find_template,
     load_template,
     locate_with_fallback,
+    overseas_text_enabled,
 )
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
@@ -268,12 +269,12 @@ def find_rank_promotion_confirm(
         white_upper,
     )
     # 共用 HSV 掩膜低通使两张真实 PC 确认帧从 0.72/0.75 恢复到 0.94/0.96。
-    if confirm is None and shared_only:
+    if confirm is None and (shared_only or overseas_text_enabled()):
         confirm = locate(
             confirm_template, _RANK_PROMOTION_CONFIRM_REGION,
             white_lower, white_upper, MATCH_MODE_SMOOTH,
         )
-    if confirm is None or (shared_only and not _enabled_green_confirm(screen, confirm.center, content_render=content_render)):
+    if confirm is None or ((shared_only or overseas_text_enabled()) and not _enabled_green_confirm(screen, confirm.center, content_render=content_render)):
         return None
     return Match(confirm.center, min(arrow.score, confirm.score))
 
@@ -733,7 +734,7 @@ def _confirmed_purchase_cancel(screen: np.ndarray, templates: ArenaTemplates) ->
         region=ARENA_REGIONS["purchase_cancel"],
         reference_size=ARENA_REFERENCE_SIZE,
     )
-    if cancel is None and templates.shared_only:
+    if cancel is None and (templates.shared_only or overseas_text_enabled()):
         cancel = _shared_purchase_cancel(screen, templates.purchase_cancel)
     if cancel is None:
         return None
@@ -744,7 +745,7 @@ def _confirmed_purchase_cancel(screen: np.ndarray, templates: ArenaTemplates) ->
         region=ARENA_REGIONS["purchase_title"],
         reference_size=ARENA_REFERENCE_SIZE,
     )
-    if title is None and templates.shared_only:
+    if title is None and (templates.shared_only or overseas_text_enabled()):
         title = find_exact_text(
             screen, ARENA_REGIONS["purchase_title"], "购买旗帜", ARENA_REFERENCE_SIZE
         )
@@ -951,7 +952,7 @@ class ArenaStateMachine:
         )
         if (
             match is None
-            and self.templates.shared_only
+            and (self.templates.shared_only or overseas_text_enabled())
             and template_name in self._PC_SHARED_SMOOTH
         ):
             match = find_template(
@@ -971,7 +972,7 @@ class ArenaStateMachine:
             "no_ticket", "purchase_cancel", "purchase_title", "quick_count_cancel", "refresh_title",
         )):
             return True
-        if not self.templates.shared_only:
+        if not (self.templates.shared_only or overseas_text_enabled()):
             return False
         x, y, w, h = ARENA_REGIONS["purchase_cancel"]
         with trace_reference_window(screen, screen, (x, y, w, h)) as pixels:
@@ -1015,7 +1016,7 @@ class ArenaStateMachine:
     def _raw_ticket_cancel(self, screen: np.ndarray) -> Match | None:
         """Two foreground signals; returns the Runtime's reference-coordinate point."""
         cancel = self._locate(screen, "purchase_cancel")
-        if cancel is None and self.templates.shared_only:
+        if cancel is None and (self.templates.shared_only or overseas_text_enabled()):
             region = ARENA_REGIONS["purchase_cancel"]
             x, y, w, h = region
             with trace_reference_window(screen, screen, region) as pixels:
@@ -1028,7 +1029,7 @@ class ArenaStateMachine:
         if cancel is None or frame_geometry.to_render_point(cancel.center) is None:
             return None
         title = self._locate(screen, "purchase_title")
-        if title is None and self.templates.shared_only:
+        if title is None and (self.templates.shared_only or overseas_text_enabled()):
             title = _refresh_confirm_text(
                 screen, self.templates.purchase_title, ARENA_REGIONS["purchase_title"],
                 "购买旗帜", self._REFERENCE_SIZE, content_pixels=True,
@@ -1141,7 +1142,7 @@ class ArenaStateMachine:
         """
         if self._visible(screen, "quick_count_title"):
             return True
-        if not self.templates.shared_only:
+        if not (self.templates.shared_only or overseas_text_enabled()):
             return False
         if self._content_pixels:
             return _refresh_confirm_text(
@@ -1186,10 +1187,10 @@ class ArenaStateMachine:
             )
         if self._visible(screen, "no_ticket"):
             return True
-        if not self.templates.pc:
+        if not (self.templates.pc or overseas_text_enabled()):
             return False
         return self._visible(screen, "purchase_cancel") or (
-            self.templates.shared_only
+            (self.templates.shared_only or overseas_text_enabled())
             and _shared_purchase_cancel(screen, self.templates.purchase_cancel) is not None
         )
 
@@ -1512,7 +1513,7 @@ class ArenaStateMachine:
             self._THRESHOLDS["refresh_confirm"],
             content_pixels=content_pixels,
         )
-        if not self.templates.shared_only:
+        if not (self.templates.shared_only or overseas_text_enabled()):
             return match
         if match is None:
             if self._refresh_popup_title(screen, content_pixels=content_pixels) is None or _refresh_confirm_text(
@@ -1672,7 +1673,7 @@ class ArenaStateMachine:
                 screen, "purchase_cancel"
             )
             return popup_evidence or (
-                self.templates.shared_only and self._ticket_popup_visible(screen)
+                (self.templates.shared_only or overseas_text_enabled()) and self._ticket_popup_visible(screen)
             ) or (
                 self._visible(screen, "no_ticket")
                 and self._visible(screen, "friendship_ticket_offer")
@@ -1944,7 +1945,7 @@ class ArenaStateMachine:
     ) -> BattleObservation:
         """原图取图下的战斗观察：与旧画布保持同一套自动/手动与授权口径。"""
         ticket_popup_visible = self._ticket_popup_visible(screen)
-        if self.templates.shared_only and not ticket_popup_visible:
+        if (self.templates.shared_only or overseas_text_enabled()) and not ticket_popup_visible:
             rank_confirm = self._rank_promotion_match(screen)
             if rank_confirm is not None:
                 return BattleObservation(
@@ -2030,7 +2031,7 @@ class ArenaStateMachine:
         if self._content_pixels:
             return self._observe_battle_content(screen, previous_screen)
         ticket_popup_visible = self._ticket_popup_visible(screen)
-        if self.templates.shared_only and not ticket_popup_visible:
+        if (self.templates.shared_only or overseas_text_enabled()) and not ticket_popup_visible:
             rank_confirm = self._rank_promotion_match(screen)
             if rank_confirm is not None:
                 return BattleObservation(
@@ -2149,7 +2150,7 @@ class ArenaStateMachine:
             self._ticket_popup_visible(screen)
         )
         if ticket_popup:
-            if self.templates.shared_only and (
+            if (self.templates.shared_only or overseas_text_enabled()) and (
                 (self._raw_ticket_cancel(screen) is None if self._content_pixels
                  else _confirmed_purchase_cancel(screen, self.templates) is None)
             ):
@@ -2540,7 +2541,7 @@ def detect_resume_state(
     快速战斗排在列表前面：等待页背景是压暗的列表（list_ready 0.9263），
     次序颠倒会把过场页接力成「可点列表」。
     """
-    if machine.templates.shared_only and machine._ticket_popup_visible(screen):
+    if (machine.templates.shared_only or overseas_text_enabled()) and machine._ticket_popup_visible(screen):
         return None
     if machine._quick_result_visible(screen):
         return ArenaState.QUICK_RESULT, state_label(ArenaState.QUICK_RESULT)
@@ -2620,7 +2621,7 @@ def detect_resume_point(
         if machine._opponent_list_allowed(screen) and machine.is_in_state(screen, ArenaState.LIST):
             return ResumePoint(state_label(ArenaState.LIST), ArenaState.LIST)
         return None
-    if machine.templates.shared_only and machine._ticket_popup_visible(screen):
+    if (machine.templates.shared_only or overseas_text_enabled()) and machine._ticket_popup_visible(screen):
         return None
     if observed_page == ARENA_ENTRY_PAGE:
         return ResumePoint("竞技场模式选择", None, ARENA_ENTRY_PAGE)
@@ -3007,7 +3008,7 @@ class ArenaRunner(TransactionalRunnerBase):
             templates = self.machine.templates
             title = templates.quick_count_title
             cancel = templates.quick_count_cancel
-            shared_only = bool(getattr(templates, "shared_only", False))
+            shared_only = bool(getattr(templates, "shared_only", False)) or overseas_text_enabled()
         except AttributeError:
             return None
         if not isinstance(screen, np.ndarray):
@@ -3138,7 +3139,7 @@ class ArenaRunner(TransactionalRunnerBase):
             still_visible = (
                 self.machine._ticket_popup_visible(screen)
                 if isinstance(self.machine.templates, ArenaTemplates)
-                and self.machine.templates.shared_only
+                and (self.machine.templates.shared_only or overseas_text_enabled())
                 else self._purchase_popup_cancel(screen) is not None
             )
             if not still_visible:

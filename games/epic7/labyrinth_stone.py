@@ -36,6 +36,7 @@ from auto_game_unified.core.matcher import (
     find_best_template,
     load_template,
     locate_with_fallback,
+    overseas_text_enabled,
     scan_repeated_with_fallback,
 )
 from auto_game_unified.core.recognition_trace import trace_reference_window
@@ -547,7 +548,7 @@ class LabyrinthStoneStateMachine:
                 name, pixels, template, atom.threshold, region=region,
                 reference_size=size, mode=atom.match_mode, text=atom.text_fallback,
             )
-        if match is None and self.templates.shared_only and name in SHARED_TEXT_ANCHORS:
+        if match is None and (self.templates.shared_only or overseas_text_enabled()) and name in SHARED_TEXT_ANCHORS:
             box, literal = SHARED_TEXT_ANCHORS[name]
             with self._search_window(screen, box) as (pixels, region, size):
                 match = confirm_text_template(pixels, template, region, literal, size)
@@ -598,8 +599,8 @@ class LabyrinthStoneStateMachine:
             mode=atom.match_mode,
             text=atom.text_fallback,
         )
-        # PC 列表补救仅在共享素材兼容分支启用；回归见 test_the_list_page_fix_is_pc_only。
-        if match is None and self.templates.shared_only and name in SHARED_TEXT_ANCHORS:
+        # 限区精确文字佐证允许 PC 与已确认外服；国服/未知继续原样。
+        if match is None and (self.templates.shared_only or overseas_text_enabled()) and name in SHARED_TEXT_ANCHORS:
             region, literal = SHARED_TEXT_ANCHORS[name]
             view, region, reference, origin = localize(region)
             return reference_match(confirm_text_template(view, template, region, literal, reference), origin)

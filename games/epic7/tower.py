@@ -36,6 +36,7 @@ from auto_game_unified.core.matcher import (
     find_template,
     load_template,
     locate_with_fallback,
+    overseas_text_enabled,
 )
 from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.recovery import RecoveryGate
@@ -459,9 +460,9 @@ class TowerStateMachine:
         region: tuple[int, int, int, int], size: tuple[int, int],
     ) -> Match | None:
         # 与导航、竞技场、诊断共用 `locate_with_fallback`：先原样，再按锚点配置平滑或尺度回退。
-        if self.templates.shared_only and name in ("prepare_title", "team_battle_start"):
+        if (self.templates.shared_only or overseas_text_enabled()) and name in ("prepare_title", "team_battle_start"):
             # PC 的平滑图会透过弹窗命中控件，前景白描边可排除遮盖态。
-            # 模拟器不适用此门槛（battle_guide 遮盖夹具，见 `test_every_fixture_matches_exactly_one_page`）。
+            # 国服/未知模拟器保持原判据；外服复用 PC 文字补偿时同步校验前景。
             foreground = find_best_template(
                 screen, template, region, size, mode=MATCH_MODE_WHITE_MASK
             )

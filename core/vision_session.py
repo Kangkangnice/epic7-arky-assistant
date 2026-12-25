@@ -334,7 +334,7 @@ class VisionSession:
 
     def read_native_atom(
         self, screen: np.ndarray, anchor: Anchor, *, cardinality: str = "single",
-        text_fallback: bool = False,
+        text_fallback: bool = False, arena_state_text: bool = False,
     ) -> NativeAtomReading:
         """Strict native evidence for migrated page and action consumers.
 
@@ -349,6 +349,8 @@ class VisionSession:
         """
         if cardinality not in ("single", "repeated"):
             raise ValueError("Unknown atom cardinality")
+        if arena_state_text:
+            return self._read_text_atom(screen, anchor, cardinality, arena_state_text=True)
         if text_fallback:
             return self._read_text_atom(screen, anchor, cardinality)
         presence = self.observe_presence(screen, anchor)
@@ -363,10 +365,13 @@ class VisionSession:
 
     def _read_text_atom(
         self, screen: np.ndarray, anchor: Anchor, cardinality: str,
+        *, arena_state_text: bool = False,
     ) -> NativeAtomReading:
         native = _locate(screen, anchor, anchor.mode, 1.0)
         attempts = [native]
-        scales = matcher.text_fallback_scales()
+        # The arena state pair compares the same original-size and 1.01
+        # text candidates as the actual route; do not widen the state templates.
+        scales = (1.0, 1.01) if arena_state_text else matcher.text_fallback_scales()
         if (
             scales
             and anchor.mode == matcher.MATCH_MODE_RAW
@@ -379,7 +384,7 @@ class VisionSession:
         ):
             with matcher.ladder_preparation():
                 for scale in scales:
-                    if scale != 1.0:
+                    if scale != 1.0 or arena_state_text:
                         attempts.append(_locate(
                             screen, anchor, matcher.MATCH_MODE_SMOOTH, scale,
                         ))
@@ -414,9 +419,10 @@ class VisionSession:
                 ) > self.candidate_tolerance:
                     return NativeAtomReading(EvidenceTruth.UNKNOWN, hits[-1])
         if hits:
+            hit = max(hits, key=lambda a: a.match.score if a.match is not None else -math.inf) if arena_state_text else hits[0]
             return NativeAtomReading(
-                EvidenceTruth.PRESENT, hits[0],
-                hits[0].match if cardinality == "single" else None,
+                EvidenceTruth.PRESENT, hit,
+                hit.match if cardinality == "single" else None,
             )
         measured = max(
             attempts,
@@ -622,12 +628,16 @@ def _profile_measurement(
                 x, y, width, height = region
                 frame, region, reference_size = patch.pixels, (0, 0, width, height), (width, height)
                 legacy_offset = (x, y)
+    arena_options = (
+        {"arena_state_text": True}
+        if matcher.overseas_arena_state_text(atom.key) and not atom.alt_template_paths else {}
+    )
     reading = current_session().read_native_atom(
         frame, Anchor(template, region, atom.threshold, reference_size, atom.match_mode),
         cardinality=atom.cardinality,
         # Smooth matching must not collapse distinct variants onto one template.
-        text_fallback=(atom.text_fallback or matcher.overseas_named_text(atom.key))
-        and not atom.alt_template_paths,
+        text_fallback=atom.text_fallback and not atom.alt_template_paths,
+        **arena_options,
     )
     if legacy_offset == (0, 0):
         return reading

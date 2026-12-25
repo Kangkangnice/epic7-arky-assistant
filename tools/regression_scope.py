@@ -262,6 +262,9 @@ def _module(result, path, symbols):
         for symbol in symbols:
             if symbol == "import:frame_geometry":
                 result.add("frame_geometry vision_backend_parity")
+            elif symbol in {"_OVERSEAS_ARENA_STATE_TEXT", "overseas_arena_state_text"}:
+                result.add("navigation vision_backend_parity visual_evidence vision_text_mapping")
+                _routes(result, "arena")
             elif symbol == "scan_unique_content_template":
                 result.add("content_search")
             elif symbol == "measure_raw_template_peaks":

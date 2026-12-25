@@ -10,7 +10,7 @@ from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.capture_timing import capture_part
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW, MATCH_MODE_SMOOTH, SCALE_FALLBACK_STEPS, Match,
-    find_template, load_template, locate_with_fallback, scan_unique_template,
+    find_template, load_template, locate_with_fallback, overseas_text_enabled, scan_unique_template,
 )
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.recognition_trace import require_reference_window_source, trace_reference_window
@@ -1480,7 +1480,7 @@ def find_arena_rank_reward_close(
     （`reward_popup.png` 一类领奖弹窗），单锚点会在它们上面乱点。
     """
     reader = _PopupRegionReader(screen, content_render)
-    if shared_only:
+    if shared_only or overseas_text_enabled():
         title = reader.confirm(title_template, _ARENA_RANK_REWARD_TITLE_REGION, "升级奖励")
         if title is None:
             return None
@@ -2693,7 +2693,7 @@ _GAME_NOTICE_CLOSE_THRESHOLD = 0.85
 
 
 def load_date_change_templates(template_dir: Path) -> DateChangeTemplates:
-    if getattr(template_dir, "shared_only", False):
+    if getattr(template_dir, "shared_only", False) or overseas_text_enabled():
         return DateChangeTemplates(title=None, close=None, shared_only=True)
     title = template_dir / "date_change_title.png"
     close = template_dir / "date_change_close.png"
@@ -2720,7 +2720,7 @@ def load_battle_start_confirm_templates(
 
 
 def load_login_reward_templates(template_dir: Path) -> LoginRewardTemplates:
-    if getattr(template_dir, "shared_only", False):
+    if getattr(template_dir, "shared_only", False) or overseas_text_enabled():
         return LoginRewardTemplates(title=None, close=None, shared_only=True)
     title = template_dir / "login_reward_title.png"
     close = template_dir / "login_reward_close.png"

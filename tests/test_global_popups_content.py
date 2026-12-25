@@ -94,6 +94,50 @@ def test_raw_popup_rejects_legacy_buffer_in_content_slot():
         popups.find_gift_support_close(screen, pair.title, pair.close, content_render=screen)
 
 
+@pytest.mark.parametrize(
+    ("legacy_region", "content_region"),
+    [
+        (popups._WEB_ERROR_CLOSE_REGION, popups._WEB_ERROR_CLOSE_CONTENT_REGION),
+        (popups._ACCOUNT_RANK_UP_CLOSE_REGION, popups._ACCOUNT_RANK_UP_CLOSE_CONTENT_REGION),
+        (popups._TUTORIAL_SKIP_REGION, popups._TUTORIAL_SKIP_CONTENT_REGION),
+    ],
+)
+def test_cross_edge_popup_controls_use_visible_content_regions(legacy_region, content_region):
+    assert isinstance(content_region, frame_geometry.ContentSearchRegion)
+    x, y, width, height = legacy_region
+    reference_width, reference_height = frame_geometry.REFERENCE_SIZE
+    bounded_legacy = (
+        x, y, min(width, reference_width - x), min(height, reference_height - y),
+    )
+    assert content_region.rect == frame_geometry.clip_legacy_region_to_render(bounded_legacy)
+    cx, cy, cw, ch = content_region.rect
+    assert frame_geometry.is_content_point((cx, cy))
+    assert frame_geometry.is_content_point((cx + cw - 1, cy + ch - 1))
+
+
+def test_tutorial_skip_region_uses_visible_content_on_original_frames():
+    assert popups._tutorial_skip_region(None) == popups._TUTORIAL_SKIP_REGION
+    raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    assert popups._tutorial_skip_region(raw) is popups._TUTORIAL_SKIP_CONTENT_REGION
+
+
+def test_popup_reader_rejects_crossing_legacy_region_without_synthesizing_padding():
+    raw = frame_geometry.render_view(
+        read_rgb_fixture(FIXTURES / "epic7_global" / "web_network_error_live_20261007.png",
+                         crop_to_reference=False),
+    ).copy()
+    web = popups.load_web_network_error_templates(TEMPLATES / "navigation")
+    with matching_backend("pc"):
+        reader = popups._PopupRegionReader(raw, raw)
+        with pytest.raises(ValueError, match="must lie entirely within original game content"):
+            reader.template(web.close, popups._WEB_ERROR_CLOSE_THRESHOLD, popups._WEB_ERROR_CLOSE_REGION)
+        legacy_reader = popups._PopupRegionReader(raw, None)
+        with pytest.raises(ValueError, match="requires an original frame"):
+            legacy_reader.template(
+                web.close, popups._WEB_ERROR_CLOSE_THRESHOLD, popups._WEB_ERROR_CLOSE_CONTENT_REGION,
+            )
+
+
 
 @pytest.mark.parametrize("profile", ["pc", "emulator"])
 @pytest.mark.parametrize("name", ["knights_signin_popup.png", "knights_signin_popup_pc_live_20261108.png"])

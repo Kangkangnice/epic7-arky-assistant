@@ -899,21 +899,29 @@ def test_guided_directory_does_not_scan_sibling_installation(tmp_path, monkeypat
         find_adb(directory=str(root))
 
 
-@pytest.mark.parametrize("outcome", ["fast", "slow", "animated", "raw-fallback", "lost-source", "lost-after", "raw-timeout"])
-def test_shop_trial_binds_every_frame_and_fallback(monkeypatch, outcome):
+@pytest.mark.parametrize("outcome", [
+    "fast", "slow", "animated", "raw-fallback", "first-invalid", "lost-source",
+    "lost-after", "raw-timeout", "raw-empty", "changed-window", "changed-fallback",
+    "stopped-before-fallback",
+])
+def test_shop_raw_direct_binds_every_frame_and_fallback(monkeypatch, outcome):
     from auto_game_unified.core import emulator_adb as mod
-    clock = 0.0
-    monkeypatch.setattr(mod, "perf_counter", lambda: clock)
-    png_calls, raw_calls, messages = [], [], []
+    from auto_game_unified.core.runtime import ManualStop
+
+    # Performance is no longer an in-run decision. The capture path must not
+    # invoke timers or any PNG comparison to decide whether RAW is acceptable.
+    monkeypatch.setattr(mod, "perf_counter", lambda: pytest.fail("shop must not run a speed trial"))
+    png_calls, raw_calls, messages, order = [], [], [], []
     header = pack("<IIII", 1920, 1080, 1, 1)
     image = np.full((1080, 1920, 3), (7, 17, 47), dtype=np.uint8)
+    animated = np.full_like(image, (97, 98, 97))
     ok, png = cv2.imencode(".png", image)
     assert ok
     raw = header + bytes((47, 17, 7, 255)) * (1920 * 1080)
     boot = b"12345678-1234-1234-1234-123456789abc"
+    marker = b"8|a11:4321:u0a10178\n"
 
     def runner(adb, args, *, timeout=None):
-        nonlocal clock
         if args == ["devices", "-l"]:
             return _result(b"emulator-5554 device transport_id:19\n")
         if args == ["-t", "19", "shell", "cat", "/proc/sys/kernel/random/boot_id"]:
@@ -924,69 +932,77 @@ def test_shop_trial_binds_every_frame_and_fallback(monkeypatch, outcome):
         assert "Viewport INTERNAL" in command
         if command.endswith('screencap -d "$physical" -p'):
             png_calls.append(command)
-            clock += 1
-            if outcome == "lost-source":
-                return _result(returncode=42)
-            return _result(b"8|a11:4321:u0a10178\n" + png.tobytes())
+            order.append("png")
+            if outcome == "changed-fallback":
+                return _result(b"9|a11:4321:u0a10178\n" + png.tobytes())
+            return _result(marker + png.tobytes())
         assert 'screencap -d "$1"' in command
-        assert '[ "$physical" = "8" ]' in command
         raw_calls.append(command)
-        clock += 1 if outcome == "slow" else .4
+        order.append("raw")
+        if len(raw_calls) == 1:
+            assert '[ "$physical" = "8" ]' not in command
+        else:
+            assert '[ "$physical" = "8" ]' in command
+            assert '[ "$session" = "a11:4321:u0a10178" ]' in command
         if outcome == "raw-timeout":
             raise subprocess.TimeoutExpired("adb", timeout)
-        if outcome == "lost-after" and len(raw_calls) == 2:
-            return _result(returncode=42)
+        if outcome == "raw-empty":
+            return _result()
+        if outcome == "lost-source" or (outcome == "lost-after" and len(raw_calls) == 2):
+            return _result(b"ARKY_GUARD_46\n", returncode=42)
+        if outcome == "changed-window" and len(raw_calls) == 2:
+            return _result(b"8|a11:9876:u0a10178\n" + raw)
+        if outcome in ("first-invalid", "changed-fallback", "stopped-before-fallback"):
+            return _result(marker + header + b"short")
         if outcome == "raw-fallback" and len(raw_calls) == 2:
-            return _result(b"8|a11:4321:u0a10178\n" + header + b"short")
-        if outcome == "animated":
-            return _result(b"8|a11:4321:u0a10178\n" + header + bytes((97, 98, 97, 255)) * (1920 * 1080))
-        return _result(b"8|a11:4321:u0a10178\n" + raw)
+            return _result(marker + header + b"short")
+        if outcome == "animated" and len(raw_calls) == 2:
+            return _result(marker + header + bytes((97, 98, 97, 255)) * (1920 * 1080))
+        return _result(marker + raw)
 
     client = AdbEmulatorClient(Path("adb.exe"), AdbDeviceSpec("emulator-5554", 4321, "com.stove.epic7.google"), runner=runner)
     client.boot_identity = sha256(boot).hexdigest()
 
-    def capture():
-        return client.capture_render_trial(check_stop=lambda: None, report=messages.append)
+    def check_stop():
+        if outcome == "stopped-before-fallback" and raw_calls:
+            raise ManualStop("用户停止")
 
-    if outcome == "lost-source":
-        with pytest.raises(RuntimeError, match="同会话操作失败"):
+    def capture():
+        return client.capture_render_trial(check_stop=check_stop, report=messages.append)
+
+    if outcome in ("lost-source", "changed-fallback", "stopped-before-fallback"):
+        expected = ManualStop if outcome == "stopped-before-fallback" else RuntimeError
+        with pytest.raises(expected):
             capture()
-        assert not raw_calls
+        assert order == (["raw", "png"] if outcome == "changed-fallback" else ["raw"])
         return
-    assert np.array_equal(capture(), image)
+    np.testing.assert_array_equal(capture(), image)
+    assert order[0] == "raw"
     assert client.shop_trial_target().physical_display == "8"
     assert client.shop_trial_target().window_session == "a11:4321:u0a10178"
     assert all("pidof" not in command for command in png_calls + raw_calls)
-    if outcome == "lost-after":
-        with pytest.raises(RuntimeError, match="同会话操作失败"):
+    if outcome in ("lost-after", "changed-window"):
+        with pytest.raises(RuntimeError):
             capture()
-        assert len(png_calls) == 2  # Never fallback on identity failure.
+        assert order == ["raw", "raw"]  # Never fallback on identity failure.
         return
-    assert np.array_equal(capture(), image)
-    if outcome == "fast":
-        assert client._render_trial == "raw" and len(raw_calls) == 2 and len(png_calls) == 2
-    elif outcome == "animated":
-        assert client._render_trial == "retry"
+    np.testing.assert_array_equal(capture(), animated if outcome == "animated" else image)
+    if outcome in ("fast", "slow", "animated"):
+        assert client._render_trial == "raw"
+        assert order == ["raw", "raw"]
+        assert messages == ["模式=刷书签 模拟器取图=原始无损帧"]
+    elif outcome == "raw-fallback":
+        assert client._render_trial == "png"
+        assert order == ["raw", "raw", "png"]
         capture()
-        assert client._render_trial == "png" and len(raw_calls) == 3
+        assert order == ["raw", "raw", "png", "png"]
+        assert '[ "$physical" = "8" ]' in png_calls[0]
+        assert '[ "$session" = "a11:4321:u0a10178" ]' in png_calls[0]
     else:
         assert client._render_trial == "png"
-        assert len(png_calls) >= 3
-    if outcome == "raw-fallback":
-        assert len(raw_calls) == 2
-        count = len(png_calls)
-        capture()
-        assert len(png_calls) == count + 1 and len(raw_calls) == 2
-
-
-def test_shop_raw_qualification_checks_entire_item_shelf_title_and_refresh_price():
-    from auto_game_unified.core.emulator_adb import _shelf_pixels_equivalent
-    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    for y, x in [(200, 700), (20, 40), (900, 300), (900, 1600)]:
-        candidate = screen.copy()
-        candidate[y, x] = (1, 2, 3)
-        assert not _shelf_pixels_equivalent(screen, candidate, screen)
-    assert _shelf_pixels_equivalent(screen, screen.copy(), screen)
+        assert order == ["raw", "png", "png"]
+        assert '[ "$physical" = "8" ]' in png_calls[1]
+        assert '[ "$session" = "a11:4321:u0a10178" ]' in png_calls[1]
 
 
 @pytest.mark.parametrize("stage", ["top", "peak", "bottom"])

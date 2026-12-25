@@ -748,7 +748,7 @@ def run_mode(
     machine_factory = spec.build_machine
     trial_active = False
     capture_options: dict[str, Callable[[], bool]] = {}
-    # 目前仅秘密商店登记 Raw 资格开关。默认尝试且 0 可退出；未登记路线无需选择。
+    # 仅秘密商店登记 Raw 通道。默认直接使用且 0 可退出；未登记路线无需选择。
     trial_env = spec.emulator_raw_capture_trial_env
     if (
         trial_env is not None and window_backend == "emulator"

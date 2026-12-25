@@ -94,9 +94,7 @@ _CAPTURE_RETRY_SECONDS = 0.12
 CAPTURE_FAILURE_FILENAME = "emulator-capture-failure.bin"
 _CAPTURE_FAILURE_LIMIT = 16 * 1024 * 1024
 _RAW_TRIAL_TIMEOUT = 3.0
-_RAW_TRIAL_MAX_PNG_RATIO = 0.85
-_RAW_TRIAL_MAX_ATTEMPTS = 3
-# 秘密商店实跑默认尝试无损 Raw；0 显式关闭。其他模拟器路线仍用公开 PNG。
+# 秘密商店实跑默认直接无损 Raw；0 显式关闭。其他模拟器路线仍用公共 PNG。
 SHOP_ADB_RAW_TRIAL_ENV = "EPIC7_SHOP_ADB_RAW_TRIAL"
 
 class _ShopBindingOptions(TypedDict, total=False):
@@ -115,29 +113,6 @@ class _FixedPointBindingOptions(TypedDict, total=False):
 def _fixed_point_binding_options(fixed_point: bool) -> _FixedPointBindingOptions:
     return {"fixed_point": True} if fixed_point else {}
 
-
-# Qualify all fixed shop evidence, including the title, left refresh price,
-# and the complete item/price/button shelf; exclude the animated shopkeeper.
-_SHELF_COMPARE_REGIONS = ((650, 88, 1270, 992), (0, 0, 500, 130), (0, 878, 650, 202))
-
-
-def _shelf_pixels_equivalent(
-    before: np.ndarray, candidate: np.ndarray, after: np.ndarray,
-) -> bool:
-    """Check lossless representation over static shop action regions."""
-    if not (before.shape == after.shape == candidate.shape):
-        return False
-    if before.ndim != 3 or before.shape[2] != 3:
-        return False
-    for x, y, width, height in _SHELF_COMPARE_REGIONS:
-        if y + height > before.shape[0] or x + width > before.shape[1]:
-            return False
-        a = before[y:y + height, x:x + width]
-        b = after[y:y + height, x:x + width]
-        c = candidate[y:y + height, x:x + width]
-        if not (np.array_equal(a, b) and np.array_equal(c, b)):
-            return False
-    return True
 
 #: 模拟器显示密度要求（dpi）。社区等竖屏 H5 画布与点击坐标按 1920x1080 / 280 dpi 标定，
 #: 密度变化会缩放网页布局而原生横屏画面保持不变，环境检测须在排查前拦住。
@@ -791,7 +766,6 @@ class AdbEmulatorClient:
         self.boot_identity = ""
         self._render_trial: str | None = None
         self._render_trial_target: AdbContentTarget | None = None
-        self._render_trial_attempts = 0
         self._png_file_target: AdbContentTarget | None = None
         self._last_png_recovery_method = ""
 
@@ -979,76 +953,44 @@ class AdbEmulatorClient:
 
     def _shop_png(self, target: AdbContentTarget) -> np.ndarray:
         frame, actual = self.capture_content_target(target, shop_trial=True)
-        if actual != target:
+        # First-frame RAW transport failure may leave only transport/boot/package
+        # bound. PNG must perform its own guarded capture and bind the window.
+        if (target.physical_display or target.window_session) and actual != target:
             raise RuntimeError("秘密商店取图目标变化，停止运行")
+        self._render_trial_target = actual
         return frame
 
     def capture_render_trial(
         self, *, check_stop: Callable[[], None], report: Callable[[str], None],
     ) -> np.ndarray:
-        """Shop-only default raw candidate, with bound PNG fallback and stop checks."""
+        """Shop-only direct lossless RAW, with same-target PNG on capture failure."""
         check_stop()
         target = self._render_trial_target
-        if self._render_trial == "png":
-            return self._shop_png(target) if target is not None else self.capture_render()
-        if self._render_trial == "raw":
-            if target is None:
-                raise RuntimeError("秘密商店缺少已确认的模拟器身份")
-            try:
-                return self._raw_trial_frame(target)
-            except (RawFrameError, cv2.error):
-                # A decode/unsupported raw failure supplies no evidence. The
-                # replacement PNG must prove the same session before use.
-                self._render_trial = "png"
-                report("模式=刷书签 模拟器取图=PNG 原因=无损取图失败，重新取图")
-                check_stop()
-                return self._shop_png(target)
-
-        self._render_trial = "png"
-        if not self.boot_identity or self.device.game_package not in GAME_PACKAGES:
-            report("模式=刷书签 模拟器取图=PNG 原因=缺少已确认的模拟器身份")
-            return self.capture_render()
-        started = perf_counter()
         if target is None:
-            before, target = self.capture_content_target(self.content_target(), shop_trial=True)
+            # The first RAW capture binds the physical display and exact window
+            # session in its guarded response; no preliminary PNG is needed.
+            target = self.content_target()
             self._render_trial_target = target
-        else:
-            before = self._shop_png(target)
-        png_times = [perf_counter() - started]
-        check_stop()
-        started = perf_counter()
-        try:
-            candidate = self._raw_trial_frame(target)
-        except (RawFrameError, cv2.error):
-            report("模式=刷书签 模拟器取图=PNG 原因=无损对照未取得完整画面")
-            check_stop()
-            return self._shop_png(target)
-        raw_time = perf_counter() - started
-        check_stop()
-        started = perf_counter()
-        after = self._shop_png(target)
-        png_times.append(perf_counter() - started)
-        self._render_trial_attempts += 1
 
-        same = _shelf_pixels_equivalent(before, candidate, after)
-        faster = raw_time <= min(png_times) * _RAW_TRIAL_MAX_PNG_RATIO
-        if same and faster:
+        if self._render_trial == "png":
+            return self._shop_png(target)
+
+        try:
+            frame = self._raw_trial_frame(target)
+        except (RawFrameError, cv2.error):
+            # A malformed/unsupported payload or RAW transport failure supplies
+            # no action evidence. Preserve the binding if the header arrived.
+            self._render_trial = "png"
+            report("模式=刷书签 模拟器取图=PNG 原因=无损取图失败，重新取图")
+            check_stop()
+            return self._shop_png(self._render_trial_target or target)
+
+        if self._render_trial is None:
             self._render_trial = "raw"
-        elif not same and self._render_trial_attempts < _RAW_TRIAL_MAX_ATTEMPTS:
-            self._render_trial = "retry"
-        report(
-            "模式=刷书签 "
-            f"模拟器取图={'原始无损帧' if self._render_trial == 'raw' else 'PNG'} "
-            f"商店证据区域像素一致={'是' if same else '否'} "
-            f"同显示器PNG首尾毫秒={png_times[0] * 1000:.1f}/{png_times[-1] * 1000:.1f} "
-            f"同会话原始帧毫秒={raw_time * 1000:.1f}"
-        )
-        return after
+            report("模式=刷书签 模拟器取图=原始无损帧")
+        return frame
 
     def _raw_trial_frame(self, target: AdbContentTarget) -> np.ndarray:
-        display = target.physical_display
-        if not re.fullmatch(r"[0-9]+", display):
-            raise RuntimeError("缺少已确认的物理显示器")
         try:
             with capture_part("adb_guarded", transport="同会话原始帧"):
                 result = self._run_content_target(
@@ -1057,11 +999,16 @@ class AdbEmulatorClient:
                 )
         except (OSError, subprocess.SubprocessError):
             raise RawFrameError("模拟器同会话取图调用失败") from None
-        # Identity is separate from frame format; an unconfirmed target may
-        # not fall back to a different PNG capture.
-        actual, raw = _bound_content_response(target, result.stdout or b"")
-        if actual != target:
+        # No bytes means the RAW acquisition failed. The replacement must
+        # pass the same guarded capture before any input may use its pixels.
+        if not result.stdout:
+            raise RawFrameError("模拟器同会话原始帧未返回数据")
+        # The first guarded response binds the display and window session;
+        # invalid identity is not a format failure and cannot cause fallback.
+        actual, raw = _bound_content_response(target, result.stdout)
+        if (target.physical_display or target.window_session) and actual != target:
             raise RuntimeError("秘密商店取图目标变化，停止运行")
+        self._render_trial_target = actual
         if result.stderr:
             raise RawFrameError("模拟器同会话取图失败")
         with capture_part("decode"):

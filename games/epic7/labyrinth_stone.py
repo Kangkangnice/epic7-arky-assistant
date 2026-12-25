@@ -231,6 +231,8 @@ MAX_SHOP_SCROLLS = 3  # 商店最多下滑几次
 MAP_PAN_START = (300, 620)
 MAP_PAN_END = (676, 917)
 MAP_PAN_DURATION_MS = 600
+# 已识别的出口越界时，将目标向地图内侧留出少量空间；单次位移不超过原搜索手势。
+MAP_PAN_CORRECTION_INSET = 64
 
 # 迷宫条目随探险进度排序：先识别当前画面，未命中先向列表头查找一次，
 # 再向列表尾查找最多两次（两方向共用滑动预算）。
@@ -280,10 +282,28 @@ def _inside_map_canvas(point: tuple[int, int]) -> bool:
     left, top, width, height = MAP_CANVAS
     return left <= x <= left + width and top <= y <= top + height
 
+def _map_pan_correction(target: tuple[int, int]) -> tuple[int, int]:
+    """仅纠正越界轴；有效范围和输入单次幅度保持原契约。"""
+    left, top, width, height = MAP_CANVAS
+
+    def axis(value: int, low: int, high: int, limit: int) -> int:
+        if value < low:
+            return min(limit, low + MAP_PAN_CORRECTION_INSET - value)
+        if value > high:
+            return max(-limit, high - MAP_PAN_CORRECTION_INSET - value)
+        return 0
+
+    return (
+        axis(target[0], left, left + width, abs(MAP_PAN_END[0] - MAP_PAN_START[0])),
+        axis(target[1], top, top + height, abs(MAP_PAN_END[1] - MAP_PAN_START[1])),
+    )
+
+
 @dataclass(frozen=True)
 class LabyrinthStoneAction(RouteAction):
     """一个动作，**必须声明出处与出口验收**（新路线准入，见模块 docstring 对账表）。"""
     reason: str = ""
+    map_pan_delta: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -822,6 +842,7 @@ class LabyrinthStoneStateMachine:
         reason: str,
         target_pages: tuple[str, ...] = (),
         in_page_evidence: str = "",
+        map_pan_delta: tuple[int, int] | None = None,
     ) -> LabyrinthStoneAction:
         return LabyrinthStoneAction(
             name=name,
@@ -830,6 +851,7 @@ class LabyrinthStoneStateMachine:
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
             reason=reason,
+            map_pan_delta=map_pan_delta,
         )
 
     def _open_pause(self, screen: np.ndarray, page: str) -> LabyrinthStoneAction:
@@ -1077,42 +1099,58 @@ class LabyrinthStoneStateMachine:
     def _at_map(self, screen: np.ndarray):
         page = state_label(LabyrinthStoneState.MAP)
         pin = self._locate(screen, "map_pin_merchant")
-        if pin is not None and self.pin_clicks < MAX_PIN_CLICKS:
+        correction = None
+        start = MAP_PAN_START
+        blocked = "未识别到通往流浪商人的出口"
+        search_reason = "当前画面未识别到商人标记"
+        if pin is not None:
             target = (
                 pin.center[0] + MERCHANT_PIN_TO_TARGET[0],
                 pin.center[1] + MERCHANT_PIN_TO_TARGET[1],
             )
             if _inside_map_canvas(target):
-                self.pin_clicks += 1
-                # 拨上「是我叫出来的」：万一这个框其实是别的 pin 弹的，下一帧会被取消。
-                self.teleport_armed = True
-                return self._action(
-                    "use-exit-pin",
-                    point=target,
-                    source_page=page,
-                    target_pages=(state_label(LabyrinthStoneState.TELEPORT_CONFIRM),),
-                    reason=(
-                        f"按布局算出来的出口 pin：蓝松鼠 pin@{pin.center} "
-                        f"{MERCHANT_PIN_TO_TARGET} -> 点 {target}"
-                    ),
+                if self.pin_clicks < MAX_PIN_CLICKS:
+                    self.pin_clicks += 1
+                    self.teleport_armed = True
+                    return self._action(
+                        "use-exit-pin",
+                        point=target,
+                        source_page=page,
+                        target_pages=(state_label(LabyrinthStoneState.TELEPORT_CONFIRM),),
+                        reason=(
+                            f"按布局算出来的出口 pin：蓝松鼠 pin@{pin.center} "
+                            f"{MERCHANT_PIN_TO_TARGET} -> 点 {target}"
+                        ),
+                    )
+                search_reason = f"出口候选{target}已达点击次数上限"
+                blocked = search_reason
+            else:
+                correction = _map_pan_correction(target)
+                left, top, width, height = MAP_CANVAS
+                start = (left + width // 2, top + height // 2)
+                blocked = (
+                    f"已识别商人标记{pin.center}，出口候选{target}超出地图范围"
+                    f"x={left}~{left + width}, y={top}~{top + height}（基准坐标）"
                 )
+                search_reason = f"{blocked}；计划调整地图{correction}"
         if self.map_drags < MAX_MAP_DRAGS:
             return self._action(
                 "pan-map",
-                point=MAP_PAN_START,
+                point=start,
                 source_page=page,
                 in_page_evidence=(
+                    "调整地图后重新识别商人标记与出口候选"
+                    if correction is not None else
                     "预期地图内容向右下方移动，再检查流浪商人出口是否可见"
                 ),
                 reason=(
-                    f"当前画面未识别到可用流浪商人出口；"
+                    f"{search_reason}；"
                     f"已发出地图拖动 {self.map_drags}/{MAX_MAP_DRAGS} 次"
                 ),
+                map_pan_delta=correction,
             )
-        # 拖到上限还找不到出口 ⇒ 这一趟真做不成了：关掉地图回去撤。
-        # ⚠️ 走的是「记真实原因 + 回家后报错」那条路，**不是**「当作买完了正常收工」。
         self.map_done = True
-        self.blocked_reason = "未识别到通往流浪商人的出口"
+        self.blocked_reason = blocked
         close = self._required(screen, "map_close_button")
         return self._action(
             "close-map",
@@ -1705,14 +1743,28 @@ class LabyrinthStoneRunner(ModeRunnerBase):
             return self._SHORT_RETRY_SECONDS
         return super()._action_retry_seconds(action_name)
 
+    def _stable_action_signature(self, preview_action, outcome) -> str:
+        # 越界调整必须连续两帧确认同一方向；未命中搜索与越界调整不能互相累计。
+        if preview_action is not None and preview_action.name == "pan-map":
+            delta = preview_action.map_pan_delta
+            if delta is not None:
+                direction = tuple((v > 0) - (v < 0) for v in delta)
+                return f"pan-map:adjust:{direction}"
+        return super()._stable_action_signature(preview_action, outcome)
+
     def _perform_action(self, action: LabyrinthStoneAction) -> None:
         """滚动、地图拖动只发手势；select-region-1 按双击发。"""
         if action.name == "pan-map":
             if self.machine.map_drags >= MAX_MAP_DRAGS:
                 raise RuntimeError("地图拖动已达尝试上限")
+            start, end = MAP_PAN_START, MAP_PAN_END
+            if action.map_pan_delta is not None:
+                start = action.point
+                dx, dy = action.map_pan_delta
+                end = (start[0] + dx, start[1] + dy)
             self.runtime.swipe(
-                MAP_PAN_START,
-                MAP_PAN_END,
+                start,
+                end,
                 MAP_PAN_DURATION_MS,
                 "labyrinth-map-pan",
             )

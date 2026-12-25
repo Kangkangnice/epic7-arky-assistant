@@ -23,6 +23,8 @@ from auto_game_unified.core.recognition_trace import (
 # It selects a matching strategy, not game rules.
 ACTIVE_BACKEND = "pc"
 _BACKEND_SCOPE: ContextVar[str | None] = ContextVar("matching_backend", default=None)
+# None means no verified runtime scope. Never infer a visual profile from the backend.
+_OVERSEAS_TEXT_SCOPE: ContextVar[bool | None] = ContextVar("overseas_text_scope", default=None)
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
 
@@ -47,6 +49,32 @@ def matching_backend(backend: str) -> Iterator[None]:
         yield
     finally:
         _BACKEND_SCOPE.reset(token)
+
+
+@contextmanager
+def overseas_text_scope() -> Iterator[None]:
+    """Start an independent visual profile for a route or daily probe."""
+    token = _OVERSEAS_TEXT_SCOPE.set(False)
+    try:
+        yield
+    finally:
+        _OVERSEAS_TEXT_SCOPE.reset(token)
+
+
+def configure_overseas_text(enabled: bool) -> None:
+    """Set the verified runtime profile, without changing the input backend."""
+    if _OVERSEAS_TEXT_SCOPE.get() is not None:
+        _OVERSEAS_TEXT_SCOPE.set(enabled and active_backend() == "emulator")
+
+
+def overseas_text_enabled() -> bool:
+    return active_backend() == "emulator" and _OVERSEAS_TEXT_SCOPE.get() is True
+
+
+def text_fallback_scales() -> tuple[float, ...]:
+    if active_backend() == "pc":
+        return TEXT_FALLBACK_SCALES
+    return (1.01,) if overseas_text_enabled() else ()
 
 
 def route_matching_backend(function: Callable[_P, _R]) -> Callable[_P, _R]:
@@ -228,6 +256,11 @@ SCALE_FALLBACK_STEPS: tuple[float, ...] = (0.97, 0.98, 0.99, 1.01, 1.02, 1.03)
 # AtomEvidence.text_fallback）；原样优先、只试近原生尺度、仍用锚点自己的阈值；
 # 白掩膜控件不切换口径。全库夹具审计要求「漏真页 = 0、放冒牌 = 0」。
 TEXT_FALLBACK_SCALES: tuple[float, ...] = (1.0, 1.01, 1.02, 1.03, 0.99, 0.98)
+OVERSEAS_NAMED_TEXT_ANCHORS = frozenset({"arena_ready", "list_ready"})
+
+
+def overseas_named_text(name: str | None) -> bool:
+    return overseas_text_enabled() and name in OVERSEAS_NAMED_TEXT_ANCHORS
 
 # 原样失败后只有「近失」才值得换口径。实测：真文本 0.44~0.82（阈 0.80~0.90）
 # 应重试；正确缺席的锚点 0.22/0.33 不重试。取 0.40 是两类样本之间的空档，
@@ -433,6 +466,11 @@ def _legacy_best_match_with_fallback(
             retries.append((mode, scale))
             if smooth:
                 retries.append((MATCH_MODE_SMOOTH, scale))
+    if (
+        overseas_named_text(name) and mode == MATCH_MODE_RAW and best is not None
+        and math.isfinite(best.score) and best.score >= threshold - TEXT_FALLBACK_NEAR_MISS
+    ):
+        retries.extend((MATCH_MODE_SMOOTH, scale) for scale in text_fallback_scales())
     if not retries:
         return best
     with ladder_preparation() if len(retries) > 1 else nullcontext():
@@ -467,12 +505,13 @@ def locate_with_fallback(
     """定位一个锚点：**先按原样比，没过阈才用低通 / 扫尺寸补，取较高者**。
 
     为什么必须是「原样优先」而不是直接换口径：原样能认出来的那些画面，
-    判定结果要与从前一字不差 —— 这是「模拟器零改动」的结构性保证。
+    判定结果要与从前一字不差 —— 这是「国服模拟器零改动」的结构性保证。
     低通只是给「另一台客户端把同一块 UI 换了个画法」留的活口，
     扫尺寸是给「另一台客户端把同一块 UI 画小了一点点」留的活口。
 
     ``text=True`` 给**显式声明为文字**的锚点启用类别级兜底（见
-    ``TEXT_FALLBACK_SCALES``）：模拟器不启用；白掩膜不切换口径；原样优先，
+    ``TEXT_FALLBACK_SCALES``）：国服及未知模拟器不启用，已确认外服只补 1.01；
+    白掩膜不切换口径；原样优先，
     只在原样不过阈时追加低通 + 近原生尺度，仍按调用方自己的阈值验收。
 
     ⚠️ 三个打分入口（导航 / 路线 / 诊断）**必须都走这里**：只改一处就会出现
@@ -492,16 +531,22 @@ def locate_with_fallback(
     # （否则 `_visible()` 这类只看「是不是 None」的调用会全部变成 True）。
     if match is not None and math.isfinite(match.score) and match.score >= threshold:
         return match
+    scales = text_fallback_scales()
     if (
         not text
         or mode != MATCH_MODE_RAW
-        or active_backend() != "pc"
+        or not scales
         or _MATCH_POLICY.get() is not None
+    ):
+        return None
+    if overseas_text_enabled() and (
+        overseas_named_text(name) or match is None or not math.isfinite(match.score)
+        or match.score < threshold - TEXT_FALLBACK_NEAR_MISS
     ):
         return None
     best = match
     with ladder_preparation():
-        for scale in TEXT_FALLBACK_SCALES:
+        for scale in scales:
             if scale == 1.0:
                 continue
             candidate = find_best_template(
@@ -1076,10 +1121,10 @@ def scan_repeated_with_fallback(
     口径（三档，各自仍用调用方自己的阈值验收）：
 
     * 原样优先。原样有命中、或原样是**干净缺席**，直接返回。
-    * PC 上原样空手而归、且峰值属于近失（``TEXT_FALLBACK_NEAR_MISS``）时才补测：
+    * PC 或已确认外服模拟器上原样空手而归、且峰值属于近失（``TEXT_FALLBACK_NEAR_MISS``）时才补测：
       ``text`` 或锚点名在 ``SCALE_FALLBACK_ANCHORS`` ⇒ 扫近原生尺度（低通口径）；
       锚点名在 ``SMOOTH_FALLBACK_ANCHORS`` ⇒ 按原尺寸换低通口径。
-    * 模拟器、白掩膜、候选预算耗尽：单遍返回，不换口径。
+    * 国服及未知模拟器、白掩膜、候选预算耗尽：单遍返回，不换口径。外服仅已声明文字补测 1.01。
 
     ``text`` 只对**显式声明为文字**的锚点传 True（``AtomEvidence.text_fallback``）；
     它不是全局模糊的开关，加白名单也走不到这里。除此之外本入口**不接受**为单颗锚点
@@ -1092,8 +1137,9 @@ def scan_repeated_with_fallback(
         min_gap=min_gap, max_matches=max_matches, mode=mode,
         prefer_content_view=prefer_content_view,
     )
+    scales = text_fallback_scales()
     if (
-        active_backend() != "pc"
+        not scales
         or mode != MATCH_MODE_RAW
         or first.rejection is not None
         or first.matches
@@ -1102,11 +1148,12 @@ def scan_repeated_with_fallback(
     ):
         return first
     attempts: list[tuple[str, float]] = []
-    if name is not None and name in SMOOTH_FALLBACK_ANCHORS:
+    pc = active_backend() == "pc"
+    if pc and name is not None and name in SMOOTH_FALLBACK_ANCHORS:
         # 按锚点名登记过的「同一尺寸、像素画法不同」：原尺寸换低通口径。
         attempts.append((MATCH_MODE_SMOOTH, 1.0))
-    if text or (name is not None and name in SCALE_FALLBACK_ANCHORS):
-        for scale in TEXT_FALLBACK_SCALES:
+    if text or (pc and name is not None and name in SCALE_FALLBACK_ANCHORS):
+        for scale in scales:
             if scale != 1.0:
                 attempts.append((MATCH_MODE_SMOOTH, scale))
     best = first

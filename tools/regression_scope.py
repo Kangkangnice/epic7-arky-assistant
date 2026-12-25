@@ -279,7 +279,9 @@ def _module(result, path, symbols):
                             "_scan_unique_uncached", "measure_template_score", "find_all_templates",
                             "white_mask", "WHITE_PIXEL_THRESHOLD", "SMOOTH_FALLBACK_ANCHORS",
                             "SCALE_FALLBACK_ANCHORS", "SMOOTH_SIGMA", "TEXT_FALLBACK_SCALES",
-                            "TEXT_FALLBACK_NEAR_MISS"}:
+                            "TEXT_FALLBACK_NEAR_MISS", "_OVERSEAS_TEXT_SCOPE", "overseas_text_scope",
+                            "configure_overseas_text", "overseas_text_enabled", "text_fallback_scales",
+                            "OVERSEAS_NAMED_TEXT_ANCHORS", "overseas_named_text"}:
                 result.add("navigation global_popups vision_backend_parity visual_evidence vision_text_mapping")
                 _routes(result, TEXT + " tower story_star")
             else:

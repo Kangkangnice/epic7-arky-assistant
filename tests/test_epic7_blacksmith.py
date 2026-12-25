@@ -357,3 +357,18 @@ def test_content_template_pilot_matches_original_measurements_on_both_clients():
                 current = read_profile_atom(screen, atom, template)
                 assert current == original, (path.name, atom.key)
     assert covered == {"pc", "emulator"}
+
+
+def test_overseas_reuses_text_fallback_with_actual_pc_style_home_and_skill():
+    from auto_game_unified.core import matcher, frame_geometry
+    from auto_game_unified.core.vision_session import vision_execution
+
+    home = frame_geometry.render_view(_screen("pc_home_full_20261213.png"))
+    skill = frame_geometry.render_view(_screen("pc_skill_panel_20261213.png"))
+    # PC archives are proxies for this rendering, not independent overseas proof.
+    with vision_execution("emulator"):
+        model = build_blacksmith_machine(TEMPLATES, content_pixels=True)
+        assert model._detect_page(home) is None
+        matcher.configure_overseas_text(True)
+        assert model._detect_page(home) == "blacksmith.home"
+        assert model._detect_page(skill) == "blacksmith.skill_panel"

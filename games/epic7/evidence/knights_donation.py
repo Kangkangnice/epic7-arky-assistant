@@ -134,11 +134,13 @@ weekly_tasks_claimable_at_1500.png 覆盖多按钮、确认框及中间档位。
 activity_panel 缺独立实拍正例，仅用于识别活动界面后切回资源支援页签。
 """
 
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+from auto_game_unified.core.matcher import overseas_text_enabled
 from auto_game_unified.core.visual_evidence import VisualKind
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
@@ -265,9 +267,16 @@ def build_knights_donation_evidence(template_dir: Path) -> EvidenceProfile:
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }
+    # The overseas title alone accepts similar unrelated popups after
+    # smoothing. Require the real confirmation control as a second witness.
+    pages = tuple(
+        replace(page, required=("support_confirm_title", "support_confirm_button"))
+        if page.key == "knights_donation.support_confirm" else page
+        for page in _PAGES
+    ) if overseas_text_enabled() else _PAGES
     return EvidenceProfile(
         atoms=atoms,
-        pages=_PAGES,
+        pages=pages,
         config_path=str(Path(__file__).resolve()),
         template_root=template_dir,
     )

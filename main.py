@@ -22,7 +22,8 @@ from auto_game_unified.core.failure_history import (
     DISABLED_SESSION, FAILURE_WINDOW_ENV, FailureHistory, UNKNOWN_POPUP_ARCHIVE,
 )
 from auto_game_unified.core.diagnostic_spool import create_session
-from auto_game_unified.core.matcher import find_template, load_template
+from auto_game_unified.core.matcher import configure_overseas_text, find_template, load_template, overseas_text_enabled
+from auto_game_unified.core.emulator_adb import REGION_OVERSEAS, region_for_package
 from auto_game_unified.core.vision_session import current_tracker, route_vision_execution, vision_execution
 from auto_game_unified.core.hotkey import WindowsPStopHotkey
 from auto_game_unified.core.qqbot import send_qqbot_c2c
@@ -225,6 +226,13 @@ def _build_runtime(
     else:
         game_window = Epic7Window()
         game_window.activate()
+        package = getattr(game_window, "game_package", "")
+        # The existing ADB-selected game package is authoritative. Unknown
+        # channels keep the original emulator policy. Do not touch shop trial.
+        configure_overseas_text(
+            mode != "shop_refresh" and isinstance(package, str)
+            and region_for_package(package) == REGION_OVERSEAS
+        )
     stop_requested = _make_stop_requested(dry_run, stop_file)
 
     def physical_point(point: tuple[int, int], action: str) -> tuple[int, int]:
@@ -296,6 +304,8 @@ def _build_runtime(
     )
     # 模拟器窗口也要能往运行日志里说话（例如「最小化已自动还原」）。
     game_window.set_event_sink(runtime.log)
+    if overseas_text_enabled():
+        runtime.log("模拟器文字识别=外服兼容")
     if window_backend == "pc" and stop_requested is not None:
         game_window.set_capture_stop_check(runtime.check_stop)
     if not dry_run and window_backend == "emulator":

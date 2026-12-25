@@ -455,7 +455,7 @@ def test_single_diagnostic_button_in_verdict_card(desktop_window):
 
 
 def test_worker_finishing_keeps_the_strip_until_user_restores_log(desktop_window, monkeypatch):
-    from PySide6.QtWidgets import QLabel
+    from PySide6.QtWidgets import QTextEdit
 
     from auto_game_unified.desktop.worker import WorkerEvent
 
@@ -469,9 +469,10 @@ def test_worker_finishing_keeps_the_strip_until_user_restores_log(desktop_window
     monkeypatch.setattr(window.worker, "drain_events", lambda: events)
     window._poll_worker()
     assert window.floating.panel.isVisible() and not window.isVisible()
-    rows = window.floating.panel.findChildren(QLabel, "runStripLogLine")
-    assert sum("每日任务汇总：竞技场" in row.accessibleName() for row in rows) == 1
-    assert any("运行结束（退出码 0）" in row.accessibleName() for row in rows)
+    text = window.floating.panel.findChild(QTextEdit, "runStripLogText")
+    rows = text.toPlainText().splitlines()
+    assert sum("每日任务汇总：竞技场" in row for row in rows) == 1
+    assert any("运行结束（退出码 0）" in row for row in rows)
     window.floating.open_main_requested.emit()
     assert window.isVisible() and not window.floating.panel.isVisible()
     assert window.stackedWidget.currentWidget() is window.log_page

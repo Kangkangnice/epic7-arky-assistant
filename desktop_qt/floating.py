@@ -9,9 +9,9 @@ from collections.abc import Iterable, Sequence
 from PySide6.QtCore import (
     QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTime, QTimer, QVariantAnimation, Signal,
 )
-from PySide6.QtGui import QColor, QCursor, QPainter, QPen, QScreen
+from PySide6.QtGui import QColor, QCursor, QPainter, QPen, QScreen, QTextBlockFormat, QTextCursor, QTextOption
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QTextEdit, QWidget
 
 from auto_game_unified.desktop.run_progress import (
     FAILURE,
@@ -33,8 +33,7 @@ _BOTTOM_GAP = 26
 _BUBBLE_WIDTH = 102
 _BUBBLE_HEIGHT = 105
 _LOG_WIDTH = 328
-# 固定高度：5 行各占一行时的高度（28 标题区 + 5×16 行 + 12 内边距 + 12 尖角）。
-# 高度固定，完整文本换行，必要时在气泡内滚动。
+# 固定高度：五条短记录的可视空间。记录完整换行，内容超出时在固定气泡内滚动。
 _LOG_HEIGHT = 132
 _LOG_ROW_HEIGHT = 16
 _LOG_TAIL = 12
@@ -84,8 +83,8 @@ _PLAQUE_TRIM = """
   <path d="M49 126H64L70 122L76 126H91L76 127L70 130L64 127Z"/>
 </g>
 <path fill="#fff6d0" d="M6 26L7 30L6 32L4 30Z M134 26L135 30L134 32L132 30Z"/>
-<path fill="none" stroke="#e8f4ff" stroke-width="2" stroke-linecap="round" d="M111 13Q126 15 126 28"/>
-<circle cx="126" cy="33" r="1.55" fill="#e8f4ff"/>
+<path fill="none" stroke="#b9d3e8" stroke-opacity="0.84" stroke-width="2.6" stroke-linecap="round" d="M120.26 12.89Q124.70 15.28 126.75 20.05"/>
+<circle cx="128.06" cy="24.59" r="1.65" fill="#b9d3e8" fill-opacity="0.8"/>
 """
 _BUBBLE_QSS = """
 QPushButton {
@@ -280,52 +279,55 @@ class _LogBubble(_HoverBubble):
         self.setAccessibleName("实时日志")
         self._heading = QLabel("实时日志", self)
         self._heading.setStyleSheet("color: #ffe2a0; font-size: 12px; font-weight: 700;")
-        self._scroll = QScrollArea(self)
-        self._scroll.setFrameShape(QScrollArea.NoFrame)
-        self._scroll.setWidgetResizable(True)
+        self._scroll = QTextEdit(self, objectName="runStripLogText")
+        self._scroll.setReadOnly(True)
+        self._scroll.setAcceptRichText(False)
+        self._scroll.setFocusPolicy(Qt.NoFocus)
+        self._scroll.setFrameShape(QTextEdit.NoFrame)
+        self._scroll.setLineWrapMode(QTextEdit.WidgetWidth)
+        self._scroll.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self._scroll.setStyleSheet("QScrollArea, QWidget { background: transparent; }")
-        content = QWidget(self._scroll)
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        self._rows = [
-            QLabel(content, objectName="runStripLogLine", textFormat=Qt.PlainText)
-            for _ in range(_LOG_ROWS)
-        ]
+        self._scroll.document().setDocumentMargin(0)
+        self._scroll.setStyleSheet("""
+            QTextEdit { background: transparent; color: #eef4ff; font-size: 11px; border: none; }
+            QScrollBar:vertical { background: transparent; width: 6px; margin: 0; }
+            QScrollBar::handle:vertical {
+                background: #6b88ad; min-height: 14px; border-radius: 3px;
+            }
+            QScrollBar::handle:vertical:hover { background: #9ebcdb; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+        """)
         self._heading.setAttribute(Qt.WA_TransparentForMouseEvents)
-        for label in self._rows:
-            label.setWordWrap(True)
-            label.setStyleSheet("color: #eef4ff; font-size: 11px;")
-            layout.addWidget(label)
-        layout.addStretch()
-        self._scroll.setWidget(content)
+        self._follow_timer = QTimer(self, interval=0, singleShot=True)
+        self._follow_timer.timeout.connect(self._scroll_to_latest)
         self._lines: tuple[str, ...] = ()
         self._shape: tuple[str, int, int, int] | None = None
         self._placement: tuple[QRect, QRect, QRect, QRect] | None = None
 
+    def _scroll_to_latest(self) -> None:
+        bar = self._scroll.verticalScrollBar()
+        bar.setValue(bar.maximum())
+
     def _render_rows(self) -> None:
-        """Keep newest whole records that fit; a single long record remains scrollable."""
-        lines = self._lines[-_LOG_ROWS:]
-        # Geometry is already assigned even before the first show/layout event.
-        width = max(1, self._scroll.width() - 14) if self._shape else _LOG_WIDTH - 58
-        height = self._scroll.height() if self._shape else _LOG_HEIGHT - 50
-        chosen: list[str] = []
-        used = 0
-        for line in reversed(lines):
-            probe = self._rows[0]
-            probe.setText(line)
-            needed = max(_LOG_ROW_HEIGHT, probe.heightForWidth(width))
-            if chosen and used + needed > height:
-                break
-            chosen.append(line)
-            used += needed
-        chosen.reverse()
-        for i, row in enumerate(self._rows):
-            line = chosen[i] if i < len(chosen) else ""
-            row.setText(line)
-            row.setAccessibleName(line)
-            row.setVisible(bool(line))
+        """Keep all retained plain text; wrap even unbroken words and scroll."""
+        bar = self._scroll.verticalScrollBar()
+        follow = self._follow_timer.isActive() or bar.value() >= bar.maximum()
+        position = bar.value()
+        text = "\n".join(self._lines[-_LOG_ROWS:])
+        if self._scroll.toPlainText() != text:
+            self._scroll.setPlainText(text)
+            cursor = QTextCursor(self._scroll.document())
+            cursor.select(QTextCursor.Document)
+            block = QTextBlockFormat()
+            block.setLineHeight(_LOG_ROW_HEIGHT, QTextBlockFormat.MinimumHeight.value)
+            cursor.mergeBlockFormat(block)
+        if follow:
+            # The scroll range may settle on the subsequent layout event.
+            self._scroll_to_latest()
+            self._follow_timer.start()
+        else:
+            bar.setValue(position)
 
     def open_at(self, plaque: QRect, overhang: QRect, action: QRect, area: QRect) -> None:
         self._placement = (plaque, overhang, action, area)
@@ -401,7 +403,10 @@ class _LogBubble(_HoverBubble):
     def _show_content(self, elapsed: int) -> None:
         visible = elapsed >= 120
         self._heading.setVisible(visible)
+        was_visible = self._scroll.isVisible()
         self._scroll.setVisible(visible)
+        if visible and not was_visible:
+            self._follow_timer.start()
 
     def _paint_frame(self, painter: QPainter, frame: QRectF) -> None:
         self._scale_frame(painter, frame, self._anchor)
@@ -436,31 +441,40 @@ class _ProgressRing(QWidget):
         self._fraction: float | None = 0
         self._label = ""
         self._color = QColor("#eac272")
-        self._angle = 0
-        self._timer = QTimer(self, interval=65)
-        self._timer.timeout.connect(self._advance)
+        self._angle = 0.0
+        self._moving = False
+        # Qt shares a time-based animation clock with the mascot and hover
+        # bubbles. Keep the 1.3 s revolution while drawing interpolated angles.
+        self._spin = QVariantAnimation(self, duration=1300)
+        self._spin.setStartValue(0.0)
+        self._spin.setEndValue(360.0)
+        self._spin.setLoopCount(-1)
+        self._spin.valueChanged.connect(self._advance)
 
     def set_value(self, label: str, fraction: float | None, color: str, *, moving: bool = False) -> None:
         self._label, self._fraction, self._color = label, fraction, QColor(color)
         self.setAccessibleDescription(label)
-        if moving and fraction is None:
-            if not self._timer.isActive() and self.isVisible():
-                self._timer.start()
-        else:
-            self._timer.stop()
+        self._moving = moving and fraction is None
+        self._sync_animation()
         self.update()
 
-    def _advance(self) -> None:
-        self._angle = (self._angle + 18) % 360
+    def _sync_animation(self) -> None:
+        if self._moving and self.isVisible() and brand.motion_enabled():
+            if self._spin.state() != QVariantAnimation.Running:
+                self._spin.start()
+        else:
+            self._spin.stop()
+
+    def _advance(self, angle: float) -> None:
+        self._angle = angle
         self.update()
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        if self._fraction is None and self._label == "运行":
-            self._timer.start()
+        self._sync_animation()
 
     def hideEvent(self, event) -> None:  # noqa: N802
-        self._timer.stop()
+        self._spin.stop()
         super().hideEvent(event)
 
     def paintEvent(self, event) -> None:  # noqa: N802
@@ -474,7 +488,7 @@ class _ProgressRing(QWidget):
         pen.setColor(self._color)
         painter.setPen(pen)
         if self._fraction is None:
-            painter.drawArc(rect, (90 - self._angle) * 16, -108 * 16)
+            painter.drawArc(rect, round((90 - self._angle) * 16), -108 * 16)
         elif self._fraction > 0:
             painter.drawArc(rect, 90 * 16, -round(min(1, self._fraction) * 5760))
         font = self.font()

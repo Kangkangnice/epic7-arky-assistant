@@ -72,9 +72,9 @@ def overseas_text_enabled() -> bool:
 
 
 def text_fallback_scales() -> tuple[float, ...]:
-    if active_backend() == "pc":
+    if active_backend() == "pc" or overseas_text_enabled():
         return TEXT_FALLBACK_SCALES
-    return (1.01,) if overseas_text_enabled() else ()
+    return ()
 
 
 def route_matching_backend(function: Callable[_P, _R]) -> Callable[_P, _R]:
@@ -256,11 +256,24 @@ SCALE_FALLBACK_STEPS: tuple[float, ...] = (0.97, 0.98, 0.99, 1.01, 1.02, 1.03)
 # AtomEvidence.text_fallback）；原样优先、只试近原生尺度、仍用锚点自己的阈值；
 # 白掩膜控件不切换口径。全库夹具审计要求「漏真页 = 0、放冒牌 = 0」。
 TEXT_FALLBACK_SCALES: tuple[float, ...] = (1.0, 1.01, 1.02, 1.03, 0.99, 0.98)
-OVERSEAS_NAMED_TEXT_ANCHORS = frozenset({"arena_ready", "list_ready"})
+# 仅把 PC 名称级已登记的文字/含中文控件接入外服视觉范围；不迁移图标、
+# 英文战斗状态、资源素材、回合条或 Episode 图文入口的尺寸策略。
+OVERSEAS_NAMED_TEXT_ANCHORS = (
+    SMOOTH_FALLBACK_ANCHORS | SCALE_FALLBACK_ANCHORS
+) - frozenset({
+    "stamina_material", "battle_turn_bar", "lobby_episode_menu", "battle_clear",
+    "entry_card", "auto_off", "battle_failed", "lobby_story",
+})
+# 列表与已选中的挑战按钮必须以相同字形候选口径比较。
+_OVERSEAS_ARENA_STATE_TEXT = frozenset({"arena_ready", "list_ready", "challenge"})
 
 
 def overseas_named_text(name: str | None) -> bool:
     return overseas_text_enabled() and name in OVERSEAS_NAMED_TEXT_ANCHORS
+
+
+def overseas_arena_state_text(name: str | None) -> bool:
+    return overseas_text_enabled() and name in _OVERSEAS_ARENA_STATE_TEXT
 
 # 原样失败后只有「近失」才值得换口径。实测：真文本 0.44~0.82（阈 0.80~0.90）
 # 应重试；正确缺席的锚点 0.22/0.33 不重试。取 0.40 是两类样本之间的空档，
@@ -450,10 +463,11 @@ def _legacy_best_match_with_fallback(
         return best
 
     pc = active_backend() == "pc"
-    smooth = pc and name in SMOOTH_FALLBACK_ANCHORS
+    named_compat = pc or overseas_named_text(name)
+    smooth = named_compat and name in SMOOTH_FALLBACK_ANCHORS
     scales = (
         SCALE_FALLBACK_STEPS
-        if pc and name in SCALE_FALLBACK_ANCHORS
+        if named_compat and name in SCALE_FALLBACK_ANCHORS
         else ()
     )
     retries: list[tuple[str, float]] = []
@@ -466,11 +480,13 @@ def _legacy_best_match_with_fallback(
             retries.append((mode, scale))
             if smooth:
                 retries.append((MATCH_MODE_SMOOTH, scale))
+    # 外服竞技场保留既有 1.01 近失补救，同时复用 PC 原尺寸低通；
+    # 未选与已选模板使用同一组候选，不单独为 challenge 放宽门槛。
     if (
-        overseas_named_text(name) and mode == MATCH_MODE_RAW and best is not None
+        overseas_arena_state_text(name) and mode == MATCH_MODE_RAW and best is not None
         and math.isfinite(best.score) and best.score >= threshold - TEXT_FALLBACK_NEAR_MISS
     ):
-        retries.extend((MATCH_MODE_SMOOTH, scale) for scale in text_fallback_scales())
+        retries.append((MATCH_MODE_SMOOTH, 1.01))
     if not retries:
         return best
     with ladder_preparation() if len(retries) > 1 else nullcontext():
@@ -510,7 +526,7 @@ def locate_with_fallback(
     扫尺寸是给「另一台客户端把同一块 UI 画小了一点点」留的活口。
 
     ``text=True`` 给**显式声明为文字**的锚点启用类别级兜底（见
-    ``TEXT_FALLBACK_SCALES``）：国服及未知模拟器不启用，已确认外服只补 1.01；
+    ``TEXT_FALLBACK_SCALES``）：国服及未知模拟器不启用，已确认外服复用 PC 的尺度集合；
     白掩膜不切换口径；原样优先，
     只在原样不过阈时追加低通 + 近原生尺度，仍按调用方自己的阈值验收。
 
@@ -540,7 +556,7 @@ def locate_with_fallback(
     ):
         return None
     if overseas_text_enabled() and (
-        overseas_named_text(name) or match is None or not math.isfinite(match.score)
+        match is None or not math.isfinite(match.score)
         or match.score < threshold - TEXT_FALLBACK_NEAR_MISS
     ):
         return None
@@ -1124,7 +1140,7 @@ def scan_repeated_with_fallback(
     * PC 或已确认外服模拟器上原样空手而归、且峰值属于近失（``TEXT_FALLBACK_NEAR_MISS``）时才补测：
       ``text`` 或锚点名在 ``SCALE_FALLBACK_ANCHORS`` ⇒ 扫近原生尺度（低通口径）；
       锚点名在 ``SMOOTH_FALLBACK_ANCHORS`` ⇒ 按原尺寸换低通口径。
-    * 国服及未知模拟器、白掩膜、候选预算耗尽：单遍返回，不换口径。外服仅已声明文字补测 1.01。
+    * 国服及未知模拟器、白掩膜、候选预算耗尽：单遍返回，不换口径。外服仅已声明文字或适用的名称级文字锚点补测。
 
     ``text`` 只对**显式声明为文字**的锚点传 True（``AtomEvidence.text_fallback``）；
     它不是全局模糊的开关，加白名单也走不到这里。除此之外本入口**不接受**为单颗锚点
@@ -1148,11 +1164,11 @@ def scan_repeated_with_fallback(
     ):
         return first
     attempts: list[tuple[str, float]] = []
-    pc = active_backend() == "pc"
-    if pc and name is not None and name in SMOOTH_FALLBACK_ANCHORS:
+    named_compat = active_backend() == "pc" or overseas_named_text(name)
+    if named_compat and name is not None and name in SMOOTH_FALLBACK_ANCHORS:
         # 按锚点名登记过的「同一尺寸、像素画法不同」：原尺寸换低通口径。
         attempts.append((MATCH_MODE_SMOOTH, 1.0))
-    if text or (pc and name is not None and name in SCALE_FALLBACK_ANCHORS):
+    if text or (named_compat and name is not None and name in SCALE_FALLBACK_ANCHORS):
         for scale in scales:
             if scale != 1.0:
                 attempts.append((MATCH_MODE_SMOOTH, scale))

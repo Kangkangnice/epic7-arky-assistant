@@ -70,7 +70,7 @@ def test_overseas_profile_is_scoped_and_does_not_change_backend(monkeypatch):
         assert matcher.text_fallback_scales() == ()
         matcher.configure_overseas_text(True)
         assert matcher.active_backend() == "emulator"
-        assert matcher.text_fallback_scales() == (1.01,)
+        assert matcher.text_fallback_scales() == matcher.TEXT_FALLBACK_SCALES
         with pytest.raises(RuntimeError), vision_execution("emulator"):
             assert not matcher.overseas_text_enabled()
             raise RuntimeError("nested route")
@@ -85,7 +85,7 @@ def test_overseas_profile_is_scoped_and_does_not_change_backend(monkeypatch):
 
 @pytest.mark.parametrize("backend,overseas,expected", [
     ("emulator", False, []),
-    ("emulator", True, [1.01]),
+    ("emulator", True, [1.01, 1.02, 1.03, .99, .98]),
     ("pc", False, [1.01, 1.02, 1.03, .99, .98]),
 ])
 def test_existing_single_match_ladder_only_changes_overseas(monkeypatch, backend, overseas, expected):
@@ -106,12 +106,15 @@ def test_existing_single_match_ladder_only_changes_overseas(monkeypatch, backend
 
 
 @pytest.mark.parametrize("name,mode,text,raw_score,retries", [
-    ("arena_ready", matcher.MATCH_MODE_RAW, False, .84, 1),
-    ("list_ready", matcher.MATCH_MODE_RAW, False, .84, 1),
-    ("require_confirm", matcher.MATCH_MODE_RAW, False, .75, 0),
-    ("title", matcher.MATCH_MODE_WHITE_MASK, True, .75, 0),
-    ("title", matcher.MATCH_MODE_RAW, True, .95, 0),
-    ("title", matcher.MATCH_MODE_RAW, True, .20, 0),
+    ("arena_ready", matcher.MATCH_MODE_RAW, False, .84, [1.0, 1.01]),
+    ("list_ready", matcher.MATCH_MODE_RAW, False, .84, [1.0, 1.01]),
+    ("challenge", matcher.MATCH_MODE_RAW, False, .84, [1.0, 1.01]),
+    ("confirm", matcher.MATCH_MODE_RAW, False, .84, [1.0]),
+    ("lobby_arena", matcher.MATCH_MODE_RAW, False, .84, [1.0]),
+    ("require_confirm", matcher.MATCH_MODE_RAW, False, .75, []),
+    ("title", matcher.MATCH_MODE_WHITE_MASK, True, .75, []),
+    ("title", matcher.MATCH_MODE_RAW, True, .95, []),
+    ("title", matcher.MATCH_MODE_RAW, True, .20, []),
 ])
 def test_overseas_near_miss_and_approved_named_gate(monkeypatch, name, mode, text, raw_score, retries):
     from auto_game_unified.core.vision_session import vision_execution
@@ -126,12 +129,12 @@ def test_overseas_near_miss_and_approved_named_gate(monkeypatch, name, mode, tex
     with vision_execution("emulator"):
         matcher.configure_overseas_text(True)
         matcher.locate_with_fallback(name, image, template, .88, mode=mode, text=text)
-    assert calls == [(mode, 1.0)] + [(matcher.MATCH_MODE_SMOOTH, 1.01)] * retries
+    assert calls == [(mode, 1.0)] + [(matcher.MATCH_MODE_SMOOTH, scale) for scale in retries]
 
 
 @pytest.mark.parametrize("backend,overseas,scales", [
     ("emulator", False, []),
-    ("emulator", True, [1.01]),
+    ("emulator", True, [1.01, 1.02, 1.03, .99, .98]),
     ("pc", False, [1.01, 1.02, 1.03, .99, .98]),
 ])
 def test_repeated_text_uses_same_scoped_ladder(monkeypatch, backend, overseas, scales):
@@ -151,3 +154,100 @@ def test_repeated_text_uses_same_scoped_ladder(monkeypatch, backend, overseas, s
         result = matcher.scan_repeated_with_fallback("label", frame, template, .85, text=True)
     assert calls == [(matcher.MATCH_MODE_RAW, 1.0)] + [(matcher.MATCH_MODE_SMOOTH, v) for v in scales]
     assert bool(result.matches) == bool(scales)
+
+
+@pytest.mark.parametrize("name", sorted(
+    matcher.SMOOTH_FALLBACK_ANCHORS | matcher.SCALE_FALLBACK_ANCHORS
+))
+def test_overseas_named_compat_only_mirrors_registered_chinese_text(monkeypatch, name):
+    from auto_game_unified.core.vision_session import vision_execution
+
+    calls = []
+    def locate(*args, mode=matcher.MATCH_MODE_RAW, template_scale=1.0, **kwargs):
+        calls.append((mode, template_scale))
+        return matcher.Match((20, 20), .70, template_scale)
+
+    monkeypatch.setattr(matcher, "find_best_template", locate)
+    frame = np.zeros((80, 90, 3), np.uint8)
+    template = np.zeros((10, 12, 3), np.uint8)
+
+    def probe(backend, overseas):
+        calls.clear()
+        with vision_execution(backend):
+            matcher.configure_overseas_text(overseas)
+            matcher.locate_with_fallback(name, frame, template, .85)
+        return tuple(calls)
+
+    pc = probe("pc", False)
+    domestic = probe("emulator", False)
+    foreign = probe("emulator", True)
+    assert domestic == ((matcher.MATCH_MODE_RAW, 1.0),)
+    excluded = {
+        "stamina_material", "battle_turn_bar", "lobby_episode_menu", "battle_clear",
+        "entry_card", "auto_off", "battle_failed", "lobby_story",
+    }
+    if name in excluded:
+        assert foreign == domestic
+    elif name in {"arena_ready", "list_ready", "challenge"}:
+        assert foreign == pc + ((matcher.MATCH_MODE_SMOOTH, 1.01),)
+    else:
+        assert foreign == pc
+
+
+def test_overseas_maze_exact_text_uses_pc_predicate_but_retains_emulator_backend(monkeypatch):
+    from pathlib import Path
+    from auto_game_unified.core.vision_session import vision_execution
+    from auto_game_unified.games.epic7 import labyrinth_stone
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    templates = Path(__file__).resolve().parents[1] / "games" / "epic7" / "templates" / "labyrinth_stone"
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    monkeypatch.setattr(labyrinth_stone, "locate_with_fallback", lambda *a, **k: None)
+    seen = []
+
+    def confirm(screen, template, region, literal, size):
+        seen.append(literal)
+        return matcher.Match((region[0] + region[2] // 2, region[1] + region[3] // 2), .96)
+
+    monkeypatch.setattr(labyrinth_stone, "confirm_text_template", confirm)
+    for backend, overseas, expected in (("pc", False, True), ("emulator", False, False), ("emulator", True, True)):
+        with vision_execution(backend):
+            matcher.configure_overseas_text(overseas)
+            machine = labyrinth_stone.LabyrinthStoneStateMachine(
+                resolve_template_dir(templates, backend), content_pixels=True,
+            )
+            seen.clear()
+            result = machine._locate(screen, "select_team_button")
+            assert (result is not None) is expected
+            assert seen == (["选择队伍"] if expected else [])
+            assert matcher.active_backend() == backend
+
+
+@pytest.mark.parametrize("fixture,loader,reader", [
+    ("date_change_pc_live_20261103.png", "load_date_change_templates", "find_date_change_close"),
+    ("login_reward_pc_live_20261103.png", "load_login_reward_templates", "find_login_reward_close"),
+])
+def test_overseas_named_notice_reuses_pc_title_and_close(fixture, loader, reader):
+    from pathlib import Path
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.vision_session import vision_execution
+    from auto_game_unified.games.epic7 import global_popups
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    root = Path(__file__).resolve().parents[1]
+    templates = root / "games" / "epic7" / "templates" / "navigation"
+    screen = frame_geometry.render_view(read_rgb_fixture(
+        root / "tests" / "fixtures" / "epic7_global" / fixture, crop_to_reference=False,
+    )).copy()
+    negative = np.zeros_like(screen)
+    result = {}
+    for backend, overseas in (("pc", False), ("emulator", True)):
+        with vision_execution(backend):
+            matcher.configure_overseas_text(overseas)
+            loaded = getattr(global_popups, loader)(resolve_template_dir(templates, backend))
+            observe = getattr(global_popups, reader)
+            result[backend] = observe(screen, loaded, content_render=screen)
+            assert result[backend] is not None
+            assert observe(negative, loaded, content_render=negative) is None
+    assert result["emulator"] == result["pc"]

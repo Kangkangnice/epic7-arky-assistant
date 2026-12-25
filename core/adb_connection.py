@@ -27,6 +27,7 @@ class AdbConnection:
     expected_boot_identity: str = ""
     discovery_brand: str = ""
     install_directory: str = ""
+    png_file_target: str = ""
 
     def __post_init__(self) -> None:
         if not isinstance(self.discovery_brand, str) or (
@@ -70,6 +71,12 @@ class AdbConnection:
             or not self.serial or not self.expected_package
         )):
             raise ValueError("安卓启动身份无效")
+
+        if not isinstance(self.png_file_target, str) or (self.png_file_target and (
+            not self.expected_boot_identity
+            or not re.fullmatch(r"[1-9][0-9]{0,18}:[1-9][0-9]{0,10}:[0-9]{1,20}", self.png_file_target)
+        )):
+            raise ValueError("文件截图连接身份无效")
 
     @classmethod
     def manual(cls, adb_path: str, serial: str, server_port: int | None = None) -> AdbConnection:

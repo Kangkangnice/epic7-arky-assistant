@@ -17,6 +17,8 @@ import shutil
 import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
 from time import perf_counter, sleep
 from typing import Callable, Iterator, TypedDict
 
@@ -26,6 +28,7 @@ import psutil
 
 from . import frame_geometry
 from .adb_connection import is_loopback_serial
+from .adb_png_recovery import decode_verified_png, recover_png
 from .adb_raw_frame import RawFrameError, decode_opaque_rgba_bgr
 from .capture_timing import capture_part
 from .data_paths import data_root
@@ -89,7 +92,7 @@ _CAPTURE_ATTEMPTS = 3
 _CAPTURE_RETRY_SECONDS = 0.12
 #: 解码失败时保留最后一次原始画面，供环境诊断包定位画面格式问题。
 CAPTURE_FAILURE_FILENAME = "emulator-capture-failure.bin"
-_CAPTURE_FAILURE_LIMIT = 4 * 1024 * 1024
+_CAPTURE_FAILURE_LIMIT = 16 * 1024 * 1024
 _RAW_TRIAL_TIMEOUT = 3.0
 _RAW_TRIAL_MAX_PNG_RATIO = 0.85
 _RAW_TRIAL_MAX_ATTEMPTS = 3
@@ -725,13 +728,22 @@ def discover_game_device(
 
 def _retain_failed_capture(data: bytes) -> None:
     """保留无法解码的原始画面，供环境诊断包定位问题；写入失败不影响主报错。"""
-    if not data or len(data) > _CAPTURE_FAILURE_LIMIT:
-        return
     try:
         path = data_root() / "runtime_logs" / CAPTURE_FAILURE_FILENAME
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        if not data or len(data) > _CAPTURE_FAILURE_LIMIT:
+            path.unlink(missing_ok=True)
+            note("adb_capture_failure_payload_omitted", bytes=len(data),
+                 reason="empty" if not data else "size_limit")
+            return
+        temp = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+        try:
+            temp.write_bytes(data)
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
         note("adb_capture_failure_payload", file=path.name, bytes=len(data),
+             sha256=hashlib.sha256(data).hexdigest(),
              png_header=data[:8].hex(), tail=data[-8:].hex())
     except OSError:
         pass
@@ -758,6 +770,8 @@ class AdbEmulatorClient:
         self._render_trial: str | None = None
         self._render_trial_target: AdbContentTarget | None = None
         self._render_trial_attempts = 0
+        self._png_file_target: AdbContentTarget | None = None
+        self._last_png_recovery_method = ""
 
     def _base(self) -> list[str]:
         return ["-s", self.device.serial]
@@ -796,8 +810,11 @@ class AdbEmulatorClient:
 
     def screencap_bgr(self) -> np.ndarray:
         """抓一帧 BGR 画面（任意尺寸，供竖屏方向判定用）。调用失败重试。"""
+        if self._png_file_target is not None:
+            return self._capture_png_file(self._png_file_target)
         last_error: RuntimeError | None = None
         last_payload: bytes | None = None
+        decode_failures = 0
         for attempt in range(_CAPTURE_ATTEMPTS):
             with capture_part("adb_png", transport="PNG"):
                 result = self._runner(
@@ -816,6 +833,15 @@ class AdbEmulatorClient:
                     frame = None
                 if frame is not None:
                     return frame
+                decode_failures += 1
+                recovered = recover_png(data)
+                if recovered is not None:
+                    frame, method = recovered
+                    if self._last_png_recovery_method != method:
+                        _retain_failed_capture(data)
+                        self._last_png_recovery_method = method
+                    note("adb_png_recovered", method=method)
+                    return frame
                 last_error = RuntimeError("模拟器截图解码失败")
             else:
                 last_error = RuntimeError(
@@ -823,11 +849,92 @@ class AdbEmulatorClient:
                 )
             if attempt + 1 < _CAPTURE_ATTEMPTS:
                 self._sleep(_CAPTURE_RETRY_SECONDS)
-        if last_payload:
+        if last_payload is not None:
+            self._last_png_recovery_method = ""
             _retain_failed_capture(last_payload)
+            # File transport is considered only for a sustained decode failure,
+            # never after a successful ordinary frame or a lost ADB connection.
+            if decode_failures == _CAPTURE_ATTEMPTS and self.boot_identity:
+                try:
+                    target = self.content_target()
+                    frame = self._capture_png_file(target)
+                except (RuntimeError, OSError, subprocess.SubprocessError, cv2.error) as error:
+                    note("adb_png_file_failed", exception_type=type(error).__name__)
+                else:
+                    note("adb_png_file_selected")
+                    return frame
         raise RuntimeError(
             f"模拟器窗口截图调用失败（连续 {_CAPTURE_ATTEMPTS} 次取不到画面）：{last_error}"
         )
+
+    def png_file_binding(self) -> str:
+        target = self._png_file_target
+        return f"{target.transport_id}:{target.pid}:{target.physical_display}" if target else ""
+
+    def restore_png_file_binding(self, binding: str) -> None:
+        """Reuse the proven preflight transport only for that same live session."""
+        if not binding or not self.boot_identity:
+            return
+        transport, pid, display = binding.split(":")
+        target = self.content_target()
+        if (str(target.transport_id), str(target.pid)) == (transport, pid):
+            self._png_file_target = replace(target, physical_display=display)
+
+    def _capture_png_file(self, target: AdbContentTarget) -> np.ndarray:
+        """Capture a new file on the guarded game display, then pull via the same transport."""
+        if not self.boot_identity or target.boot != self.boot_identity:
+            raise RuntimeError("无法确认原模拟器启动身份")
+        remote = f"/data/local/tmp/arky-capture-{uuid4().hex}.png"
+        # A remote exit status alone is insufficient with older ADB clients.
+        # Require both the display identity and an explicit screenshot receipt.
+        command = (
+            """sh -c 'screencap -d "$1" -p "$2" && printf ARKY_CAPTURE_OK' """
+            f'sh "$physical" {remote}'
+        )
+        try:
+            with capture_part("adb_png_file", transport="PNG文件"):
+                result = self._run_content_target(target, command, read=True, timeout=_ADB_TIMEOUT, png_recovery=True)
+                display, _, receipt = (result.stdout or b"").partition(b"\n")
+                display = display.removesuffix(b"\r")
+                if (not re.fullmatch(rb"[0-9]+", display) or receipt != b"ARKY_CAPTURE_OK"
+                        or result.stderr or (target.physical_display and display.decode("ascii") != target.physical_display)):
+                    raise RuntimeError("模拟器文件截图未返回有效回执")
+                bound = replace(target, physical_display=display.decode("ascii"))
+                with TemporaryDirectory(prefix="arky-png-") as directory:
+                    local = Path(directory) / "frame.png"
+                    pulled = self._runner(
+                        self.adb, ["-t", str(target.transport_id), "pull", remote, str(local)],
+                        timeout=_ADB_TIMEOUT,
+                    )
+                    _raise_on_adb_error(pulled, "文件截图传输")
+                    if not local.is_file() or local.stat().st_size > _CAPTURE_FAILURE_LIMIT:
+                        raise RuntimeError("模拟器文件截图无有效文件")
+                    data = local.read_bytes()
+                # Revalidate the same display after transfer, not a different
+                # game instance that happens to have the same resolution.
+                verified = self._run_content_target(bound, "true", read=True, timeout=_ADB_TIMEOUT, png_recovery=True)
+                if (verified.stdout or b"").strip() != display or verified.stderr:
+                    raise RuntimeError("模拟器文件截图的显示器已变化")
+            with capture_part("decode"):
+                frame = decode_verified_png(data)
+            if frame is None or tuple(frame.shape[1::-1]) != frame_geometry.RENDER_SIZE:
+                _retain_failed_capture(data)
+                raise RuntimeError("模拟器文件截图解码失败")
+            self._png_file_target = bound
+            return frame
+        finally:
+            # Use the original transport only; never remove a file via serial
+            # fallback after a reconnect. The generated name is never reused.
+            try:
+                identity = self._runner(self.adb, ["-t", str(target.transport_id), "shell",
+                                        "cat", "/proc/sys/kernel/random/boot_id"], timeout=_ADB_VERSION_TIMEOUT)
+                if _boot_identity_digest(identity) == target.boot:
+                    removed = self._runner(self.adb, ["-t", str(target.transport_id), "shell", "rm", "-f", remote],
+                                           timeout=_ADB_VERSION_TIMEOUT)
+                    if removed.returncode:
+                        note("adb_png_file_cleanup_failed")
+            except (OSError, subprocess.SubprocessError, RuntimeError):
+                note("adb_png_file_cleanup_failed")
 
     def capture_render(self) -> np.ndarray:
         """抓一帧 1920x1080 的 BGR 渲染画面（横屏段用；尺寸不对明确报错）。"""
@@ -969,6 +1076,7 @@ class AdbEmulatorClient:
         self, target: AdbContentTarget, command: str, *, read: bool = False,
         after_validation: Callable[[], None] | None = None,
         timeout: float | None = None, shop_trial: bool = False, fixed_point: bool = False,
+        png_recovery: bool = False,
     ) -> subprocess.CompletedProcess:
         """公共同会话契约；商店与固定点工具仅显式选用横屏视口兼容，其他调用不变。"""
         if (
@@ -1001,7 +1109,7 @@ class AdbEmulatorClient:
             '[ "$(printf "%s\\n" "$focus" | wc -l)" -eq 1 ] || exit 44; '
             f'case "$focus" in *" {target.package}/"*) ;; *) exit 44;; esac; '
         )
-        if shop_trial or fixed_point:
+        if shop_trial or fixed_point or png_recovery:
             # 显式选用的横屏视口兼容：归一化前导空格和重复记录，校验实际画布及方向；
             # 不区分模拟器品牌，普通绑定内容调用保持公共判据。
             guard += (
@@ -1027,7 +1135,7 @@ class AdbEmulatorClient:
             'physical=${viewports#*uniqueId=local:}; physical=${physical%%,*}; '
             'case "$physical" in ""|*[!0-9]*) exit 45;; esac; '
         )
-        if not read or ((shop_trial or fixed_point) and target.physical_display):
+        if not read or ((shop_trial or fixed_point or png_recovery) and target.physical_display):
             if not re.fullmatch(r"[0-9]+", target.physical_display):
                 raise RuntimeError("模拟器缺少同一内容显示器的抓图证明")
             guard += f'[ "$physical" = "{target.physical_display}" ] || exit 45; '

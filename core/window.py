@@ -9,7 +9,7 @@ ensure_input_channel / set_event_sink 等接口。1920x1080 渲染帧嵌入 1982
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 import subprocess
@@ -119,12 +119,18 @@ class Epic7Window:
             )
             self._client = AdbEmulatorClient(adb, chosen, runner=runner)
             self._client.confirm_boot_identity(config.expected_boot_identity)
+            if config.png_file_target:
+                self._client.restore_png_file_binding(config.png_file_target)
         self.connection = AdbConnection(
             str(self._client.adb.resolve()), self._client.device.serial,
             config.server_port, self._client.device.game_package,
             self._client.boot_identity,
         )
         self._event_sink: Callable[[str], None] | None = None
+
+    def confirmed_connection(self) -> AdbConnection:
+        binding = self._client.png_file_binding()
+        return replace(self.connection, png_file_target=binding) if binding else self.connection
 
     def set_event_sink(self, sink: Callable[[str], None] | None) -> None:
         self._event_sink = sink

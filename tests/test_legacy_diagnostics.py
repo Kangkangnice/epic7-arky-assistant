@@ -31,6 +31,25 @@ def test_legacy_migration_archives_known_files_only(tmp_path):
     assert legacy_diagnostics.migrate_legacy_diagnostics(tmp_path, ["story"]) == (0, 0)
 
 
+def test_retired_route_history_is_not_scanned_or_deleted(tmp_path):
+    retired = tmp_path / "runtime_diagnostics" / "epic7_survivor"
+    retired.mkdir(parents=True)
+    current = retired / "current.png"
+    failure = retired / "last_failure.zip"
+    current.write_bytes(b"historical image")
+    failure.write_bytes(b"historical incident")
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    archived = reports / "E7-legacy-20261226-1200-abcdef12.zip"
+    archived.write_bytes(b"existing archive")
+
+    # Only the current registered route is passed to the migration helper.
+    assert legacy_diagnostics.migrate_legacy_diagnostics(tmp_path, ["story"]) == (0, 0)
+    assert current.read_bytes() == b"historical image"
+    assert failure.read_bytes() == b"historical incident"
+    assert archived.read_bytes() == b"existing archive"
+
+
 def test_failed_migration_retains_originals(tmp_path, monkeypatch):
     route = tmp_path / "runtime_diagnostics" / "epic7_story"
     route.mkdir(parents=True)

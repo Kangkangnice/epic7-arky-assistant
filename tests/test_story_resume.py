@@ -299,7 +299,7 @@ class StoryResumeProbeTests(unittest.TestCase):
         self.assertIs(detect_resume_point, get_mode("story").resume_probe.__wrapped__)
         self.assertIsNotNone(get_mode("arena").resume_probe)
         self.assertIsNotNone(get_mode("expedition").resume_probe)
-        for name in ("repeat", "hero_synthesis", "survivor"):
+        for name in ("repeat", "hero_synthesis", "activity_story"):
             with self.subTest(mode=name):
                 self.assertIsNone(get_mode(name).resume_probe)
 

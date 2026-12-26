@@ -414,7 +414,6 @@ class ArenaResumeProbeTests(unittest.TestCase):
         for name in (
             "repeat",
             "hero_synthesis",
-            "survivor",
         ):
             with self.subTest(mode=name):
                 self.assertIsNone(get_mode(name).resume_probe)

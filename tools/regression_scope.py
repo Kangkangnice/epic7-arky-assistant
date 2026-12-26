@@ -42,7 +42,6 @@ ROUTES = {
     "penguin_purchase": "penguin_purchase epic7_penguin_purchase",
     "achievement": "achievement",
     "community": "community community_pages community_numbers community_redeem_receipt community_original_channel",
-    "survivor": "survivor_runner survivor_choice survivor_evidence",
     "craft_equipment": "epic7_craft_equipment",
     "moonlight_theater": "moonlight_theater moonlight_receipt_content",
 }
@@ -82,6 +81,7 @@ FILES = {
     "tools/vision_calibration_probe.py": "vision_calibration",
     "tools/report_rework.py": "report_rework",
     "tools/check_route_acceptance.py": "route_acceptance",
+    "tools/gen_route_icons.py": "desktop_v65_assets desktop_catalog",
     "tools/report_anchor_ledger.py": "anchor_ledger",
     "tools/_audit_icon_vs_text.py": "vision_category_probe vision_baseline visual_control_catalog",
     "desktop_qt/autoclicker.py": "autoclicker v65_desktop_window ui_c1_rendering",
@@ -347,7 +347,7 @@ def _module(result, path, symbols):
         result.add(SAFETY + " conclusion_gate battle_safety_invariants")
     elif path == "games/epic7/runner_base.py":
         result.add(SAFETY + " conclusion_gate battle_safety_invariants finish_at_home")
-        _routes(result, " ".join(sorted(ROUTES.keys() - set(TRANSACTION.split()) - {"shop_refresh", "survivor"})))
+        _routes(result, " ".join(sorted(ROUTES.keys() - set(TRANSACTION.split()) - {"shop_refresh"})))
     elif path == "games/epic7/stamina.py":
         _routes(result, STAMINA)
         result.add("ticket_exhaustion route_options")

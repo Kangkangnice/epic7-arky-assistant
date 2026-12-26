@@ -16,7 +16,6 @@ import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass, replace
-from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -29,7 +28,7 @@ import psutil
 
 from . import frame_geometry
 from .adb_connection import PNG_FILE_BINDING_PATTERN, WINDOW_SESSION_PATTERN, is_loopback_serial
-from .adb_detection_transport import CONFIRMED_MARKER, DetectionRunner, confirmed_alias_query
+from .adb_detection_transport import CONFIRMED_MARKER, confirmed_alias_query
 from .adb_png_recovery import decode_verified_png, recover_png
 from .runtime import SceneEvidenceUnconfirmed
 from .adb_raw_frame import RawFrameError, decode_opaque_rgba_bgr
@@ -86,8 +85,6 @@ _ADB_SCAN_DIRECTORIES = 512
 _ADB_MAX_CANDIDATES = 8
 _ADB_VERSION_TIMEOUT = 3.0
 _MAX_LOCAL_CONNECTS = 16
-_LOCAL_CONNECT_TIMEOUT = 3.0
-_LOCAL_CONNECT_BUDGET = 10.0
 
 #: adb 取图/指令超时（秒）。screencap 实测约 1.1s，留足余量。
 _ADB_TIMEOUT = 20.0
@@ -585,32 +582,19 @@ def _repair_adb(
     adb: Path,
     runner: Callable[[Path, list[str]], subprocess.CompletedProcess],
     commands: tuple[list[str], ...],
-    *, local_connect: bool = False,
-) -> None:
-    """有界修复 ADB 连接；修没修好由随后那次``devices``复查判定，不在这里猜。"""
-    deadline = perf_counter() + _LOCAL_CONNECT_BUDGET if local_connect else None
-    for index, command in enumerate(commands):
-        timeout = None
-        if deadline is not None:
-            remaining = deadline - perf_counter()
-            if remaining <= 0:
-                note("adb_local_connect_budget_exhausted", attempted=index, total=len(commands))
-                raise EmulatorNotFound("本机候选连接超时，无法确认唯一设备。请重新检测。", "ENV-ADB-006")
-            timeout = min(_LOCAL_CONNECT_TIMEOUT, remaining)
+) -> tuple[str, ...]:
+    """尝试有界连接；超时端口由随后设备列表确认，不以部分结果选择游戏。"""
+    timed_out: list[str] = []
+    for command in commands:
         note("adb_repair_started", command=_command_kind(command))
         try:
-            # Production runners (including an explicitly selected server) support
-            # a timeout; two-argument offline runners keep their existing contract.
-            if timeout is not None and runner is _run:
-                result = _run(adb, command, timeout=timeout)
-            elif timeout is not None and (isinstance(runner, DetectionRunner) or
-                                         isinstance(runner, partial) and runner.func is _run):
-                result = runner(adb, command, timeout=timeout)
-            else:
-                result = runner(adb, command)
+            result = runner(adb, command)
             note("adb_repair_result", command=_command_kind(command), returncode=result.returncode)
         except (OSError, subprocess.SubprocessError, RuntimeError) as error:
             note("adb_repair_exception", command=_command_kind(command), exception_type=type(error).__name__)
+            if isinstance(error, subprocess.TimeoutExpired) and command[:1] == ["connect"]:
+                timed_out.append(command[1])
+    return tuple(timed_out)
 
 
 def _local_emulator_ports(adb: Path | None = None) -> list[int]:
@@ -852,9 +836,20 @@ def discover_game_device(
                                    "ENV-ADB-007")
         commands = tuple(["connect", f"127.0.0.1:{port}"] for port in ports)
         if commands:
-            _repair_adb(adb, runner, commands, local_connect=True)
+            timed_out = _repair_adb(adb, runner, commands)
             repairs += 1
             game_devices, offline, output, online = _probe_devices(adb, game_packages, runner, selected_serial)
+            if timed_out:
+                observed = {fields[0] for line in output.splitlines() if len(fields := line.split()) >= 2
+                            and fields[1] in {"device", "offline", "unauthorized", "recovery", "bootloader"}}
+                unresolved = [port for port in ports
+                              if f"127.0.0.1:{port}" in timed_out
+                              and f"127.0.0.1:{port}" not in observed
+                              and f"emulator-{port - 1}" not in observed]
+                if unresolved:
+                    note("adb_local_connect_incomplete", unresolved_count=len(unresolved))
+                    raise EmulatorNotFound(
+                        "本机候选连接超时，无法确认唯一设备。请重新检测。", "ENV-ADB-006")
 
     note("adb_probe_finished", game_candidates=len(game_devices), online=len(online),
          offline=len(offline), repair_rounds=repairs)

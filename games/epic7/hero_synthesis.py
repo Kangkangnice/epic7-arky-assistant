@@ -106,6 +106,7 @@ class HeroAction(RouteAction):
     """英雄合成动作；同页变化使用 RouteAction.in_page_evidence。"""
 
     transition_kind: str = ""
+    card_rating: SafetyClass = SafetyClass.UNKNOWN
 
 
 
@@ -680,7 +681,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         """只在翻卡动态证据已确认后，记录刚离开的 SSS 卡。"""
         if (
             action.transition_kind != "card_change"
-            or "当前英雄为SSS" not in action.reason
+            or action.card_rating is not SafetyClass.SSS
             or not action.in_page_evidence
         ):
             return
@@ -699,6 +700,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         if grade != self._STAR_REQUIRED_GRADE:
             return self._advance_or_finish(
                 screen,
+                card_rating=SafetyClass.NON_SSS,
                 skip_reason=f"当前英雄为{grade}星（不是三星），跳过，不拿它刻印合成",
             )
         self._previous_card_context = None
@@ -713,7 +715,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         )
 
     def _advance_or_finish(
-        self, screen: np.ndarray, *, skip_reason: str = ""
+        self, screen: np.ndarray, *, card_rating: SafetyClass, skip_reason: str = ""
     ) -> Optional[HeroAction]:
         self._current_card_observation = self._detail_fingerprint(screen)
         if not self._hero_list_ready(screen):
@@ -744,7 +746,6 @@ class HeroSynthStateMachine(HeroVisionMixin):
 
         # Runner 会用动作名做两帧确认；指纹用于让动画过渡中的不同英雄
         # 产生不同动作名，从而不会被误判为稳定。
-        rating = "S" if self._is_max_rating(screen) else "X"
         fp = self._current_card_observation
         if fp is None:
             return None
@@ -754,7 +755,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         if not skip_reason:
             skip_reason = (
                 "当前英雄为SSS，跳过"
-                if rating == "S"
+                if card_rating is SafetyClass.SSS
                 else "当前英雄非SSS但刻印按钮无红点，跳过"
             )
         return HeroAction(
@@ -769,6 +770,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 self._hero_identity_fingerprint(screen)
             ),
             transition_kind="card_change",
+            card_rating=card_rating,
         )
 
     # ---- 主决策 ----
@@ -1260,7 +1262,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 )
             if hero_class is SafetyClass.SSS:
                 self.prev_card_grey = True
-                return self._advance_or_finish(screen)
+                return self._advance_or_finish(screen, card_rating=hero_class)
             if hero_class is SafetyClass.UNKNOWN:
                 return None
             if self._red_dot_present(screen):
@@ -1269,7 +1271,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
             if transmit is not None:
                 return transmit
             self.prev_card_grey = False
-            return self._advance_or_finish(screen)
+            return self._advance_or_finish(screen, card_rating=hero_class)
 
         # 按钮结构匹配不上（视觉变种如绿色菱形）时，只接受明确的 SSS/普通证据；
         # 未知帧停等。
@@ -1296,13 +1298,13 @@ class HeroSynthStateMachine(HeroVisionMixin):
             )
         if hero_class is SafetyClass.SSS:
             self.prev_card_grey = True
-            return self._advance_or_finish(screen)
+            return self._advance_or_finish(screen, card_rating=hero_class)
         if not self._red_dot_present(screen):
             transmit = self._adjacent_sss_duplicate_transmit_action(screen)
             if transmit is not None:
                 return transmit
             self.prev_card_grey = False
-            return self._advance_or_finish(screen)
+            return self._advance_or_finish(screen, card_rating=hero_class)
         return self._open_imprint_action(
             screen, self._scaled_point(screen, self._IMPRINT_BUTTON_POINT)
         )
@@ -1652,9 +1654,7 @@ class HeroSynthRunner(ModeRunnerBase):
             preview_action is not None
             and preview_action.name.startswith("next_card_")
         ):
-            decision = (
-                "sss" if "当前英雄为SSS" in preview_action.reason else "non_sss"
-            )
+            decision = preview_action.card_rating.value
             return (
                 f"next_card:{decision}:"
                 f"{preview_action.in_page_evidence}"

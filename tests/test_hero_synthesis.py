@@ -175,6 +175,34 @@ def test_imprint_material_scores_are_reused_within_one_decision(backend, raw):
                 assert row_score.call_count == len(rows)
 
 
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_card_rating_and_duplicate_context_are_independent_of_reason(backend):
+    """改变动作说明不应改变 SSS 上下文或翻卡稳定签名。"""
+    with matching_backend(backend):
+        m = HeroSynthStateMachine(build_hero_templates(resolve_template_dir(TEMPLATES, backend)))
+        m.filter_verified = True
+        runner = HeroSynthRunner(m, Runtime(lambda: None, lambda *_: None))
+        actual_sss = m.next_action(fixture("list_grey_3s"))
+        assert actual_sss is not None and actual_sss.transition_kind == "card_change"
+        assert actual_sss.card_rating is SafetyClass.SSS
+        changed = replace(actual_sss, reason="满刻印英雄，跳过")
+        outcome = (HeroSynthState.HERO_LIST, 0)
+        assert runner._stable_action_signature(changed, outcome) == runner._stable_action_signature(actual_sss, outcome)
+        m.arm_adjacent_sss_context(changed)
+        assert m._previous_card_context == (changed.in_page_evidence, SafetyClass.SSS)
+        m._previous_card_context = None
+
+        actual_non_sss = m.next_action(fixture("list_no_reddot"))
+        assert actual_non_sss is not None and actual_non_sss.transition_kind == "card_change"
+        assert actual_non_sss.card_rating is SafetyClass.NON_SSS
+        misleading = replace(actual_non_sss, reason="当前英雄为SSS，跳过")
+        assert runner._stable_action_signature(misleading, outcome) == runner._stable_action_signature(actual_non_sss, outcome)
+        m.arm_adjacent_sss_context(misleading)
+        assert m._previous_card_context is None
+        different_rating = replace(actual_sss, card_rating=SafetyClass.NON_SSS)
+        assert runner._stable_action_signature(different_rating, outcome) != runner._stable_action_signature(actual_sss, outcome)
+
+
 def sss_only_material_page():
     """从 SSS 材料实拍页移除普通材料的 Up! 标记，模拟只剩 SSS 材料。"""
     screen = fixture("imprint_sss_material").copy()
@@ -547,6 +575,7 @@ class CardSwitchRunnerTests(unittest.TestCase):
             target_pages=("英雄列表",),
             reason="当前英雄为SSS，跳过",
             in_page_evidence="hero-abc",
+            card_rating=SafetyClass.SSS,
             transition_kind="card_change",
         )
         runner.machine._last_screen = base
@@ -632,6 +661,7 @@ class CardSwitchRunnerTests(unittest.TestCase):
             source_page="英雄列表",
             reason="当前英雄非SSS但刻印按钮无红点，跳过，详情指纹=old",
             in_page_evidence="hero-a",
+            card_rating=SafetyClass.NON_SSS,
         )
         new = HeroAction(
             "next_card_new",
@@ -639,6 +669,7 @@ class CardSwitchRunnerTests(unittest.TestCase):
             source_page="英雄列表",
             reason="当前英雄非SSS但刻印按钮无红点，跳过，详情指纹=new",
             in_page_evidence="hero-a",
+            card_rating=SafetyClass.NON_SSS,
         )
         stable = StableObservation(required=2)
         outcome = (HeroSynthState.HERO_LIST, 0)
@@ -668,6 +699,7 @@ class CardSwitchRunnerTests(unittest.TestCase):
             source_page="英雄列表",
             reason="当前英雄为SSS，跳过，详情指纹=a",
             in_page_evidence="hero-a",
+            card_rating=SafetyClass.SSS,
         )
         hero_b = HeroAction(
             "next_card_b",
@@ -675,6 +707,7 @@ class CardSwitchRunnerTests(unittest.TestCase):
             source_page="英雄列表",
             reason="当前英雄为SSS，跳过，详情指纹=b",
             in_page_evidence="hero-b",
+            card_rating=SafetyClass.SSS,
         )
         stable = StableObservation(required=2)
         outcome = (HeroSynthState.HERO_LIST, 0)

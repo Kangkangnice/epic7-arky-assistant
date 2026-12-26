@@ -1079,7 +1079,6 @@ class ShopRefreshRunner:
         peak_difference = 0.0
         unknown_frames = 0
         bottom_seen = False
-        stable = StableObservation(required=2)
         last_screen = source_screen
         final: ShopObservation | None = None
         while self.now() < deadline:
@@ -1101,7 +1100,6 @@ class ShopRefreshRunner:
                 if timing:
                     timing.frame_costs[-1] += "/0/未动"
                 final = None
-                stable.reset()
                 self._wait_after_frame(timing, screen)
                 continue
             observation = observe(screen)
@@ -1115,7 +1113,6 @@ class ShopRefreshRunner:
                             screen,
                             evidence={"scroll_source": source_screen, "scroll_last": screen},
                         )
-                    stable.reset()
                     self._wait_after_frame(timing, screen)
                     continue
                 unknown_frames = 0
@@ -1135,7 +1132,7 @@ class ShopRefreshRunner:
                     bottom_seen = True
             different_list = bool(
                 observation.page is ShopPage.SHOP
-                and observation.layout == "bottom"
+                and observation.complete_layout == "bottom"
                 and observation.list_fingerprint
                 and shop_fingerprint_distance(
                     observation.list_fingerprint,
@@ -1146,19 +1143,15 @@ class ShopRefreshRunner:
             if different_list:
                 if timing is not None:
                     timing.note_candidate()
-                if stable.update(self._observation_signature(observation)):
-                    self.machine.complete_scroll()
-                    self.runtime.log(
-                        "模式=刷书签 转场确认 动作=scroll_bottom "
-                        f"目标=商店底部 画面差={difference_from_source:.3f}"
-                    )
-                    if timing:
-                        timing.report(self.runtime, "scroll_bottom", "已确认")
-                    return screen, observation
-                self._wait_for_candidate_poll(timing, screen)
-            else:
-                stable.reset()
-                self._wait_after_frame(timing, screen)
+                self.machine.complete_scroll()
+                self.runtime.log(
+                    "模式=刷书签 转场确认 动作=scroll_bottom "
+                    f"目标=商店底部 画面差={difference_from_source:.3f}"
+                )
+                if timing:
+                    timing.report(self.runtime, "scroll_bottom", "已确认")
+                return screen, observation
+            self._wait_after_frame(timing, screen)
         if final is None:
             final = observe(last_screen)
         final_fingerprint = (
@@ -1228,10 +1221,8 @@ class ShopRefreshRunner:
         popup_exited = False
         peak_screen = source_screen
         peak_difference = 0.0
-        stable = StableObservation(required=2)
         last_screen: np.ndarray | None = None
         final_observation: ShopObservation | None = None
-        last_receipt_screen: np.ndarray | None = None
         source_brightness = self._shelf_brightness(source_screen)
         if self._delay_refresh_sample:
             self._wait_before_sample(timing)
@@ -1255,7 +1246,6 @@ class ShopRefreshRunner:
             if observation.page is ShopPage.REFRESH_CONFIRM:
                 if timing:
                     timing.note_receipt_frame("仍在确认框")
-                stable.reset()
                 self._wait_after_frame(timing, screen)
                 continue
             popup_exited = True
@@ -1297,7 +1287,7 @@ class ShopRefreshRunner:
             ready = (
                 observation.page is ShopPage.SHOP
                 # 刷新前停在底部版面，新货架必然停在顶部版面；旧货架底部帧不得确认。
-                and observation.layout == "top"
+                and observation.complete_layout == "top"
                 and motion_seen
                 and fingerprint_changed
                 # 指纹对渲染噪声敏感；必须同时看到实际画面变化且亮度没有明显变暗，
@@ -1311,45 +1301,32 @@ class ShopRefreshRunner:
             if ready:
                 if timing is not None:
                     timing.note_candidate()
-                # 新货架必须连续两帧画面也静止：逐行动画/滑动中只有目标行签名
-                # 不含未出现的目标行时容易相同，不能只靠观察签名判稳。
-                visually_static = (
-                    last_receipt_screen is not None
-                    and self._frame_difference(last_receipt_screen, screen) < 2.0
-                )
-                last_receipt_screen = screen
-                receipt_confirmed = (
-                    stable.update(self._observation_signature(observation))
-                    and visually_static
+                if timing:
+                    timing.note_receipt_frame("回执已确认")
+                self.machine.complete_refresh()
+                report_confirmed_units(self.runtime, self.machine.completed_cycles)
+                retry_recovered(self.runtime, "商店重试 confirm_refresh")
+                self.runtime.log(
+                    "模式=刷书签 业务成功=刷新 "
+                    f"已完成={self.machine.stats.completed_refreshes}/"
+                    f"{self.machine.stats.target_refreshes} "
+                    f"钻石花费={self.machine.stats.skystone_spent} "
+                    f"逐行变化={changed_rows}/{len(observation.row_fingerprints)} "
+                    f"总和={row_distance}"
                 )
                 if timing:
-                    timing.note_receipt_frame("回执已确认" if receipt_confirmed else "货架变化达标待稳定")
-                if receipt_confirmed:
-                    self.machine.complete_refresh()
-                    report_confirmed_units(self.runtime, self.machine.completed_cycles)
-                    retry_recovered(self.runtime, "商店重试 confirm_refresh")
-                    self.runtime.log(
-                        "模式=刷书签 业务成功=刷新 "
-                        f"已完成={self.machine.stats.completed_refreshes}/"
-                        f"{self.machine.stats.target_refreshes} "
-                        f"钻石花费={self.machine.stats.skystone_spent} "
-                        f"逐行变化={changed_rows}/{len(observation.row_fingerprints)} "
-                        f"总和={row_distance}"
-                    )
-                    if timing:
-                        timing.report(self.runtime, "confirm_refresh", "已确认")
-                    return screen, observation
-                self._wait_for_candidate_poll(timing, screen)
+                    timing.report(self.runtime, "confirm_refresh", "已确认")
+                return screen, observation
             else:
-                last_receipt_screen = None
                 if timing:
                     if observation.page is not ShopPage.SHOP:
                         timing.note_receipt_frame(f"非货架:{observation.page.value}")
                     elif not fingerprint_changed:
                         timing.note_receipt_frame("货架变化未达标")
+                    elif observation.complete_layout != "top":
+                        timing.note_receipt_frame("顶部槽位未完整")
                     else:
                         timing.note_receipt_frame("未确认位移")
-                stable.reset()
                 self._wait_after_frame(timing, screen)
         final_fingerprint = (
             final_observation.list_fingerprint

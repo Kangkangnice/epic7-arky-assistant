@@ -84,15 +84,17 @@ def settled_next(m: HeroSynthStateMachine, screen):
 def test_transmit_reward_with_time_library_copy_closes_once_recognized():
     path = FIXTURES.parent / "epic7_hero_pc" / "transmit_reward_pc_live_20261203.png"
     screen = load_template(str(path))
-    m = machine()
-    m.state = HeroSynthState.TRANSMIT_CONFIRM
-    m.transmit_phase = TransmitPhase.CONFIRMING
+    # 专门验证未启用公共文字候选时的时间图书馆正文 OCR 分支。
+    with matching_backend("emulator"):
+        m = machine()
+        m.state = HeroSynthState.TRANSMIT_CONFIRM
+        m.transmit_phase = TransmitPhase.CONFIRMING
 
-    action = settled_next(m, screen)
-    assert action is not None and action.name == "close_reward"
+        action = settled_next(m, screen)
+        assert action is not None and action.name == "close_reward"
 
-    screen[365:470, 660:1350] = 0
-    assert not m._transmit_reward_present(screen)
+        screen[365:470, 660:1350] = 0
+        assert not m._transmit_reward_present(screen)
 
 def imprint_one_remaining_after_add():
     """一张材料已入槽、右侧还剩一张 Up 的过渡画面。"""
@@ -4254,3 +4256,51 @@ def test_transmit_grid_filled_without_target_highlight_reaches_transmit():
     assert action is not None
     assert action.name == "start_transmit"
     assert action.in_page_evidence == "grid=1"
+
+
+@pytest.mark.parametrize(("backend", "overseas"), [("pc", False), ("emulator", True)])
+@pytest.mark.parametrize("content_pixels", [False, True])
+def test_transmit_receipt_uses_shared_text_only_for_complete_receipt(backend, overseas, content_pixels):
+    """复用真实 PC 传送回执，验证双端文字域、原图/旧画布与相邻覆盖层。"""
+    from auto_game_unified.core.matcher import configure_overseas_text, overseas_text_scope
+
+    frames = [
+        load_template(str(PC_HERO_FIXTURES / "transmit_reward_pc_live_20261203.png")),
+        fixture("imprint_result_popup"),
+        fixture("imprint_sss_warning_popup"),
+        fixture("transmit_confirm"),
+        load_template(str(PC_HERO_FIXTURES / "imprint_result_pc_live_20261210.png")),
+    ]
+    if content_pixels:
+        frames = [render_view(frame) for frame in frames]
+    with matching_backend(backend), overseas_text_scope():
+        configure_overseas_text(overseas)
+        m = HeroSynthStateMachine(machine().templates, content_pixels=content_pixels)
+        assert m._reward_strip_present(frames[0])
+        assert m._locate(frames[0], "transmit_reward_title") is not None
+        assert m._locate(frames[0], "transmit_reward_close") is not None
+        assert m._transmit_reward_present(frames[0])
+        for frame in frames[1:]:
+            assert not m._reward_strip_present(frame)
+            assert m._locate(frame, "transmit_reward_title") is None
+            assert m._locate(frame, "transmit_reward_close") is None
+            assert not m._transmit_reward_present(frame)
+
+
+@pytest.mark.parametrize("content_pixels", [False, True])
+def test_domestic_transmit_receipt_keeps_raw_matching(content_pixels):
+    """国服成功路径保持真实模板的原样匹配，不启用外服公共候选。"""
+    from auto_game_unified.core.matcher import configure_overseas_text, overseas_text_scope
+
+    with matching_backend("emulator"), overseas_text_scope():
+        configure_overseas_text(False)
+        m = HeroSynthStateMachine(machine().templates, content_pixels=content_pixels)
+        screen = fixture("reward_popup")
+        pc = load_template(str(PC_HERO_FIXTURES / "transmit_reward_pc_live_20261203.png"))
+        if content_pixels:
+            screen, pc = render_view(screen), render_view(pc)
+        assert m._locate(screen, "transmit_reward_title").score > 0.99
+        assert m._locate(screen, "transmit_reward_close").score > 0.99
+        assert m._transmit_reward_present(screen)
+        assert m._locate(pc, "transmit_reward_title") is None
+        assert m._locate(pc, "transmit_reward_close") is None

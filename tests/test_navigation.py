@@ -305,7 +305,11 @@ class NavigationTests(unittest.TestCase):
                 _ArenaTabRecoveryAttempts(),
             )
         )
-        for name in ("list", "npc_list", "selected", "team", "weekly_rank_start_popup"):
+        for name in (
+            "list", "npc_list", "selected", "team", "weekly_rank_start_popup",
+            "gold_refresh_confirm_pc_live_20261206",
+            "quick_wait_early_live_20261209", "quick_wait_live_20261209",
+        ):
             with self.subTest(page=name):
                 attempts = _ArenaTabRecoveryAttempts()
                 self.assertFalse(
@@ -4224,3 +4228,20 @@ def test_original_arena_label_rejects_other_modes_and_preserves_old_labels(backe
             assert nav.observe(screen).name != "arena_mode"
             assert nav._locate(screen, "novice_arena") is None
     assert not clicks
+
+
+@pytest.mark.parametrize(("backend", "overseas"), [("pc", False), ("emulator", True), ("emulator", False)])
+def test_weekly_reward_short_label_keeps_wrong_tab_guard(backend, overseas):
+    from auto_game_unified.games.epic7.navigation import _ArenaTabRecoveryAttempts
+
+    with matcher.matching_backend(backend), matcher.overseas_text_scope():
+        matcher.configure_overseas_text(overseas)
+        nav = NavigationTests().navigator([])
+        unknown = type("Obs", (), {"name": "unknown", "confidence": 0.0})()
+        assert nav._locate(arena_fixture("arena_other_tab_live_20261124"), "arena_hub_title", 0.9)
+        for name in ("gold_refresh_confirm_pc_live_20261206", "quick_wait_early_live_20261209",
+                     "quick_wait_live_20261209"):
+            screen = arena_fixture(name)
+            assert not nav._recover_arena_wrong_tab(
+                screen, unknown, ("arena_ready",), _ArenaTabRecoveryAttempts()
+            )

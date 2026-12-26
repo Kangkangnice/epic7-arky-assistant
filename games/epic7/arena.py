@@ -806,9 +806,9 @@ class ArenaStateMachine:
     )
     _REFRESH_OFFSET = (383, -823)
 
-    # 1982×1132 画布标定：标题中心(115,701)，宝石中心(319,709)。
+    # 1982×1132 画布标定：「每周」中心(68,701)，宝石中心(319,709)。
     # 依据固定偏移定位，不用可变次数文字或亮度随领取改变的宝石作模板。
-    _WEEKLY_REWARD_OFFSET = (204, 8)
+    _WEEKLY_REWARD_OFFSET = (251, 8)
 
     _NEXT_STATE = {
         ArenaState.LIST: ArenaState.SELECTED,
@@ -949,6 +949,7 @@ class ArenaStateMachine:
         template = getattr(self.templates, template_name)
         match = locate_with_fallback(
             template_name, screen, template, threshold, region=region, reference_size=reference_size,
+            text=template_name == "weekly_reward_title",
         )
         if (
             match is None
@@ -1848,7 +1849,7 @@ class ArenaStateMachine:
 
     def _claimable_weekly_reward(self, screen: np.ndarray) -> Optional[tuple[int, int]]:
         """标题与红点均成立时返回奖励点击位置。
-        三帧标题均1.0000；标题中心(115,701)加偏移至宝石中心(319,709)。
+        「每周」短词中心(68,701)加偏移至宝石中心(319,709)。
         标定点击后3.5秒红点清零；不可用可变次数文字定位。
         """
         if self.weekly_reward_checked:

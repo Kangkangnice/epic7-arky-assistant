@@ -158,6 +158,7 @@ class Runtime:
         self._stop_requested = stop_requested
         self._input_channel_probe = input_channel_probe
         self._operation_basis: Callable[[np.ndarray | None], None] | None = None
+        self._basis_frame: np.ndarray | None = None
         self._last_screen: np.ndarray | None = None
         self._capture_returned_at: float | None = None
         self._capture_elapsed: float | None = None
@@ -391,13 +392,13 @@ class Runtime:
             if not self._landscape_input_is_content or self._input_capture_space != CONTENT_PIXELS:
                 raise SceneEvidenceUnconfirmed("当前通道不接受横屏原图坐标")
             if not frame_geometry.is_content_point(point):
-                raise RuntimeError(f"拒绝在游戏内容外{operation}：{point}")
+                raise SceneEvidenceUnconfirmed(f"拒绝在游戏内容外{operation}：{point}")
             return point
         if self.dry_run or self._input_capture_space == PORTRAIT_PIXELS or not self._landscape_input_is_content:
             return point
         physical = frame_geometry.to_render_point(point)
         if physical is None:
-            raise RuntimeError(f"拒绝在游戏内容外{operation}：{point}")
+            raise SceneEvidenceUnconfirmed(f"拒绝在游戏内容外{operation}：{point}")
         return physical
 
     def _record_operation(
@@ -486,9 +487,12 @@ class Runtime:
     def set_operation_basis(self, callback: Callable[[np.ndarray | None], None] | None) -> None:
         self._operation_basis = callback
 
-    def bind_operation_basis(self, screen: np.ndarray | None) -> None:
+    def bind_operation_basis(self, screen: np.ndarray | None) -> np.ndarray | None:
+        previous = self._basis_frame
         if self._operation_basis is not None:
             self._operation_basis(screen)
+            self._basis_frame = screen
+        return previous
 
     def check_landscape_input(self) -> None:
         """The platform may have captured pixels that a later page check rejected."""

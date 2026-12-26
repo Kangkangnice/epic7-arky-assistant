@@ -694,7 +694,11 @@ def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
         else:
             assert 2 < len(observations) <= capture_count
             assert observations[-1] == id(frames[0])
-        return machine.phase, [(a, b, ms) for a, b, ms in swipes]
+        # This fixture uses the reference input adapter for both sets of pixels.
+        return machine.phase, [
+            (frame_geometry.to_render_point(a), frame_geometry.to_render_point(b), ms)
+            for a, b, ms in swipes
+        ]
 
     original = [replace(result, list_fingerprint=raw_list_fingerprint(image, SHOP_LIST_CONTENT_REGION))
                 for result, image in zip(measured, raw, strict=True)]
@@ -1166,7 +1170,7 @@ def test_scroll_only_credits_work_after_eligible_fresh_candidate(invalid_page, w
     assert result is bottom
     assert frame is frames[2] and frame is not frames[1]
     assert machine.phase is ShopPhase.SCAN_BOTTOM
-    assert swipes == [((1380, 798), (1380, 168), 500)]
+    assert swipes == [((1380, 850), (1380, 220), 500)]
     assert capture_starts[1] - capture_returns[0] == pytest.approx(work_seconds)
     assert capture_starts[2] - capture_returns[1] == pytest.approx(work_seconds)
 
@@ -1269,7 +1273,7 @@ def test_steady_shop_round_credits_capture_time_against_poll_waits(
     round_waits = 3 if stage_wait > 0 else 0
     assert (after[1] - before[1], after[2] - before[2]) == (6, round_waits)
     assert after[0] - before[0] == pytest.approx(expected)
-    assert actions[3:6] == [((1380, 798), (1380, 168), 500), (330, 1045), (1120, 742)]
+    assert actions[3:6] == [((1380, 850), (1380, 220), 500), (330, 1045), (1120, 742)]
     if timing_enabled:
         parsed = analyze(log_lines)
         assert parsed["rounds"] == 1

@@ -41,7 +41,7 @@ from auto_game_unified.games.epic7.unknown_screen import (
 )
 
 
-class ConclusionGateBypassed(RuntimeError):
+class ConclusionGateBypassed(SceneEvidenceUnconfirmed):
     """路线重写了 ``_stable_next_action`` 却没有调用基类实现。
 
     单独一个类型是为了让主循环**立刻**把路线判失败，而不是当成「认不出画面」

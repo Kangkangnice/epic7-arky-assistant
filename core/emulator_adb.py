@@ -409,18 +409,18 @@ def _bound_content_response(
     marker, separator, payload = response.partition(b"\n")
     display, delim, session = marker.removesuffix(b"\r").partition(b"|")
     if not separator or not delim or not re.fullmatch(rb"[0-9]{1,20}", display):
-        raise RuntimeError("同会话抓图未返回有效显示器及窗口身份")
+        raise SceneEvidenceUnconfirmed("同会话抓图未返回有效显示器及窗口身份")
     try:
         session_text = session.decode("ascii")
     except UnicodeDecodeError:
-        raise RuntimeError("同会话抓图未返回有效窗口身份") from None
+        raise SceneEvidenceUnconfirmed("同会话抓图未返回有效窗口身份") from None
     if not re.fullmatch(WINDOW_SESSION_PATTERN, session_text):
-        raise RuntimeError("同会话抓图未返回有效窗口身份")
+        raise SceneEvidenceUnconfirmed("同会话抓图未返回有效窗口身份")
     actual = replace(target, physical_display=display.decode("ascii"), window_session=session_text)
     if (target.physical_display and target.physical_display != actual.physical_display) or (
         target.window_session and target.window_session != actual.window_session
     ):
-        raise RuntimeError("模拟器同会话取图目标变化，停止运行")
+        raise SceneEvidenceUnconfirmed("模拟器同会话取图目标变化，停止运行")
     return actual, payload
 
 
@@ -1208,29 +1208,46 @@ class AdbEmulatorClient:
     def capture_content_target(
         self, target: AdbContentTarget, *, shop_trial: bool = False, fixed_point: bool = False,
     ) -> tuple[np.ndarray, AdbContentTarget]:
-        result = self._run_content_target(
-            target, 'screencap -d "$physical" -p', read=True,
-            **_shop_binding_options(shop_trial),
-            **_fixed_point_binding_options(fixed_point),
-        )
-        actual, raw = _bound_content_response(target, result.stdout or b"")
-        # Identity check stays separate from image decoding: a rejected target
-        # can never switch to another capture source.
-        if (target.physical_display or target.window_session) and actual != target:
-            raise SceneEvidenceUnconfirmed("秘密商店取图目标变化，停止运行")
-        with capture_part("decode"):
-            frame = (
-                cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
-                if raw.startswith(b"\x89PNG\r\n\x1a\n") else None
+        # File recovery is for the default task profile only. Keep the shop
+        # RAW fallback and fixed-point tools on their own guarded transports.
+        recover_file = bool(self.boot_identity) and not (shop_trial or fixed_point)
+        if recover_file and self._png_file_target is not None:
+            bound = self._png_file_target
+            if replace(target, physical_display=bound.physical_display, window_session=bound.window_session) != bound or (
+                target.physical_display and target.physical_display != bound.physical_display
+            ) or (target.window_session and target.window_session != bound.window_session):
+                raise SceneEvidenceUnconfirmed("模拟器文件截图原会话已变化")
+            return self._capture_png_file(bound), bound
+
+        # Pin retries to the first confirmed window. Never retry an identity
+        # rejection, a transport error or a different-sized display.
+        actual = target
+        for attempt in range(_CAPTURE_ATTEMPTS if recover_file else 1):
+            if attempt:
+                self._sleep(_CAPTURE_RETRY_SECONDS)
+            result = self._run_content_target(
+                actual, 'screencap -d "$physical" -p', read=True,
+                **_shop_binding_options(shop_trial),
+                **_fixed_point_binding_options(fixed_point),
             )
+            actual, raw = _bound_content_response(actual, result.stdout or b"")
+            with capture_part("decode"):
+                frame = (
+                    cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+                    if raw.startswith(b"\x89PNG\r\n\x1a\n") else None
+                )
+                if frame is None:
+                    recovered = recover_png(raw)
+                    frame = recovered[0] if recovered is not None else None
             if frame is None:
-                recovered = recover_png(raw)
-                frame = recovered[0] if recovered is not None else None
-        if frame is None:
+                continue
+            if tuple(frame.shape[1::-1]) != frame_geometry.RENDER_SIZE:
+                raise SceneEvidenceUnconfirmed("同会话画面不符合横屏内容尺寸")
+            return frame, actual
+        if not recover_file:
             raise RuntimeError("同会话抓图未返回 PNG")
-        if tuple(frame.shape[1::-1]) != frame_geometry.RENDER_SIZE:
-            raise RuntimeError("同会话画面不符合横屏内容尺寸")
-        return frame, actual
+        _retain_failed_capture(raw)
+        return self._capture_png_file(actual), actual
 
     def click_content_target(
         self, target: AdbContentTarget, point: tuple[int, int], *,

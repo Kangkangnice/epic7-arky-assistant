@@ -77,13 +77,13 @@ class ContentFrameSlot(Generic[_Target]):
         self._task_stop: Callable[[], None] | None = None
         self._source: tuple[_Target, float] | None = None
         self._frame_ref: ReferenceType[np.ndarray] | None = None
+        # The enclosing operation owns this expectation, even across a capture.
         self._expected_frame: ReferenceType[np.ndarray] | None = None
 
     def clear(self) -> None:
         self.discard_review()
         self._source = None
         self._frame_ref = None
-        self._expected_frame = None
 
     def expect_source(self, frame: np.ndarray | None) -> None:
         """Bind the exact decision frame; a newer capture cannot authorize a stale action."""
@@ -117,8 +117,8 @@ class ContentFrameSlot(Generic[_Target]):
     def task_action(self) -> Iterator[tuple[_Target, Callable[[], None]] | None]:
         """Each action rechecks the source. A double tap shares only identity and age."""
         source = self._source
-        authorized = self._frame_ref() if self._frame_ref is not None else None
-        expected = self._expected_frame() if self._expected_frame is not None else None
+        frame_ref = self._frame_ref
+        expected = self._expected_frame
         self.clear()
         stop = self._task_stop
         if stop is None:
@@ -126,7 +126,7 @@ class ContentFrameSlot(Generic[_Target]):
             return
         if source is None:
             raise SceneEvidenceUnconfirmed("没有可用的任务截图，请重新判页")
-        if expected is not None and authorized is not None and expected is not authorized:
+        if expected is not None and (frame_ref is None or expected() is None or expected() is not frame_ref()):
             raise SceneEvidenceUnconfirmed("动作依据不是当前授权截图，请重新判页")
         target, started = source
         generation = self._generation
@@ -142,6 +142,7 @@ class ContentFrameSlot(Generic[_Target]):
         # Do not rearm after a partial send, failed check or intervening capture.
         if generation == self._generation:
             self._source = source
+            self._frame_ref = frame_ref
 
     def capture(self, rgb: np.ndarray, target: _Target, captured_at: float) -> BoundContentFrame:
         frame = _freeze_content(rgb)

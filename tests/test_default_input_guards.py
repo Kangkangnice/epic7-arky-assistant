@@ -645,3 +645,31 @@ def test_operation_basis_rejects_action_after_new_decision_frame(rig, backend):
             rt.click((111, 222), "stale", content_pixels=True)
     assert not rig.sent and not rig.posts.called and not rig.pc._user32.SendInput.called
 
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("scenario", ["after_click", "during_basis", "nested_basis"])
+def test_old_basis_cannot_use_new_capture_even_after_valid_click(rig, backend, scenario):
+    rt = rig.build(backend)
+    first = rt.capture()
+    if backend == "emulator":
+        rig.device["transport"] += 1
+        rig.device["window_session"] = b"b22:4321:u0a10178"
+    else:
+        rig.owner["started"] += 1
+        rig.pc._test_capture.return_value = np.full_like(first, 100)
+
+    if scenario == "after_click":
+        current = rt.capture()
+        with operation_basis(rt, current):
+            rt.click((111, 222), "current", content_pixels=True)
+    with operation_basis(rt, first):
+        if scenario != "after_click":
+            current = rt.capture()
+        if scenario == "nested_basis":
+            with operation_basis(rt, current):
+                rt.click((111, 222), "current", content_pixels=True)
+        delivered = len(rig.sent), rig.posts.call_count
+        with pytest.raises(SceneEvidenceUnconfirmed, match="动作依据不是当前授权截图"):
+            rt.click((333, 444), "stale", content_pixels=True)
+        assert (len(rig.sent), rig.posts.call_count) == delivered

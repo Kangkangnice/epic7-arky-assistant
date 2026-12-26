@@ -452,9 +452,8 @@ def _bounded_incident(metadata: dict, entries: dict[str, bytes], limit: int) -> 
 def operation_basis(runtime: "Runtime", screen: "np.ndarray | None") -> Iterator[None]:
     history = getattr(runtime, "failure_history", None)
     bind = getattr(runtime, "bind_operation_basis", None)
+    previous = bind(screen) if bind is not None else None
     try:
-        if bind is not None:
-            bind(screen)
         if isinstance(history, FailureHistory) and screen is not None:
             with history.operation_basis(screen):
                 yield
@@ -462,7 +461,7 @@ def operation_basis(runtime: "Runtime", screen: "np.ndarray | None") -> Iterator
             yield
     finally:
         if bind is not None:
-            bind(None)
+            bind(previous)
 
 
 def freeze_before_retry(runtime: "Runtime", reason: str, detail: str = "") -> None:

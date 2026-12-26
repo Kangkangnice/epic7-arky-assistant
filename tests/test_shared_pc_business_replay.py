@@ -1310,13 +1310,8 @@ def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_return
     entry = () if start != "lobby" else (
         Stage("lobby", lobby, (_click("进入秘密商店", (35, 290, 135, 630)),)),
     )
-    # The replay boundary converts residual legacy-canvas inputs; the route now
-    # declares original-content coordinates for both paths.
-    # raw=None is the production raw default used by the cutover gate, so only
-    # the explicit False legacy replay keeps the legacy-canvas expectations.
-    scroll_swipe = (
-        (1380, 850), (1380, 220)
-    ) if raw is not False else ((1380, 798), (1380, 168))
+    # Both callbacks are compared in the archive's reference space.
+    scroll_swipe = ((1380, 850), (1380, 220))
     scroll = () if start == "bottom" else (
         Stage("top", top, (
             InputEvent("swipe", "shop-scroll-bottom", start=scroll_swipe[0], end=scroll_swipe[1], duration_ms=500),

@@ -52,10 +52,10 @@ def test_drag_and_bounds(landscape):
         window.click_content.assert_called_with(p)
     window.click_content.reset_mock()
     for p in ((-1, 1), (0, -1), (1920, 1), (0, 1080), (True, 1), (1, 1.5)):
-        with pytest.raises(RuntimeError):
+        with pytest.raises(SceneEvidenceUnconfirmed):
             runtime.click(p, "invalid", content_pixels=True)
         for start, end in ((p, (0, 0)), ((0, 0), p)):
-            with pytest.raises(RuntimeError):
+            with pytest.raises(SceneEvidenceUnconfirmed):
                 runtime.swipe(start, end, 200, "invalid", content_pixels=True)
     window.click_content.assert_not_called()
     window.swipe_content.assert_not_called()
@@ -131,8 +131,9 @@ def test_shared_and_instant_clicks(landscape):
     runner._is_instant_action = lambda name: True
     runner._stable_next_action(runtime.last_frame(), Mock())
     machine.next_action.return_value = replace(action, content_pixels=False, point=(120, 82))
-    with pytest.raises(ConclusionGateBypassed, match="坐标来源与试算不一致"):
+    with pytest.raises(ConclusionGateBypassed, match="坐标来源与试算不一致") as denied:
         runner._stable_next_action(runtime.last_frame(), Mock())
+    assert isinstance(denied.value, SceneEvidenceUnconfirmed)
     assert window.click_content.call_args_list == [call((100, 20)), call((100, 100)), call((120, 30))]
 
 
@@ -148,8 +149,9 @@ def test_changed_space_requires_fresh_stable_decision(landscape):
     for _ in range(2):
         runner._stable_next_action(runtime.last_frame(), stable)
     machine.next_action.assert_not_called()
-    with pytest.raises(ConclusionGateBypassed, match="坐标来源与试算不一致"):
+    with pytest.raises(ConclusionGateBypassed, match="坐标来源与试算不一致") as denied:
         runner._stable_next_action(runtime.last_frame(), stable)
+    assert isinstance(denied.value, SceneEvidenceUnconfirmed)
     # The state machine may have already committed a new state, so the runner
     # must not retry/continue it. A distinct, consistent fresh operation is fine.
     fresh_machine = Mock()

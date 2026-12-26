@@ -196,7 +196,7 @@ def test_wait_for_lobby_clicks_center_then_proceeds_on_recovery(original):
 
     result = nav._wait_for_page("lobby")
 
-    assert clicks == [(1000, 600)]
+    assert clicks == [(1000, 548) if original else (1000, 600)]
     assert np.array_equal(result, lobby)
     assert any("观赏模式" in line for line in logs), logs
 
@@ -215,7 +215,7 @@ def test_original_spectator_wake_sends_explicit_content_point():
     wake = LobbySpectatorWake(runtime)
     assert wake.handle(base, context="等大厅") is SpectatorWakeResult.WAITING
     assert wake.handle(moved, context="等大厅") is SpectatorWakeResult.CLICKED
-    assert clicks == [LobbySpectatorWake.CENTER]
+    assert clicks == [frame_geometry.to_render_point((1000, 600))]
     assert frame_geometry.is_content_point(LobbySpectatorWake.CENTER)
     ops = runtime.failure_history.record_operation.call_args_list
     assert [(op.args[2]["point"], op.kwargs["point_coordinate_space"]) for op in ops] == [
@@ -300,9 +300,11 @@ def test_transition_from_lobby_wakes_spectator_then_retries(original):
             return frame
         return shop
 
+    expected_wake = (1000, 548) if original else (1000, 600)
+
     def click(point):
         clicks.append(point)
-        if point == LobbySpectatorWake.CENTER:
+        if point == expected_wake:
             state["stage"] = "lobby"
         else:
             state["shop_clicks"] += 1
@@ -323,7 +325,7 @@ def test_transition_from_lobby_wakes_spectator_then_retries(original):
         )
 
     assert np.array_equal(result, shop)
-    assert LobbySpectatorWake.CENTER in clicks
+    assert expected_wake in clicks
     assert state["shop_clicks"] == 2
     assert any("观赏模式" in line for line in logs)
 

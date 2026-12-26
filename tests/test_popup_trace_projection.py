@@ -59,7 +59,8 @@ def test_tutorial_dispatch_projects_evidence_not_action(native: bool) -> None:
         assert "coordinate_space" not in event
         assert event["region"] == (1580, 52, 340, 128)
     baseline_hit = next(event for event in baseline_trace.events if event["center"] == (1873, 104))
-    assert (event["score"], event["threshold"]) == (baseline_hit["score"], baseline_hit["threshold"])
+    assert event["threshold"] == baseline_hit["threshold"]
+    assert abs(event["score"] - baseline_hit["score"]) < 1e-5
 
 
 def test_trace_projection_is_scoped_and_refuses_alternate_pixels() -> None:

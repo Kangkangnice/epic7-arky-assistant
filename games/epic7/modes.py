@@ -264,6 +264,8 @@ class ModeSpec:
     original_closeout_page: Callable[[Any, np.ndarray], str | None] | None = None
     # 商店专用 Raw 注册；None 保持普通 PNG。注册路线入场后默认尝试，环境变量 0 关闭。
     emulator_raw_capture_trial_env: str | None = None
+    # 横屏网页、竖屏社区共同使用同一模拟器的既有双通道。
+    emulator_dual_channel: bool = False
 
     def resolve_state(self, requested: str | None) -> str:
         state = requested or self.default_state
@@ -1845,6 +1847,7 @@ MODE_SPECS = {
         player_result_evidence="只报已观察签到和页面完成状态，不推断本次兑换数量。",
         name="community",
         label="社区签到",
+        emulator_dual_channel=True,
         # 导航把画面停在**横屏的**网页活动列表；第一步就是点「游戏社区」——
         # 点完模拟器整块转成竖屏，之后由 `core/portrait.py` 那条 adb 链路接管。
         # 所以「起始状态」有一半是横屏的（WEB_ENTRY 就是那一半）。

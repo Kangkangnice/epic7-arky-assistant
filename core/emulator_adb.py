@@ -16,7 +16,6 @@ import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass, replace
-from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -29,14 +28,14 @@ import psutil
 
 from . import frame_geometry
 from .adb_connection import PNG_FILE_BINDING_PATTERN, WINDOW_SESSION_PATTERN, is_loopback_serial
-from .adb_detection_transport import CONFIRMED_MARKER, DetectionRunner, confirmed_alias_query
+from .adb_detection_transport import CONFIRMED_MARKER, confirmed_alias_query
 from .adb_png_recovery import decode_verified_png, recover_png
 from .runtime import SceneEvidenceUnconfirmed
 from .adb_raw_frame import RawFrameError, decode_opaque_rgba_bgr
 from .capture_timing import capture_part
 from .data_paths import data_root
 from .environment_trace import ProbeError, device_alias, note
-from .emulator_discovery import androws_adb_paths, androws_install_roots, reported_ports
+from .emulator_discovery import androws_adb_paths, androws_install_roots, reported_ports, windows_process_snapshot
 from .emulator_rules import (
     RULESET_VERSION, adb_paths_for_process, discovery_executable_names, discovery_families,
     listener_process_names, rule_for_process,
@@ -86,8 +85,6 @@ _ADB_SCAN_DIRECTORIES = 512
 _ADB_MAX_CANDIDATES = 8
 _ADB_VERSION_TIMEOUT = 3.0
 _MAX_LOCAL_CONNECTS = 16
-_LOCAL_CONNECT_TIMEOUT = 3.0
-_LOCAL_CONNECT_BUDGET = 10.0
 
 #: adb 取图/指令超时（秒）。screencap 实测约 1.1s，留足余量。
 _ADB_TIMEOUT = 20.0
@@ -272,22 +269,53 @@ def _adb_candidates(brand: str = "", directory: str = "") -> Iterator[tuple[Path
             yield Path(on_path), "PATH"
 
     tool_names = discovery_executable_names(brand)
+
+    def process_candidates(executable: Path) -> Iterator[tuple[Path, str]]:
+        if not brand and executable.name.casefold() in tool_names:
+            yield executable, "running_adb"
+            return
+        rule = rule_for_process(executable.name)
+        if rule is None or (families and rule.key not in families):
+            return
+        note("emulator_rule_matched", rule=rule.key, process=executable.name)
+        for candidate in adb_paths_for_process(executable):
+            if candidate.is_file():
+                yield candidate, rule.key
+
+    # Snapshot names are only hints. Confirm each relevant actual image path,
+    # preserve PID order and the old candidate rules; any incomplete evidence
+    # leaves the complete original scan available below.
+    snapshot = windows_process_snapshot()
+    if snapshot is not None:
+        started = perf_counter()
+        paths: list[Path] = []
+        try:
+            for pid, name in snapshot:
+                key = name.casefold()
+                rule = rule_for_process(key)
+                if not ((not brand and key in tool_names) or
+                        (rule is not None and (not families or rule.key in families))):
+                    continue
+                executable = Path(psutil.Process(pid).exe())
+                if executable.name.casefold() != key:
+                    raise OSError("process name and executable path disagree")
+                paths.append(executable)
+        except (OSError, psutil.Error) as error:
+            note("adb_process_snapshot_fallback", exception_type=type(error).__name__,
+                 duration_ms=round((perf_counter() - started) * 1000))
+        else:
+            note("adb_process_candidate_paths", candidates=len(paths),
+                 duration_ms=round((perf_counter() - started) * 1000))
+            for executable in paths:
+                yield from process_candidates(executable)
+
+    # Reached only if no fast candidate passed the unchanged version check,
+    # or when snapshot evidence was unavailable. Keep every legacy fallback.
     try:
         for process in psutil.process_iter(["exe"]):
             exe = process.info.get("exe")
-            if not exe:
-                continue
-            executable = Path(exe)
-            if not brand and executable.name.casefold() in tool_names:
-                yield executable, "running_adb"
-                continue
-            rule = rule_for_process(executable.name)
-            if rule is None or (families and rule.key not in families):
-                continue
-            note("emulator_rule_matched", rule=rule.key, process=executable.name)
-            for candidate in adb_paths_for_process(executable):
-                if candidate.is_file():
-                    yield candidate, rule.key
+            if exe:
+                yield from process_candidates(Path(exe))
     except (OSError, psutil.Error) as error:
         note("adb_process_discovery_error", exception_type=type(error).__name__)
 
@@ -554,32 +582,19 @@ def _repair_adb(
     adb: Path,
     runner: Callable[[Path, list[str]], subprocess.CompletedProcess],
     commands: tuple[list[str], ...],
-    *, local_connect: bool = False,
-) -> None:
-    """有界修复 ADB 连接；修没修好由随后那次``devices``复查判定，不在这里猜。"""
-    deadline = perf_counter() + _LOCAL_CONNECT_BUDGET if local_connect else None
-    for index, command in enumerate(commands):
-        timeout = None
-        if deadline is not None:
-            remaining = deadline - perf_counter()
-            if remaining <= 0:
-                note("adb_local_connect_budget_exhausted", attempted=index, total=len(commands))
-                raise EmulatorNotFound("本机候选连接超时，无法确认唯一设备。请重新检测。", "ENV-ADB-006")
-            timeout = min(_LOCAL_CONNECT_TIMEOUT, remaining)
+) -> tuple[str, ...]:
+    """尝试有界连接；超时端口由随后设备列表确认，不以部分结果选择游戏。"""
+    timed_out: list[str] = []
+    for command in commands:
         note("adb_repair_started", command=_command_kind(command))
         try:
-            # Production runners (including an explicitly selected server) support
-            # a timeout; two-argument offline runners keep their existing contract.
-            if timeout is not None and runner is _run:
-                result = _run(adb, command, timeout=timeout)
-            elif timeout is not None and (isinstance(runner, DetectionRunner) or
-                                         isinstance(runner, partial) and runner.func is _run):
-                result = runner(adb, command, timeout=timeout)
-            else:
-                result = runner(adb, command)
+            result = runner(adb, command)
             note("adb_repair_result", command=_command_kind(command), returncode=result.returncode)
         except (OSError, subprocess.SubprocessError, RuntimeError) as error:
             note("adb_repair_exception", command=_command_kind(command), exception_type=type(error).__name__)
+            if isinstance(error, subprocess.TimeoutExpired) and command[:1] == ["connect"]:
+                timed_out.append(command[1])
+    return tuple(timed_out)
 
 
 def _local_emulator_ports(adb: Path | None = None) -> list[int]:
@@ -821,9 +836,20 @@ def discover_game_device(
                                    "ENV-ADB-007")
         commands = tuple(["connect", f"127.0.0.1:{port}"] for port in ports)
         if commands:
-            _repair_adb(adb, runner, commands, local_connect=True)
+            timed_out = _repair_adb(adb, runner, commands)
             repairs += 1
             game_devices, offline, output, online = _probe_devices(adb, game_packages, runner, selected_serial)
+            if timed_out:
+                observed = {fields[0] for line in output.splitlines() if len(fields := line.split()) >= 2
+                            and fields[1] in {"device", "offline", "unauthorized", "recovery", "bootloader"}}
+                unresolved = [port for port in ports
+                              if f"127.0.0.1:{port}" in timed_out
+                              and f"127.0.0.1:{port}" not in observed
+                              and f"emulator-{port - 1}" not in observed]
+                if unresolved:
+                    note("adb_local_connect_incomplete", unresolved_count=len(unresolved))
+                    raise EmulatorNotFound(
+                        "本机候选连接超时，无法确认唯一设备。请重新检测。", "ENV-ADB-006")
 
     note("adb_probe_finished", game_candidates=len(game_devices), online=len(online),
          offline=len(offline), repair_rounds=repairs)

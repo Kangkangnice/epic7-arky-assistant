@@ -1,6 +1,5 @@
 """Offline safety expectations for the default runtime. Red cases are release blockers."""
 import subprocess
-import time
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -92,9 +91,9 @@ def rig(monkeypatch, tmp_path, request):
     monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
     monkeypatch.setattr(main, "_make_stop_requested", lambda *_: lambda: state.stop)
 
-    def build(backend, *, dry=False, mode="background"):
+    def build(backend, *, dry=False, mode="background", route="shop_refresh"):
         monkeypatch.setenv(main.PC_INPUT_ENV, mode)
-        runtime = main._build_runtime("shop_refresh", dry, backend)
+        runtime = main._build_runtime(route, dry, backend)
         if mode == "background":
             assert runtime.capture().shape == (1080, 1920, 3)
         return runtime
@@ -102,6 +101,49 @@ def rig(monkeypatch, tmp_path, request):
     state.build = build
     state.posts = pc._user32.PostMessageW
     return state
+
+
+def test_community_web_transition_uses_existing_dual_channel(rig, monkeypatch):
+    # Opening the game-owned webpage can leave the game package's focus.
+    original = rig.adb._client._run_content_target
+    web_open = False
+
+    def foreground_gated(*args, **kwargs):
+        if web_open:
+            raise SceneEvidenceUnconfirmed("模拟器同会话操作失败，校验阶段=前台窗口或逻辑显示器，未重试")
+        return original(*args, **kwargs)
+
+    gate = Mock(side_effect=foreground_gated)
+    monkeypatch.setattr(rig.adb._client, "_run_content_target", gate)
+    rt = rig.build("emulator", route="community")
+    rt.click((1722, 985), "打开网页活动列表")
+    web_open = True
+    rig.display[0, 0] = [30, 20, 10]
+    page = rt.capture()
+    assert page[0, 0].tolist() == [10, 20, 30]
+    rt.click((100, 152), "进入社区")
+    rt.swipe((100, 152), (130, 180), 80, "活动页滑动")
+    rt.back()
+    assert [args for _, _, args in rig.sent] == [
+        ["tap", "1722", "933"], ["tap", "100", "100"],
+        ["swipe", "100", "100", "130", "128", "80"], ["keyevent", "4"],
+    ]
+    assert all(cmd[:2] == ["-s", "emulator-5554"] for cmd in rig.commands if cmd[2:3] == ["shell"])
+    gate.assert_not_called()
+    rig.stop = True
+    with pytest.raises(ManualStop):
+        rt.click((100, 152), "停止后不得输入")
+    assert len(rig.sent) == 4
+
+
+@pytest.mark.parametrize("route", ["shop_refresh", "sanctuary", "daily_probe"])
+def test_other_emulator_routes_retain_default_bound_channel(rig, route):
+    rt = rig.build("emulator", route=route)
+    assert rig.adb._bound_content.task_bound
+    rig.device["transport"] += 1
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        rt.click((100, 152), "invalidated")
+    assert not rig.sent
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
@@ -150,10 +192,9 @@ def test_no_input_after_stop_or_dry_run(rig, backend, dry):
 
 
 @pytest.mark.parametrize("change", ["same-size-window", "same-process-window", "reused-hwnd",
-                                    "restore", "fullscreen", "reconnect", "portrait",
-                                    "expired-pc", "expired-emulator"])
+                                    "restore", "fullscreen", "reconnect", "portrait"])
 def test_invalidated_capture_must_not_click(rig, change):
-    backend = "emulator" if change in ("reconnect", "portrait", "expired-emulator") else "pc"
+    backend = "emulator" if change in ("reconnect", "portrait") else "pc"
     if change == "fullscreen":
         rig.owner["rect"] = win.WindowRect(0, 0, 1920, 1080)
     rt = rig.build(backend)
@@ -181,8 +222,6 @@ def test_invalidated_capture_must_not_click(rig, change):
     elif change == "portrait":
         rig.display = rig.display.transpose(1, 0, 2).copy()
         assert rig.display.shape == (1920, 1080, 3)
-    else:
-        time.sleep(5.05)
     try:
         rt.click((100, 152), "stale")
     except SceneEvidenceUnconfirmed:
@@ -192,6 +231,26 @@ def test_invalidated_capture_must_not_click(rig, change):
               "fixture transport", rig.device["transport"], "queries and commands", [cmd[:3] for cmd in rig.commands])
     print(change, rig.owner, rig.posts.call_args_list, rig.sent)
     assert not rig.posts.called and not rig.sent
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("action", ["click", "swipe", "back"])
+def test_default_input_does_not_expire_by_elapsed_time_alone(rig, backend, action, monkeypatch):
+    rt = rig.build(backend)
+    now = content_target.perf_counter()
+    monkeypatch.setattr(content_target, "perf_counter", lambda: now + 6)
+    if action == "click":
+        rt.click((100, 152), "entry")
+    elif action == "swipe":
+        rt.swipe((100, 152), (130, 180), 80, "scroll")
+    else:
+        rt.back()
+    if backend == "pc":
+        assert rig.posts.called and not rig.sent
+        assert rig.pc._test_capture.call_count == 1
+    else:
+        assert len(rig.sent) == 1 and not rig.posts.called
+        assert len(rig.reads) == 1
 
 
 @pytest.mark.parametrize("change", ["stop", "reuse", "pid", "stable"])
@@ -297,8 +356,12 @@ def test_double_tap_rechecks_without_refreshing_the_frame(rig, backend, monkeypa
     now += 0.15
     rt.click((100, 100), "node_2", content_pixels=True)
     now += 4.90
-    with pytest.raises(SceneEvidenceUnconfirmed, match="过期"):
-        rt.click((100, 152), "expired")
+    if backend == "pc":
+        rig.owner["started"] += 1
+    else:
+        rig.device["transport"] += 1
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        rt.click((100, 152), "changed-target")
     if backend == "pc":
         assert rig.posts.call_count == 6 and rig.pc._test_capture.call_count == 1
     else:
@@ -308,7 +371,7 @@ def test_double_tap_rechecks_without_refreshing_the_frame(rig, backend, monkeypa
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 @pytest.mark.parametrize("delay", ["constructor", "recognition"])
-def test_default_lobby_hop_preserves_frame_freshness(
+def test_default_lobby_hop_tolerates_valid_slow_recognition(
     rig, backend, delay, actual_lobby_render, monkeypatch,
 ):
     # Advance the bound backends' clock deterministically; retain real OCR,
@@ -369,11 +432,6 @@ def test_default_lobby_hop_preserves_frame_freshness(
         return screen
 
     try:
-        if delay == "recognition":
-            with pytest.raises(SceneEvidenceUnconfirmed, match="过期"):
-                main._enter_mode(spec, None, navigator, rt, home)
-            assert not rig.posts.called and not rig.sent
-            return
         main._enter_mode(spec, None, navigator, rt, home)
         packed = (486 << 16) | 1818
         if backend == "pc":

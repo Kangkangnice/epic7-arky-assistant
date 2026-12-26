@@ -150,9 +150,9 @@ FILES = {
     "core/capture_timing.py": "runtime emulator_adb pc_window pc_capture_wgc shop_refresh_runner analyze_shop_timing",
     "tools/benchmark_shop_adb_capture.py": "benchmark_shop_adb_capture",
     "tools/analyze_shop_timing.py": "analyze_shop_timing",
-    "core/emulator_adb.py": "adb_detection_transport emulator_adb emulator_discovery desktop_preflight content_target default_input_guards "
+    "core/emulator_adb.py": "adb_detection_transport adb_process_snapshot emulator_adb emulator_discovery desktop_preflight content_target default_input_guards "
                             "home_bound_adb fixed_point_targets autoclicker shop_refresh_runner benchmark_shop_adb_capture",
-    "core/emulator_discovery.py": "emulator_discovery emulator_adb desktop_preflight",
+    "core/emulator_discovery.py": "emulator_discovery adb_process_snapshot emulator_adb desktop_preflight",
     "core/emulator_rules.py": "emulator_discovery emulator_adb adb_connection desktop_preflight desktop_diagnostics",
     "core/pc_client_rules.py": "pc_client_rules desktop_preflight",
     "desktop/controller.py": "desktop_controller desktop_session desktop_worker desktop_preflight desktop_qt_arky",

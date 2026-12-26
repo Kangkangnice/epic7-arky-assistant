@@ -307,13 +307,18 @@ def test_original_arena_quick_count_exhaustion_only_sends_native_cancel(backend)
         assert 573 <= expected[0] <= 869 and 718 <= expected[1] <= 806
         machine = _content_arena_machine(templates, initial_state=arena.ArenaState.QUICK_WAIT)
         screens = iter(chain(raw_frames, repeat(raw_frames[-1], 15)))
-        def dispatch_reference(point):
-            actual = frame_geometry.to_render_point(point)
-            assert actual is not None
-            clicks.append(actual)
+        def dispatch_content(point):
+            assert frame_geometry.is_content_point(point)
+            clicks.append(point)
 
-        runner = arena.ArenaRunner(machine, Runtime(lambda: next(screens), dispatch_reference),
-                                   sleep=lambda _seconds: None)
+        runner = arena.ArenaRunner(
+            machine,
+            Runtime(
+                lambda: next(screens), dispatch_content,
+                raw_landscape_capture=True, landscape_input_is_content=True,
+            ),
+            sleep=lambda _seconds: None,
+        )
         assert runner._quick_count_cancel(raw_frames[0]) is None
         assert runner._quick_count_cancel(raw_frames[-1]) is None
         assert runner.run(max_cycles=1) == 0
@@ -423,13 +428,16 @@ def test_original_arena_refresh_requires_new_roster_before_counting(backend, fre
         assert not machine._native_refresh_has_new_roster(start, start.copy())
         assert machine._native_refresh_has_new_roster(start, new)
 
-        def send_reference(point):
-            native = frame_geometry.to_render_point(point)
-            assert native is not None
-            clicks.append(native)
+        def send_content(point):
+            assert frame_geometry.is_content_point(point)
+            clicks.append(point)
 
         runner = arena.ArenaRunner(
-            machine, Runtime(lambda: next(replay), send_reference),
+            machine,
+            Runtime(
+                lambda: next(replay), send_content,
+                raw_landscape_capture=True, landscape_input_is_content=True,
+            ),
             sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
             refresh_mode="gold" if gold else "free",
             max_gold_refreshes=1 if scenario == "paid" else 0,

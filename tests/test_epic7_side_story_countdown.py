@@ -436,7 +436,12 @@ def test_single_normal_card_ignores_green_art_outside_card_text(
     )
     action = machine.next_action(frame)
     assert action is not None and action.name == "enter_normal_sub_story"
-    assert action.point[1] == 497 and 1825 <= action.point[0] <= 1850
+    from auto_game_unified.core import frame_geometry
+
+    expected_y = (
+        frame_geometry.to_render_point((0, 497))[1] if content_pixels else 497
+    )
+    assert action.point[1] == expected_y and 1825 <= action.point[0] <= 1850
 
 
 @pytest.mark.parametrize("content_pixels", [False, True])

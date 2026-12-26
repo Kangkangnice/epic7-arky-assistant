@@ -422,6 +422,7 @@ def replay_purchase(templates, wait_frames, *, buy_food=True, buy_toys=False, mo
     runtime = Runtime(
         capture, lambda point: actions.append(point), monotonic=lambda: elapsed,
         raw_landscape_capture=raw,
+        landscape_input_is_content=raw,
     )
     m = machine(templates, content_pixels=raw)
     runner = PetAdoptionRunner(
@@ -868,5 +869,6 @@ def test_raw_pet_adoption_keeps_free_and_paid_actions_separate(templates, backen
         reference = machine(templates).next_action(frame)
         original = machine(templates, content_pixels=True).next_action(frame_geometry.render_view(frame))
     assert original.name == reference.name == expected
-    assert original.point == reference.point
+    assert original.content_pixels is True
+    assert original.point == frame_geometry.to_render_point(reference.point)
     assert original.target_pages == reference.target_pages

@@ -380,6 +380,15 @@ class PetAdoptionStateMachine:
 
     # ---- 动作构造 ----
 
+    def _capture_point(self, point: tuple[int, int]) -> tuple[int, int]:
+        """把参考坐标动作点收口到当前坐标域；原图模式越界即拒绝下发。"""
+        if not self._content_pixels:
+            return point
+        physical = frame_geometry.to_render_point(point)
+        if physical is None:
+            raise ValueError("宠物领养动作点落在游戏内容之外")
+        return physical
+
     def _action(
         self,
         name: str,
@@ -392,11 +401,12 @@ class PetAdoptionStateMachine:
     ) -> PetAdoptionAction:
         return PetAdoptionAction(
             name=name,
-            point=point,
+            point=self._capture_point(point),
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
             reason=reason,
+            content_pixels=self._content_pixels,
         )
 
     # ---- 各页决策 ----

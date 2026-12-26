@@ -3062,7 +3062,13 @@ def hero_action_contract_violations(source: str) -> list[tuple[int, str]]:
     for node in ast.walk(ast.parse(source)):
         if not isinstance(node, ast.Call):
             continue
-        if not (isinstance(node.func, ast.Name) and node.func.id == "HeroAction"):
+        if not (
+            (isinstance(node.func, ast.Name) and node.func.id == "HeroAction")
+            or (isinstance(node.func, ast.Attribute) and node.func.attr == "_action")
+        ):
+            continue
+        # 统一出口用 **kwargs 转发，契约由各调用点声明。
+        if any(keyword.arg is None for keyword in node.keywords):
             continue
         keywords = {keyword.arg: keyword.value for keyword in node.keywords}
         problems = []
@@ -3219,7 +3225,7 @@ class GuardTests(unittest.TestCase):
         )
 
         # 先确认确实扫到了构造点，免得正则/AST 失配后「零违规」变成假绿。
-        self.assertGreaterEqual(source.count("HeroAction("), 6)
+        self.assertGreaterEqual(source.count("self._action("), 6)
         self.assertEqual([], hero_action_contract_violations(source))
 
     def test_the_contract_checker_flags_a_blind_action(self):

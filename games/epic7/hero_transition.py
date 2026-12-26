@@ -49,7 +49,7 @@ class CardSwitchMotionObserver:
     min_accumulated_shift: float = 8.0
     departure_difference: float = 6.0
     settle_difference: float = 2.5
-    required_settle_frames: int = 3
+    required_settle_frames: int = 1
     content_pixels: bool = False
 
     # 只观察右侧卡片主体，避开立绘边缘、顶部空白与滚动条。

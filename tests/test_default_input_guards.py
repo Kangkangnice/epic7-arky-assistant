@@ -92,9 +92,9 @@ def rig(monkeypatch, tmp_path, request):
     monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
     monkeypatch.setattr(main, "_make_stop_requested", lambda *_: lambda: state.stop)
 
-    def build(backend, *, dry=False, mode="background"):
+    def build(backend, *, dry=False, mode="background", route="shop_refresh"):
         monkeypatch.setenv(main.PC_INPUT_ENV, mode)
-        runtime = main._build_runtime("shop_refresh", dry, backend)
+        runtime = main._build_runtime(route, dry, backend)
         if mode == "background":
             assert runtime.capture().shape == (1080, 1920, 3)
         return runtime
@@ -102,6 +102,49 @@ def rig(monkeypatch, tmp_path, request):
     state.build = build
     state.posts = pc._user32.PostMessageW
     return state
+
+
+def test_community_web_transition_uses_existing_dual_channel(rig, monkeypatch):
+    # Opening the game-owned webpage can leave the game package's focus.
+    original = rig.adb._client._run_content_target
+    web_open = False
+
+    def foreground_gated(*args, **kwargs):
+        if web_open:
+            raise SceneEvidenceUnconfirmed("模拟器同会话操作失败，校验阶段=前台窗口或逻辑显示器，未重试")
+        return original(*args, **kwargs)
+
+    gate = Mock(side_effect=foreground_gated)
+    monkeypatch.setattr(rig.adb._client, "_run_content_target", gate)
+    rt = rig.build("emulator", route="community")
+    rt.click((1722, 985), "打开网页活动列表")
+    web_open = True
+    rig.display[0, 0] = [30, 20, 10]
+    page = rt.capture()
+    assert page[0, 0].tolist() == [10, 20, 30]
+    rt.click((100, 152), "进入社区")
+    rt.swipe((100, 152), (130, 180), 80, "活动页滑动")
+    rt.back()
+    assert [args for _, _, args in rig.sent] == [
+        ["tap", "1722", "933"], ["tap", "100", "100"],
+        ["swipe", "100", "100", "130", "128", "80"], ["keyevent", "4"],
+    ]
+    assert all(cmd[:2] == ["-s", "emulator-5554"] for cmd in rig.commands if cmd[2:3] == ["shell"])
+    gate.assert_not_called()
+    rig.stop = True
+    with pytest.raises(ManualStop):
+        rt.click((100, 152), "停止后不得输入")
+    assert len(rig.sent) == 4
+
+
+@pytest.mark.parametrize("route", ["shop_refresh", "sanctuary", "daily_probe"])
+def test_other_emulator_routes_retain_default_bound_channel(rig, route):
+    rt = rig.build("emulator", route=route)
+    assert rig.adb._bound_content.task_bound
+    rig.device["transport"] += 1
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        rt.click((100, 152), "invalidated")
+    assert not rig.sent
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])

@@ -299,7 +299,9 @@ def _build_runtime(
         runtime.log("模拟器文字识别=外服兼容")
     if window_backend == "pc" and stop_requested is not None:
         game_window.set_capture_stop_check(runtime.check_stop)
-    if not dry_run:
+    spec = MODE_SPECS.get(mode)
+    dual_channel = window_backend == "emulator" and spec is not None and spec.emulator_dual_channel
+    if not dry_run and not dual_channel:
         game_window.bind_task_input(runtime.check_landscape_input)
         runtime.set_operation_basis(game_window.bind_operation_basis)
     if not dry_run and window_backend == "emulator":

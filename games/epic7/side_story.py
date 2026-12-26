@@ -36,6 +36,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleObservation,
     BattleSupervisor,
 )
+from auto_game_unified.games.epic7.battle_controls import probe_partial_battle_ui
 from auto_game_unified.core.countdown import remaining_text
 from auto_game_unified.core.frame_geometry import (
     ContentSearchRegion,
@@ -2294,6 +2295,7 @@ class SideStoryRunner(StoryRunner):
                 ),
                 now=self.now,
                 sleep=sleep,
+                partial_ui_probe=probe_partial_battle_ui,
             )
 
     def _log_idle_wait(self, screen: Any, state_started: float) -> None:

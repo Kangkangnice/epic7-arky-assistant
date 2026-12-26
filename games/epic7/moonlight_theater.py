@@ -48,6 +48,7 @@ from auto_game_unified.core.runtime import (
 )
 from auto_game_unified.core.supervisor import meaningful_change
 from auto_game_unified.games.epic7.battle_controls import (
+    probe_partial_battle_ui,
     BattleControls,
     battle_scene_visible,
     battle_scene_visible_content,
@@ -1257,6 +1258,7 @@ class MoonlightRunner(ModeRunnerBase):
             BattleConfig(mode="moonlight_theater", mode_label="月光剧场"),
             now=self.now,
             sleep=sleep,
+            partial_ui_probe=probe_partial_battle_ui,
         )
     def _perform_action(self, action: MoonlightAction) -> None:
         if self.machine._content_pixels and action.name in ("claim-reward", "close-reward"):

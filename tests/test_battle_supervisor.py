@@ -1077,3 +1077,116 @@ def test_missing_battle_ui_never_authorizes_auto_input(after_entry):
     assert diagnostics == []
     assert any("阶段=战斗 状态=已进入" in line for line in logs) is after_entry
     assert not gate.locked
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("raw", [False, True])
+def test_confirmed_battle_observes_real_hudless_animation_without_input(backend, raw):
+    """Use real story captures and real route recognition through the shared supervisor."""
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.battle_controls import probe_partial_battle_ui
+    from auto_game_unified.games.epic7.story import StoryStateMachine, build_story_templates
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    root = Path(__file__).resolve().parents[1]
+    def frame(group, filename):
+        image = read_rgb_fixture(root / "tests" / "fixtures" / group / filename)
+        return frame_geometry.render_view(image) if raw else image
+
+    active = frame("epic7_story", "battle_auto_on_live_20260809.png")
+    animation = frame("epic7_story", "skill_animation_live_20260813.png")
+    spectator = frame("epic7_navigation", "lobby_spectator_live_20261122.png")
+    result = frame("epic7_story", "results.png")
+    popup = frame("epic7_story", "stamina_popup_after_start_live_20260815.png")
+    # At startup even a changing no-HUD image is not proof of battle. The same
+    # real animation becomes a candidate only after two recognized HUD frames.
+    sequence = iter([spectator, animation, active, active, popup, animation, animation,
+                     active, active, result, result])
+    logs, clicks, calls = [], [], []
+    runtime = Runtime(
+        capture=lambda: next(sequence), click=clicks.append, emit=logs.append,
+        raw_landscape_capture=raw, landscape_input_is_content=raw,
+    )
+    clock = FakeClock()
+    def probe(screen, content):
+        calls.append((screen, content))
+        return probe_partial_battle_ui(screen, content)
+    with matching_backend(backend):
+        machine = StoryStateMachine(
+            build_story_templates(resolve_template_dir(root / "games" / "epic7" / "templates", backend) / "story"),
+            content_pixels=raw,
+        )
+        # The ordinary HUD and recognized result do not need the extra probe.
+        supervisor = BattleSupervisor(
+            runtime, RecoveryGate(), BattleConfig(mode="story"), now=clock.now,
+            sleep=clock.sleep, partial_ui_probe=probe,
+        )
+        assert machine.observe_battle(popup, active).pre_battle_business_visible
+        assert supervisor.run(machine.observe_battle, cycle=1) is BattleOutcome.RESULT_REACHED
+    assert not clicks
+    assert len(calls) == 1
+    assert np.array_equal(calls[0][0], animation) and calls[0][1] is raw
+    assert sum("状态=技能演示观察" in line for line in logs) == 1
+    assert not supervisor.gate.locked
+
+
+@pytest.mark.parametrize("raw", [False, True])
+def test_real_partial_ui_veto_and_full_canvas_contract(raw):
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core.battle_supervisor import BattleUiPresence
+    from auto_game_unified.games.epic7.battle_controls import probe_partial_battle_ui
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    root = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
+    for name, expected in (
+        ("epic7_arena/battle_skill_animation_live_20260825.png", BattleUiPresence.PRESENT),
+        ("epic7_arena/battle_auto_off_enemy_turn_live_20260826.png", BattleUiPresence.PRESENT),
+        ("epic7_battle_hud_pc/battle_dark_effect.png", BattleUiPresence.PRESENT),
+        ("epic7_world_boss/battle_skill_anim.png", BattleUiPresence.NOT_RECOGNIZED),
+        ("epic7_story/skill_animation_live_20260813.png", BattleUiPresence.NOT_RECOGNIZED),
+    ):
+        image = read_rgb_fixture(root / name)
+        screen = frame_geometry.render_view(image) if raw else image
+        assert probe_partial_battle_ui(screen, raw) is expected
+        assert probe_partial_battle_ui(screen[:500], raw) is BattleUiPresence.UNAVAILABLE
+
+
+def test_contextual_skill_state_cannot_replace_known_page_or_extend_timeout():
+    from auto_game_unified.core.battle_supervisor import BattleScreenState, BattleUiPresence
+
+    auto = BattleObservation(False, True, False, True, AutoBattleState.AUTO)
+    unknown = BattleObservation(False, False, False, True, AutoBattleState.UNKNOWN)
+    supervisor, gate, observe, clicks, logs, diagnostics = make_supervisor(
+        [auto, auto] + [unknown] * 10,
+        config_overrides={"unrecognized_seconds": 3, "no_activity_seconds": 10},
+    )
+    probe = Mock(return_value=BattleUiPresence.NOT_RECOGNIZED)
+    supervisor.partial_ui_probe = probe
+    screen = np.zeros((720, 1280, 3), dtype=np.uint8)
+    for obs, confirmed, recognized, moving, expected in (
+        (unknown, False, False, True, BattleScreenState.UNRECOGNIZED),
+        (unknown, True, False, False, BattleScreenState.UNRECOGNIZED),
+        (replace(unknown, frame_valid=False), True, False, True, BattleScreenState.INVALID),
+        (replace(unknown, result_visible=True), True, True, True, BattleScreenState.RECOGNIZED),
+        (replace(unknown, pre_battle_business_visible=True), True, True, True, BattleScreenState.RECOGNIZED),
+        (replace(unknown, allowed_action=("skip", (20, 20))), True, True, True, BattleScreenState.RECOGNIZED),
+    ):
+        assert supervisor._screen_state(screen, obs, entry_confirmed=confirmed,
+                                        recognized=recognized, moving=moving) is expected
+    probe.assert_not_called()
+    probe.return_value = BattleUiPresence.PRESENT
+    assert supervisor._screen_state(screen, unknown, entry_confirmed=True,
+                                    recognized=False, moving=True) is BattleScreenState.PARTIAL_UI
+    probe.reset_mock(return_value=True)
+    probe.return_value = BattleUiPresence.NOT_RECOGNIZED
+    # A real watchdog is still in charge; this candidate must not delay
+    # the preexisting 3-second test budget nor release the recovery lock.
+    with pytest.raises(RuntimeError, match="战斗画面持续无法识别超时"):
+        supervisor.run(observe, cycle=1)
+    assert diagnostics == ["battle_unrecognized"]
+    assert not clicks
+    assert sum("状态=技能演示观察" in line for line in logs) == 1
+    assert probe.call_count == 4
+    assert not gate.locked

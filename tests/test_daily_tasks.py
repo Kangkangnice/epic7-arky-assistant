@@ -2672,7 +2672,7 @@ def test_failed_route_keeps_only_opted_in_confirmed_progress():
     assert report.outcomes[0].status == "failed"
     assert report.outcomes[0].cycles == 1
     row = report.result_lines()[1]
-    assert "失败" in row and "1/2 场" in row and "操作后未确认进入预期页面" in row
+    assert "失败" in row and "1/2 轮" in row and "操作后未确认进入预期页面" in row
     assert "challenge" not in row
     assert "等待动作[challenge]目标画面超时" in report.summary_line()
 

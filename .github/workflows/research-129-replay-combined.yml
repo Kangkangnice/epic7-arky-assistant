@@ -1,0 +1,204 @@
+name: research-129-replay-combined
+on:
+  push:
+    branches: [research/129-replay-combined]
+    paths:
+      - '.github/workflows/research-129-replay-combined.yml'
+      - 'tools/test_timing/replay_combo.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  quick:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: research
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 414e87e96f1eb45a2faa57c8fb1392528b136d73
+          path: current/auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version-file: current/auto_game_unified/.python-version
+      - name: Install frozen dependencies
+        shell: pwsh
+        run: |
+          python -m pip install -r current/auto_game_unified/requirements-dev.txt
+          python -VV
+          python -m pip freeze --all | Set-Content -Encoding utf8 dependencies-quick.txt
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors
+          Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory
+      - name: quick A1 measurement
+        shell: pwsh
+        working-directory: current
+        run: |
+          python "$env:GITHUB_WORKSPACE\research\tools\test_timing\replay_combo.py" run "$env:GITHUB_WORKSPACE\measurements\quick\A1" --selection quick --name A1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quick-A1
+          path: measurements/quick/A1/
+          if-no-files-found: warn
+      - name: quick B1 measurement
+        shell: pwsh
+        working-directory: current
+        run: |
+          python "$env:GITHUB_WORKSPACE\research\tools\test_timing\replay_combo.py" run "$env:GITHUB_WORKSPACE\measurements\quick\B1" --selection quick --name B1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quick-B1
+          path: measurements/quick/B1/
+          if-no-files-found: warn
+      - name: quick B2 measurement
+        shell: pwsh
+        working-directory: current
+        run: |
+          python "$env:GITHUB_WORKSPACE\research\tools\test_timing\replay_combo.py" run "$env:GITHUB_WORKSPACE\measurements\quick\B2" --selection quick --name B2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quick-B2
+          path: measurements/quick/B2/
+          if-no-files-found: warn
+      - name: quick A2 measurement
+        shell: pwsh
+        working-directory: current
+        run: |
+          python "$env:GITHUB_WORKSPACE\research\tools\test_timing\replay_combo.py" run "$env:GITHUB_WORKSPACE\measurements\quick\A2" --selection quick --name A2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quick-A2
+          path: measurements/quick/A2/
+          if-no-files-found: warn
+      - name: quick verify measurement
+        shell: pwsh
+        working-directory: current
+        run: |
+          python "$env:GITHUB_WORKSPACE\research\tools\test_timing\replay_combo.py" run "$env:GITHUB_WORKSPACE\measurements\quick\verify" --selection quick --name verify
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quick-verify
+          path: measurements/quick/verify/
+          if-no-files-found: warn
+      - name: Compare collected nodes, all report phases, subtests and JUnit; fresh verification
+        shell: pwsh
+        working-directory: current
+        run: |
+          python "$env:GITHUB_WORKSPACE\research\tools\test_timing\replay_combo.py" compare "$env:GITHUB_WORKSPACE\measurements\quick"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quick-comparison
+          path: |
+            measurements/quick/comparison.json
+            dependencies-quick.txt
+          if-no-files-found: warn
+  heavy:
+    needs: quick
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: research
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 414e87e96f1eb45a2faa57c8fb1392528b136d73
+          path: current/auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version-file: current/auto_game_unified/.python-version
+      - name: Install frozen dependencies
+        shell: pwsh
+        run: |
+          python -m pip install -r current/auto_game_unified/requirements-dev.txt
+          python -VV
+          python -m pip freeze --all | Set-Content -Encoding utf8 dependencies-heavy.txt
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors
+          Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory
+      - name: heavy A1 measurement
+        shell: pwsh
+        working-directory: current
+        run: |
+          python "$env:GITHUB_WORKSPACE\research\tools\test_timing\replay_combo.py" run "$env:GITHUB_WORKSPACE\measurements\heavy\A1" --selection heavy --name A1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: heavy-A1
+          path: measurements/heavy/A1/
+          if-no-files-found: warn
+      - name: heavy B1 measurement
+        shell: pwsh
+        working-directory: current
+        run: |
+          python "$env:GITHUB_WORKSPACE\research\tools\test_timing\replay_combo.py" run "$env:GITHUB_WORKSPACE\measurements\heavy\B1" --selection heavy --name B1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: heavy-B1
+          path: measurements/heavy/B1/
+          if-no-files-found: warn
+      - name: heavy B2 measurement
+        shell: pwsh
+        working-directory: current
+        run: |
+          python "$env:GITHUB_WORKSPACE\research\tools\test_timing\replay_combo.py" run "$env:GITHUB_WORKSPACE\measurements\heavy\B2" --selection heavy --name B2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: heavy-B2
+          path: measurements/heavy/B2/
+          if-no-files-found: warn
+      - name: heavy A2 measurement
+        shell: pwsh
+        working-directory: current
+        run: |
+          python "$env:GITHUB_WORKSPACE\research\tools\test_timing\replay_combo.py" run "$env:GITHUB_WORKSPACE\measurements\heavy\A2" --selection heavy --name A2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: heavy-A2
+          path: measurements/heavy/A2/
+          if-no-files-found: warn
+      - name: heavy verify measurement
+        shell: pwsh
+        working-directory: current
+        run: |
+          python "$env:GITHUB_WORKSPACE\research\tools\test_timing\replay_combo.py" run "$env:GITHUB_WORKSPACE\measurements\heavy\verify" --selection heavy --name verify
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: heavy-verify
+          path: measurements/heavy/verify/
+          if-no-files-found: warn
+      - name: Compare collected nodes, all report phases, subtests and JUnit; fresh verification
+        shell: pwsh
+        working-directory: current
+        run: |
+          python "$env:GITHUB_WORKSPACE\research\tools\test_timing\replay_combo.py" compare "$env:GITHUB_WORKSPACE\measurements\heavy"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: heavy-comparison
+          path: |
+            measurements/heavy/comparison.json
+            dependencies-heavy.txt
+          if-no-files-found: warn

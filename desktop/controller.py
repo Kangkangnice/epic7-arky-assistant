@@ -76,7 +76,7 @@ class DesktopController:
             self.selected_backend = state.backend
         self.pc_input_mode = state.pc_input_mode
         self.countdown_reminder = state.countdown_reminder
-        self.adb_connection = state.adb_connection
+        self.adb_connection = AdbConnection()
         self.preflight_report = None
         names = [
             mode for mode in state.selection

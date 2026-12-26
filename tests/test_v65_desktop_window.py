@@ -613,11 +613,11 @@ def test_environment_bar_is_one_line_and_preserves_failure_hint(desktop_window, 
                 window.check_button, window.hint_label)
     rects = [QRect(w.mapTo(panel, QPoint()), w.size()) for w in controls]
     assert panel.height() == 44
-    for button in (window.adb_settings_button, window.hint_label):
-        assert not button.icon().isNull()
-        assert button.width() >= 32
-        assert button.iconSize().width() >= 18
-        assert button.accessibleName()
+    assert not hasattr(window, "adb_settings_button")
+    assert not window.hint_label.icon().isNull()
+    assert window.hint_label.width() >= 32
+    assert window.hint_label.iconSize().width() >= 18
+    assert window.hint_label.accessibleName()
     assert not window.status_label.wordWrap()
     assert window.status_label.toolTip() == "完整失败原因"
     assert all(panel.rect().contains(rect) for rect in rects)
@@ -1115,17 +1115,22 @@ def test_exports_the_saved_run_not_the_current_selection(desktop_window, monkeyp
     archive = reports / _SAVED_REPORT
     notices = []
     monkeypatch.setattr(window, "_notify", lambda *args: notices.append(args))
-    monkeypatch.setattr(app.QtDesktopWindow, "_select_report_file", staticmethod(lambda _: True))
+    selected = []
+    monkeypatch.setattr(app.QtDesktopWindow, "_select_report_file",
+                        staticmethod(lambda path: selected.append(path) or True))
     assert tuple(window.controller.selection) == ("world_boss",)
     assert window.worker.latest_report is None
 
     window._on_export_clicked()
     assert notices[-1] == ("success", "运行诊断包", str(archive))
     assert list(reports.glob("*.zip")) == [archive]
+    assert selected == [archive]
 
     archive.unlink()
     window._on_export_clicked()
     assert "不含运行现场" in notices[-1][1]
+    assert len(selected) == 2 and str(selected[-1]) == notices[-1][2]
+    assert selected[-1].is_file()
     with ZipFile(notices[-1][2]) as fallback:
         assert '"mode": null' in fallback.read("metadata.json").decode()
         assert all("world_boss" not in name for name in fallback.namelist())
@@ -1145,6 +1150,42 @@ def test_exports_the_saved_run_not_the_current_selection(desktop_window, monkeyp
 
     window._on_check_done(RuntimeError("窗口不可用"))
     assert session.load(window._session_path).last_run.report_name is None
+
+
+def test_environment_export_location_failure_preserves_zip(desktop_window, monkeypatch):
+    from zipfile import ZipFile
+    from auto_game_unified.desktop_qt import app
+
+    window = desktop_window
+    selected, notices = [], []
+    monkeypatch.setattr(window, "_notify", lambda *args: notices.append(args))
+    monkeypatch.setattr(app.QtDesktopWindow, "_select_report_file",
+                        staticmethod(lambda path: selected.append(path) or False))
+
+    window._on_export_clicked()
+
+    assert len(selected) == 1 and selected[0].is_file()
+    assert notices[-1] == ("warning", "环境诊断已导出，文件定位失败", str(selected[0]))
+    with ZipFile(selected[0]) as archive:
+        assert '"mode": null' in archive.read("metadata.json").decode()
+
+
+def test_environment_export_failure_does_not_open_file(desktop_window, monkeypatch):
+    from auto_game_unified.desktop_qt import app
+
+    window = desktop_window
+    selected, notices = [], []
+    monkeypatch.setattr(window, "_notify", lambda *args: notices.append(args))
+    monkeypatch.setattr(app.QtDesktopWindow, "_select_report_file",
+                        staticmethod(lambda path: selected.append(path) or True))
+
+    def fail(*args, **kwargs):
+        raise OSError("导出测试失败")
+
+    monkeypatch.setattr(app, "export_diagnostics", fail)
+    window._on_export_clicked()
+    assert not selected
+    assert notices[-1] == ("error", "导出失败", "导出测试失败")
 
 
 @pytest.mark.parametrize("desktop_window", ["restart-with-report"], indirect=True)
@@ -1265,65 +1306,16 @@ def test_reminder_line_highlights_an_ended_countdown(desktop_window, monkeypatch
     assert "font-weight: 600" in window.reminder_label.styleSheet()
 
 
-def test_guided_adb_dialog_switches_modes_and_clears_old_values(desktop_window, tmp_path):
+def test_environment_check_keeps_automatic_connection_after_session_restore(desktop_window):
     from auto_game_unified.core.adb_connection import AdbConnection
-    from auto_game_unified.desktop_qt.adb_dialog import AdbConnectionDialog
-
-    manual = AdbConnection.manual(str(tmp_path / "adb.exe"), "127.0.0.1:5555", 5038)
-    dialog = AdbConnectionDialog(desktop_window, manual)
-    try:
-        assert dialog.advanced_toggle.isChecked()
-        assert dialog.guided_panel.isHidden()
-        dialog.advanced_toggle.click()
-        assert dialog.advanced_panel.isHidden()
-        dialog.brand_combo.setCurrentIndex(dialog.brand_combo.findData("mumu"))
-        dialog.directory_edit.setText(str(tmp_path / "中文安装"))
-        dialog._save()
-        assert dialog.connection == AdbConnection.guided("mumu", str(tmp_path / "中文安装"))
-        dialog._automatic()
-        dialog._save()
-        assert dialog.connection == AdbConnection()
-    finally:
-        dialog.close()
-        dialog.deleteLater()
-
-
-def test_connection_assistant_applies_settings_and_starts_one_preflight(desktop_window, monkeypatch, tmp_path):
-    from auto_game_unified.core.adb_connection import AdbConnection
-    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
-    from auto_game_unified.desktop_qt import app as qt_app
-    from types import SimpleNamespace
+    from auto_game_unified.desktop import session
 
     window = desktop_window
     window.controller.select_backend("emulator")
-    window.controller.apply_preflight(PreflightReport(PreflightStatus.PASS, "通过"))
-    config = AdbConnection.guided("ldplayer", str(tmp_path))
-    monkeypatch.setattr(qt_app, "AdbConnectionDialog",
-                        lambda *_: SimpleNamespace(exec=lambda: 1, connection=config))
-    checked = []
-    monkeypatch.setattr(window, "_on_check_clicked", lambda: checked.append(window.controller.adb_connection))
-    window._on_adb_settings_clicked()
-    assert checked == [config]
-    assert window.controller.preflight_report is None
-
-
-def test_adb_dialog_error_label_only_occupies_space_on_error(desktop_window):
-    from auto_game_unified.core.adb_connection import AdbConnection
-    from auto_game_unified.desktop_qt.adb_dialog import AdbConnectionDialog
-
-    dialog = AdbConnectionDialog(desktop_window, AdbConnection())
-    try:
-        assert dialog.error.isHidden()
-        dialog.advanced_toggle.click()
-        dialog.serial_edit.setText("192.168.1.10:5555")
-        dialog._save()
-        assert not dialog.error.isHidden()
-        assert dialog.error.text()
-        dialog._automatic()
-        assert dialog.error.isHidden()
-    finally:
-        dialog.close()
-        dialog.deleteLater()
+    window.controller.apply_session(session.SessionState(backend="emulator"))
+    assert window.controller.adb_connection == AdbConnection()
+    assert window.check_button.isEnabled()
+    assert not hasattr(window, "_on_adb_settings_clicked")
 
 
 def test_first_run_and_invalid_geometry_are_centered(desktop_window, monkeypatch):

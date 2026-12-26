@@ -520,14 +520,10 @@ def find_world_boss_skip(
 ) -> Optional[Match]:
     """共享「跳过」视觉与文字证据（两端同一份模板与阈值）。"""
     if content_pixels:
-        # The battle supervisor still accepts reference points from every route.
-        with trace_reference_window(screen, screen, BATTLE_SKIP_REGION) as pixels:
-            size = pixels.shape[1], pixels.shape[0]
-            hit = _find_skip(pixels, template, (0, 0, *size), size)
-        if hit is None:
-            return None
-        x, y, _, _ = frame_geometry.visible_reference_region(BATTLE_SKIP_REGION)
-        return replace(hit, center=(x + hit.center[0], y + hit.center[1]))
+        return _match_content_window(
+            screen, BATTLE_SKIP_REGION,
+            lambda pixels, region, size: _find_skip(pixels, template, region, size),
+        )
     return _find_skip(screen, template, BATTLE_SKIP_REGION, reference_size)
 
 
@@ -1002,6 +998,7 @@ class WorldBossStateMachine:
             auto_state=auto_state,
             auto_evidence=f"布局={controls.value} 自动关图标=未使用(世界首领战默认自动)",
             auto_point=None,
+            content_pixels=self.content_pixels,
             business_progress=(
                 auto_state is AutoBattleState.AUTO
                 and scene_changed(previous_screen, screen)

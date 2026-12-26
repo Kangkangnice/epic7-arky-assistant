@@ -124,6 +124,13 @@ def test_raw_world_boss_archive_keeps_business_and_battle_decisions(backend, mon
             current = WorldBossStateMachine(former.templates, content_pixels=True)
             assert current.observe_page(raw) == former.observe_page(old), fixture.name
             assert current.at_knights_home(raw) == former.at_knights_home(old), fixture.name
-            assert current.observe_battle(raw, None) == former.observe_battle(old, None), fixture.name
+            expected = former.observe_battle(old, None)
+            allowed = expected.allowed_action
+            if allowed is not None:
+                name, point = allowed
+                allowed = (name, frame_geometry.to_render_point(point))
+            assert current.observe_battle(raw, None) == replace(
+                expected, allowed_action=allowed, content_pixels=True,
+            ), fixture.name
             assert _operation_result(current, raw) == _operation_result(former, old), fixture.name
     assert checked >= 30

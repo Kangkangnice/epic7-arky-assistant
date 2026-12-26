@@ -828,18 +828,19 @@ class ExpeditionStateMachine:
             result_visible=result is not None,
             frame_valid=valid,
             auto_state=auto_state,
+            content_pixels=self._content_pixels,
             auto_point=(
-                auto.center
+                self._capture_point(auto.center)
                 if auto is not None and auto_state is AutoBattleState.MANUAL
                 and (not self._content_pixels or (result is None and pre_battle.mode is PreBattleMode.UNKNOWN))
                 else None
             ),
             business_progress=progressing,
             allowed_action=(
-                ("switch-to-normal-battle", pre_battle.switch_point)
+                ("switch-to-normal-battle", self._capture_point(pre_battle.switch_point))
                 if pre_battle.mode is PreBattleMode.QUICK
                 and pre_battle.switch_point is not None
-                else ("battle-start", battle_start.center)
+                else ("battle-start", self._capture_point(battle_start.center))
                 if pre_battle.mode is PreBattleMode.NORMAL
                 and battle_start is not None
                 else None

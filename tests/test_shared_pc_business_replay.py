@@ -407,7 +407,7 @@ def test_explicit_original_runtime_excludes_padding_and_rejects_wrong_domain(mon
         "sanctuary", dry_run=False, window_backend=backend, raw_landscape_capture=True,
     )
     assert runtime.capture() is original
-    runtime.click((90, 312), "目标准确换算")
+    runtime.click((90, 260), "原图点直达", content_pixels=True)
     window.click_content.assert_called_once_with((90, 260))
     for shape in ((1132, 1982, 3), (1920, 1080, 3)):
         window.capture_content.return_value = np.zeros(shape, dtype=np.uint8)

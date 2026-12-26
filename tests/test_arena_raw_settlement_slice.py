@@ -170,9 +170,12 @@ def test_content_arena_team_matches_legacy_business_decisions(backend, name, use
         def outcome(machine, screen):
             try:
                 action = machine.next_action(screen)
-                return (action.name, action.point, tuple(state.value for state in action.target_states))
             except Exception as error:  # noqa: BLE001 —— 对照旧逻辑也必须同一种停止
                 return ("error", type(error).__name__)
+            assert action.content_pixels is (machine is current)
+            point = action.point if action.content_pixels else frame_geometry.to_render_point(action.point)
+            assert point is not None and frame_geometry.is_content_point(point)
+            return (action.name, point, tuple(state.value for state in action.target_states))
 
         assert outcome(current, raw) == outcome(previous, legacy)
 
@@ -354,8 +357,8 @@ def test_original_arena_flag_offer_uses_same_action_as_reference(backend, fixtur
         else:
             current_action = current.next_action(raw)
             assert current_action.name == previous_action.name == "purchase-friendship-ticket"
-            assert current_action.point == previous_action.point
-            assert frame_geometry.to_render_point(current_action.point) is not None
+            assert current_action.content_pixels and not previous_action.content_pixels
+            assert current_action.point == frame_geometry.to_render_point(previous_action.point)
             assert current.action_source_visible(raw, current_action) == previous.action_source_visible(
                 legacy_image, previous_action,
             )
@@ -384,7 +387,7 @@ def test_production_arena_quick_entry_treats_flag_popup_as_team(backend, fixture
         )
         machine.quick_battle_enabled = True
         action = machine.next_action(team)
-        assert action.name == "start-quick-battle"
+        assert action.name == "start-quick-battle" and action.content_pixels
         # 普通队伍页本身不是快速开战生效，不能靠垫底的 TEAM 提前提交。
         assert machine.action_target_state(team, action) is None
         target = machine.action_target_state(popup, action)
@@ -397,7 +400,7 @@ def test_production_arena_quick_entry_treats_flag_popup_as_team(backend, fixture
         except arena.TicketExhausted:
             follow = None
         if follow is not None:
-            assert follow.name == "purchase-friendship-ticket"
+            assert follow.name == "purchase-friendship-ticket" and follow.content_pixels
             assert arena.ArenaState.TEAM in follow.target_states
 
 
@@ -546,8 +549,8 @@ def test_content_arena_manual_battle_reports_auto_toggle_point(backend):
         enemy_turn = _frame("epic7_arena", "battle_auto_off_enemy_turn_live_20260826")
         anchor = legacy_machine._locate(enemy_turn, "auto_off")
         assert anchor is not None and anchor.center == (1693, 93)
-        assert content.auto_point == anchor.center
-        assert frame_geometry.to_render_point(content.auto_point) == (1693, 41)
+        assert content.content_pixels
+        assert content.auto_point == frame_geometry.to_render_point(anchor.center) == (1693, 41)
         assert content_machine._locate(raw, "auto_off").score >= 0.99
 
 

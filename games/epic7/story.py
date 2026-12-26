@@ -1160,6 +1160,9 @@ class StoryStateMachine:
                 # 体力不足弹窗压在上面时零开战：此时「开始战斗」要么被弹窗吞掉，
                 # 要么（PC 半透明遮罩）直接按在弹窗后面的按钮上。体力补给由上层处理。
                 allowed_action = ("start_mission", start.center)
+        if allowed_action is not None:
+            name, point = allowed_action
+            allowed_action = (name, self._capture_point(name, point))
         progressing = (
             auto_state is AutoBattleState.AUTO
             and (meaningful_change_content if self._content_pixels else meaningful_change)(previous_screen, screen)
@@ -1187,7 +1190,8 @@ class StoryStateMachine:
             result_visible=result_visible,
             frame_valid=(valid_game_frame_content if self._content_pixels else valid_game_frame)(screen),
             auto_state=auto_state,
-            auto_point=auto_point,
+            auto_point=None if auto_point is None else self._capture_point("enable_auto", auto_point),
+            content_pixels=self._action_content_pixels,
             business_progress=progressing,
             allowed_action=allowed_action,
             pre_battle_business_visible=stamina_popup is not None,

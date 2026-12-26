@@ -1184,7 +1184,7 @@ class MoonlightStateMachine:
                 BattleControls.TRANSITION: AutoBattleState.UNKNOWN,
             }[controls]
             auto_evidence = f"布局={controls.value}"
-            auto_point = self._scaled_point(screen, self._AUTO_CLICK_POINT)
+            auto_point = self._capture_point(self._scaled_point(screen, self._AUTO_CLICK_POINT))
         else:
             self._battle_sampled = False
             auto_state = AutoBattleState.UNKNOWN
@@ -1206,6 +1206,7 @@ class MoonlightStateMachine:
             auto_state=auto_state,
             auto_evidence=auto_evidence,
             auto_point=auto_point,
+            content_pixels=self._content_pixels,
         )
 
 

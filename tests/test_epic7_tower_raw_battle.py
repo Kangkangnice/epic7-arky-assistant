@@ -230,7 +230,8 @@ def test_original_tower_candidate_authorizes_only_corroborated_dark_manual_frame
     raw = geometry.render_view(archived)
     assert not battle_controls.battle_scene_visible_content(raw)
     assert native._battle_visible(raw)
-    assert native._observe_original_battle(raw, None).auto_point == (1689, 98)
+    observation = native._observe_original_battle(raw, None)
+    assert observation.content_pixels and observation.auto_point == (1689, 46)
     assert native.next_action(raw) is None  # Supervisor owns auto toggle.
 
     x, y, w, h = native._REGIONS["auto_off"]

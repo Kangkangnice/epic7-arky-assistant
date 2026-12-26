@@ -420,8 +420,7 @@ class TowerStateMachine:
             screen, dark_manual_corroboration=lambda: True,
         ) is not BattleControls.MANUAL_CONTROLS:
             return None
-        point = frame_geometry.to_legacy_point(hint.center)
-        return replace(hint, center=point) if point is not None else None
+        return hint
 
     def _battle_visible(self, screen: np.ndarray) -> bool:
         if self._content_pixels:
@@ -913,6 +912,7 @@ class TowerStateMachine:
                 AutoBattleState.AUTO if auto else AutoBattleState.UNKNOWN
             ),
             auto_point=None if toggle is None else toggle.center,
+            content_pixels=True,
             business_progress=valid and meaningful_change_content(previous_screen, screen),
             allowed_action=None,
             auto_evidence=evidence.value,

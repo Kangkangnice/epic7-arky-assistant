@@ -366,9 +366,9 @@ class RepeatStateMachine:
         allowed_action = None
         if stamina_popup is None:
             if pre_battle.mode is PreBattleMode.QUICK and pre_battle.switch_point is not None:
-                allowed_action = ("switch-to-normal-battle", pre_battle.switch_point)
+                allowed_action = ("switch-to-normal-battle", self._capture_point(pre_battle.switch_point))
             elif pre_battle.mode is PreBattleMode.NORMAL and battle_start is not None:
-                allowed_action = ("start_battle", battle_start.center)
+                allowed_action = ("start_battle", self._capture_point(battle_start.center))
         return BattleObservation(
             pre_battle_visible=pre_battle.mode is not PreBattleMode.UNKNOWN,
             battle_visible=self._battle_visible(screen),
@@ -376,8 +376,9 @@ class RepeatStateMachine:
             frame_valid=(valid_game_frame_content if self._content_pixels else valid_game_frame)(screen),
             auto_state=auto_state,
             auto_evidence=f"布局={controls.value} 自动关图标=未使用(重复刷图不看图标)",
+            content_pixels=self._content_pixels,
             auto_point=(
-                self._scaled_point(screen, self._AUTO_CLICK_POINT)
+                self._capture_point(self._scaled_point(screen, self._AUTO_CLICK_POINT))
                 if auto_state is AutoBattleState.MANUAL
                 else None
             ),

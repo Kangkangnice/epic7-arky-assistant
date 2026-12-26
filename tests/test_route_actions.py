@@ -123,6 +123,16 @@ def test_no_action_call_passes_more_than_two_positional_arguments():
     assert offenders == [], "\n".join(offenders)
 
 
+def test_arena_actions_declare_their_coordinate_space():
+    tree = ast.parse(Path(arena.__file__).read_text(encoding="utf-8"))
+    missing = [
+        node.lineno for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        and node.func.id == "Action" and not any(kw.arg == "content_pixels" for kw in node.keywords)
+    ]
+    assert not missing
+
+
 def test_arena_keeps_the_field_names_the_transactional_runner_reads():
     """``TransactionalRunnerBase`` 按名字读这两个字段，改名就等于静默改契约。"""
     names = {field.name for field in fields(arena.Action)}

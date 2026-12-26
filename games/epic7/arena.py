@@ -1970,7 +1970,8 @@ class ArenaStateMachine:
                     result_visible=False,
                     frame_valid=valid_game_frame_content(screen),
                     auto_state=AutoBattleState.UNKNOWN,
-                    allowed_action=("confirm-vs", rank_confirm.center),
+                    allowed_action=("confirm-vs", self._capture_point(rank_confirm.center)),
+                    content_pixels=True,
                     auto_evidence="前景=段位确认（晋级箭头与可用确认键）",
                 )
         start = self._locate(screen, "battle_start")
@@ -2014,10 +2015,11 @@ class ArenaStateMachine:
             result_visible=result_visible,
             frame_valid=frame_valid,
             auto_state=auto_state,
+            content_pixels=True,
             auto_point=(
-                auto_match.center
+                self._capture_point(auto_match.center)
                 if auto_match is not None
-                else self._AUTO_CLICK_POINT
+                else self._capture_point(self._AUTO_CLICK_POINT)
                 if auto_state is AutoBattleState.MANUAL
                 else None
             ),
@@ -2025,13 +2027,13 @@ class ArenaStateMachine:
             allowed_action=(
                 None
                 if quick_count_popup
-                else ("confirm-vs", vs_confirm.center)
+                else ("confirm-vs", self._capture_point(vs_confirm.center))
                 if vs_confirm is not None
                 else None
                 if ticket_popup_visible
-                else ("switch-to-normal-battle", pre_switch)
+                else ("switch-to-normal-battle", self._capture_point(pre_switch))
                 if pre_mode is PreBattleMode.QUICK and pre_switch is not None
-                else ("battle-start", start.center)
+                else ("battle-start", self._capture_point(start.center))
                 if pre_mode is PreBattleMode.NORMAL and start is not None
                 else None
             ),
@@ -2182,7 +2184,8 @@ class ArenaStateMachine:
                 if selected is None:
                     return Action(
                         name="select-skystone-offer",
-                        point=self._SKYSTONE_OFFER_POINT,
+                        point=self._capture_point(self._SKYSTONE_OFFER_POINT),
+                        content_pixels=self._content_pixels,
                         source_state=self.state,
                         target_states=(ArenaState.TEAM, ArenaState.BATTLE),
                         reason="切换至天空石报价；尚未执行购买",
@@ -2193,7 +2196,8 @@ class ArenaStateMachine:
                 self.skystone_purchase_count += 1
                 return Action(
                     name="purchase-skystone-ticket",
-                    point=purchase.center,
+                    point=self._capture_point(purchase.center),
+                    content_pixels=self._content_pixels,
                     source_state=self.state,
                     target_states=(ArenaState.TEAM,),
                     reason=(
@@ -2217,7 +2221,8 @@ class ArenaStateMachine:
                 raise TicketExhausted(f"旗帜已用尽：{detail}；未做任何购买")
             return Action(
                 name="purchase-friendship-ticket",
-                point=purchase.center,
+                point=self._capture_point(purchase.center),
+                content_pixels=self._content_pixels,
                 source_state=self.state,
                 target_states=(ArenaState.TEAM,),
                 reason="资源=友情点 报价=100 获得旗帜=5 选择=左侧已确认 "
@@ -2237,7 +2242,8 @@ class ArenaStateMachine:
                 # 普通 ``confirm`` 在右下角不会命中这一页。
                 return Action(
                     name="quick-confirm-result",
-                    point=quick_confirm.center,
+                    point=self._capture_point(quick_confirm.center),
+                    content_pixels=self._content_pixels,
                     source_state=ArenaState.CONFIRMING,
                     target_states=(ArenaState.CONFIRMING, ArenaState.LIST),
                     reason="快速结算确认按钮仍在，等待列表或段位弹窗",
@@ -2245,7 +2251,8 @@ class ArenaStateMachine:
             if self._visible(screen, "confirm"):
                 return Action(
                     name="confirm-result",
-                    point=self._locate(screen, "confirm").center,
+                    point=self._capture_point(self._locate(screen, "confirm").center),
+                    content_pixels=self._content_pixels,
                     source_state=ArenaState.CONFIRMING,
                     target_states=(ArenaState.CONFIRMING, ArenaState.LIST),
                     reason="结果确认按钮仍在，等待列表或段位弹窗",
@@ -2254,7 +2261,8 @@ class ArenaStateMachine:
             if rank_confirm is not None:
                 return Action(
                     name="confirm-rank",
-                    point=rank_confirm.center,
+                    point=self._capture_point(rank_confirm.center),
+                    content_pixels=self._content_pixels,
                     source_state=ArenaState.CONFIRMING,
                     target_states=(ArenaState.LIST,),
                     reason="段位提升弹窗证据完整，等待返回列表",
@@ -2276,7 +2284,8 @@ class ArenaStateMachine:
                         )
                     return Action(
                         name="start-quick-battle",
-                        point=pre_battle.quick_point,
+                        point=self._capture_point(pre_battle.quick_point),
+                        content_pixels=self._content_pixels,
                         source_state=ArenaState.TEAM,
                         # 先进入只读等待页；也可能直接进战斗或直接到结算页。
                         # 等待页在 PC 上只亮 1~3 秒，错过时屏幕已在**快速**结算页；
@@ -2310,7 +2319,8 @@ class ArenaStateMachine:
                             )
                         return Action(
                             name="switch-to-quick-battle",
-                            point=switch.center,
+                            point=self._capture_point(switch.center),
+                            content_pixels=self._content_pixels,
                             source_state=ArenaState.TEAM,
                             target_states=(ArenaState.TEAM, ArenaState.BATTLE),
                             starts_battle=False,
@@ -2320,7 +2330,8 @@ class ArenaStateMachine:
                 if pre_battle.switch_point is not None:
                     return Action(
                         name="switch-to-normal-battle",
-                        point=pre_battle.switch_point,
+                        point=self._capture_point(pre_battle.switch_point),
+                        content_pixels=self._content_pixels,
                         source_state=ArenaState.TEAM,
                         target_states=(ArenaState.TEAM, ArenaState.BATTLE),
                         starts_battle=False,
@@ -2338,7 +2349,8 @@ class ArenaStateMachine:
                 raise UnrecognizedScreen("竞技场画面[快速战斗结算]未识别")
             return Action(
                 name="quick-confirm-result",
-                point=match.center,
+                point=self._capture_point(match.center),
+                content_pixels=self._content_pixels,
                 source_state=ArenaState.QUICK_RESULT,
                 # 段位变化弹窗是全局机制（升段/掉段），目标含 CONFIRMING 复用现成处理。
                 target_states=(ArenaState.CONFIRMING, ArenaState.LIST),
@@ -2460,7 +2472,8 @@ class ArenaStateMachine:
             )
         return Action(
             name=name,
-            point=match.center,
+            point=self._capture_point(match.center),
+            content_pixels=self._content_pixels,
             source_state=self.state,
             target_states=target_states,
             reason=reason,

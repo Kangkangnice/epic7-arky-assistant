@@ -4,7 +4,6 @@ import ast
 import inspect
 import unittest
 from dataclasses import replace
-from itertools import repeat
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch

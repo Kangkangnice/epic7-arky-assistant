@@ -15,7 +15,7 @@ def test_pc_fixed_point_allows_same_client_translation_but_not_owner_change(monk
     approval = object()
     session = SimpleNamespace(approved=approval)
     monkeypatch.setattr(pc_window, "current_session", lambda: session)
-    initial = _PcContentTarget(42, 7, 8, 1.0, WindowRect(5, 10, 1920, 1080), False, None)
+    initial = _PcContentTarget(42, 7, 8, 1.0, WindowRect(5, 10, 1920, 1080), False, None, desktop=None)
     current = [initial]
     sent = []
 

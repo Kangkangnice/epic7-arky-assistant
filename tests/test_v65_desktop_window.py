@@ -1801,3 +1801,53 @@ def test_start_recheck_keeps_selected_device_without_discovery_or_choice(desktop
     assert requests[0]["adb_connection"] is connection
     assert requests[0]["pc_manual_check"] is False
     assert not window.controller.can_start
+
+
+def test_environment_workers_emit_back_to_the_qt_main_thread(desktop_window, monkeypatch):
+    import threading
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+    from auto_game_unified.desktop_qt import app as module
+
+    window = desktop_window
+    candidate = _environment_candidate("emulator")
+    main_thread = threading.get_ident()
+    discover_threads = []
+    verify_threads = []
+    apply_threads = []
+
+    def discover(*_args, **_kwargs):
+        discover_threads.append(threading.get_ident())
+        return (candidate,)
+
+    def verify(_root, chosen, **_kwargs):
+        assert chosen is candidate
+        verify_threads.append(threading.get_ident())
+        return PreflightReport(PreflightStatus.PASS, "检测通过")
+
+    show_result = window._show_preflight_result
+
+    def apply_result(*args, **kwargs):
+        apply_threads.append(threading.get_ident())
+        return show_result(*args, **kwargs)
+
+    monkeypatch.setattr(module, "discover_environment_targets", discover)
+    monkeypatch.setattr(module, "verify_environment_target", verify)
+    monkeypatch.setattr(window, "_show_preflight_result", apply_result)
+    monkeypatch.setattr(window, "_choose_environment", lambda *_: pytest.fail("单候选不得弹窗"))
+    window.check_button.click()
+    assert window._checking
+    assert not window.controller.can_start
+    deadline = time.monotonic() + 5
+    while window._checking and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert not window._checking
+    assert len(discover_threads) == len(verify_threads) == 1
+    assert discover_threads[0] != main_thread and verify_threads[0] != main_thread
+    assert apply_threads == [main_thread]
+    assert window.backend_label.text() == "安卓模拟器"
+    assert window.controller.preflight_report.can_start

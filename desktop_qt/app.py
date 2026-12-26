@@ -1480,7 +1480,6 @@ class QtDesktopWindow(FluentWindow):
             for mode, spin in self._route_spins.items():
                 spin.setValue(self.controller.cycles[mode])
             self._refresh_backend_label()
-            self.hint_label.setToolTip(STARTUP_HINTS.get(backend, ""))
             if self._detail_usage:
                 self._show_usage_detail()
             elif self._detail_mode is not None:
@@ -1882,6 +1881,11 @@ class QtDesktopWindow(FluentWindow):
         self.backend_label.setText(
             BACKEND_LABELS[self.controller.selected_backend]
             if report is not None and report.can_start else "自动识别"
+        )
+        self.hint_label.setToolTip(
+            STARTUP_HINTS.get(self.controller.selected_backend, "")
+            if report is not None else
+            "启动游戏后检测环境。检测到两个运行环境时，再选择本次运行环境。"
         )
 
     def _pc_window_for_check(self) -> Epic7PcWindow:

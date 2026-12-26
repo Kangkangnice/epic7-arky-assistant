@@ -356,7 +356,7 @@ def test_original_landscape_evidence_matches_archived_sanctuary_and_exports_spac
         np.testing.assert_array_equal(cv2.cvtColor(imread(path), cv2.COLOR_BGR2RGB), raw)
         payload = json.loads(output.read_text(encoding="utf-8"))
         assert payload["evidence"]["atoms"]["forest_row"]["center"] == [1786, 312]
-        assert payload["evidence"]["atoms"]["forest_row"]["region"] == [1650, 280, 280, 70]
+        assert payload["evidence"]["atoms"]["forest_row"]["region"] == [1650, 280, 270, 70]
         assert payload["evidence"]["pages"]["sanctuary.home"]["state"] == "SAFE"
         assert payload["image_coordinate_space"] == "game_content_px"
         assert payload["evidence_coordinate_space"] == "legacy_canvas_px"

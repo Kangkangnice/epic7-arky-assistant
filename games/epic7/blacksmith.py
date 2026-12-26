@@ -32,7 +32,6 @@ from typing import Optional
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.matcher import Match, load_template
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
@@ -110,16 +109,16 @@ _SKILL_ARROW_MARK = 100
 _DIAMOND_ROW_CONTENT = (897, 198, 127, 70)
 _DIAMONDS_REQUIRED = 4
 
-# ── 点击点（统一画布坐标）────────────────────────────────────────────────────
+# ── 点击点（原图坐标）────────────────────────────────────────────────────
 # 已裁模板的用模板命中中心；未裁的用实测常量，实机验收时逐条复核。
 
-_REWARD_POINT = (1715, 230)      # 右上任务卡
-_STORAGE_POINT = (1350, 995)     # 右侧保管箱数量区
-_SKILL_ENTRY_POINT = (95, 735)   # 左侧「升级」入口
-_FEVER_POINT = (1548, 1020)      # 狂热圆钮中心，避开上沿火焰动画
-_PANEL_CHALLENGE_POINT = (960, 1000)  # 升级挑战面板底部「挑战」
-_CONFIRM_POINT = (960, 827)      # 成功弹窗「确认」
-_SKILL_BACK_POINT = (56, 100)  # 升级面板左上角返回箭头
+_REWARD_POINT = (1715, 178)      # 右上任务卡
+_STORAGE_POINT = (1350, 943)     # 右侧保管箱数量区
+_SKILL_ENTRY_POINT = (95, 683)   # 左侧「升级」入口
+_FEVER_POINT = (1548, 968)      # 狂热圆钮中心，避开上沿火焰动画
+_PANEL_CHALLENGE_POINT = (960, 948)  # 升级挑战面板底部「挑战」
+_CONFIRM_POINT = (960, 775)      # 成功弹窗「确认」
+_SKILL_BACK_POINT = (56, 48)  # 升级面板左上角返回箭头
 
 # ── 颜色判定 ──────────────────────────────────────────────────────────────────
 
@@ -179,15 +178,8 @@ def _retry_point(screen: np.ndarray, *, content_pixels: bool = False) -> tuple[i
     engine = get_ocr_engine(single_threaded=True)
     if engine is None:
         return None
-    legacy_box = (550, 260, 820, 720)
-    if content_pixels:
-        crop = _content_crop(
-            screen, frame_geometry.ContentSearchRegion.from_legacy(legacy_box).rect,
-            content_pixels=True,
-        )
-    else:
-        x, y, width, height = legacy_box
-        crop = screen[y:y + height, x:x + width]
+    x0, y0 = frame_geometry.point_for_capture((550, 208), content_pixels=content_pixels)
+    crop = _content_crop(screen, (550, 208, 820, 720), content_pixels=content_pixels)
     rows, _ = run_ocr(engine, crop[:, :, ::-1].copy(), use_cls=False)
     title = False
     point = None
@@ -198,7 +190,7 @@ def _retry_point(screen: np.ndarray, *, content_pixels: bool = False) -> tuple[i
         if text.strip() in ("升级挑战失败", "挑战失败") and y < 240:
             title = True
         if text.strip() == "重新挑战" and y > 420:
-            point = (int(x + legacy_box[0]), int(y + legacy_box[1]))
+            point = (int(x + x0), int(y + y0))
     return point if title else None
 
 
@@ -229,7 +221,7 @@ def _skill_upgrade_point(screen: np.ndarray, *, content_pixels: bool = False) ->
         arrow = _content_crop(screen, (x + offset, y, width, height), content_pixels=content_pixels)
         gold, orange, _ = _channel_counts(arrow)
         if gold + orange > _SKILL_ARROW_MARK:
-            return (220 + offset, 995)
+            return frame_geometry.point_for_capture((220 + offset, 943), content_pixels=content_pixels)
     return None
 
 
@@ -321,20 +313,13 @@ class BlacksmithStateMachine:
         template = getattr(self.templates, key)
         if not self._content_pixels:
             return read_profile_atom(screen, atom, template)
-        x, y, width, height = frame_geometry.visible_reference_region(atom.region)
-        with trace_reference_window(screen, screen, atom.region) as roi:
-            observed = read_profile_atom(
-                roi, replace(atom, region=(0, 0, width, height),
-                             reference_size=(width, height), prefer_content_view=False), template,
-            )
-        if observed.candidate is None:
-            return observed
-        point = (observed.candidate.center[0] + x, observed.candidate.center[1] + y)
-        candidate = (
-            replace(observed.candidate, center=point)
-            if frame_geometry.to_render_point(point) is not None else None
-        )
-        return replace(observed, candidate=candidate)
+        frame_geometry.require_render_frame(screen)
+        region = frame_geometry.clip_legacy_region_to_render(atom.region)
+        if region is None:
+            raise UnrecognizedScreen("铁匠之路识别区超出画面")
+        return read_profile_atom(screen, replace(
+            atom, region=region, reference_size=frame_geometry.RENDER_SIZE, prefer_content_view=False,
+        ), template)
 
     def _locate(self, screen: np.ndarray, key: str) -> Match | None:
         return self._read_atom(screen, key).candidate
@@ -456,7 +441,7 @@ class BlacksmithStateMachine:
                 )
             return self._action(
                 "close_skill_panel",
-                _SKILL_BACK_POINT,
+                frame_geometry.point_for_capture(_SKILL_BACK_POINT, content_pixels=self._content_pixels),
                 source_page=label,
                 target_pages=(_PAGE_HOME,),
                 reason="可见卡均无升级箭头，退出面板",
@@ -465,7 +450,7 @@ class BlacksmithStateMachine:
         if state is BlacksmithState.CHALLENGE_PANEL:
             return self._action(
                 "start_challenge",
-                _PANEL_CHALLENGE_POINT,
+                frame_geometry.point_for_capture(_PANEL_CHALLENGE_POINT, content_pixels=self._content_pixels),
                 source_page=label,
                 target_pages=(_PAGE_BATTLE, _PAGE_WIN),
                 reason="升级挑战面板条件齐备，点「挑战」开战",
@@ -481,7 +466,7 @@ class BlacksmithStateMachine:
         if state is BlacksmithState.CHALLENGE_WIN:
             return self._action(
                 "confirm_challenge_win",
-                _CONFIRM_POINT,
+                frame_geometry.point_for_capture(_CONFIRM_POINT, content_pixels=self._content_pixels),
                 source_page=label,
                 target_pages=(_PAGE_HOME,),
                 reason="「升级挑战成功」弹窗，点确认领奖",
@@ -500,7 +485,7 @@ class BlacksmithStateMachine:
         ):
             return self._action(
                 "claim_reward",
-                _REWARD_POINT,
+                frame_geometry.point_for_capture(_REWARD_POINT, content_pixels=self._content_pixels),
                 source_page=_PAGE_HOME,
                 in_page_evidence="任务编号或进度变化",
                 reason="右上任务进度已达标",
@@ -511,7 +496,7 @@ class BlacksmithStateMachine:
             if full or _sale_due(count):
                 return self._action(
                     "open_storage",
-                    _STORAGE_POINT,
+                    frame_geometry.point_for_capture(_STORAGE_POINT, content_pixels=self._content_pixels),
                     source_page=_PAGE_HOME,
                     target_pages=(_PAGE_STORAGE,),
                     reason="活动装备已达40件或满箱",
@@ -523,7 +508,7 @@ class BlacksmithStateMachine:
             if _channel_counts(entry)[0] > 100:
                 return self._action(
                     "open_skill_panel",
-                    _SKILL_ENTRY_POINT,
+                    frame_geometry.point_for_capture(_SKILL_ENTRY_POINT, content_pixels=self._content_pixels),
                     source_page=_PAGE_HOME,
                     target_pages=(_PAGE_SKILL,),
                     reason="左侧「升级」入口亮起橙色箭头",
@@ -543,7 +528,7 @@ class BlacksmithStateMachine:
         ):
             return self._action(
                 "activate_fever",
-                _FEVER_POINT,
+                frame_geometry.point_for_capture(_FEVER_POINT, content_pixels=self._content_pixels),
                 source_page=_PAGE_HOME,
                 in_page_evidence="狂热百分比明确下降",
                 reason="狂热 100%，点击开启",
@@ -574,6 +559,7 @@ class BlacksmithStateMachine:
         return RouteAction(
             name=name,
             point=point,
+            content_pixels=self._content_pixels,
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,

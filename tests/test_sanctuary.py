@@ -393,7 +393,8 @@ class FakeRuntime:
         self.now_value += self._step
         return self._frames[index]
 
-    def click(self, point, name) -> None:
+    def click(self, point, name, *, content_pixels=False) -> None:
+        assert content_pixels == (self._frames[0].shape[:2] == (1080, 1920))
         self.clicks.append((point, name))
 
     def log(self, message: str) -> None:
@@ -883,7 +884,7 @@ def test_original_only_runner_completes_same_two_verified_receipts(backend, monk
     with matching_backend(backend):
         runner = SanctuaryRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0)
         assert runner.run(max_cycles=1) == 1
-    assert runtime.clicks == expected.clicks
+    assert runtime.clicks == [(frame_geometry.to_render_point(point), name) for point, name in expected.clicks]
     assert runner.route_note() == expected_runner.route_note()
     assert machine.finish_reason == original.finish_reason
 
@@ -898,8 +899,17 @@ def test_original_only_care_preserves_bright_and_cooldown_decisions(backend):
         for fixture in ("forest_care_ready", "forest_all_done"):
             archived = frame(fixture)
             physical = frame_geometry.render_view(archived).copy()
-            assert original.next_action(physical) == baseline.next_action(archived)
-            assert original.care_probe == baseline.care_probe
+            actual = original.next_action(physical)
+            expected = baseline.next_action(archived)
+            if expected is None:
+                assert actual is None
+            else:
+                assert actual.content_pixels and actual.name == expected.name
+                assert actual.point == frame_geometry.to_render_point(expected.point)
+            probe = baseline.care_probe
+            if probe.match is not None:
+                probe = replace(probe, match=replace(probe.match, center=frame_geometry.to_render_point(probe.match.center)))
+            assert original.care_probe == probe
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
@@ -926,7 +936,7 @@ def test_sanctuary_business_run_with_real_original_capture_guard(backend, monkey
     source = FakeRuntime(raw)
     clicks = []
     runtime = Runtime(source.capture, clicks.append, emit=lambda _: None, monotonic=source.now,
-                      raw_landscape_capture=True)
+                      raw_landscape_capture=True, landscape_input_is_content=True)
     machine = sanctuary.SanctuaryStateMachine(templates / "sanctuary", content_pixels=True)
     guard = build_route_popup_guard(get_mode("sanctuary"), {}, templates, allow_battle_start_confirm=True)
     guard.sleep = lambda _: None
@@ -934,6 +944,6 @@ def test_sanctuary_business_run_with_real_original_capture_guard(backend, monkey
     with matching_backend(backend):
         original = SanctuaryRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0)
         assert original.run(max_cycles=1) == 1
-    assert clicks == [point for point, _ in expected.clicks]
+    assert clicks == [frame_geometry.to_render_point(point) for point, _ in expected.clicks]
     assert original.route_note() == baseline.route_note()
     assert runtime.last_frame().shape == (1080, 1920, 3)

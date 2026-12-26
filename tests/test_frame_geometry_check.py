@@ -602,7 +602,11 @@ def test_raw_lobby_battle_reader_reaches_same_target_from_real_pixels(backend, m
     assert padded
     assert result["status"] == "same_fallback_and_point"
     assert result["legacy_page"] == "lobby"
-    assert result["legacy_candidate"] == result["native_evidence"]
+    previous, current = result["legacy_candidate"], result["native_evidence"]
+    assert current["point_in_content"] == previous["point_in_content"]
+    assert current["scale"] == previous["scale"]
+    assert current["score"] >= 0.82
+    assert current["score"] == pytest.approx(previous["score"], abs=1e-6)
     assert result["verified_point_in_content"] == [1818, 486]
 
 
@@ -724,7 +728,11 @@ def test_native_lobby_page_preserves_standard_battle_anchor(backend, fixture):
     assert report["legacy_page"] == report["shadow_page"] == "lobby"
     assert report["page_matches_reference"]
     assert report["status"] == "same_standard_anchor"
-    assert report["legacy_candidate"] == report["native_standard_evidence"]
+    previous, current = report["legacy_candidate"], report["native_standard_evidence"]
+    assert current["point_in_content"] == previous["point_in_content"]
+    assert current["scale"] == previous["scale"]
+    assert current["score"] >= 0.82
+    assert current["score"] == pytest.approx(previous["score"], abs=1e-6)
     assert report["verified_point_in_content"] is None  # No new ability to dispatch input.
 
 

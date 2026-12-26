@@ -73,7 +73,7 @@ from auto_game_unified.games.epic7.pre_battle import (
     observe_pre_battle,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
-from auto_game_unified.games.epic7.route_action import RouteAction
+from auto_game_unified.games.epic7.route_action import RouteAction, coordinate_kwargs
 from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.transactional_runner_base import (
     TransactionalRunnerBase,
@@ -468,18 +468,19 @@ OUTCOME_LABELS = {
 _NPC_TITLE_REGION = (400, 170, 340, 120)
 _NPC_TITLE_THRESHOLD = 0.88
 # 右菜单交战对手页签中心。
-_CHALLENGE_TAB_POINT = (1661, 228)
-# NPC页签与交战对手同列，中心 y378，行距150px；见 npc_list.png。
-_NPC_TAB_POINT = (1661, 378)
+_CHALLENGE_TAB_POINT = (1661, 176)
+# NPC页签与交战对手同列，原图中心 y326，行距150px；见 npc_list.png。
+_NPC_TAB_POINT = (1661, 326)
 
 
-def arena_tab_point(opponent_source: str) -> tuple[int, int]:
+def arena_tab_point(opponent_source: str, *, content_pixels: bool = False) -> tuple[int, int]:
     """按对手来源给出右菜单要切回的页签中心（画布坐标）。
 
     ``player`` → 「交战对手」，``npc`` → 「NPC对战」。导航层在「进竞技场」
     那一步发现站错页签时也调它 —— 坐标只有这一份定义，避免两处漂移。
     """
-    return _NPC_TAB_POINT if opponent_source == "npc" else _CHALLENGE_TAB_POINT
+    point = _NPC_TAB_POINT if opponent_source == "npc" else _CHALLENGE_TAB_POINT
+    return frame_geometry.point_for_capture(point, content_pixels=content_pixels)
 
 
 # VS 段位确认页（PC 独有）的搜索区与阈值。
@@ -1090,14 +1091,12 @@ class ArenaStateMachine:
                 or current == wanted or wanted not in {"player", "npc"}
                 or not self.is_in_state(screen, ArenaState.LIST)):
             return None
-        point = arena_tab_point(wanted)
-        if frame_geometry.to_render_point(point) is None:
-            return None
+        point = arena_tab_point(wanted, content_pixels=True)
         self._npc_tab_checked = True
         self._npc_fallback = True
         return Action(
             name="switch-to-npc-tab" if wanted == "npc" else "switch-to-challenge-tab",
-            point=point, source_state=ArenaState.LIST,
+            point=point, content_pixels=True, source_state=ArenaState.LIST,
             target_states=(ArenaState.LIST,), reason="已确认当前对手页签，尝试切换到所选页签",
         )
 
@@ -2379,7 +2378,8 @@ class ArenaStateMachine:
                 if wants_npc:
                     return Action(
                         name="switch-to-npc-tab",
-                        point=_NPC_TAB_POINT,
+                        point=arena_tab_point("npc", content_pixels=self._content_pixels),
+                        content_pixels=self._content_pixels,
                         source_state=ArenaState.LIST,
                         target_states=(ArenaState.LIST,),
                         reason=(
@@ -2389,7 +2389,8 @@ class ArenaStateMachine:
                     )
                 return Action(
                     name="switch-to-challenge-tab",
-                    point=_CHALLENGE_TAB_POINT,
+                    point=arena_tab_point("player", content_pixels=self._content_pixels),
+                    content_pixels=self._content_pixels,
                     # 转场契约要求来源/目标都写清：来源是列表（NPC 页也是列表），
                     # 目标是同一个列表 —— 这一下本来就不换页，只换页签。
                     source_state=ArenaState.LIST,
@@ -3537,7 +3538,7 @@ class ArenaRunner(TransactionalRunnerBase):
             )
             cycles_before = self.machine.completed_cycles
             if self.runtime.dry_run:
-                self.runtime.click(action.point, action.name)
+                self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
                 return self.machine.completed_cycles
 
             if action.name == "battle-start":
@@ -3546,7 +3547,7 @@ class ArenaRunner(TransactionalRunnerBase):
                 self._note_battle_window(True)
                 try:
                     with operation_basis(self.runtime, screen):
-                        self.runtime.click(action.point, action.name)
+                        self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
                     self._run_committed_battle(
                         cycle=self.machine.completed_cycles + 1,
                     )
@@ -3561,7 +3562,7 @@ class ArenaRunner(TransactionalRunnerBase):
                 raw_refresh = getattr(self.machine, "_content_pixels", False) is True
                 source_list = screen.copy() if raw_refresh or self.refresh_mode == "gold" else None
                 with operation_basis(self.runtime, screen):
-                    self.runtime.click(action.point, action.name)
+                    self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
                 try:
                     safe = self._wait_until_safe_list(action, source_list=source_list)
                 except ResourceExhausted as error:
@@ -3600,7 +3601,7 @@ class ArenaRunner(TransactionalRunnerBase):
 
             if action.name == "claim-weekly-reward":
                 with operation_basis(self.runtime, screen):
-                    self.runtime.click(action.point, action.name)
+                    self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
                 if not self._wait_until_weekly_reward_claimed(action):
                     failure_screen = self.runtime.capture()
                     diagnostic = self._save_failure_diagnostic(
@@ -3978,7 +3979,7 @@ class ArenaRunner(TransactionalRunnerBase):
             )
             batch_started = self.now()
             with operation_basis(self.runtime, screen):
-                self.runtime.click(action.point, action.name)
+                self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
             settled.reset()
             await_change = True
             self.sleep(self._SETTLE_SECONDS)

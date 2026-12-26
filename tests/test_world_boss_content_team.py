@@ -1,5 +1,6 @@
 """Archived captures exercise the actual World Boss decision and raw observation side by side."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -9,8 +10,8 @@ from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.matcher import matching_backend
+from auto_game_unified.tests.fixture_images import ARCHIVED_WORLD_BOSS_CLICK_POINTS as CLICK_POINTS
 from auto_game_unified.games.epic7.world_boss import (
-    CLICK_POINTS,
     WorldBossState,
     WorldBossStateMachine,
     team_configured,
@@ -73,12 +74,17 @@ def _assert_raw_team_parity(file, state, configured, action_name, monkeypatch):
 
     monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_full_legacy)
     assert native.observe_page(render) == original_page
-    assert {name: native._locate(render, name) for name in all_anchors} == old
+    assert {name: native._locate(render, name) for name in all_anchors} == {
+        name: None if hit is None else replace(hit, center=frame_geometry.to_render_point(hit.center))
+        for name, hit in old.items()
+    }
     assert team_detail(render, content_pixels=True) == old_detail
     if state is WorldBossState.TEAM_CONFIG:
         assert team_configured(render, content_pixels=True) is configured
     if state is not None:
-        assert native.next_action(render) == action
+        assert native.next_action(render) == replace(
+            action, point=frame_geometry.to_render_point(action.point), content_pixels=True,
+        )
     with pytest.raises(ValueError, match="raw game RGB frame"):
         native.observe_page(legacy)
 
@@ -87,7 +93,10 @@ def _operation_result(machine, screen):
     from auto_game_unified.core.runtime import ResourceExhausted
     from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
     try:
-        return machine.preview(screen)
+        action, state = machine.preview(screen)
+        if action is not None and not machine.content_pixels:
+            action = replace(action, point=frame_geometry.to_render_point(action.point), content_pixels=True)
+        return action, state
     except (ResourceExhausted, UnrecognizedScreen) as error:
         return type(error), str(error)
 

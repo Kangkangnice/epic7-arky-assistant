@@ -19,7 +19,7 @@ from typing import Any, Callable, Optional
 import cv2
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE, require_render_frame
+from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE, point_for_capture, require_render_frame
 from auto_game_unified.core.matcher import load_template
 from auto_game_unified.games.epic7.template_paths import is_pc
 from auto_game_unified.core.recovery import RecoveryGate
@@ -56,7 +56,7 @@ from auto_game_unified.games.epic7.evidence.hero_synthesis import (
 )
 
 
-HERO_INFORMATION_TAB_POINT = (65, 200)
+HERO_INFORMATION_TAB_POINT = (65, 148)
 
 
 class HeroSynthState(Enum):
@@ -1186,7 +1186,8 @@ class HeroSynthStateMachine(HeroVisionMixin):
             self._confirm_page("英雄装备页")
             return HeroAction(
                 "select_hero_info_tab",
-                self._scaled_point(screen, self._HERO_INFO_TAB_POINT),
+                self._scaled_point(screen, point_for_capture(self._HERO_INFO_TAB_POINT, content_pixels=self._content_pixels)),
+                content_pixels=self._content_pixels,
                 source_page="英雄装备页",
                 target_pages=("英雄列表",),
                 reason="英雄装备标签为蓝色选中，先切回英雄信息页再开始筛选",

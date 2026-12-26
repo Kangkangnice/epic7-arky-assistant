@@ -81,6 +81,8 @@ def test_render_view_does_not_coerce_another_coordinate_space(shape, dtype):
 
 @pytest.mark.parametrize("point", [(0, 0), (1919, 0), (0, 1079), (1919, 1079), (1818, 486)])
 def test_content_point_projection_is_an_exact_inverse(point):
+    assert frame_geometry.point_for_capture(point, content_pixels=True) == point
+    assert frame_geometry.point_for_capture(point, content_pixels=False) == (point[0], point[1] + 52)
     legacy_point = frame_geometry.to_legacy_point(point)
     assert legacy_point is not None
     assert frame_geometry.to_render_point(legacy_point) == point
@@ -88,6 +90,9 @@ def test_content_point_projection_is_an_exact_inverse(point):
 
 @pytest.mark.parametrize("point", [(-1, 0), (1920, 486), (12, -1), (12, 1080)])
 def test_outside_content_cannot_project_into_legacy_padding(point):
+    for content in (True, False):
+        with pytest.raises(ValueError):
+            frame_geometry.point_for_capture(point, content_pixels=content)
     assert frame_geometry.to_legacy_point(point) is None
 
 

@@ -903,6 +903,10 @@ class SideStoryStateMachine(StoryStateMachine):
             mode = self._MATCH_MODES.get(name, MATCH_MODE_RAW)
             best = None
             for template in templates:
+                # The map panel is presence-only. Its last 30 columns are
+                # outside the screen in the source asset (x=1790..1949).
+                if self._side_content_pixels and name == "map_panel" and template.shape[:2] == (290, 160):
+                    template = template[:, :130]
                 # ⚠️ 非文字锚点保持 ``find_template``：``locate_with_fallback``
                 # 还会激活 ``core/matcher`` 里按**锚点名**登记的平滑/缩放兜底，
                 # 而 `battle_clear` / `battle_turn_bar` / `result_title` 这些同名

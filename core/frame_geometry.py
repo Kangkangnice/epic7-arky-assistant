@@ -62,6 +62,13 @@ def to_legacy_point(point: tuple[int, int]) -> tuple[int, int] | None:
     return None
 
 
+def point_for_capture(point: tuple[int, int], *, content_pixels: bool) -> tuple[int, int]:
+    """Keep physical targets unchanged and project only for archived replays."""
+    if not is_content_point(point):
+        raise ValueError("point outside game content")
+    return point if content_pixels else (point[0], point[1] + LEGACY_TOP)
+
+
 @dataclass(frozen=True, slots=True)
 class ContentROI:
     """A local pixel window and its origin in game coordinates, not desktop coordinates."""

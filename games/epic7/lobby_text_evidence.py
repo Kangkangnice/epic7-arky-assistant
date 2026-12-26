@@ -142,12 +142,12 @@ def battle_content_region() -> tuple[int, int, int, int]:
 
 def _match_battle_window(
     roi: frame_geometry.ContentROI, template: np.ndarray, *,
-    trace_source: ExactTextTraceSource | None = None,
+    trace_source: ExactTextTraceSource | None = None, white_text: bool = False,
 ) -> Match | None:
     height, width = roi.pixels.shape[:2]
     match = confirm_text_template(
         roi.pixels, template, (0, 0, width, height), "战斗", (width, height),
-        threshold=_BATTLE_THRESHOLD, trace_source=trace_source,
+        threshold=_BATTLE_THRESHOLD, trace_source=trace_source, white_text=white_text,
     )
     if match is None:
         return None
@@ -177,8 +177,8 @@ def locate_battle_in_unpadded_render(render: np.ndarray, template: np.ndarray) -
 
 def locate_battle_in_render(render: np.ndarray, template: np.ndarray) -> Match | None:
     """Read only Battle evidence from a raw game frame; never authorize input."""
-    roi = frame_geometry.render_roi_for_legacy_region(render, _BATTLE_REGION)
-    return _match_battle_window(roi, template) if roi is not None else None
+    roi = frame_geometry.read_content_roi(render, BATTLE_CONTENT_REGION)
+    return _match_battle_window(roi, template, white_text=True)
 
 
 def locate_battle_on_content(

@@ -57,7 +57,7 @@ def test_archived_expedition_entry_is_distinct_from_season_page(navigator, name,
         assert frame_geometry.to_render_point(candidate.center) == (center[0], center[1] - 52)
 
 
-def test_expedition_entry_keeps_local_padding_not_the_full_canvas(navigator, monkeypatch):
+def test_expedition_entry_reads_only_visible_columns(navigator, monkeypatch):
     legacy = read_rgb_fixture(FIXTURES / CASES[1][0], crop_to_reference=False)
     raw = frame_geometry.render_view(legacy).copy()
     region = navigator._REGIONS["expedition_entry"]
@@ -70,11 +70,11 @@ def test_expedition_entry_keeps_local_padding_not_the_full_canvas(navigator, mon
         result = original(frame, box, **kwargs)
         assert result is not None and box == region
         observed.append(result.pixels.shape)
-        x, y, w, h = box
-        np.testing.assert_array_equal(result.pixels, legacy[y:y + h, x:x + w])
+        assert np.shares_memory(result.pixels, raw)
+        np.testing.assert_array_equal(result.pixels, raw[188:448, 400:])
         return result
 
     monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", record)
     monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
     assert navigator._locate(raw, "expedition_entry", content_render=raw) is not None
-    assert observed == [(260, 1580, 3)]
+    assert observed == [(260, 1520, 3)]

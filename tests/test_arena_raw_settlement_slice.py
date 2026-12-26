@@ -467,9 +467,9 @@ def test_candidate_tab_switch_uses_positive_active_tab_and_one_reference_point(b
             assert action is None
         else:
             assert action is not None
-            assert action.point == arena.arena_tab_point(wanted)
             expected_native = (1661, 326) if wanted == "npc" else (1661, 176)
-            assert frame_geometry.to_render_point(action.point) == expected_native
+            assert action.content_pixels and action.point == expected_native
+            assert frame_geometry.to_render_point(arena.arena_tab_point(wanted)) == expected_native
             assert machine.action_source_visible(raw, action) == legacy.action_source_visible(
                 legacy_frame, action,
             )

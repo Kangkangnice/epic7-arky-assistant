@@ -1367,9 +1367,21 @@ def test_knights_donation_original_preserves_pc_receipts_and_stock_guard(fixture
         native = spec.build_content_machine(TEMPLATES, spec.default_state)
         assert legacy.observe_page(frame) == native.observe_page(content)
         decision = native.next_action(content)
-        assert decision == legacy.next_action(frame)
-        assert decision is not None
-        assert (decision.name, decision.point) == expected
+        previous = legacy.next_action(frame)
+        assert previous is not None and (previous.name, previous.point) == expected
+        assert decision is not None and decision.content_pixels
+        assert (decision.name, decision.point) == (expected[0], frame_geometry.to_render_point(expected[1]))
+        assert replace(decision, point=previous.point, content_pixels=False, reason=previous.reason) == previous
+        if decision.name == "scroll-support":
+            from unittest.mock import Mock
+            from auto_game_unified.games.epic7.knights_donation import KnightsDonationRunner
+
+            runtime = Mock()
+            runner = KnightsDonationRunner(native, runtime)
+            runner._after_action_click(decision)
+            runtime.swipe.assert_called_once_with(
+                (1036, 848), (1036, 548), 400, "knights-support-scroll", content_pixels=True,
+            )
 
 
 def _replay_knights_donation(monkeypatch, tmp_path, backend, *, raw):

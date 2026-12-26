@@ -1395,7 +1395,7 @@ class NavigationTests(unittest.TestCase):
             "「前往活动页」排到了选中那一行前面",
         )
         gate = steps[anchors.index("web_activity_gate")]
-        self.assertEqual((1722, 985), gate.fixed_point)
+        self.assertEqual((1722, 933), gate.fixed_point)
         self.assertIn("web_activity_list", gate.targets)
         self.assertIsNone(
             gate.scroll_before_retry,
@@ -1460,7 +1460,7 @@ class NavigationTests(unittest.TestCase):
                 source_screen=slid,
                 fixed_point=gate.fixed_point,
             )
-            self.assertEqual([gate.fixed_point], clicks)
+            self.assertEqual([(1722, 985)], clicks)
 
     def test_activity_menu_row_is_tracked_wherever_the_menu_grows(self):
         """左列入口随活动数量漂移：两张真实帧从 y=460 到 686（+226px），窄区 y=400~580 无法覆盖，模板分数 0.9145。两帧均须识别活动页且定位随行移动。"""
@@ -2835,7 +2835,7 @@ class NavigationTests(unittest.TestCase):
         observation = navigator.observe(tower_home)
         self.assertEqual("tower_home", observation.name)
 
-    def test_content_route_home_keeps_full_legacy_local_search_at_right_edge(self):
+    def test_content_route_home_keeps_visible_pixels_at_right_edge(self):
         from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE
         from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
         from auto_game_unified.games.epic7.template_paths import TemplateDir
@@ -2859,9 +2859,16 @@ class NavigationTests(unittest.TestCase):
                             x, y = width - template_width + clipped, 968 - LEGACY_TOP
                             render[y:y + template_height, x:] = template[:, :template_width - clipped]
                             legacy = navigator._locate(embed_render_frame(render), name)
+                            visible = navigator._locate(render, name, content_render=render)
                             if clipped == 1:
                                 self.assertIsNotNone(legacy)
-                            self.assertEqual(legacy, navigator._locate(render, name, content_render=render))
+                                self.assertIsNotNone(visible)
+                                self.assertGreaterEqual(visible.score, 0.82)
+                                self.assertEqual(visible.center, (legacy.center[0] - 1, legacy.center[1]))
+                            else:
+                                # A heavily occluded template cannot use the old
+                                # right margin as evidence for a page transition.
+                                self.assertIsNone(visible)
 
     def test_battle_menu_identity_is_decided_by_which_tab_is_selected(self):
         """五张真实战斗页帧按实际选中标签分别识别三页；仅赛季未选中不能区分一般页与第三页。"""
@@ -3891,8 +3898,10 @@ def test_battle_tab_switch_uses_target_state_when_old_locator_misses(raw, backen
         else ("season_menu", "expedition_season_tab")
     )
     clicks = []
-    landed = iter([destination, destination])
-    rt = Runtime(lambda: next(landed), clicks.append, emit=lambda _: None, raw_landscape_capture=raw)
+    landed = iter([current, destination, destination])
+    rt = Runtime(lambda: next(landed), clicks.append, emit=lambda _: None,
+                 raw_landscape_capture=raw, landscape_input_is_content=raw)
+    current = rt.capture()
     nav = Epic7Navigator(build_navigation_templates(TEMPLATES), rt, sleep=lambda _: None)
     original = nav._locate
     fail_once = source == "activity" and target == "general"
@@ -3932,7 +3941,7 @@ def test_battle_tab_switch_uses_target_state_when_old_locator_misses(raw, backen
     assert len(clicks) == 1
     x, y = clicks[0]
     assert (150 <= x <= 230 if target == "general" else 420 <= x <= 520)
-    assert 208 <= y <= 250
+    assert (156 <= y <= 198) if raw else (208 <= y <= 250)
     assert wait_for == (["battle_other_menu"] if source == "activity" and target == "general" else [])
 
 
@@ -4318,8 +4327,9 @@ def test_original_activity_scan_rechecks_page_before_every_swipe(backend, transi
     if transition in ("initial_wrong_page", "already_selected"):
         assert swipes == []
     else:
+        assert (ACTIVITY_SCROLL_START_Y, ACTIVITY_SCROLL_END_Y) == (448, 848)
         assert swipes == [(
-            frame_geometry.to_render_point((ACTIVITY_SCROLL_X, ACTIVITY_SCROLL_START_Y)),
-            frame_geometry.to_render_point((ACTIVITY_SCROLL_X, ACTIVITY_SCROLL_END_Y)),
+            (ACTIVITY_SCROLL_X, ACTIVITY_SCROLL_START_Y),
+            (ACTIVITY_SCROLL_X, ACTIVITY_SCROLL_END_Y),
             ACTIVITY_SCROLL_MS,
         )]

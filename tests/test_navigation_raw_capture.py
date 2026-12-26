@@ -193,3 +193,23 @@ def test_raw_shop_navigation_requires_full_foreground_observer(templates, fixtur
     reference, _ = _navigator(templates, lambda: archived, raw=False)
     assert (reference.observe(archived).name == "shop_refresh") is is_shelf
     assert raw.observe(original) == reference.observe(archived)
+
+
+@pytest.mark.parametrize(("mode", "expected"), [("tower", (1000, 368)), ("community", (1722, 933))])
+def test_raw_navigation_uses_calibrated_content_targets(templates, monkeypatch, mode, expected):
+    from unittest.mock import patch
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+
+    step, = [step for step in MODE_SPECS[mode].navigation_plan.steps if step.fixed_point]
+    assert step.fixed_point == expected
+    source = "expedition_season_menu" if mode == "tower" else "activity_web_promo_glow_moved_live_20261007"
+    image = frame_geometry.render_view(fixture(source))
+    navigator, click = _navigator(templates, lambda: image.copy(), raw=True)
+    monkeypatch.setattr(navigator, "observe", lambda _: navigation.PageObservation(step.targets[0], 1.0))
+    with patch.object(navigator.runtime, "click", wraps=navigator.runtime.click) as send:
+        navigator._transition(
+            step.source, step.targets, step.anchor, step.label,
+            source_screen=navigator.runtime.capture(), fixed_point=step.fixed_point,
+        )
+        send.assert_called_once_with(expected, step.label, content_pixels=True)
+    click.assert_called_once_with(expected)

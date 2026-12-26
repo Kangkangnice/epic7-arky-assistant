@@ -232,13 +232,52 @@ class StanceContentTests(unittest.TestCase):
             calls["press_esc"],
             f"应当有 2 处 ESC 经过验收，实际 {calls['press_esc']} 处",
         )
-        # 6 道「这一招在这个页面上还有没有用」的闸门，与 6 处点击一一对应：
-        # 只要有分支能点，它就得能被停用（见上面的第 4 条）。
-        self.assertEqual(
-            6,
-            calls["is_retired"],
-            f"6 个点击分支都该先查停用表，实际 {calls['is_retired']} 处",
+        # 六个原点击入口与原停用闸门继续一一对应；首任务中心探测是一次性
+        # 独立输入，复用「打开快捷菜单」停用作为额外否决，不能替代任何原闸门。
+        verifier_calls = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "verifier"
+        ]
+        act_names = collections.Counter(
+            ast.literal_eval(node.args[0])
+            for node in verifier_calls if node.func.attr == "act"
         )
+        retired_names = collections.Counter(
+            ast.literal_eval(node.args[0])
+            for node in verifier_calls if node.func.attr == "is_retired"
+        )
+        probe_guards = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.If)
+            and any(
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Attribute)
+                and isinstance(child.func.value, ast.Name)
+                and child.func.value.id == "runtime"
+                and child.func.attr == "click"
+                and len(child.args) >= 2
+                and isinstance(child.args[1], ast.Constant)
+                and child.args[1].value == "opening-resume-probe"
+                for statement in node.body if isinstance(statement, ast.With)
+                for child in ast.walk(statement)
+            )
+        ]
+        self.assertEqual(1, len(probe_guards))
+        probe_veto = [
+            node for node in ast.walk(probe_guards[0].test)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "verifier"
+            and node.func.attr == "is_retired"
+        ]
+        self.assertEqual(1, len(probe_veto))
+        self.assertEqual("打开快捷菜单", ast.literal_eval(probe_veto[0].args[0]))
+        self.assertEqual(act_names + collections.Counter({"打开快捷菜单": 1}), retired_names)
         self.assertEqual(
             {"act", "press_esc", "is_retired"},
             set(calls),

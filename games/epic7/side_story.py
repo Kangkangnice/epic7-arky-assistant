@@ -79,6 +79,7 @@ from auto_game_unified.games.epic7.story import (
     build_story_templates,
     state_label,
 )
+from auto_game_unified.games.epic7.route_action import coordinate_kwargs
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
@@ -840,6 +841,24 @@ class SideStoryStateMachine(StoryStateMachine):
         self._countdown_payload: dict[str, Any] | None = None
         # 免费F角标只在外部入口页首次读取；True/False为观察结果，None为未观察。
         self.moonlight_free: bool | None = None
+
+    _CONTENT_SOURCE_ACTIONS = StoryStateMachine._CONTENT_SOURCE_ACTIONS | {"enter_event_story"}
+
+    @property
+    def _action_content_pixels(self) -> bool:
+        return self._side_content_pixels
+
+    def _capture_point(self, name: str, point: tuple[int, int]) -> tuple[int, int]:
+        if (
+            not self._side_content_pixels
+            or name in self._CONTENT_SOURCE_ACTIONS
+            or name.startswith("pan_map_")
+        ):
+            return point
+        physical = to_render_point(point)
+        if physical is None:
+            raise UnrecognizedScreen("支线故事动作点落在游戏内容之外")
+        return physical
 
     # ── 判据 ────────────────────────────────────────────────────────────────
 
@@ -1986,7 +2005,7 @@ class SideStoryStateMachine(StoryStateMachine):
             target_states=(StoryState.STAGE,),
         )
 
-        return replace(action, content_pixels=self._side_content_pixels)
+        return action
 
     def _map_settled(self, screen: np.ndarray) -> bool:
         """走路结束判定：地图中部内容区连续 ``_SETTLE_STREAK_NEED`` 帧几乎不变。
@@ -2255,9 +2274,9 @@ class SideStoryRunner(StoryRunner):
                 self.runtime.swipe(start, action.point, _PAN_DURATION_MS, action.name)
             return
         if action.name.startswith("pick_node_"):
-            self.runtime.click(action.point, action.name)
+            self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
             self.sleep(_NODE_DOUBLE_TAP_GAP_SECONDS)
-            self.runtime.click(action.point, f"{action.name}_2")
+            self.runtime.click(action.point, f"{action.name}_2", **coordinate_kwargs(action))
             return
         super()._perform_action(action)
 

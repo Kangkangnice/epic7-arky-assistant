@@ -691,6 +691,22 @@ class StoryStateMachine:
     def _confirm_page(self, page: str) -> None:
         self._confirmed_page = page
 
+    # 这几个动作的落点已直接按原图物理像素给出，其余动作仍是旧参考画布坐标。
+    _CONTENT_SOURCE_ACTIONS = frozenset({"skip", "skip_confirm", "team_scroll"})
+
+    @property
+    def _action_content_pixels(self) -> bool:
+        return self._content_pixels
+
+    def _capture_point(self, name: str, point: tuple[int, int]) -> tuple[int, int]:
+        """把参考坐标动作点收口到当前坐标域；原图模式越界即拒绝下发。"""
+        if not self._content_pixels or name in self._CONTENT_SOURCE_ACTIONS:
+            return point
+        physical = frame_geometry.to_render_point(point)
+        if physical is None:
+            raise UnrecognizedScreen("主线动作点落在游戏内容之外")
+        return physical
+
     def _action(
         self,
         name: str,
@@ -705,8 +721,8 @@ class StoryStateMachine:
         self._confirm_page(source_page)
         return StoryAction(
             name=name,
-            point=point,
-            content_pixels=self._content_pixels and name in ("skip", "skip_confirm", "team_scroll"),
+            point=self._capture_point(name, point),
+            content_pixels=self._action_content_pixels,
             source_page=source_page,
             target_pages=target_pages,
             advance_any=advance_any,

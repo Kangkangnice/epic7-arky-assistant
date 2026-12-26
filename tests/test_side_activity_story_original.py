@@ -91,7 +91,7 @@ def test_side_story_original_period_actions_keep_physical_targets(backend):
             frame = fixture(name)
             expected = legacy.next_action(frame)
             actual = native.next_action(frame_geometry.render_view(frame))
-            if expected is not None and expected.name in ("skip", "skip_confirm"):
+            if expected is not None:
                 expected = replace(expected, point=frame_geometry.to_render_point(expected.point), content_pixels=True)
             assert actual == expected, name
         assert legacy.completed_cycles == native.completed_cycles == 4

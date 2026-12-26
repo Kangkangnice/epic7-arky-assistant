@@ -735,8 +735,10 @@ def test_original_countdown_clicks_match_exact_legacy_positions(name):
         assert current is None
     else:
         assert current is not None
-        assert (current.name, current.point) == (prior.name, prior.point)
-        assert frame_geometry.to_render_point(current.point) is not None
+        assert current.name == prior.name
+        assert current.point == frame_geometry.to_render_point(prior.point)
+        assert current.content_pixels is True
+        assert frame_geometry.is_content_point(current.point)
 
 
 @_NEEDS_OCR

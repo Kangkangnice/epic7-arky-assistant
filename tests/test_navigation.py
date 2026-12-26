@@ -11,6 +11,7 @@ from auto_game_unified.core import matcher
 from auto_game_unified.core.matcher import find_best_template, find_template
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.arena import build_arena_evidence
+from auto_game_unified.games.epic7.evidence.tower import build_tower_evidence
 from auto_game_unified.games.epic7 import story as story_module
 from auto_game_unified.games.epic7.global_popups import SharedNoticeCloseUnconfirmed
 from auto_game_unified.games.epic7.activity_column import ACTIVITY_SCROLL_STEP
@@ -2469,6 +2470,8 @@ class NavigationTests(unittest.TestCase):
                     "challenge",
                     "battle_start",
                     "confirm",
+                    "tower_home",
+                    "home_enter",
                 }
             ),
             matcher.SMOOTH_FALLBACK_ANCHORS,
@@ -2476,13 +2479,12 @@ class NavigationTests(unittest.TestCase):
         for anchor in matcher.SMOOTH_FALLBACK_ANCHORS:
             if anchor in Epic7Navigator._REGIONS:
                 continue
-            # 其余名字属于路线层的判据（与导航共用同一张图、同一套名单），
-            # 必须能在竞技场证据里找得到，否则就是写错了名字。
-            self.assertIn(
-                anchor,
-                build_arena_evidence(TEMPLATES).atoms,
-                f"名单里的 {anchor} 在导航与竞技场证据里都不存在",
+            # 其余名称归属于路线证据画像，不另建平台逻辑。
+            route_atoms = (
+                set(build_arena_evidence(TEMPLATES).atoms)
+                | set(build_tower_evidence(TEMPLATES / "tower").atoms)
             )
+            self.assertIn(anchor, route_atoms)
 
     def test_the_smooth_fallback_never_rescues_a_page_where_the_button_is_absent(self):
         """兜底是「换把尺子」，不是「放宽判定」：按钮不在的页面照样认不出来。"""

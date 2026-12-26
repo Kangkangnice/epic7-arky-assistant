@@ -2001,13 +2001,17 @@ class HeroListTransitionTests(unittest.TestCase):
         m = machine(verify_filter=True)
         screen = fixture("list_no_reddot")
 
-        # 2026-12-01：分类改用 `_rating_score` 分档后，`_is_max_rating` 每次
-        # `next_action` 只被问一次（用于收尾原因），所以这里按一次一拍给序列。
-        with patch.object(m, "_is_max_rating", side_effect=(True, False)):
+        # 身份来自静态内容，识别评级变化不应改变卡片身份。
+        with patch.object(
+            m, "_classify_current_hero", side_effect=(SafetyClass.SSS, SafetyClass.NON_SSS)
+        ):
             first = m.next_action(screen)
             second = m.next_action(screen)
 
         self.assertEqual(first.name, second.name)
+        self.assertEqual(first.in_page_evidence, second.in_page_evidence)
+        self.assertIs(first.card_rating, SafetyClass.SSS)
+        self.assertIs(second.card_rating, SafetyClass.NON_SSS)
         self.assertIn("当前英雄为SSS", first.reason)
         self.assertIn("当前英雄非SSS但刻印按钮无红点", second.reason)
 

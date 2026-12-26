@@ -228,7 +228,7 @@ class RouteInfo:
 
     @property
     def selectable(self) -> bool:
-        """界面上还能不能勾选；暂时停用或暂停的路线不参与执行。"""
+        """界面上还能不能勾选；已过期、暂时停用或暂缓的路线不参与执行。"""
         return not self.expired and not self.paused and not self.hidden
 
     @property

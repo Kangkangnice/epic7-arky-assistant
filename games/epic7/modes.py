@@ -772,7 +772,7 @@ TRANSITION_EXEMPT = {
         "来源/目标合同缺任一**直接 raise**，且目标页要连续两帧才算转场成功。"
     ),
     "shop_refresh": (
-        "自带独立主循环，验收靠自己的 `_wait_stable` / `_open_with_retry`："
+        "自带独立主循环，验收靠自己的 `_wait_stable` / `_open_and_wait`："
         "每次购买或刷新都「点完等到目标页稳定」才放行，不经过基类的转场账本。"
     ),
     "repeat": (
@@ -1235,7 +1235,7 @@ MODE_SPECS = {
             empty_states=(),
             # 未开基类开关：自带主循环，靠 _wait_stable / _open_and_wait
             # 等目标页稳定，不经过基类转场账本（理由见 TRANSITION_EXEMPT）。
-            action_evidence="自有 _wait_stable/_open_with_retry",
+            action_evidence="自有 _wait_stable/_open_and_wait",
         ),
     ),
     "activity_story": ModeSpec(
@@ -2011,8 +2011,8 @@ CONCLUSION_GATE_DECLARATION = {
         "结论门槛仍在 ``ModeRunnerBase``。"
     ),
     "shop_refresh": (
-        "不是「每帧下一结论」的形态：全程靠 ``_wait_stable`` / ``_observe_stable`` "
-        "先等画面稳定再判定，认不出也只有**超时之后**才失败，不存在单帧收工。"
+        "自带独立主循环：``_wait_stable`` 与 ``_open_and_wait`` 分别验证页面和确认弹窗，"
+        "货架到位与交易回执按路线自身证据判断；未知画面不作为业务完成结论。"
     ),
 }
 

@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from auto_game_unified.core.pc_window import (
     PC_INPUT_BACKGROUND,
     PC_INPUT_FOREGROUND,
 )
+from auto_game_unified.desktop import catalog
 from auto_game_unified.desktop.catalog import route_by_name
 from auto_game_unified.desktop.controller import DesktopController
 from auto_game_unified.desktop.session import SessionState
@@ -77,6 +80,40 @@ class DesktopControllerTest(unittest.TestCase):
 
         c.toggle("story", True)
         self.assertEqual(c.selection, ["story"])
+
+    def test_expired_route_is_blocked_without_restoring_a_retired_route(self) -> None:
+        """模拟一个过期卡片，保留通用过期语义的选择、恢复和执行准入回归。"""
+        mode = "pet_adoption"
+        routes = tuple(
+            replace(route, expired=True) if route.mode == mode else route
+            for route in catalog.ROUTES
+        )
+        with patch.object(catalog, "ROUTES", routes):
+            route = route_by_name(mode)
+            self.assertTrue(route.display_label.endswith("（已结束）"))
+            self.assertEqual(route.disabled_hint, "活动已结束，暂不可使用")
+            self.assertFalse(route.selectable)
+
+            worker = _RecordingWorker()
+            c = DesktopController(worker=worker)
+            c.toggle(mode, True)
+            self.assertEqual(c.selection, [])
+            c.apply_session(SessionState(selection=(mode, "arena")))
+            self.assertEqual(c.selection, ["arena"])
+            c.select_group(route.group)
+            self.assertNotIn(mode, c.selection)
+            self.assertIn("arena", c.selection)
+
+            # 绕过卡片直接指定执行计划也不能运行过期路线。
+            c.selection = [mode, "arena"]
+            c.preflight_report = SimpleNamespace(can_start=True)
+            c.start()
+            self.assertEqual(worker.requests[0].modes, ("arena",))
+            self.assertTrue(any("已结束" in notice for notice in worker.notices))
+
+            c.selection = [mode]
+            with self.assertRaisesRegex(RuntimeError, "已结束"):
+                c.resolve_plan()
 
     def test_retired_event_is_absent_and_dropped_from_old_sessions(self) -> None:
         """曾保存的旧路线只作未知键清洗，不重新注册或阻塞现役路线。"""

@@ -2679,7 +2679,9 @@ def test_failed_route_keeps_only_opted_in_confirmed_progress():
 
 # Frozen #157 rollout baseline at 78619626: these routes still lack an explicitly
 # paired route-specific result fixture in this gate. Not a claim about gameplay
-# verification. Do not add a new route to this exemption.
+# verification. Do not add a new route to this exemption. Retired route keys
+# remain part of this frozen snapshot; the validation below only uses current
+# registry keys, so they do not register or exempt any current route.
 _LEGACY_RESULT_CASE_GAPS = frozenset({
     "achievement",
     "activity_story",

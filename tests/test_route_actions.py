@@ -141,5 +141,12 @@ def test_hero_synthesis_no_longer_drifts_from_the_contract_field_names():
     assert "source_observation" not in names, (
         "英雄合成又冒出 source_observation 了 —— 同页证据要用基类字段 in_page_evidence"
     )
-    # 自造字段只剩 transition_kind（这个是本路线特有的，不是契约字段）。
-    assert names - set(DEFAULTED_FIELDS) - {"name", "point"} == {"transition_kind"}
+    # 路线专用字段只保留动作变化类型及结构化卡片评级；同页证据仍用公共字段。
+    assert names - set(DEFAULTED_FIELDS) - {"name", "point"} == {
+        "transition_kind",
+        "card_rating",
+    }
+    assert hero_synthesis.HeroAction("x", (1, 2)).card_rating is hero_synthesis.SafetyClass.UNKNOWN
+    assert hero_synthesis.HeroAction(
+        "x", (1, 2), card_rating=hero_synthesis.SafetyClass.SSS,
+    ).card_rating is hero_synthesis.SafetyClass.SSS

@@ -86,6 +86,10 @@ ARENA_QUICK_WAIT_FIRE_BOX = (250, 780, 1400, 175)  # x, y, w, h
 ARENA_QUICK_WAIT_FIRE_MIN_RATIO = 0.35
 ARENA_QUICK_WAIT_FIRE_HSV = ((5, 120, 120), (35, 255, 255))
 
+# 「每周」短文字的共享识别区；回执亮度仍读取完整标题区域。
+WEEKLY_REWARD_TITLE_REGION = (22, 670, 95, 60)
+WEEKLY_REWARD_READABLE_REGION = (10, 670, 220, 60)
+
 REGIONS = {
     "list_ready": (700, 900, 520, 250),
     "challenge": (700, 930, 520, 202),
@@ -116,7 +120,7 @@ REGIONS = {
     # 每周对战奖励：左侧「配置防御队」上方的「每周对战奖励」标题。
     # 宝石会随可领状态变色，次数文字也会变化，且二者并非标题点击位。
     # 所以只有标题做页面定位，能不能领全靠红点像素（evidence 里 WEEKLY_REWARD_DOT_*）。
-    "weekly_reward_title": (10, 670, 220, 60),
+    "weekly_reward_title": WEEKLY_REWARD_TITLE_REGION,
     # 快速战斗：结算页 / 次数用尽购买弹窗 / 右侧闪电入口与「+」角标。
     # 等待页不走模板（判据见 ARENA_QUICK_WAIT_* 与 quick_wait_frame_scores）。
     "quick_result_confirm": ARENA_QUICK_RESULT_CONFIRM_REGION,
@@ -415,7 +419,7 @@ def weekly_reward_title_bright_pixels(
     content_pixels: bool = False,
 ) -> int:
     """「每周对战奖励」标题里的白字像素数；整屏压暗 / 断网遮罩时为 0。"""
-    region = REGIONS["weekly_reward_title"]
+    region = WEEKLY_REWARD_READABLE_REGION
     if content_pixels:
         if reference_size != frame_geometry.REFERENCE_SIZE:
             raise ValueError("original Arena reward ROI requires declared reference geometry")

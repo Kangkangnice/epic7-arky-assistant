@@ -1540,3 +1540,35 @@ class BattleStartLandingPointIsSharedTests(unittest.TestCase):
         blank = np.zeros_like(recorded_pc_screen(self.FRAMES[0]))
         with self.assertRaises(RuntimeError):
             machine.next_action(blank)
+
+
+class SharedFloorTextTests(unittest.TestCase):
+    def test_floor_team_text_scope_and_original_geometry(self):
+        from unittest.mock import patch
+        from auto_game_unified.core.frame_geometry import render_view
+        from auto_game_unified.core.matcher import configure_overseas_text, overseas_text_scope
+        from auto_game_unified.games.epic7 import tower as tower_module
+
+        for backend, overseas in (("pc", False), ("emulator", True), ("emulator", False)):
+            for content in (False, True):
+                with self.subTest(backend=backend, overseas=overseas, content=content):
+                    with matching_backend(backend), overseas_text_scope():
+                        configure_overseas_text(overseas)
+                        machine = TowerStateMachine(
+                            build_tower_templates(TEMPLATES_DIR),
+                            initial_state=TowerState.FLOOR_LIST, content_pixels=content,
+                        )
+                        for name in ("floor_list", "floor_list_2", "floor_list_alt"):
+                            screen = recorded_screen(name)
+                            if content:
+                                screen = render_view(screen)
+                            with patch.object(tower_module, "locate_with_fallback",
+                                              wraps=tower_module.locate_with_fallback) as locate:
+                                self.assertTrue(machine.is_in_state(screen, TowerState.FLOOR_LIST))
+                                self.assertTrue(locate.call_args.kwargs["text"])
+                            self.assertEqual("select-team", machine.next_action(screen).name)
+                        for name in ("team", "team_next_floor", "home"):
+                            screen = recorded_screen(name)
+                            if content:
+                                screen = render_view(screen)
+                            self.assertFalse(machine.is_in_state(screen, TowerState.FLOOR_LIST))

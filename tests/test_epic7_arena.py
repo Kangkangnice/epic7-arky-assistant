@@ -552,6 +552,7 @@ class Epic7ArenaWeeklyRewardTests(unittest.TestCase):
         """每周奖励点击落点必须位于青蓝宝石图案内，不能落到次数文字或背景。反例落点 (245,696) 距宝石 74px；宝石蓝通道较红通道高 100 以上。"""
         screen = load_fixture("weekly_reward_claimable_live_20261117")
         x, y = self.machine.next_action(screen).point
+        self.assertEqual((319, 709), (x, y))
 
         def blue_minus_red(point: tuple[int, int]) -> float:
             patch = screen[point[1] - 6 : point[1] + 6, point[0] - 6 : point[0] + 6]

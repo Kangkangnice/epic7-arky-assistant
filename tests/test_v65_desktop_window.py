@@ -1445,6 +1445,81 @@ def _use_qt_window_state_on_windows_offscreen(window, monkeypatch):
         )
 
 
+@pytest.mark.parametrize("accept", [False, True])
+def test_running_close_confirm_preserves_stop_and_export(desktop_window, monkeypatch, accept):
+    from unittest.mock import Mock
+    from zipfile import ZipFile
+
+    from auto_game_unified.desktop import session
+    from auto_game_unified.desktop.worker import WorkerController, WorkerEvent
+
+    window = desktop_window
+    window._poll_timer.stop()
+    window._enter_floating_mode((("arena", "竞技场"),))
+    window._return_to_main_window()
+    window.floating.note_line("每日任务进度：arena started")
+    running = True
+    packaging = False
+    stop = Mock()
+    confirm = Mock(return_value=accept)
+
+    with monkeypatch.context() as active:
+        active.setattr(WorkerController, "running", property(lambda _: running))
+        active.setattr(WorkerController, "finalizing", property(lambda _: packaging))
+        active.setattr(window.controller, "stop", stop)
+        active.setattr(window, "_confirm_stop_and_exit", confirm)
+
+        assert not window.close()
+        confirm.assert_called_once()
+        assert window.isVisible()
+        assert not window.floating.panel.isVisible()
+        if not accept:
+            stop.assert_not_called()
+            assert not window._close_after_report
+            assert not window._stop_requested_by_user
+            return
+
+        stop.assert_called_once()
+        assert window._close_after_report
+        assert window._stop_requested_by_user
+        assert not window.start_button.isEnabled()
+        assert not window.close()
+        confirm.assert_called_once()
+        stop.assert_called_once()
+
+        running = False
+        packaging = True
+        window._poll_worker()
+        assert window.isVisible()
+        report = window.data_root / "reports" / "E7-20261210-1300-FFFA.zip"
+        report.parent.mkdir(exist_ok=True)
+        with ZipFile(report, "w") as archive:
+            archive.writestr("metadata.json", '{"run":"stop"}')
+        window.worker._events.put(WorkerEvent(
+            "finished", "运行停止", exit_code=130,
+            finished_output=("每日任务汇总：竞技场 —",), finished_report=report,
+        ))
+        packaging = False
+        window._poll_worker()
+        assert not window.isVisible()
+        assert window._closing
+        last = session.load(window._session_path).last_run
+        assert last.report_name == report.name
+
+
+def test_running_exit_dialog_exposes_explicit_actions(desktop_window, monkeypatch):
+    from qfluentwidgets import MessageBox
+
+    def inspect(box):
+        assert box.yesButton.text() == "停止并退出"
+        assert box.cancelButton.text() == "取消"
+        assert box.cancelButton.isDefault()
+        return 0
+
+    monkeypatch.setattr(MessageBox, "exec", inspect)
+    assert not desktop_window._confirm_stop_and_exit()
+
+
 def test_manual_minimize_return_restores_previous_page(desktop_window, monkeypatch):
     from PySide6.QtWidgets import QApplication
     from auto_game_unified.desktop.worker import WorkerController

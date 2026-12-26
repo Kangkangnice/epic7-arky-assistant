@@ -478,6 +478,7 @@ class TowerStateMachine:
             # 比对口径由证据画像声明（`auto_off` 是背景无关的白掩膜，其余是原样 RGB）。
             # 这里**只转发**，不在路线里复刻预处理 —— 复刻就是把同一个判据抄成两份。
             mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
+            text=name == "floor_select_team",
         )
         # 双端共享标题平滑复核及文字确认；上方白描边约束仅用于 PC 渲染。
         if match is not None:

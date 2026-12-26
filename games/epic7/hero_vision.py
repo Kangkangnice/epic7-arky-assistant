@@ -21,6 +21,7 @@ from auto_game_unified.core.matcher import (
     Match,
     best_match,
     find_template,
+    locate_with_fallback,
     measure_template_score,
 )
 from auto_game_unified.core.recognition_trace import trace_reference_window
@@ -246,21 +247,27 @@ class HeroVisionMixin:
         template = getattr(self.templates, name)
         threshold = self._threshold(name) if threshold is None else threshold
         region = self._region(name) if region_override is None else region_override
+        if name in ("transmit_reward_title", "transmit_reward_close"):
+            return self._match_reference(screen, template, threshold, region, text_name=name)
         return self._match_reference(screen, template, threshold, region)
 
     def _match_reference(
         self, screen: np.ndarray, template: np.ndarray, threshold: float,
-        region: tuple[int, int, int, int],
+        region: tuple[int, int, int, int], *, text_name: str | None = None,
     ) -> Match | None:
+        def locate(
+            pixels: np.ndarray, box: tuple[int, int, int, int], size: tuple[int, int],
+        ) -> Match | None:
+            if text_name is not None:
+                return locate_with_fallback(
+                    text_name, pixels, template, threshold, region=box, reference_size=size, text=True,
+                )
+            return find_template(pixels, template, threshold, region=box, reference_size=size)
         if not self._content_pixels:
-            return find_template(
-                screen, template, threshold, region=region, reference_size=self._REFERENCE_SIZE,
-            )
+            return locate(screen, region, self._REFERENCE_SIZE)
         with trace_reference_window(screen, screen, region) as crop:
             h, w = crop.shape[:2]
-            match = find_template(
-                crop, template, threshold, region=(0, 0, w, h), reference_size=(w, h),
-            )
+            match = locate(crop, (0, 0, w, h), (w, h))
         if match is None:
             return None
         x, y = match.center[0] + region[0], match.center[1] + region[1]

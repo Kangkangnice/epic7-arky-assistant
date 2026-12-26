@@ -138,7 +138,10 @@ class UnknownPopupObserver:
             now=lambda: runtime.now(),
             find_close=lambda screen: runtime.find_unknown_popup(screen),
             retain=lambda context, screen: runtime.retain_unknown_popup(context, screen),
-            click=lambda point, action: runtime.click(point, action),
+            click=lambda point, action: runtime.click(
+                point, action,
+                **({"content_pixels": True} if runtime.raw_landscape_capture else {}),
+            ),
         )
 
     def reset(self) -> None:

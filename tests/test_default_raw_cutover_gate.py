@@ -13,7 +13,7 @@ import pytest
 from auto_game_unified import main
 from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.desktop.catalog import ROUTES
 from auto_game_unified.games.epic7 import battle_controls
 from auto_game_unified.games.epic7.modes import MODE_SPECS
@@ -319,3 +319,16 @@ def test_top_edge_readers_use_only_game_pixels(monkeypatch, reader):
             band[:count] = 255
             raw[:113, 1780:] = band.reshape(113, 140, 3)
             assert battle_controls.battle_scene_visible_content(raw) is expected
+
+
+def test_default_raw_runtime_rejects_undeclared_reference_point(monkeypatch, tmp_path, backend):
+    raw = frame_geometry.render_view(_frame("epic7_sanctuary", "home")).copy()
+    _forbid_full_canvas(monkeypatch)
+    runtime, window = _runtime(monkeypatch, tmp_path, backend, raw)
+    runtime.capture()
+    with pytest.raises(SceneEvidenceUnconfirmed, match="坐标来源"):
+        runtime.click((750, 842), "legacy-action")
+    with pytest.raises(SceneEvidenceUnconfirmed, match="坐标来源"):
+        runtime.swipe((750, 842), (760, 842), 200, "legacy-action")
+    window.click_content.assert_not_called()
+    window.swipe_content.assert_not_called()

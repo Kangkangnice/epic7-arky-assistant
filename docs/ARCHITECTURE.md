@@ -180,7 +180,7 @@ auto_game_unified/
 
 - PC 与模拟器横屏后端默认直接提供 1920 × 1080 游戏内容 RGB，运行期不合成整张补边画布。通过[共享几何](../core/frame_geometry.py)的 `ContentSearchRegion` 和 `read_content_roi` 读取完全位于画面内的只读区域。跨界即拒绝，不补边、不缩放。仍用参考坐标声明的区域取与游戏画面的交集，局部匹配只读真实像素，起点和宽高同时更新。
 - 在小图上独立识别时，用 `roi.content_point(local)` 加一次原点。例如左上角 (500,200)、局部中心 (30,40) 对应 (530,240)。直接使用 `scan_unique_content_template` 或 `find_exact_content_text` 时，返回值已经是整图坐标。
-- 点击、唤醒和拖动按[动作契约](TRANSITION_CONTRACTS.md)传递来源。Runtime 将旧横屏点纵坐标减 52 一次，原图点直接传给后端。越界点不下发，竖屏走社区通道，返回键不受影响。操作诊断分别标记原图点 `game_content_px`、参考点 `legacy_canvas_px` 和社区竖屏点 `community_portrait_px`。
+- 点击、唤醒和拖动按[动作契约](TRANSITION_CONTRACTS.md)传递来源。现役横屏原图动作由路线显式给出 1920×1080 物理点并声明 `content_pixels=True`，Runtime 直接下发；未声明来源的参考坐标在横屏原图通道直接拒绝，不再隐式减 52。历史归档回放使用显式兼容 Runtime，原样接收参考坐标。越界点不下发，竖屏走社区通道，返回键不受影响。操作诊断分别标记原图点 `game_content_px`、识别参考点 `legacy_canvas_px` 和社区竖屏点 `community_portrait_px`。
 - 实跑横屏输入在后端与 Runtime 的有效原图依据绑定；每次发送前复核同一目标、停止请求及有效动作依据，不以固定帧龄拒发正常任务。失败或停止不得恢复旧许可。秘密商店原始帧及同源 PNG 继续由商店专用通道处理。显式双帧试验的限时一次性凭据与默认任务独立。PC 固定点工具仅复用原已授权接收窗口，不能把它的手动选点当作路线视觉依据。
 - 完整 `1982 × 1132` 旧画布只在显式离线工具与历史归档对照中生成（[legacy_frame_archive.py](../tools/legacy_frame_archive.py)），不进入默认路线运行、环境预检或每日段间检查。无法识别原图来源的路径按失败关闭处理，不回落旧坐标。
 - 社区签到的模拟器双通道在路线注册表声明，按已选设备、实际横竖屏及业务页面分派，不要求网页活动阶段的前台窗口属于游戏包。

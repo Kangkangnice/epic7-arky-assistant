@@ -27,6 +27,8 @@ from auto_game_unified.core.matcher import (
 from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.visual_geometry import clipped_round_badge_present
 from auto_game_unified.games.epic7.evidence.hero_synthesis import (
+    IMPRINT_PREVIEW_SSS_REGION,
+    IMPRINT_PREVIEW_SSS_SCALE,
     REFERENCE_SIZE as HERO_REFERENCE_SIZE,
 )
 from auto_game_unified.games.epic7.hero_transition import SafetyClass
@@ -406,6 +408,22 @@ class HeroVisionMixin:
         （连普通英雄都判成 SSS），实测后弃用。
         """
         return self._measure(screen, self.templates.rating_sss, self._region("rating_sss"), mode=MATCH_MODE_RAW)
+
+    def _imprint_preview_is_sss(self, screen: np.ndarray) -> bool:
+        """刻印目标预览已达到 SSS；只复用共享字形和原阈值，不混入当前评级。"""
+        template = self.templates.rating_sss
+        scaled = cv2.resize(
+            template,
+            (
+                round(template.shape[1] * IMPRINT_PREVIEW_SSS_SCALE),
+                round(template.shape[0] * IMPRINT_PREVIEW_SSS_SCALE),
+            ),
+            interpolation=cv2.INTER_CUBIC,
+        )
+        score = self._measure(
+            screen, scaled, IMPRINT_PREVIEW_SSS_REGION, mode=MATCH_MODE_RAW,
+        )
+        return score is not None and math.isfinite(score) and score >= self._threshold("rating_sss")
 
     def _red_dot_present(self, screen: np.ndarray) -> bool:
         # 红点角标实际是橙红色（H 0~25 或 H 170~180），不是纯红

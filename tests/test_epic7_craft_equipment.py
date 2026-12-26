@@ -8,13 +8,14 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 import cv2
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import render_view
+from auto_game_unified.core.frame_geometry import render_view, to_render_point
 from auto_game_unified.core.matcher import (
     configure_overseas_text, matching_backend, overseas_text_scope,
 )
@@ -95,6 +96,42 @@ class CraftEquipmentMachineTest(unittest.TestCase):
         self.assertEqual(machine.completed_cycles, 0)
         self.assertIs(machine.state, CraftPage.HOME)
 
+    def test_short_selection_anchor_keeps_tidy_boundary_and_modal_precedence(self) -> None:
+        machine = self.machine()
+        anchor = machine.templates.evidence.atom("quick_select_button")
+        self.assertEqual(anchor.threshold, 0.90)
+        self.assertEqual(anchor.region, (100, 1000, 250, 100))
+        self.assertEqual(machine.templates.quick_select_button.shape[:2], (58, 62))
+        tidy_pages = {"tidy", "quick_selected", "after_sell"}
+        modal_pages = {
+            "confirm_from_tidy": CraftPage.CONFIRM,
+            "sell_confirm": CraftPage.SELL_CONFIRM,
+            "extract_confirm": CraftPage.EXTRACT_CONFIRM,
+        }
+        for backend, overseas in (("pc", False), ("emulator", False), ("emulator", True)):
+            with matching_backend(backend), overseas_text_scope():
+                configure_overseas_text(overseas)
+                for path in sorted(FIXTURES.glob("*.png")):
+                    with self.subTest(backend=backend, overseas=overseas, fixture=path.stem):
+                        legacy = frame(path.stem)
+                        original = render_view(legacy).copy()
+                        page = machine.observation(legacy).page
+                        self.assertIs(machine.observe_original(original).page, page)
+                        if path.stem in tidy_pages:
+                            self.assertIs(page, CraftPage.TIDY)
+                            match = machine._locate(legacy, "quick_select_button")
+                            native = machine._locate(original, "quick_select_button", content_pixels=True)
+                            self.assertIsNotNone(match)
+                            self.assertEqual(native, replace(match, center=to_render_point(match.center)))
+                            # The cropped text lies within the original selection button.
+                            self.assertTrue(139 <= match.center[0] < 263)
+                            self.assertTrue(1026 <= match.center[1] < 1084)
+                        elif path.stem in modal_pages:
+                            self.assertIs(page, modal_pages[path.stem])
+                        else:
+                            self.assertIsNot(page, CraftPage.TIDY)
+                            self.assertIsNone(machine._locate(legacy, "quick_select_button"))
+
     def test_short_confirmation_atom_distinguishes_recorded_pages(self) -> None:
         machine = self.machine()
         confirmed = {"confirm", "confirm_from_result", "confirm_from_tidy"}
@@ -114,9 +151,6 @@ class CraftEquipmentMachineTest(unittest.TestCase):
                         self.assertEqual(body is not None and button is not None, path.stem in confirmed)
 
     def test_original_anchor_keeps_craft_and_tidy_physical_points(self) -> None:
-        from dataclasses import replace
-        from auto_game_unified.core.frame_geometry import to_render_point
-
         samples = {
             "confirm": "confirm_craft_button",
             "result": "tidy_button",

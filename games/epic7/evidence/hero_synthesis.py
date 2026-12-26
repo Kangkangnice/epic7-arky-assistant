@@ -12,6 +12,9 @@ from ..template_paths import is_pc
 
 
 REFERENCE_SIZE = (1982, 1132)
+# 刻印页箭头右侧的目标评级，复用 rating_sss 字形及其 0.90 阈值。
+IMPRINT_PREVIEW_SSS_REGION = (270, 402, 195, 125)
+IMPRINT_PREVIEW_SSS_SCALE = 1.10
 REGIONS = {
     "filter_button": (1450, 160, 200, 60),
     "filter_level_label": (600, 500, 200, 120),

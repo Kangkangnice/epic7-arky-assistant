@@ -118,7 +118,7 @@ auto_game_unified/
 | 图像与文字 | NumPy、OpenCV、Pillow；OCR 由 `core/vision_ocr.py` 管理 RapidOCR ONNX Runtime 实例，`core/vision_numbers.py` 负责分数和百分比的区域映射与读取，业务条件由路线判断。Unicode 路径统一使用 `core/image_io.py`。 |
 | 平台 I/O | 模拟器采用 ADB 设备发现、screencap 与输入；PC 后台通过 WGC 读取窗口帧，只投递窗口输入消息；遇到不支持的动作停止。前台模式读取可见客户区并使用系统输入。 |
 
-模拟器发现规则由 `core/emulator_rules.py` 统一维护；文件名和相对目录线索参考 [MaaFramework Windows 发现源码](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/MaaToolkit/AdbDevice/AdbDeviceWin32Finder.cpp) 及项目既有进程清单，独立实现。候选只代表发现线索，雷电、MuMu、蓝叠、夜神、逍遥、AVD、Androws 的实机支持仍以验收记录为准。发现优先使用 PATH，再检查运行中的连接工具、匹配厂商布局和有界安装根搜索；版本验证通过才进入标准连接。已找到唯一游戏时不新增发现动作。仅未发现游戏时，从实际运行的厂商前端查询管理器和活动配置，以现存回环监听与进程身份核对候选；已知进程监听作为有界兜底，确切归属冲突不降级。默认不重建共享 ADB 服务，候选过多或没有完成有界连接尝试时安全阻止。后续仍需通过游戏包名、有效进程查询、实例唯一性和画面检查。已确认连接的复检优先合并同一别名的只读身份查询，保留全部在线别名核验与异常完整发现；使用 adbutils 的现有服务通信，不改变抓图和输入。详见[环境兼容性与验收边界](ENVIRONMENT_COMPATIBILITY.md)。
+模拟器发现规则由 `core/emulator_rules.py` 统一维护；文件名和相对目录线索参考 [MaaFramework Windows 发现源码](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/MaaToolkit/AdbDevice/AdbDeviceWin32Finder.cpp) 及项目既有进程清单，独立实现。候选只代表发现线索，雷电、MuMu、蓝叠、夜神、逍遥、AVD、Androws 的实机支持仍以验收记录为准。发现优先使用 PATH，再通过 Windows 标准进程快照筛选已知程序名、查询候选实际路径，失败回退完整旧进程枚举，之后继续匹配厂商布局及有界安装根搜索；版本验证通过才进入标准连接。已找到唯一游戏时不新增发现动作。仅未发现游戏时，从实际运行的厂商前端查询管理器和活动配置，以现存回环监听与进程身份核对候选；已知进程监听作为有界兜底，确切归属冲突不降级。默认不重建共享 ADB 服务，候选过多或没有完成有界连接尝试时安全阻止。后续仍需通过游戏包名、有效进程查询、实例唯一性和画面检查。已确认连接的复检优先合并同一别名的只读身份查询，保留全部在线别名核验与异常完整发现；使用 adbutils 的现有服务通信，不改变抓图和输入。详见[环境兼容性与验收边界](ENVIRONMENT_COMPATIBILITY.md)。
 
 完整的环境适配范围、来源和验收边界见 [环境兼容性](ENVIRONMENT_COMPATIBILITY.md)。
 | 运行与开发依赖 | [requirements.txt](../requirements.txt) 为运行依赖声明；[requirements-dev.txt](../requirements-dev.txt) 引入 pytest、Ruff、mypy。开发、视觉 CI 和源码运行使用 [.python-version](../.python-version) 声明的 Python 3.13.14。 |
@@ -183,6 +183,7 @@ auto_game_unified/
 - 点击、唤醒和拖动按[动作契约](TRANSITION_CONTRACTS.md)传递来源。Runtime 将旧横屏点纵坐标减 52 一次，原图点直接传给后端。越界点不下发，竖屏走社区通道，返回键不受影响。操作诊断分别标记原图点 `game_content_px`、参考点 `legacy_canvas_px` 和社区竖屏点 `community_portrait_px`。
 - 实跑横屏输入在后端与 Runtime 的有效原图依据绑定；每次发送前复核同一目标、停止请求及有效动作依据，不以固定帧龄拒发正常任务。失败或停止不得恢复旧许可。秘密商店原始帧及同源 PNG 继续由商店专用通道处理。显式双帧试验的限时一次性凭据与默认任务独立。PC 固定点工具仅复用原已授权接收窗口，不能把它的手动选点当作路线视觉依据。
 - 完整 `1982 × 1132` 旧画布只在显式离线工具与历史归档对照中生成（[legacy_frame_archive.py](../tools/legacy_frame_archive.py)），不进入默认路线运行、环境预检或每日段间检查。无法识别原图来源的路径按失败关闭处理，不回落旧坐标。
+- 社区签到的模拟器双通道在路线注册表声明，按已选设备、实际横竖屏及业务页面分派，不要求网页活动阶段的前台窗口属于游戏包。
 - 大厅「战斗」默认原图搜索只取实际游戏内容；沿用高分模板、独立 EVENT 角标与限区低通加唯一文字佐证。亮背景文字回读只使用现有白字和多尺寸读数，不拼旧右边62像素；兼容历史回放仍保留旧局部窗口。识别及诊断记录原图测量，导航接口暂返回参考点，Runtime 仅投影一次。详见[画布验收](howto/frame_geometry_acceptance.md)。
 - 共用模板裁图可从内容帧读完整的内部搜索区，匹配分数、搜索区尺寸和返回点仍使用现行口径。越过补边的搜索区保持原切片，不裁掉边缘；非标准画面仍按原比例路径。
 - 严格模板读取支持显式使用内容视图：内部搜索区直接取内容像素，跨补边搜索区仅在重建窗口与旧搜索区逐像素一致时使用局部窗口，否则仍读取旧画布。命中坐标换回旧画布，运行与诊断共用。

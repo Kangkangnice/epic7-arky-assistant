@@ -94,6 +94,7 @@ FILES = {
     "tools/doc_review.py": "doc_review governance_selfcheck",
     "tools/check_evidence.py": "evidence_diagnostics",
     "tools/regression_scope.py": GATE,
+    "tools/test_timing/per_file_seconds.json": "check_gate full_regression_shards",
     "tools/content_click_replay.py": "content_click_replay frame_geometry_check",
     "tools/vision_policy_replay.py": "vision_policy vision_class_transfer",
     # The old explicit path can appear as a deletion while migrating the gate.
@@ -152,9 +153,9 @@ FILES = {
     "core/capture_timing.py": "runtime emulator_adb pc_window pc_capture_wgc shop_refresh_runner analyze_shop_timing",
     "tools/benchmark_shop_adb_capture.py": "benchmark_shop_adb_capture",
     "tools/analyze_shop_timing.py": "analyze_shop_timing",
-    "core/emulator_adb.py": "adb_detection_transport emulator_adb emulator_discovery desktop_preflight content_target default_input_guards "
+    "core/emulator_adb.py": "adb_detection_transport adb_process_snapshot emulator_adb emulator_discovery desktop_preflight content_target default_input_guards "
                             "home_bound_adb fixed_point_targets autoclicker shop_refresh_runner benchmark_shop_adb_capture",
-    "core/emulator_discovery.py": "emulator_discovery emulator_adb desktop_preflight",
+    "core/emulator_discovery.py": "emulator_discovery adb_process_snapshot emulator_adb desktop_preflight",
     "core/emulator_rules.py": "emulator_discovery emulator_adb adb_connection desktop_preflight desktop_diagnostics",
     "core/pc_client_rules.py": "pc_client_rules desktop_preflight",
     "desktop/controller.py": "desktop_controller desktop_session desktop_worker desktop_preflight desktop_qt_arky",
@@ -483,6 +484,56 @@ def _dict_keys(source, symbol):
     return None
 
 
+def _literal_frozen_routes(source, symbol):
+    """Require an explicit route set when proving that a route has been retired."""
+    for node in ast.parse(source).body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+            value = node.value
+            if getattr(target, "id", "") != symbol:
+                continue
+            if (isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
+                    and value.func.id == "frozenset" and not value.keywords):
+                if not value.args:
+                    return set()
+                if len(value.args) == 1 and isinstance(value.args[0], ast.Set):
+                    if all(isinstance(k, ast.Constant) and isinstance(k.value, str)
+                           for k in value.args[0].elts):
+                        return {k.value for k in value.args[0].elts}
+    return None
+
+
+def _route_test_registry(source):
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "ROUTES":
+            if isinstance(node.value, ast.Dict):
+                if all(isinstance(key, ast.Constant) and isinstance(key.value, str)
+                       and isinstance(value, ast.Constant) and isinstance(value.value, str)
+                       for key, value in zip(node.value.keys, node.value.values, strict=True)):
+                    return {key.value: set(value.value.split())
+                            for key, value in zip(node.value.keys, node.value.values, strict=True)}
+    return None
+
+
+def _exclusive_retired_test(route, path, contents, old_scope, new_scope):
+    name = PurePosixPath(path).stem.removeprefix("test_")
+    if (any(name in tests for tests in new_scope.values())
+            or any(owner in new_scope and name in tests for owner, tests in old_scope.items())):
+        return False
+    if name in old_scope[route]:
+        return True
+    # Unlisted route-specific tests need an actual dependency on the retired module.
+    old, _ = contents(path)
+    prefix = "auto_game_unified.games.epic7."
+    imports = {node.module for node in ast.walk(ast.parse(old))
+               if isinstance(node, ast.ImportFrom) and node.module}
+    imports.update(alias.name for node in ast.walk(ast.parse(old))
+                   if isinstance(node, ast.Import) for alias in node.names)
+    route_imports = {module.removeprefix(prefix).split(".")[0]
+                     for module in imports if module.startswith(prefix)}
+    return route in route_imports and not route_imports.intersection(new_scope)
+
+
 def _route_owns_path(route, path):
     prefixes = (
         f"games/epic7/{route}_", f"games/epic7/evidence/{route}_",
@@ -504,28 +555,38 @@ def _route_owns_path(route, path):
 def _retired_route_deletions(files, contents, deleted_files):
     """Accept only actual, complete removal of an already-offline route's own files."""
     if not contents or not deleted_files or not {
-        "games/epic7/modes.py", "tools/regression_scope.py",
+        "games/epic7/modes.py", "tools/regression_scope.py", "desktop/catalog.py",
     } <= set(files):
         return set()
     modes_before, modes_after = contents("games/epic7/modes.py")
     scope_before, scope_after = contents("tools/regression_scope.py")
     old_modes = _dict_keys(modes_before, "MODE_SPECS")
     new_modes = _dict_keys(modes_after, "MODE_SPECS")
-    old_scope = _dict_keys(scope_before, "ROUTES")
-    new_scope = _dict_keys(scope_after, "ROUTES")
-    if any(keys is None for keys in (old_modes, new_modes, old_scope, new_scope)):
+    old_scope = _route_test_registry(scope_before)
+    new_scope = _route_test_registry(scope_after)
+    _, catalog_after = contents("desktop/catalog.py")
+    old_offline = _literal_frozen_routes(modes_before, "OFFLINE_ROUTES")
+    remaining = (
+        _literal_frozen_routes(modes_after, "OFFLINE_ROUTES"),
+        _literal_frozen_routes(modes_after, "PC_ONLY_ROUTES"),
+        _literal_frozen_routes(catalog_after, "PAUSED_ROUTES"),
+        _literal_frozen_routes(catalog_after, "PC_READY_ROUTES"),
+    )
+    if any(keys is None for keys in (old_modes, new_modes, old_scope, new_scope,
+                                     old_offline, *remaining)):
         return set()
     retired = (
-        _control_changes(modes_before, "OFFLINE_ROUTES")
-        & (old_modes - new_modes) & (old_scope - new_scope)
-    )
+        old_offline & (old_modes - new_modes) & (old_scope.keys() - new_scope.keys())
+    ) - set().union(*remaining)
     owned = set()
     for route in retired:
         if f"games/epic7/{route}.py" not in deleted_files:
             continue
         owned.update(path for path in deleted_files if _route_owns_path(route, path)
                      and not any(len(other) >= len(route) and _route_owns_path(other, path)
-                                 for other in new_modes))
+                                 for other in new_modes)
+                     and (not path.startswith("tests/test_")
+                          or _exclusive_retired_test(route, path, contents, old_scope, new_scope)))
     return owned
 
 

@@ -45,6 +45,7 @@ from qfluentwidgets import (
     FluentWindow,
     InfoBar,
     InfoBarPosition,
+    MessageBox,
     NavigationItemPosition,
     PrimaryPushButton,
     PushButton,
@@ -2835,18 +2836,32 @@ class QtDesktopWindow(FluentWindow):
         except Exception:
             self._append_log(f"[{kind}] {title}：{content}")
 
+    def _confirm_stop_and_exit(self) -> bool:
+        dialog = MessageBox(
+            "退出助手", "任务正在运行，是否停止任务并退出助手？", self,
+        )
+        dialog.yesButton.setText("停止并退出")
+        dialog.cancelButton.setText("取消")
+        dialog.yesButton.setAutoDefault(False)
+        dialog.cancelButton.setDefault(True)
+        dialog.cancelButton.setFocus()
+        return bool(dialog.exec())
+
     def closeEvent(self, event) -> None:  # noqa: N802 —— Qt 的回调名
-        # 关窗口必须先把连点线程停掉：它是 daemon，进程退出时也会消失，
-        # 但「点完 Close 到进程真正退出」之间还有几百毫秒，这期间鼠标不该还在点。
+        if self.worker.running:
+            event.ignore()
+            if self._close_after_report or not self._confirm_stop_and_exit():
+                return
+            # 复用安全停止与既有诊断收尾入口；收尾完成前不退出。
+            self._close_after_report = True
+            if self.worker.running:
+                self._on_stop_clicked()
+            self._refresh_actions()
+            return
+        # 确实退出时取消后续连点；取消退出不改变运行状态。
         self.autoclicker.stop()
         if self._autoclicker_dialog is not None:
             self._autoclicker_dialog.close()
-        if self.worker.running:
-            # 当前任务继续运行，关闭主窗口时保留停止入口。
-            event.ignore()
-            self._append_log("窗口已收至运行横条，任务继续运行；退出前需先执行「安全停止」。")
-            self._enter_floating_mode_again()
-            return
         if self.worker.finalizing:
             event.ignore()
             if not self._close_after_report:

@@ -310,13 +310,14 @@ def _run_replay(
                 assert "raw_landscape_capture" not in kwargs or kwargs["raw_landscape_capture"] is True
             else:
                 assert kwargs.get("raw_landscape_capture", False) is raw_landscape_capture
-            archive = kwargs.get("raw_landscape_capture") is False
-            if archive:
-                kwargs["raw_landscape_capture"] = True
-            runtime = real_build_runtime(*args, **kwargs)
-            if archive:
-                runtime.raw_landscape_capture = False
-                runtime._capture = lambda: legacy_frame_archive.embed_render_frame(window.capture_content())
+            if raw_landscape_capture is False:
+                # 归档截图与预期动作共用参考坐标，仅在回放端装配。
+                runtime = Runtime(
+                    capture=lambda: legacy_frame_archive.embed_render_frame(window.capture_content()),
+                    click=click, swipe=swipe, back=back, diagnostic_dir=tmp_path,
+                )
+            else:
+                runtime = real_build_runtime(*args, **kwargs)
             monkeypatch.setattr(runtime, "_monotonic", lambda: ticks / 4)
             monkeypatch.setattr(runtime, "_emit", logs.append)
             monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
@@ -1116,11 +1117,11 @@ def test_expedition_original_difficulty_receipt_matches_archived_screen(backend,
     with matcher.matching_backend(backend):
         legacy = spec.build_machine(TEMPLATES, "difficulty")
         native = spec.build_content_machine(TEMPLATES, "difficulty")
-        assert native.next_action(frame_geometry.render_view(frame)) == legacy.next_action(frame)
+        previous = legacy.next_action(frame)
+        assert previous is not None and previous.name == expected
+        assert previous.point == (1125, 945)
         observation = native.next_action(frame_geometry.render_view(frame))
-        assert observation is not None
-        assert observation.name == expected
-        assert observation.point == (1125, 945)
+        assert observation == replace(previous, point=(1125, 893), content_pixels=True)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

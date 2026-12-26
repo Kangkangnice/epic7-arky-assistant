@@ -977,20 +977,24 @@ class HeroSynthStateMachine(HeroVisionMixin):
             if self.state is HeroSynthState.HERO_LIST:
                 self.state = HeroSynthState.IMPRINT_ADD
             # 每帧独立计算槽位和行位置，供无动作输出时的转场验收使用。
+            filled_slots = self._imprint_filled_slot_count(screen)
+            row_ratings = self._observe_material_rows(screen)
+            ordinary_rows = [
+                row for row, rating in row_ratings if rating is SafetyClass.NON_SSS
+            ]
             self._current_material_observation = self._material_observation(
-                self._imprint_filled_slot_count(screen),
-                self._ordinary_up_rows(screen),
+                filled_slots, ordinary_rows,
             )
-            sss_material_present = self._sss_material_present(screen)
+            material_page_class = self._classify_material_page(screen)
+            sss_material_present = material_page_class is SafetyClass.SSS
             if sss_material_present:
                 self._confirm_page("刻印SSS材料")
             else:
-                material_page_class = self._classify_material_page(screen)
                 if material_page_class is SafetyClass.UNKNOWN:
                     self._confirm_page("刻印加材料")
                     return None
-                up = self._find_up_card(screen)
-                if self._unknown_up_material_present(screen):
+                up = self._find_up_card(screen, ordinary_rows=ordinary_rows)
+                if any(rating is SafetyClass.UNKNOWN for _, rating in row_ratings):
                     self._confirm_page("刻印加材料")
                     return None
                 self._confirm_page("刻印加材料")
@@ -1078,14 +1082,13 @@ class HeroSynthStateMachine(HeroVisionMixin):
         if green_button_present and (
             complete_imprint_page
         ):
-            filled_slots = self._imprint_filled_slot_count(screen)
             slots_full = filled_slots >= len(self._IMPRINT_SLOT_ZONES)
             if up is not None and not slots_full:
                 self._imprint_empty_observations = 0
                 self.state = HeroSynthState.IMPRINT_ADD
                 x, y, tag = up
                 material_observation = self._material_observation(
-                    filled_slots, self._ordinary_up_rows(screen)
+                    filled_slots, ordinary_rows
                 )
                 return self._simulator_transition_action(
                     f"add_material_{filled_slots}_{tag}",

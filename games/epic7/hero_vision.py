@@ -611,25 +611,36 @@ class HeroVisionMixin:
             if int((mask[start:end] > 0).sum()) >= self._UP_BADGE_MIN_PIXELS
         ]
 
-    def _find_up_card(self, screen: np.ndarray) -> Optional[tuple[int, int, str]]:
+    def _find_up_card(
+        self, screen: np.ndarray, *, ordinary_rows: list[tuple[int, int]] | None = None,
+    ) -> Optional[tuple[int, int, str]]:
         """返回最上方的普通 Up 材料卡，SSS 材料永远不可点击。"""
         # Up 窄区可能被英雄武器动画扫过。没有右侧橙色材料卡轮廓时，
         # 橙色行只能算动画噪声，不能生成点击动作。
         if self._find_visible_material_card(screen) is None:
             return None
-        ordinary_rows = self._ordinary_up_rows(screen)
+        if ordinary_rows is None:
+            ordinary_rows = self._ordinary_up_rows(screen)
         if not ordinary_rows:
             return None
         top = min(ordinary_rows)
         return (self._UP_CARD_X, top[0] + 4, str(len(ordinary_rows)))
 
+    def _observe_material_rows(
+        self, screen: np.ndarray
+    ) -> list[tuple[tuple[int, int], SafetyClass]]:
+        """当前帧每个 Up 行的评级，供同一次决策复用。"""
+        return [
+            (row, self._classify_material_row(screen, row))
+            for row in self._up_badge_rows(screen)
+        ]
+
     def _ordinary_up_rows(
         self, screen: np.ndarray
     ) -> list[tuple[int, int]]:
         return [
-            row
-            for row in self._up_badge_rows(screen)
-            if self._classify_material_row(screen, row) is SafetyClass.NON_SSS
+            row for row, rating in self._observe_material_rows(screen)
+            if rating is SafetyClass.NON_SSS
         ]
 
     @staticmethod

@@ -149,6 +149,32 @@ def test_imprint_partial_slots_with_up_still_add_after_repeated_previews(backend
             assert action is not None and action.name.startswith("add_material_")
 
 
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("raw", [False, True])
+def test_imprint_material_scores_are_reused_within_one_decision(backend, raw):
+    """整页与每个 Up 行各评分一次；新帧重新评分。"""
+    screen = fixture("imprint_up_cards_no_sss")
+    if raw:
+        screen = render_view(screen)
+    with matching_backend(backend):
+        m = HeroSynthStateMachine(
+            build_hero_templates(resolve_template_dir(TEMPLATES, backend)), content_pixels=raw
+        )
+        m.state = HeroSynthState.IMPRINT_ADD
+        rows = m._up_badge_rows(screen)
+        assert len(rows) == 2
+        with patch.object(m, "_material_page_sss_score", wraps=m._material_page_sss_score) as page_score, patch.object(
+            m, "_material_sss_score", wraps=m._material_sss_score
+        ) as row_score:
+            for _ in range(2):
+                page_score.reset_mock()
+                row_score.reset_mock()
+                action = m.next_action(screen.copy())
+                assert action is not None and action.name.startswith("add_material_")
+                assert page_score.call_count == 1
+                assert row_score.call_count == len(rows)
+
+
 def sss_only_material_page():
     """从 SSS 材料实拍页移除普通材料的 Up! 标记，模拟只剩 SSS 材料。"""
     screen = fixture("imprint_sss_material").copy()
@@ -1912,12 +1938,12 @@ class HeroListTransitionTests(unittest.TestCase):
         m.next_action(fixture("list_reddot"))
 
         with patch.object(
-            m, "_sss_material_present", wraps=m._sss_material_present
-        ) as sss_material_present:
+            m, "_classify_material_page", wraps=m._classify_material_page
+        ) as classify_material_page:
             action = m.next_action(sss_only_material_page())
 
         self.assertEqual("abort_imprint_to_transmit", action.name)
-        self.assertEqual(1, sss_material_present.call_count)
+        self.assertEqual(1, classify_material_page.call_count)
 
     def test_next_card_actions_explain_each_skip_with_detail_fingerprint(self):
         cases = (

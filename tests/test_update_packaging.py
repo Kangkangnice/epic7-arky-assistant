@@ -37,6 +37,7 @@ def test_make_zip_layout_and_update_roundtrip(tmp_path, monkeypatch):
 
     assert "ArkyAssistant/arky-package.json" in names
     assert "ArkyAssistant/ArkyUpdater.exe" in names
+    assert "ArkyAssistant/LICENSE-adbutils.txt" in names
     assert all(n == "ArkyAssistant" or n.startswith("ArkyAssistant/") for n in names)
 
     extracted = u.unpack(archive, tmp_path / "out")

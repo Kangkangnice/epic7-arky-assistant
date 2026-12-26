@@ -124,6 +124,13 @@ def _self_check() -> int:
     except ImportError as error:
         record(False, "Qt 运行库", str(error))
 
+    try:
+        from auto_game_unified.core.adb_detection_transport import verify_adbutils_installation
+
+        record(True, "ADB 检测通信库", verify_adbutils_installation())
+    except Exception as error:
+        record(False, "ADB 检测通信库", f"{type(error).__name__}: {error}")
+
     # ⚠️ 只写一个文本文件证明不了「诊断截图能落盘」：中文用户目录
     # （``C:\Users\张三\AppData\Local\ArkyAssistant``）下，Windows 版 OpenCV 的
     # ``imread``/``imwrite`` 按 ANSI 窄字符路径打开文件，会**静默失败**（返回

@@ -24,7 +24,7 @@ import pytest
 
 from auto_game_unified.core.frame_geometry import render_view
 
-from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
+from auto_game_unified.tests.legacy_frame_archive import embed_render_frame
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
     find_best_template,

@@ -14,11 +14,10 @@ from auto_game_unified.core.frame_geometry import (
     ContentSearchRegion,
     RENDER_SIZE,
     crop_at_content_region,
-    crop_at_legacy_region,
     render_view,
     require_render_frame,
-    render_roi_for_legacy_region,
-    to_legacy_point,
+    LEGACY_TOP,
+    REFERENCE_SIZE,
 )
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
@@ -29,14 +28,13 @@ from auto_game_unified.core.matcher import (
     load_template,
     scan_competing_templates,
 )
-from auto_game_unified.core.recognition_trace import trace_reference_window
+from auto_game_unified.core.recognition_trace import trace_content_search
 from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.games.epic7.shared_text import find_exact_content_text, find_exact_text
 
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 
-REFERENCE_SIZE = (1982, 1132)
 ITEM_THRESHOLD = 0.75
 
 
@@ -298,28 +296,32 @@ def yellow_mask(image: np.ndarray) -> np.ndarray:
 # 售罄 0/1 的黄色掩膜得分阈值：秘密商店与迷宫流浪商人共用同一个控件和模板。
 SOLD_OUT_THRESHOLD = 0.72
 
-REGIONS = {
+CONTENT_REGIONS = {
     # 菜单随账号进度移动：商店中心约 (82,521)/(82,428)，扫描整条菜单带。
     # 窄区域 (0,430,220,230) 会截断后者，标定仅 0.2738。
-    "lobby_shop_entry": (0, 250, 240, 700),
-    "shop_title": (0, 52, 500, 130),
-    "refresh_button_3": (0, 930, 650, 202),
-    "buy_button": (1500, 140, 420, 992),
-    "purchase_title": (700, 210, 600, 180),
-    "purchase_cancel": (500, 690, 500, 250),
-    "purchase_action": (1000, 690, 500, 250),
-    "refresh_prompt": (650, 430, 700, 230),
-    "refresh_cancel": (500, 650, 550, 260),
-    "refresh_confirm": (900, 650, 550, 260),
-    "covenant_candidate": (650, 140, 380, 992),
-    "mystic_candidate": (650, 140, 380, 992),
-    "friendship_candidate": (650, 140, 380, 992),
-    "mystic_price_current": (850, 720, 400, 180),
-    "covenant_price_current": (850, 720, 400, 180),
+    "lobby_shop_entry": (0, 198, 240, 700),
+    "shop_title": (0, 0, 500, 130),
+    "refresh_button_3": (0, 878, 650, 202),
+    "buy_button": (1500, 88, 420, 992),
+    "purchase_title": (700, 158, 600, 180),
+    "purchase_cancel": (500, 638, 500, 250),
+    "purchase_action": (1000, 638, 500, 250),
+    "refresh_prompt": (650, 378, 700, 230),
+    "refresh_cancel": (500, 598, 550, 260),
+    "refresh_confirm": (900, 598, 550, 260),
+    "covenant_candidate": (650, 88, 380, 992),
+    "mystic_candidate": (650, 88, 380, 992),
+    "friendship_candidate": (650, 88, 380, 992),
+    "mystic_price_current": (850, 668, 400, 180),
+    "covenant_price_current": (850, 668, 400, 180),
     # 友情点数与书签价格条共用位置和金币图标，按完整报价区分。
-    "friendship_price_current": (850, 720, 400, 180),
-    "sold_out_0_of_1_current": (1500, 140, 420, 992),
+    "friendship_price_current": (850, 668, 400, 180),
+    "sold_out_0_of_1_current": (1500, 88, 420, 992),
 }
+
+# Historical replays and the old lobby menu reader use the archived origin.
+REGIONS = {key: (x, y + LEGACY_TOP, w, h) for key, (x, y, w, h) in CONTENT_REGIONS.items()}
+
 
 THRESHOLDS = {
     "lobby_shop_entry": 0.82,
@@ -585,7 +587,7 @@ def changed_shop_rows(
 
 def _bounded_search(region: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
     x, y, width, height = region
-    return x, y, min(width, REFERENCE_SIZE[0] - x), min(height, REFERENCE_SIZE[1] - y)
+    return x, y, min(width, RENDER_SIZE[0] - x), min(height, RENDER_SIZE[1] - y)
 
 
 def _reference_match(
@@ -595,10 +597,10 @@ def _reference_match(
 ) -> Match | None:
     if not content_pixels:
         return find_best_template(screen, template, region=region, reference_size=reference_size, mode=mode)
-    if reference_size != REFERENCE_SIZE:
+    if reference_size != RENDER_SIZE:
         raise ValueError("original shop observation requires its declared region references")
     x, y, width, height = _bounded_search(region)
-    with trace_reference_window(screen, screen, (x, y, width, height)) as patch:
+    with trace_content_search(screen, ContentSearchRegion((x, y, width, height))) as patch:
         pixels = yellow_mask(patch) if sold_mask else patch
         match = find_best_template(pixels, template, (0, 0, width, height), (width, height), mode=mode)
     if match is None:
@@ -613,10 +615,10 @@ def _reference_text(
 ) -> Match | None:
     if not content_pixels:
         return find_exact_text(screen, region, literal, reference_size)
-    if reference_size != REFERENCE_SIZE:
+    if reference_size != RENDER_SIZE:
         raise ValueError("original shop observation requires its declared region references")
     x, y, width, height = _bounded_search(region)
-    with trace_reference_window(screen, screen, (x, y, width, height)) as patch:
+    with trace_content_search(screen, ContentSearchRegion((x, y, width, height))) as patch:
         match = find_exact_text(
             patch, (0, 0, width, height), literal, (width, height),
             prefer_white_mask=prefer_white_mask,
@@ -652,7 +654,7 @@ class ShopRefreshObserver:
         )
         # 同一帧会被反复扫描（观察器等待时按轮询重看同一张画面），而 `_target_peaks`
         # 是本模块最重的一步。缓存只留**最近一帧**的派生结果，理由见 `_target_peaks`。
-        self._peaks_key: bytes | None = None
+        self._peaks_key: tuple[int, int, bytes] | None = None
         self._peaks_value: list[tuple[tuple[int, int], float, float, float]] = []
 
     def _locate(self, screen: np.ndarray, key: str, *, content_pixels: bool = False) -> Match | None:
@@ -660,8 +662,8 @@ class ShopRefreshObserver:
         return _reference_match(
             screen,
             self.templates[key],
-            region=atom.region,
-            reference_size=atom.reference_size,
+            region=CONTENT_REGIONS[key] if content_pixels else atom.region,
+            reference_size=RENDER_SIZE if content_pixels else atom.reference_size,
             content_pixels=content_pixels,
         )
 
@@ -676,7 +678,7 @@ class ShopRefreshObserver:
         require_render_frame(render)
 
         def locate(key: str, mode: str = MATCH_MODE_RAW) -> Match | None:
-            region = ContentSearchRegion.from_legacy(REGIONS[key])
+            region = ContentSearchRegion(CONTENT_REGIONS[key])
             return find_best_template(
                 render, self.templates[key], region.rect, RENDER_SIZE, mode=mode,
             )
@@ -699,7 +701,7 @@ class ShopRefreshObserver:
                 return None
             scores = [buy.score]
             for key, literal in (("shop_title", "秘密商店"), ("refresh_button_3", "立即更新")):
-                region = ContentSearchRegion.from_legacy(REGIONS[key])
+                region = ContentSearchRegion(CONTENT_REGIONS[key])
                 match = find_exact_content_text(render, region, literal)
                 if match is None:
                     return None
@@ -716,11 +718,12 @@ class ShopRefreshObserver:
         黑帧照样被认成「秘密商店」，随后「找不到购买按钮」被当成「这一行没有按钮」。
         实测数据见 ``READABLE_TITLE_SCORE`` 的注释。
         """
+        regions = CONTENT_REGIONS if content_pixels else REGIONS
         match = _reference_match(
             screen,
             self.templates["shop_title"],
-            region=REGIONS["shop_title"],
-            reference_size=REFERENCE_SIZE,
+            region=regions["shop_title"],
+            reference_size=RENDER_SIZE if content_pixels else REFERENCE_SIZE,
             mode=MATCH_MODE_WHITE_MASK, content_pixels=content_pixels,
         )
         return bool(match is not None and match.score >= READABLE_TITLE_SCORE)
@@ -732,16 +735,9 @@ class ShopRefreshObserver:
 
     @staticmethod
     def _row_key(screen: np.ndarray, center_y: int, *, content_pixels: bool = False) -> str:
-        y1 = max(140, center_y - 85)
-        y2 = min(REFERENCE_SIZE[1] if content_pixels else screen.shape[0], center_y + 85)
-        region = (650, y1, 850, y2 - y1)
-        if content_pixels:
-            roi = render_roi_for_legacy_region(screen, region)
-            if roi is None:
-                raise ValueError("shop row lies outside original content")
-            crop = roi.pixels
-        else:
-            crop = crop_at_legacy_region(screen, region)
+        y1 = max(LIST_ROW_CONTENT_REGION[1] if content_pixels else REGIONS["buy_button"][1], center_y - 85)
+        y2 = min(screen.shape[0], center_y + 85)
+        crop = screen[y1:y2, 650:1500]
         gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
         reduced = cv2.resize(gray, (48, 12), interpolation=cv2.INTER_AREA)
         return sha1(reduced.tobytes()).hexdigest()[:12]
@@ -751,10 +747,7 @@ class ShopRefreshObserver:
     ) -> list[tuple[tuple[int, int], float, float, float]]:
         if content_pixels:
             search = _raw_content_crop(screen, self._ITEM_CONTENT_REGION)
-            origin = to_legacy_point(self._ITEM_CONTENT_REGION[:2])
-            if origin is None:
-                raise ValueError("shop item window lies outside original content")
-            x, y = origin
+            x, y = self._ITEM_CONTENT_REGION[:2]
         else:
             search, (x, y) = crop_at_content_region(screen, self._ITEM_CONTENT_REGION)
         covenant = self.templates["covenant_candidate"]
@@ -763,7 +756,7 @@ class ShopRefreshObserver:
         friendship = self.templates["friendship_candidate"]
         # 仅缓存峰值列表，避免保留约 1.5 MB 的模板响应图。
         # 标定：三次匹配约 30~60 ms，指纹约 0.2 ms。
-        cache_key = _peaks_key(search, covenant, mystic, friendship)
+        cache_key = (x, y, _peaks_key(search, covenant, mystic, friendship))
         if cache_key == self._peaks_key:
             return self._peaks_value
         template_height, template_width = covenant.shape[:2]
@@ -785,10 +778,11 @@ class ShopRefreshObserver:
         self, screen: np.ndarray, item_y: int, *, content_pixels: bool = False
     ) -> tuple[int, int] | None:
         atom = self.profile.atom("buy_button")
+        region = CONTENT_REGIONS[atom.key] if content_pixels else atom.region
         row_region = (
-            atom.region[0],
-            max(atom.region[1], item_y - 95),
-            atom.region[2],
+            region[0],
+            max(region[1], item_y - 95),
+            region[2],
             190,
         )
         best = None
@@ -797,7 +791,7 @@ class ShopRefreshObserver:
                 screen,
                 template,
                 region=row_region,
-                reference_size=REFERENCE_SIZE,
+                reference_size=RENDER_SIZE if content_pixels else REFERENCE_SIZE,
                 mode=MATCH_MODE_WHITE_MASK, content_pixels=content_pixels,
             )
             if match is not None and (best is None or match.score > best.score):
@@ -815,17 +809,18 @@ class ShopRefreshObserver:
 
     def _sold_for_row(self, screen: np.ndarray, item_y: int, *, content_pixels: bool = False) -> bool:
         atom = self.profile.atom("sold_out_0_of_1_current")
+        region = CONTENT_REGIONS[atom.key] if content_pixels else atom.region
         row_region = (
-            atom.region[0],
-            max(atom.region[1], item_y - 95),
-            atom.region[2],
+            region[0],
+            max(region[1], item_y - 95),
+            region[2],
             190,
         )
         match = _reference_match(
             screen,
             self._sold_template_mask,
             region=row_region,
-            reference_size=REFERENCE_SIZE, content_pixels=content_pixels, sold_mask=True,
+            reference_size=RENDER_SIZE if content_pixels else REFERENCE_SIZE, content_pixels=content_pixels, sold_mask=True,
         )
         return bool(
             match is not None
@@ -864,24 +859,24 @@ class ShopRefreshObserver:
         return tuple(sorted(rows, key=lambda row: row.item_center[1]))
 
     def _popup_kind(self, screen: np.ndarray, *, content_pixels: bool = False) -> ShopItemKind:
-        region = (650, 430, 380, 260)
+        region = (650, 378 if content_pixels else 430, 380, 260)
         covenant = _reference_match(
             screen,
             self.templates["covenant_candidate"],
             region=region,
-            reference_size=REFERENCE_SIZE, content_pixels=content_pixels,
+            reference_size=RENDER_SIZE if content_pixels else REFERENCE_SIZE, content_pixels=content_pixels,
         )
         mystic = _reference_match(
             screen,
             self.templates["mystic_candidate"],
             region=region,
-            reference_size=REFERENCE_SIZE, content_pixels=content_pixels,
+            reference_size=RENDER_SIZE if content_pixels else REFERENCE_SIZE, content_pixels=content_pixels,
         )
         friendship = _reference_match(
             screen,
             self.templates["friendship_candidate"],
             region=region,
-            reference_size=REFERENCE_SIZE, content_pixels=content_pixels,
+            reference_size=RENDER_SIZE if content_pixels else REFERENCE_SIZE, content_pixels=content_pixels,
         )
         if covenant is None or mystic is None or friendship is None:
             return ShopItemKind.UNKNOWN
@@ -903,9 +898,10 @@ class ShopRefreshObserver:
         # the bright title and the visible shelf before reading semantic labels.
         if not self.frame_readable(screen, content_pixels=content_pixels):
             return ShopObservation(page=ShopPage.UNKNOWN)
+        regions = CONTENT_REGIONS if content_pixels else REGIONS
         buy = _reference_match(
-            screen, self.templates["buy_button"], REGIONS["buy_button"],
-            REFERENCE_SIZE, mode=MATCH_MODE_WHITE_MASK, content_pixels=content_pixels,
+            screen, self.templates["buy_button"], regions["buy_button"],
+            RENDER_SIZE if content_pixels else REFERENCE_SIZE, mode=MATCH_MODE_WHITE_MASK, content_pixels=content_pixels,
         )
         layout, complete_layout = self._shelf_layout_evidence(screen, content_pixels=content_pixels)
         if (buy is None or buy.score < ROW_BUY_WHITE_THRESHOLD) and complete_layout is None:
@@ -914,11 +910,11 @@ class ShopRefreshObserver:
         # the detector over busy animated background in both label regions.
         fast_white = content_pixels and self.shared_only
         title = _reference_text(
-            screen, REGIONS["shop_title"], "秘密商店", REFERENCE_SIZE,
+            screen, regions["shop_title"], "秘密商店", RENDER_SIZE if content_pixels else REFERENCE_SIZE,
             content_pixels=content_pixels, prefer_white_mask=fast_white,
         )
         refresh = _reference_text(
-            screen, REGIONS["refresh_button_3"], "立即更新", REFERENCE_SIZE,
+            screen, regions["refresh_button_3"], "立即更新", RENDER_SIZE if content_pixels else REFERENCE_SIZE,
             content_pixels=content_pixels, prefer_white_mask=fast_white,
         )
         if title is None or refresh is None:
@@ -977,10 +973,11 @@ class ShopRefreshObserver:
                 and match.score >= self.profile.atom(key).threshold
             )
 
+        regions = CONTENT_REGIONS if content_pixels else REGIONS
         refresh_controls = seen("refresh_cancel") and seen("refresh_confirm")
         refresh_prompt = seen("refresh_prompt") or (
             refresh_controls and any(
-                _reference_text(screen, (595, 465, 815, 135), prompt, REFERENCE_SIZE, content_pixels=content_pixels)
+                _reference_text(screen, (595, 413 if content_pixels else 465, 815, 135), prompt, RENDER_SIZE if content_pixels else REFERENCE_SIZE, content_pixels=content_pixels)
                 for prompt in ("要消耗天空石立即更新吗？", "要消耗天空石立即更新吗?")
             )
         )
@@ -994,7 +991,7 @@ class ShopRefreshObserver:
         purchase_controls = seen("purchase_cancel") and seen("purchase_action")
         purchase_title = seen("purchase_title") or (
             purchase_controls
-            and _reference_text(screen, REGIONS["purchase_title"], "购买商品", REFERENCE_SIZE, content_pixels=content_pixels) is not None
+            and _reference_text(screen, regions["purchase_title"], "购买商品", RENDER_SIZE if content_pixels else REFERENCE_SIZE, content_pixels=content_pixels) is not None
         )
         if purchase_title and purchase_controls:
             purchase_kind = self._popup_kind(screen, content_pixels=content_pixels)

@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from auto_game_unified.games.epic7 import battle_controls, tower
+from auto_game_unified.tests.fixture_images import ARCHIVED_BATTLE_CONTROLS
+from auto_game_unified.games.epic7 import tower
 from auto_game_unified.tools.tower_battle_plan_replay import compare_tower_battle_plans
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures/epic7_tower"
@@ -48,7 +49,7 @@ def test_first_terminal_freezes_background_hud_before_stable_confirmation(backen
     dark = load(DARK)
     terminal = load("battle_failed")
     # Deliberate conflict: independent FAILED anchor and both manual HUD cues on the same frame.
-    for x, y, w, h in (battle_controls._CONTROL_ROI, tower.TowerStateMachine._REGIONS["auto_off"]):
+    for x, y, w, h in (ARCHIVED_BATTLE_CONTROLS, tower.TowerStateMachine._REGIONS["auto_off"]):
         terminal[y : y + h, x : x + w] = dark[y : y + h, x : x + w]
     report = compare_tower_battle_plans(((0, dark), (1, terminal), (2, terminal)), backend=backend)
     verify_recovery_held(report)

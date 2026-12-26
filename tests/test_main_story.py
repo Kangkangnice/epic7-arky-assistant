@@ -444,8 +444,10 @@ class MainStoryTests(unittest.TestCase):
         with patch.object(main_module, "Epic7Window", return_value=window):
             runtime = main_module._build_runtime("expedition", dry_run=False)
 
-        runtime.click((1000, 600), "wake-campfire-ui")
-        runtime.click((1062, 1045), "public-recruit")
+        window.capture_content.return_value = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        runtime.capture()
+        runtime.click((1000, 548), "wake-campfire-ui", content_pixels=True)
+        runtime.click((1062, 993), "public-recruit", content_pixels=True)
 
         window.wake_content.assert_called_once_with((1000, 548))
         window.click_content.assert_called_once_with((1062, 993))
@@ -474,12 +476,9 @@ class MainStoryTests(unittest.TestCase):
         with patch.object(main_module, "Epic7Window", return_value=window):
             runtime = main_module._build_runtime("shop_refresh", dry_run=False)
 
-        runtime.swipe(
-            (1300, 850),
-            (1300, 220),
-            500,
-            "shop-scroll-bottom",
-        )
+        window.capture_content.return_value = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        runtime.capture()
+        runtime.swipe((1300, 798), (1300, 168), 500, "shop-scroll-bottom", content_pixels=True)
 
         window.swipe_content.assert_called_once_with((1300, 798), (1300, 168), 500)
         window.swipe.assert_not_called()
@@ -1105,11 +1104,11 @@ def test_emulator_shop_trial_stays_under_runtime_guard(monkeypatch, tmp_path):
     active = True
     runtime.popup_guard_light = True
     assert runtime.capture()[0, 0, 0] == 1
-    runtime.click((100, 80), "shop-test")
+    runtime.click((100, 28), "shop-test", content_pixels=True)
     window.click_shop_trial.assert_called_once_with((100, 28), runtime.check_stop)
     runtime.popup_guard_light = False
     assert runtime.capture()[0, 0, 0] == 0
-    runtime.click((100, 80), "normal-test")
+    runtime.click((100, 28), "normal-test", content_pixels=True)
     window.click_content.assert_called_once_with((100, 28))
     assert window.capture_content.call_count == 2
     window.capture_shop_trial.assert_called_once_with(runtime.check_stop)
@@ -1142,9 +1141,11 @@ def test_landscape_input_dispatch_has_no_old_backend_fallback(monkeypatch, tmp_p
     monkeypatch.setattr(main_module, "_make_stop_requested", lambda *_: None)
     runtime = main_module._build_runtime("story", dry_run=False, window_backend=backend)
 
-    runtime.click((1919, 1131), "test-bottom-right")
-    runtime.click((0, 52), "wake-campfire-ui")
-    runtime.swipe((0, 52), (1919, 1131), 300, "test-drag")
+    window.capture_content.return_value = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    runtime.capture()
+    runtime.click((1919, 1079), "test-bottom-right", content_pixels=True)
+    runtime.click((0, 0), "wake-campfire-ui", content_pixels=True)
+    runtime.swipe((0, 0), (1919, 1079), 300, "test-drag", content_pixels=True)
     runtime.back()
     window.click_content.assert_called_once_with((1919, 1079))
     window.wake_content.assert_called_once_with((0, 0))
@@ -1152,9 +1153,9 @@ def test_landscape_input_dispatch_has_no_old_backend_fallback(monkeypatch, tmp_p
     window.back.assert_called_once_with()
 
     with pytest.raises(RuntimeError, match="游戏内容外"):
-        runtime.click((0, 51), "reject-top-padding")
+        runtime.click((0, -1), "reject-above-top", content_pixels=True)
     with pytest.raises(RuntimeError, match="游戏内容外"):
-        runtime.swipe((0, 52), (1920, 52), 300, "reject-right-padding")
+        runtime.swipe((0, 0), (1920, 0), 300, "reject-right-padding", content_pixels=True)
     assert window.click_content.call_count == window.swipe_content.call_count == 1
     window.click.assert_not_called()
     window.wake.assert_not_called()
@@ -1189,7 +1190,7 @@ def test_community_portrait_never_uses_landscape_projection(monkeypatch, tmp_pat
     portrait.is_portrait.return_value = False
     switch.demote_to_landscape()
     runtime.capture()
-    runtime.click((100, 80), "landscape-tap")
+    runtime.click((100, 28), "landscape-tap", content_pixels=True)
     window.click_content.assert_called_once_with((100, 28))
 
 

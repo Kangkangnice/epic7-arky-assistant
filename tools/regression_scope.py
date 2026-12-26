@@ -100,6 +100,9 @@ FILES = {
     # The old explicit path can appear as a deletion while migrating the gate.
     "tests/default_raw_cutover_gate.py": "default_raw_cutover_gate",
     "tools/legacy_frame_archive.py": "default_raw_cutover_gate frame_geometry frame_geometry_check",
+    "tests/legacy_frame_archive.py": "default_raw_cutover_gate frame_geometry frame_geometry_check",
+    "tools/_verify_pc_input_elevated.py": "pc_window pc_window_background execution_safety",
+    "tools/_verify_hero_tab_elevated.py": "pc_window pc_window_background execution_safety",
     "tools/lobby_battle_acceptance.py": "lobby_battle_acceptance content_target navigation",
     "tools/benchmark_pc_capture.py": "pc_window pc_window_background",
     "tools/frame_geometry_check.py": "frame_geometry_check unicode_path_guard navigation_lobby_content_anchors",
@@ -179,7 +182,7 @@ GLOBAL = {
     "core/vision_session.py": ("F1", "invalidate note_capture vision_execution route_vision_execution", "vision_tracking"),
     "core/visual_evidence.py": ("F1", "evaluate evaluate_strict evaluate_pages truth", "visual_evidence"),
     "core/image_io.py": ("F1", "imread", "matcher unicode_paths"),
-    "core/content_target.py": ("F2", "task_action bind_task record_source begin_legacy_input clear discard_review _check_frame_age "
+    "core/content_target.py": ("F2", "task_action bind_task record_source clear discard_review _check_frame_age "
                                "_MAX_AGE_SECONDS", "content_target default_input_guards " + SAFETY),
     "core/runtime.py": ("F2", "_stop_if_requested check_stop check_landscape_input click swipe back capture capture_unguarded "
                         "set_capture_guard ensure_input_channel", "runtime default_input_guards " + SAFETY),

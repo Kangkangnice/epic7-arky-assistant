@@ -280,5 +280,5 @@ def test_check_evidence_declares_raw_input_domain(tmp_path):
     assert missing.returncode == 2 and "--content-pixels" in missing.stdout
     checked = subprocess.run([*command, "--content-pixels"], capture_output=True, encoding="utf-8", check=False)
     assert checked.returncode == 0, checked.stderr
-    assert "image_coordinate_space=game_content_px evidence_coordinate_space=legacy_canvas_px" in checked.stdout
+    assert "image_coordinate_space=game_content_px evidence_coordinate_space=game_content_px" in checked.stdout
     assert "页面 key=arena.selected 状态=SAFE" in checked.stdout

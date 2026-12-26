@@ -76,7 +76,7 @@ DEFAULT_THRESHOLD = 0.80
 
 REGIONS: dict[str, tuple[int, int, int, int]] = {
     # 圣域主页右侧第一行「精灵之森」：复用收菜路线的图，只用于从导航终点进森林。
-    "sanctuary_home_row": (1650, 280, 280, 70),
+    "sanctuary_home_row": (1650, 280, 270, 70),
     # 精灵之森标题复用 SANCTUARY_FOREST_TITLE 的完整证据对象。
     # PC 同帧共享证据0.9339；独立裁图低通仅0.7966（阈0.80）。
     # 保留 forest_title 字段名，构造时整体采用共享定义。

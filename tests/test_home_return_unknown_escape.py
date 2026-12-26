@@ -68,7 +68,7 @@ def test_original_unknown_home_return_esc_then_observes_new_frame(backend, scena
 
     runtime = Runtime(
         lambda: frames[position], lambda _: advance("点击"),
-        back=lambda: advance("ESC"), raw_landscape_capture=True,
+        back=lambda: advance("ESC"), raw_landscape_capture=True, landscape_input_is_content=True,
         monotonic=clock, emit=logs.append,
     )
     root = resolve_template_dir(TEMPLATES, backend)

@@ -385,7 +385,7 @@ class Runtime:
     def _input_point(
         self, point: tuple[int, int], content_pixels: bool, operation: str,
     ) -> tuple[int, int]:
-        """Project only unmigrated landscape actions. Portrait owns its own coordinates."""
+        """Validate declared landscape content points; portrait owns its own coordinates."""
         if type(content_pixels) is not bool:
             raise ValueError("坐标来源必须明确")
         if content_pixels:
@@ -396,10 +396,9 @@ class Runtime:
             return point
         if self.dry_run or self._input_capture_space == PORTRAIT_PIXELS or not self._landscape_input_is_content:
             return point
-        physical = frame_geometry.to_render_point(point)
-        if physical is None:
-            raise SceneEvidenceUnconfirmed(f"拒绝在游戏内容外{operation}：{point}")
-        return physical
+        raise SceneEvidenceUnconfirmed(
+            f"横屏原图通道要求显式坐标来源，拒绝换算参考坐标{operation}：{point}"
+        )
 
     def _record_operation(
         self, kind: str, action: str, parameters: dict[str, object], *, content_pixels: bool = False,

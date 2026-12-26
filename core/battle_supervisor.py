@@ -53,6 +53,8 @@ class BattleObservation:
     # 「这一帧凭什么判定自动/手动」的人话说明（例如「布局=transition 自动关图标=0.9321」）。
     # 只在真的要拨自动开关时写进日志——排查「自动被反复关掉」时，这一行就是全部线索。
     auto_evidence: str = ""
+    # 自动开关与允许动作共用本帧的坐标来源，原图点可直接下发。
+    content_pixels: bool = False
 
 
 @dataclass(frozen=True)
@@ -103,10 +105,8 @@ class BattleConfig:
 BattleObserver = Callable[[np.ndarray, np.ndarray | None], BattleObservation]
 
 
-def _valid_rgb_values(
-    content: np.ndarray, *, black_values: int = 0, exact_roi: Callable[[], np.ndarray] | None = None,
-) -> bool:
-    count = content.size + black_values
+def _valid_rgb_values(content: np.ndarray) -> bool:
+    count = content.size
     if not count:
         return False
     total = int(sum(cv2.sumElems(content)))
@@ -117,7 +117,7 @@ def _valid_rgb_values(
     # Near the cutoff preserve NumPy's decision and its original sample shape.
     if abs(variance_margin) > 1e-10 * count**2:
         return variance_margin > 0
-    return float(np.std(content if exact_roi is None else exact_roi())) >= 5.0
+    return float(np.std(content)) >= 5.0
 
 
 def valid_game_frame(screen: np.ndarray) -> bool:
@@ -142,22 +142,8 @@ def valid_game_frame(screen: np.ndarray) -> bool:
 def valid_game_frame_content(render: np.ndarray) -> bool:
     """Evaluate the same physical sample and thresholds directly from raw RGB."""
     frame_geometry.require_render_frame(render)
-    ref_w, ref_h = frame_geometry.REFERENCE_SIZE
-    top, right = round(ref_h * 0.05), round(ref_w * 0.97)
-    point = frame_geometry.to_render_point((0, top))
-    if point is None:
-        raise RuntimeError("game validity region must start in content")
-    render_y = point[1]
-    pixels = render[render_y:, :right]
-    missing = (ref_h - top) * right * 3 - pixels.size
-
-    def exact_roi() -> np.ndarray:
-        roi = frame_geometry.render_roi_for_legacy_region(render, (0, top, right, ref_h - top))
-        if roi is None:
-            raise RuntimeError("game validity region must intersect content")
-        return roi.pixels
-
-    return _valid_rgb_values(pixels, black_values=missing, exact_roi=exact_roi)
+    # The original physical sample starts five rows below the HUD edge.
+    return _valid_rgb_values(render[5:])
 
 
 class BattleSupervisor:
@@ -204,15 +190,21 @@ class BattleSupervisor:
             return BattleScreenState.SKILL_ANIMATION_OBSERVATION
         return BattleScreenState.UNRECOGNIZED
 
-    def _click(self, point: tuple[int, int], action: str) -> None:
-        """Send original-frame battle actions through the explicit content interface."""
-        if getattr(self.runtime, "raw_landscape_capture", False) is not True:
-            self.runtime.click(point, action)
-            return
-        content_point = frame_geometry.to_render_point(point)
-        if content_point is None:
+    def _click(self, point: tuple[int, int], action: str, *, content_pixels: bool) -> None:
+        raw = getattr(self.runtime, "raw_landscape_capture", False) is True
+        if content_pixels is not raw:
+            raise SceneEvidenceUnconfirmed(f"战斗动作坐标来源与当前画面不符，未发出输入：{action}")
+        if content_pixels and not frame_geometry.is_content_point(point):
             raise SceneEvidenceUnconfirmed(f"战斗动作点落在原图之外，未发出输入：{action}")
-        self.runtime.click(content_point, action, content_pixels=True)
+        # 仅通过坐标检查的开战动作可授权确认弹窗，切换模式和跳过剧情不授权。
+        if action == self.config.battle_start_action_name:
+            note = getattr(self.runtime, "note_battle_entry_committed", None)
+            if callable(note):
+                note(True)
+        if content_pixels:
+            self.runtime.click(point, action, content_pixels=True)
+        else:
+            self.runtime.click(point, action)
 
     def _fail(self, label: str, message: str, screen: np.ndarray) -> NoReturn:
         """记录诊断并抛出异常；NoReturn 表明调用点在此终止，
@@ -471,16 +463,7 @@ class BattleSupervisor:
                             f"阶段={phase} 动作={action_name} "
                             f"尝试={allowed_action_clicks}/4"
                         )
-                        # 授权开在**真正输入**这里，不是刚认出候选动作/刚移交时：
-                        # 只认确切的开战动作名，切换模式 / 跳过 / 战斗指南都不开窗。
-                        battle_start = self.config.battle_start_action_name
-                        if battle_start is not None and action_name == battle_start:
-                            note = getattr(
-                                self.runtime, "note_battle_entry_committed", None
-                            )
-                            if callable(note):
-                                note(True)
-                        self._click(action_point, action_name)
+                        self._click(action_point, action_name, content_pixels=observation.content_pixels)
                         allowed_action_clicked_at = current
                         business_at = current
                     elif (
@@ -581,7 +564,7 @@ class BattleSupervisor:
                                 f"证据={observation.auto_evidence or '未标注'}"
                             )
                             self._click(
-                                observation.auto_point, "enable-auto-battle"
+                                observation.auto_point, "enable-auto-battle", content_pixels=observation.content_pixels,
                             )
                             auto_clicked_at = current
                             auto_source_gone_logged = False

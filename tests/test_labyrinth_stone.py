@@ -285,8 +285,8 @@ def test_map_pan_budget_is_consumed_only_by_real_swipes(backend):
     from auto_game_unified.games.epic7.modes import get_mode
 
     class StopAtMapClose(FakeRuntime):
-        def click(self, point, name):
-            super().click(point, name)
+        def click(self, point, name, *, content_pixels: bool = False):
+            super().click(point, name, content_pixels=content_pixels)
             if name == "close-map":
                 raise ManualStop("test stop after observing close request")
 
@@ -300,14 +300,13 @@ def test_map_pan_budget_is_consumed_only_by_real_swipes(backend):
         with pytest.raises(ManualStop, match="test stop"):
             runner.run(max_cycles=1)
 
-    assert runtime.swipes == [
-        (
-            labyrinth_stone.MAP_PAN_START,
-            labyrinth_stone.MAP_PAN_END,
-            labyrinth_stone.MAP_PAN_DURATION_MS,
-            "labyrinth-map-pan",
-        )
-    ] * labyrinth_stone.MAX_MAP_DRAGS
+    expected_swipe = (
+        frame_geometry.to_render_point(labyrinth_stone.MAP_PAN_START),
+        frame_geometry.to_render_point(labyrinth_stone.MAP_PAN_END),
+        labyrinth_stone.MAP_PAN_DURATION_MS,
+        "labyrinth-map-pan",
+    )
+    assert runtime.swipes == [expected_swipe] * labyrinth_stone.MAX_MAP_DRAGS
     assert machine.map_drags == len(runtime.swipes)
     assert [name for _, name in runtime.clicks] == ["close-map"]
     assert sum("地图拖动=输入调用返回" in line for line in runtime.messages) == labyrinth_stone.MAX_MAP_DRAGS
@@ -340,12 +339,12 @@ def test_map_overflow_correction_reaches_clickable_exit_with_real_runner(backend
     observed = {"pin": (989, 501)}
 
     class ReplayedMap(FakeRuntime):
-        def swipe(self, start, end, duration_ms, name):
-            super().swipe(start, end, duration_ms, name)
+        def swipe(self, start, end, duration_ms, name, *, content_pixels: bool = False):
+            super().swipe(start, end, duration_ms, name, content_pixels=content_pixels)
             observed["pin"] = tuple(p + e - a for p, a, e in zip(observed["pin"], start, end, strict=True))
 
-        def click(self, point, name):
-            super().click(point, name)
+        def click(self, point, name, *, content_pixels: bool = False):
+            super().click(point, name, content_pixels=content_pixels)
             if name == "use-exit-pin":
                 raise ManualStop("exit point observed")
 
@@ -369,8 +368,13 @@ def test_map_overflow_correction_reaches_clickable_exit_with_real_runner(backend
         with pytest.raises(ManualStop, match="exit point observed"):
             runner.run(max_cycles=1)
 
-    assert runtime.swipes == [((575, 586), (501, 586), 600, "labyrinth-map-pan")]
-    assert runtime.clicks == [((1086, 342), "use-exit-pin")]
+    assert runtime.swipes == [(
+        frame_geometry.to_render_point((575, 586)),
+        frame_geometry.to_render_point((501, 586)),
+        600,
+        "labyrinth-map-pan",
+    )]
+    assert runtime.clicks == [(frame_geometry.to_render_point((1086, 342)), "use-exit-pin")]
     assert machine.map_drags == 1
 
 
@@ -792,10 +796,10 @@ class FakeRuntime:
             raise IndexError("replay has no frames")
         return self._last_frame
 
-    def click(self, point, name) -> None:
+    def click(self, point, name, *, content_pixels: bool = False) -> None:
         self.clicks.append((point, name))
 
-    def swipe(self, start, end, duration_ms, name) -> None:
+    def swipe(self, start, end, duration_ms, name, *, content_pixels: bool = False) -> None:
         self.swipes.append((start, end, duration_ms, name))
 
     def log(self, message: str) -> None:
@@ -1781,7 +1785,10 @@ def test_original_maze_map_blob_preserves_reference_result(name):
 
     screen = frame(name)
     raw = frame_geometry.render_view(screen)
-    assert visual.map_button_blue_blob(raw, content_pixels=True) == visual.map_button_blue_blob(screen)
+    ratio, center = visual.map_button_blue_blob(screen)
+    value, point = visual.map_button_blue_blob(raw, content_pixels=True)
+    assert value == ratio
+    assert point == (None if center is None else frame_geometry.to_render_point(center))
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])

@@ -359,6 +359,14 @@ class SharedAchievementTests(unittest.TestCase):
                 self.assertEqual(action.name, name)
                 self.assertLessEqual(abs(action.point[0] - point[0]), 12)
                 self.assertLessEqual(abs(action.point[1] - point[1]), 12)
+                from auto_game_unified.core.frame_geometry import render_view, to_render_point
+
+                raw = render_view(load(f"{fixture}_pc_live_20261108"))
+                original = AchievementStateMachine(build_achievement_templates(self.root), content_pixels=True)
+                native = original.next_action(raw)
+                self.assertEqual(action.name, native.name)
+                self.assertEqual(to_render_point(action.point), native.point)
+                self.assertTrue(native.content_pixels)
 
     def test_shared_pc_reward_title_prevents_an_action_without_a_visible_close(self):
         screen = load("reward_popup_pc_live_20261108").copy()

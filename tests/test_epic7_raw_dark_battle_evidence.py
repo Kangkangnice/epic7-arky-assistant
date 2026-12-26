@@ -5,6 +5,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
+from auto_game_unified.tests.fixture_images import ARCHIVED_BATTLE_CONTROLS
 from auto_game_unified.core import frame_geometry as geometry
 from auto_game_unified.core.matcher import locate_with_fallback
 from auto_game_unified.games.epic7 import arena, battle_controls, story, tower
@@ -38,14 +39,15 @@ def routes():
 
 
 def _local_auto_off(machine, frame):
-    """Exercise the existing anchor recipe over local reconstructed pixels only."""
+    """Compare visible raw pixels and hit centers to an independent archived decision."""
     render = geometry.render_view(frame)
     patch = geometry.render_roi_for_legacy_region(render, AUTO_OFF.region)
     assert patch is not None
-    x, y, width, height = AUTO_OFF.region
+    x, y, width, height = 1550, 52, 300, 148
+    assert patch.origin == (1550, 0) and np.shares_memory(patch.pixels, render)
     np.testing.assert_array_equal(patch.pixels, frame[y : y + height, x : x + width])
     result = locate_with_fallback(
-        "auto_off", patch.pixels, machine.templates.auto_off,
+        "auto_off", patch.pixels, battle_controls.visible_auto_glyph(machine.templates.auto_off),
         machine._THRESHOLDS["auto_off"], region=(0, 0, width, height),
         reference_size=(width, height), mode=AUTO_OFF.match_mode,
     )
@@ -54,7 +56,8 @@ def _local_auto_off(machine, frame):
     if result is not None:
         assert legacy is not None
         assert (result.center[0] + x, result.center[1] + y) == legacy.center
-        assert result.score == pytest.approx(legacy.score, abs=1e-6)
+        assert result.score >= machine._THRESHOLDS["auto_off"]
+        assert result.score == pytest.approx(legacy.score, abs=0.002)
     return result
 
 
@@ -78,7 +81,7 @@ def test_victory_with_synthetic_dark_rings_keeps_victory_and_lacks_auto_off(rout
     frame = _read_archive(ARENA_VICTORY)
     victory = routes["arena"]._locate(frame, "result_victory")
     assert victory is not None
-    _paste_region(frame, _read_archive(STORY_DARK), battle_controls._CONTROL_ROI)
+    _paste_region(frame, _read_archive(STORY_DARK), ARCHIVED_BATTLE_CONTROLS)
     assert battle_controls.observe_battle_controls(frame) is battle_controls.BattleControls.MANUAL_CONTROLS
     assert _local_auto_off(routes["story"], frame) is None
     assert _local_auto_off(routes["tower"], frame) is None
@@ -93,7 +96,7 @@ def test_failed_with_both_synthetic_manual_markers_keeps_failure_evidence(routes
     assert _local_auto_off(machine, frame) is None
 
     donor = _read_archive(TOWER_DARK)
-    _paste_region(frame, donor, battle_controls._CONTROL_ROI)
+    _paste_region(frame, donor, ARCHIVED_BATTLE_CONTROLS)
     _paste_region(frame, donor, AUTO_OFF.region)
     assert battle_controls.observe_battle_controls(frame) is battle_controls.BattleControls.MANUAL_CONTROLS
     assert _local_auto_off(machine, frame) is not None

@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified.tools.lobby_battle_acceptance import make_lobby_battle_review
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, pc_window
 from auto_game_unified.core.content_target import BoundContentFrame, observe_content_pair
 from auto_game_unified.core.emulator_adb import GAME_PACKAGES, AdbDeviceSpec, AdbEmulatorClient
@@ -443,7 +443,7 @@ def test_bound_pair_on_archived_lobby_is_read_only_and_has_no_input_authority(
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 @pytest.mark.parametrize(
-    "case", ["allow", "unknown", "obstructed", "tutorial", "legacy veto", "intervening capture", "target changed", "aged"],
+    "case", ["allow", "unknown", "obstructed", "tutorial", "full veto", "intervening capture", "target changed", "aged"],
 )
 def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
     backend, case, pc, adb, actual_lobby_render,
@@ -457,7 +457,7 @@ def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
     assert step.source == "lobby" and step.anchor == "lobby_battle" and step.fixed_point is None
     if case == "tutorial" and backend == "emulator":
         pytest.skip("archived PC tutorial fixture has no emulator equivalent")
-    navigator = _read_only_navigator(backend, battle_content_pilot=False)
+    navigator = _read_only_navigator(backend, battle_content_pilot=False, raw=True)
     foreground = _foreground_reader(backend)
     source_review = make_lobby_battle_review(navigator, foreground, step)
     if case == "obstructed":
@@ -495,18 +495,18 @@ def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
         with matching_backend(backend):
             if case == "tutorial":
                 assert foreground.inspect_original(second).name == "tutorial_skip"
-                assert navigator._observe_page(legacy_frame_archive.embed_render_frame(second)).name == "lobby"
+                assert navigator._observe_page(second).name == "lobby"
             with patch.object(legacy_frame_archive, "embed_render_frame",
                               wraps=legacy_frame_archive.embed_render_frame) as embed:
-                if case == "legacy veto":
-                    with patch.object(foreground, "legacy_navigation_is_blocked", side_effect=(False, True)):
+                if case == "full veto":
+                    with patch.object(foreground, "navigation_is_blocked", side_effect=(False, True)):
                         assert source_review(first, second) is None
                     point = None
                 else:
                     point = source_review(first, second)
-            # 旧版证据与原生识别并行做只读准备；失败场景也只读取、不发送输入。
-            assert embed.call_count == 2
-        if case in {"unknown", "obstructed", "tutorial", "legacy veto"}:
+            # 完整判页和局部识别都只读原图。
+            embed.assert_not_called()
+        if case in {"unknown", "obstructed", "tutorial", "full veto"}:
             assert point is None
             return None
         assert point == (1818, 486)
@@ -594,7 +594,7 @@ def test_reviewed_lobby_click_checks_arrival_on_dispatch_target(
     step = MODE_SPECS["expedition"].navigation_plan.steps[0]
     assert "battle_menu" in step.targets
     guard = _foreground_reader(backend)
-    navigator = _read_only_navigator(backend, battle_content_pilot=False)
+    navigator = _read_only_navigator(backend, battle_content_pilot=False, raw=True)
     with matching_backend(backend):
         observe_arrival = window.click_content_after_review(make_lobby_battle_review(navigator, guard, step))
 
@@ -633,7 +633,7 @@ def test_review_factory_refuses_route_step_variants_before_observing_any_image()
     from auto_game_unified.tools.frame_geometry_check import _read_only_navigator
     from auto_game_unified.tools.frame_geometry_pair import _foreground_reader
 
-    navigator = _read_only_navigator("emulator", battle_content_pilot=False)
+    navigator = _read_only_navigator("emulator", battle_content_pilot=False, raw=True)
     guard = _foreground_reader("emulator")
     step = MODE_SPECS["expedition"].navigation_plan.steps[0]
     for variant in (
@@ -711,7 +711,7 @@ def test_pair_refuses_duplicate_or_reversed_sample_timestamp():
 def test_adb_bound_back_can_be_used_by_runtime_without_replay(adb):
     window, calls, _ = adb
     frame = window.capture_bound_content()
-    runtime = Runtime(window.capture, window.click, back=lambda: window.back_bound_content(frame))
+    runtime = Runtime(window.capture_content, window.click_content, back=lambda: window.back_bound_content(frame))
     runtime.back("受控返回大厅")
     assert calls[-1][:3] == ["-t", "11", "shell"]
     assert calls[-1][3].endswith("exec input keyboard -d 0 keyevent 4")
@@ -761,7 +761,7 @@ def test_adb_bound_swipe_calls_only_the_pinned_transport_and_uses_raw_corners(ad
     window, calls, _ = adb
     frame = window.capture_bound_content()
     runtime = Runtime(
-        window.capture, window.click,
+        window.capture_content, window.click_content,
         swipe=lambda start, end, ms: window.swipe_bound_content(
             frame, start, end, ms, check_stop=runtime.check_stop,
         ),
@@ -1439,27 +1439,23 @@ def test_review_keeps_the_two_frames_and_matcher_backend_independent(tracked, mo
     second[0, 0, 0] = 42
     first.flags.writeable = second.flags.writeable = False
     observed_native = []
-    observed_legacy = []
+    observed_full = []
     main_thread = get_ident()
 
     def observe_original(frame):
         observed_native.append((int(frame[0, 0, 0]), matcher.active_backend(), get_ident()))
         return SimpleNamespace(status="not_covered", reason="unverified-foreground")
 
-    def observe_legacy(frame):
-        native = frame_geometry.render_view(frame)
-        observed_legacy.append((int(native[0, 0, 0]), matcher.active_backend(), get_ident()))
+    def observe_full(frame):
+        frame_geometry.require_render_frame(frame)
+        observed_full.append((int(frame[0, 0, 0]), matcher.active_backend(), get_ident()))
         return False
 
-    guard = MagicMock(inspect_original=observe_original, legacy_navigation_is_blocked=observe_legacy)
+    guard = MagicMock(inspect_original=observe_original, navigation_is_blocked=observe_full)
     navigator = MagicMock()
     navigator.observe_navigation_blocker_content.return_value = None
     navigator.observe_lobby_anchors_content.return_value = 1
-    # Native raw reads return game-content coordinates; legacy reads keep the
-    # historical reference canvas.
-    navigator._locate.side_effect = lambda _screen, _name, *args, **kwargs: matcher.Match(
-        (1818, 486) if kwargs.get("content_render") is not None else (1818, 538), 1.0,
-    )
+    navigator._locate.return_value = matcher.Match((1818, 486), 1.0)
     navigator._observe_page.return_value = SimpleNamespace(name="lobby")
     navigator._click_offset.return_value = (0, 0)
     monkeypatch.setattr(lobby_battle_acceptance, "prepare_literal_ocr", lambda: None)
@@ -1467,7 +1463,7 @@ def test_review_keeps_the_two_frames_and_matcher_backend_independent(tracked, mo
     with matcher.matching_backend("emulator"), (matcher.observe_match_entries() if tracked else nullcontext()):
         assert make_lobby_battle_review(navigator, guard, step)(first, second) == (1818, 486)
 
-    for recorded in (observed_native, observed_legacy):
+    for recorded in (observed_native, observed_full):
         assert sorted((value, backend) for value, backend, _ in recorded) == [(17, "emulator"), (42, "emulator")]
         assert all((thread == main_thread) is tracked for _, _, thread in recorded)
 

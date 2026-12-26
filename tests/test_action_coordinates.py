@@ -29,19 +29,19 @@ def landscape(monkeypatch, tmp_path, request):
 def test_mixed_clicks_and_wake(landscape):
     runtime, window = landscape
     runtime.click((100, 20), "top", content_pixels=True)
-    with pytest.raises(RuntimeError, match="拒绝"):
-        runtime.click((100, 20), "padding")
-    runtime.click((100, 152), "popup")
+    for point in ((100, 20), (100, 152)):
+        with pytest.raises(SceneEvidenceUnconfirmed, match="坐标来源"):
+            runtime.click(point, "old")
     runtime.click((100, 100), "new", content_pixels=True)
     runtime.click((100, 20), "wake-campfire-ui", content_pixels=True)
-    runtime.click((100, 72), "wake-campfire-ui")
-    assert window.click_content.call_args_list == [call((100, 20)), call((100, 100)), call((100, 100))]
-    assert window.wake_content.call_args_list == [call((100, 20))] * 2
+    with pytest.raises(SceneEvidenceUnconfirmed, match="坐标来源"):
+        runtime.click((100, 72), "wake-campfire-ui")
+    assert window.click_content.call_args_list == [call((100, 20)), call((100, 100))]
+    assert window.wake_content.call_args_list == [call((100, 20))]
     ops = runtime.failure_history.record_operation.call_args_list
     assert [(op.args[2]["point"], op.kwargs["point_coordinate_space"]) for op in ops] == [
-        ((100, 20), "game_content_px"), ((100, 152), "legacy_canvas_px"),
-        ((100, 100), "game_content_px"), ((100, 20), "game_content_px"),
-        ((100, 72), "legacy_canvas_px"),
+        ((100, 20), "game_content_px"), ((100, 100), "game_content_px"),
+        ((100, 20), "game_content_px"),
     ]
 
 
@@ -59,9 +59,10 @@ def test_drag_and_bounds(landscape):
                 runtime.swipe(start, end, 200, "invalid", content_pixels=True)
     window.click_content.assert_not_called()
     window.swipe_content.assert_not_called()
-    runtime.swipe((0, 52), (1919, 1131), 200, "old")
+    with pytest.raises(SceneEvidenceUnconfirmed, match="坐标来源"):
+        runtime.swipe((0, 52), (1919, 1131), 200, "old")
     runtime.swipe((0, 0), (1919, 1079), 200, "new", content_pixels=True)
-    assert window.swipe_content.call_args_list == [call((0, 0), (1919, 1079), 200)] * 2
+    assert window.swipe_content.call_args_list == [call((0, 0), (1919, 1079), 200)]
     op = runtime.failure_history.record_operation.call_args
     assert op.kwargs["point_coordinate_space"] == "game_content_px"
     assert op.args[2] == dict(start=(0, 0), end=(1919, 1079), duration_ms=200)
@@ -125,7 +126,8 @@ def test_shared_and_instant_clicks(landscape):
     machine = Mock()
     runner = ModeRunnerBase(machine, runtime)
     runner._perform_action(action)
-    runner._perform_action(RouteAction("popup", (100, 152)))
+    with pytest.raises(SceneEvidenceUnconfirmed, match="坐标来源"):
+        runner._perform_action(RouteAction("popup", (100, 152)))
     machine.preview.return_value = action, None
     machine.next_action.return_value = replace(action, point=(120, 30))
     runner._is_instant_action = lambda name: True
@@ -134,7 +136,7 @@ def test_shared_and_instant_clicks(landscape):
     with pytest.raises(ConclusionGateBypassed, match="坐标来源与试算不一致") as denied:
         runner._stable_next_action(runtime.last_frame(), Mock())
     assert isinstance(denied.value, SceneEvidenceUnconfirmed)
-    assert window.click_content.call_args_list == [call((100, 20)), call((100, 100)), call((120, 30))]
+    assert window.click_content.call_args_list == [call((100, 20)), call((120, 30))]
 
 
 def test_changed_space_requires_fresh_stable_decision(landscape):

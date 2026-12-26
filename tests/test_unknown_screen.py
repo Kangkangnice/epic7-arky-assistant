@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from PIL import Image
 
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.unknown_screen import (

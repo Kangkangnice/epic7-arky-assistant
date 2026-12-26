@@ -650,18 +650,18 @@ class UnifiedWindowTests(unittest.TestCase):
         self.assertEqual((1080, 1920, 3), capture.shape)
         self.assertTrue(np.all(capture == 130))
 
-    def test_click_subtracts_legacy_top(self):
+    def test_click_preserves_render_point(self):
         with patch.object(self.client, "tap") as tap:
-            self.window.click((1790, 326))
+            self.window.click_content((1790, 274))
         tap.assert_called_once_with(1790, 274)
 
-    def test_click_rejects_chrome_coordinates(self):
+    def test_click_rejects_negative_coordinate(self):
         with self.assertRaisesRegex(RuntimeError, "渲染区外"):
-            self.window.click((10, 20))
+            self.window.click_content((10, -1))
 
-    def test_swipe_subtracts_legacy_top(self):
+    def test_swipe_preserves_render_points(self):
         with patch.object(self.client, "swipe") as swipe:
-            self.window.swipe((1300, 850), (1300, 220), 500)
+            self.window.swipe_content((1300, 798), (1300, 168), 500)
         swipe.assert_called_once_with(1300, 798, 1300, 168, 500)
 
     def test_process_id_is_the_game_pid(self):

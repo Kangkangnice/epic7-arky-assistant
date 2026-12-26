@@ -1,0 +1,168 @@
+name: research-129-timing
+on:
+  push:
+    branches: [research/129-full-timing]
+    paths: ['.github/workflows/research-129-timing.yml', 'tools/test_timing/research_129.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: research
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 414e87e96f1eb45a2faa57c8fb1392528b136d73
+          path: current/auto_game_unified
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 5a386807dff58ed06023739d3d57625f91741131
+          path: historical/auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version-file: current/auto_game_unified/.python-version
+      - name: Install current locked test dependencies
+        shell: pwsh
+        run: |
+          python -m pip install -r current/auto_game_unified/requirements-dev.txt
+          python -m pip freeze --all | Set-Content -Encoding utf8 dependencies.txt
+          python -VV
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors
+          Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory
+      - name: Current complete single-process measurement
+        id: current
+        shell: pwsh
+        working-directory: current
+        run: |
+          $env:PYTHONPATH = "$env:GITHUB_WORKSPACE\research\tools\test_timing"
+          $env:ARKY129_OUTPUT = "$env:GITHUB_WORKSPACE\measurements\current"
+          $env:ARKY129_MODE = "baseline"
+          New-Item -ItemType Directory -Force $env:ARKY129_OUTPUT | Out-Null
+          python -m pytest -p research_129 -q auto_game_unified/tests --durations=30 --junitxml="$env:ARKY129_OUTPUT\junit.xml"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: current-inventory
+          path: |
+            measurements/current/
+            dependencies.txt
+          if-no-files-found: warn
+      - name: Historical complete single-process measurement
+        if: always()
+        shell: pwsh
+        working-directory: historical
+        run: |
+          $env:PYTHONPATH = "$env:GITHUB_WORKSPACE\research\tools\test_timing"
+          $env:ARKY129_OUTPUT = "$env:GITHUB_WORKSPACE\measurements\historical"
+          $env:ARKY129_MODE = "baseline"
+          New-Item -ItemType Directory -Force $env:ARKY129_OUTPUT | Out-Null
+          python -m pytest -p research_129 -q auto_game_unified/tests --durations=30 --junitxml="$env:ARKY129_OUTPUT\junit.xml"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: historical-inventory
+          path: |
+            measurements/historical/
+            dependencies.txt
+          if-no-files-found: warn
+  frame-scope:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: research
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 414e87e96f1eb45a2faa57c8fb1392528b136d73
+          path: current/auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version-file: current/auto_game_unified/.python-version
+      - run: python -m pip install -r current/auto_game_unified/requirements-dev.txt
+      - name: ABBA complete raw-cutover gate, original vs per-node frame lifetime
+        working-directory: current
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "$env:GITHUB_WORKSPACE\research\tools\test_timing"
+          $failed = 0
+          foreach ($case in @(@{name='A1';mode='baseline'},@{name='B1';mode='scope'},@{name='B2';mode='scope'},@{name='A2';mode='baseline'})) {
+            $env:ARKY129_OUTPUT = "$env:GITHUB_WORKSPACE\scope\$($case.name)"
+            $env:ARKY129_MODE = $case.mode
+            New-Item -ItemType Directory -Force $env:ARKY129_OUTPUT | Out-Null
+            python -m pytest -p research_129 -q auto_game_unified/tests/test_default_raw_cutover_gate.py --durations=0 --junitxml="$env:ARKY129_OUTPUT\junit.xml"
+            if ($LASTEXITCODE -ne 0) {$failed = 1}
+          }
+          exit $failed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frame-scope-abba
+          path: scope/
+          if-no-files-found: warn
+  exact-native:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: research
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 414e87e96f1eb45a2faa57c8fb1392528b136d73
+          path: current/auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version-file: current/auto_game_unified/.python-version
+      - run: python -m pip install -r current/auto_game_unified/requirements-dev.txt
+      - name: ABBA same four independent labyrinth replays, plus fresh exact-output verification
+        working-directory: current
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "$env:GITHUB_WORKSPACE\research\tools\test_timing"
+          $nodes = @(
+            'auto_game_unified/tests/test_default_raw_cutover_gate.py::test_default_labyrinth_purchase_scroll_and_return_without_old_canvas[pc]',
+            'auto_game_unified/tests/test_default_raw_cutover_gate.py::test_default_labyrinth_purchase_scroll_and_return_without_old_canvas[emulator]',
+            'auto_game_unified/tests/test_shared_pc_business_replay.py::test_labyrinth_original_purchase_scroll_and_return[confirmed-row-pc]',
+            'auto_game_unified/tests/test_shared_pc_business_replay.py::test_labyrinth_original_purchase_scroll_and_return[confirmed-row-emulator]'
+          )
+          $failed = 0
+          foreach ($case in @(@{name='A1';mode='baseline'},@{name='B1';mode='exact'},@{name='B2';mode='exact'},@{name='A2';mode='baseline'},@{name='verify';mode='verify'})) {
+            $env:ARKY129_OUTPUT = "$env:GITHUB_WORKSPACE\exact\$($case.name)"
+            $env:ARKY129_MODE = $case.mode
+            New-Item -ItemType Directory -Force $env:ARKY129_OUTPUT | Out-Null
+            python -m pytest -p research_129 -q @nodes --durations=0 --junitxml="$env:ARKY129_OUTPUT\junit.xml"
+            if ($LASTEXITCODE -ne 0) {$failed = 1}
+          }
+          exit $failed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-native-abba
+          path: exact/
+          if-no-files-found: warn

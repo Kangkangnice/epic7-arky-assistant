@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
-from auto_game_unified.core.adb_connection import AdbConnection
 from auto_game_unified.core.pc_window import (
     PC_INPUT_BACKGROUND,
     PC_INPUT_MODES,
@@ -58,7 +57,6 @@ class SessionState:
     # 跑完是否读取支线倒计时 / 月光剧场免费状态（「游戏提醒」开关）。
     # 缺少此字段时默认开启。
     countdown_reminder: bool = True
-    adb_connection: AdbConnection = field(default_factory=AdbConnection)
 
 
 def run_report_name(raw: object) -> str | None:
@@ -199,22 +197,6 @@ def load(path: Path) -> SessionState | None:
         except (KeyError, TypeError, ValueError):
             ball_pos = None
 
-    raw_connection = payload.get("adb_connection")
-    connection = AdbConnection()
-    if isinstance(raw_connection, dict):
-        try:
-            if raw_connection.get("discovery_brand") or raw_connection.get("install_directory"):
-                connection = AdbConnection.guided(
-                    raw_connection.get("discovery_brand", ""), raw_connection.get("install_directory", ""),
-                )
-            else:
-                connection = AdbConnection.manual(
-                    raw_connection.get("adb_path", ""), raw_connection.get("serial", ""),
-                    raw_connection.get("server_port"),
-                )
-        except (AttributeError, TypeError, ValueError):
-            pass
-
     return SessionState(
         selection=selection,
         cycles=cycles,
@@ -226,7 +208,6 @@ def load(path: Path) -> SessionState | None:
         todos=clean_todos(payload.get("todos")),
         ball_pos=ball_pos,
         countdown_reminder=countdown_reminder,
-        adb_connection=connection,
     )
 
 
@@ -243,13 +224,6 @@ def save(path: Path, state: SessionState) -> None:
         "todos": list(state.todos),
         "ball_pos": dict(state.ball_pos) if state.ball_pos is not None else None,
         "countdown_reminder": bool(state.countdown_reminder),
-        "adb_connection": {
-            "adb_path": state.adb_connection.adb_path,
-            "serial": state.adb_connection.serial,
-            "server_port": state.adb_connection.server_port,
-            "discovery_brand": state.adb_connection.discovery_brand,
-            "install_directory": state.adb_connection.install_directory,
-        },
         "last_run": (
             None
             if state.last_run is None

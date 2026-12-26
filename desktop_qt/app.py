@@ -65,7 +65,6 @@ from auto_game_unified.desktop_qt.typography import (
 )
 
 from auto_game_unified.core.autoclicker import AutoClicker
-from auto_game_unified.desktop_qt.adb_dialog import AdbConnectionDialog
 from auto_game_unified.core.countdown import compact_reminder
 from auto_game_unified.core.data_paths import data_root
 from auto_game_unified.core import qqbot_config
@@ -412,8 +411,7 @@ class QtDesktopWindow(FluentWindow):
         self._close_after_check = False
         self._pc_session_error: str | None = None
         self._last_running = False
-        # 「使用须知」确认状态。判定与落盘都在 desktop/onboarding.py（产品条款），
-        # 这里只管「没同意就别让开始任务亮起来」。
+        # 启动须知确认状态；主窗口显示前必须完成确认。
         self.consented = has_consent(self.data_root)
         self._update_info = None
         # 连点器是**独立于路线**的通用工具：一个后台线程 + 一组固定坐标，
@@ -516,12 +514,6 @@ class QtDesktopWindow(FluentWindow):
         self._poll_timer.timeout.connect(self._poll_worker)
         self._poll_timer.start(120)
 
-        # 先让主界面画出来再弹须知：反过来的话，对话框后面是一片空白，
-        # 保持界面可见，让用户知道助手仍然开着。
-        QTimer.singleShot(150, self._ensure_consent)
-        # 版本检查排在须知之后、且更晚：先把该看到的画出来，再在后台悄悄问一次。
-        # 它没有任何阻塞行为，慢也不会影响使用。
-        QTimer.singleShot(400, self._start_update_check)
     # ── 构建界面 ────────────────────────────────────────────────────────────
 
     def _build_sidebar(self) -> None:
@@ -628,34 +620,13 @@ class QtDesktopWindow(FluentWindow):
         self.check_button = PushButton(brand.icon("refresh"), "检测环境", card)
         self.check_button.clicked.connect(self._on_check_clicked)
         layout.addWidget(self.check_button)
-        self.adb_settings_button = ToolButton(brand.icon("settings", 20), card)
-        self.adb_settings_button.setAccessibleName("模拟器连接助手")
-        self.adb_settings_button.setToolTip("模拟器连接助手")
-        self.adb_settings_button.clicked.connect(self._on_adb_settings_clicked)
-        layout.addWidget(self.adb_settings_button)
         self.hint_label = ToolButton(brand.icon("nav-about", 20), card)
         self.hint_label.setAccessibleName("运行环境提示")
-        for button in (self.adb_settings_button, self.hint_label):
-            button.setFixedSize(32, 32)
-            button.setIconSize(QSize(20, 20))
+        self.hint_label.setFixedSize(32, 32)
+        self.hint_label.setIconSize(QSize(20, 20))
         self.hint_label.clicked.connect(self._show_environment_hint)
         layout.addWidget(self.hint_label)
         return card
-
-    def _on_adb_settings_clicked(self) -> None:
-        if self._checking or self.worker.running or self.controller.selected_backend != "emulator":
-            return
-        if self.autoclicker.running:
-            self._notify("warning", "连点器正在运行", "先停止连点器，再修改模拟器连接。")
-            return
-        dialog = AdbConnectionDialog(self, self.controller.adb_connection)
-        if dialog.exec():
-            self.controller.set_adb_connection(dialog.connection)
-            if self.controller.preflight_report is None:
-                self._set_environment_status("pending", "等待环境检测")
-            self._save_session()
-            self._sync_from_controller()
-            self._on_check_clicked()
 
     def _show_environment_hint(self) -> None:
         # 单行环境栏不能靠截断丢失完整的异常原因；键盘用户也能点开查看。
@@ -1548,8 +1519,6 @@ class QtDesktopWindow(FluentWindow):
         self.check_button.setEnabled(not running and not self._checking)
         editable = not running and not self._checking
         self.backend_combo.setEnabled(editable)
-        self.adb_settings_button.setVisible(self.controller.selected_backend == "emulator")
-        self.adb_settings_button.setEnabled(editable)
         # 运行期间锁定本次选择与次数。
         self.shutdown_switch.setEnabled(editable)
         self.clear_plan_button.setEnabled(editable and bool(self.controller.selection))
@@ -1764,21 +1733,14 @@ class QtDesktopWindow(FluentWindow):
 
     # ── 使用须知 / 版本检查 ─────────────────────────────────────────────────
 
-    def _ensure_consent(self) -> None:
-        """首次启动（或条款改版后）确认一次使用须知。
-
-        拒绝不弹第二个窗、不拦着关窗口，只在日志里说明「开始任务」为什么点不动 ——
-        它本来就该由**按钮状态**表达，而不是一串弹窗。
-        """
+    def _ensure_consent(self) -> bool:
+        """在主窗口显示前确认首次启动或改版后的使用须知。"""
         if self.consented:
-            return
-        if not prompt_consent(self):
-            self._append_log(
-                "尚未确认使用须知，「开始任务」保持禁用。"
-                "如需重新阅读，可在「关于」页执行「重新查看使用须知」。"
-            )
-            return
+            return True
+        if not prompt_consent(None):
+            return False
         self._accept_consent()
+        return True
 
     def _accept_consent(self) -> None:
         if self.consented:
@@ -2367,7 +2329,12 @@ class QtDesktopWindow(FluentWindow):
             self._notify("error", "导出失败", str(error))
             return
         self._append_log(f"没有可用的运行诊断包，仅导出环境诊断：{path}")
-        self._notify("success", "仅导出环境诊断（不含运行现场）", str(path))
+        selected = self._select_report_file(path)
+        self._notify(
+            "success" if selected else "warning",
+            "仅导出环境诊断（不含运行现场）" if selected else "环境诊断已导出，文件定位失败",
+            str(path),
+        )
 
     # ── 说明区 / 日志 / 会话 ────────────────────────────────────────────────
 
@@ -2495,7 +2462,6 @@ class QtDesktopWindow(FluentWindow):
                     for mode, values in self.controller.options.items()
                 },
                 countdown_reminder=self.controller.countdown_reminder,
-                adb_connection=self.controller.adb_connection,
             ),
         )
 
@@ -2982,6 +2948,13 @@ def main() -> int:
         data_root=DATA_ROOT,
         template_root=TEMPLATE_ROOT,
     )
+    if not window.consented and os.environ.get("ARKY_UPDATE_READY"):
+        # 新版界面已初始化，安装确认不依赖用户阅读须知的时间或选择。
+        acknowledge_startup()
+    if not window._ensure_consent():
+        window._poll_timer.stop()
+        return 0
+
     ownership = None
     if sys.platform == "win32":
         try:
@@ -2996,6 +2969,7 @@ def main() -> int:
                 window._append_log(f"上次游戏窗口未恢复：{error}")
     window._sync_from_controller()
     window.show()
+    QTimer.singleShot(400, window._start_update_check)
     if os.environ.get("ARKY_UPDATE_READY"):
         window.setEnabled(False)
 

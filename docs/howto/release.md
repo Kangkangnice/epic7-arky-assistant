@@ -12,7 +12,7 @@ review_when: 发布权限、桌面版本来源、打包入口、工件内容或�
 ## 准备版本和内容
 
 1. 更新桌面版本号，核对现状页与用户手册。对照待发布提交与上一个发布标签之间的 Git 记录，在 GitHub Release 草稿汇总用户可见的变化、适用范围和升级须知。首次发布使用 `v<版本>` tag。同一产品版本确需补发时，保留旧 tag，用唯一的 `v<版本>-<日期或构建编号>` 正式发行 tag 指向本次已验证的准确源码；ZIP 文件名和包内产品版本保持原产品号。[版本号](../../desktop/catalog.py) · [现状页](../STATUS.md) · [用户手册](../USER_GUIDE.md)
-2. 核对 README、用户手册的下载入口、功能说明和界面截图。使用 `python -m auto_game_unified.tools.capture_release_screenshots --output release-screenshots`（在仓库父目录执行，Windows 环境）从候选源码生成任务中心、模拟器连接助手和运行日志预览；运行日志使用明确标识的演示数据。核对中文文字清晰、版本号正确、控件完整且无私人信息后，替换 `docs/images/` 对应 PNG。截图工件必须人工复核；不能把生成成功或离线截图当作游戏实机通过。
+2. 核对 README、用户手册的下载入口、功能说明和界面截图。使用 `python -m auto_game_unified.tools.capture_release_screenshots --output release-screenshots`（在仓库父目录执行，Windows 环境）从候选源码生成任务中心和运行日志预览；运行日志使用明确标识的演示数据。核对中文文字清晰、版本号正确、控件完整且无私人信息后，替换 `docs/images/` 对应 PNG。截图工件必须人工复核；不能把生成成功或离线截图当作游戏实机通过。
 3. 核对待发布提交的完整回归记录。同内容同环境已有通过记录时沿用，缺记录时由 GitHub 发布检查补跑一次。公开前确认标签检查通过并留下本轮或复用的运行链接。[测试与回归规范](../decisions/0020-cloud-regression.md)
 4. 按候选版本逐项核对公开支持范围。稳定组合须满足业务验收标准，待验组合写明试用范围和限制，存在安全阻断的组合按业务标准暂停放行。保存脱敏验收汇总和原始证据索引。[路线开发与验收](route_change.md#6-什么时候可以稳定发布) · [路线验收记录](route_acceptance.md)
 5. 声明达到共享视觉迁移目标时，在 PR 和发行说明中列出发布范围内的模拟器路线、PC 完整通过数、使用默认策略通过数和已登记的例外。默认策略占比以发布范围内的全部模拟器路线作分母。[共享视觉迁移目标](../decisions/0009-universal-vision-contract.md)

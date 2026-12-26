@@ -25,6 +25,13 @@ def test_desktop_window_io_consumer_mapping(path, expected):
     assert not warnings
 
 
+def test_removed_adb_dialog_selects_desktop_connection_consumers():
+    result = source("desktop_qt/adb_dialog.py", "class AdbConnectionDialog: pass", "")
+    assert {"desktop_qt_arky", "desktop_preflight", "desktop_controller", "desktop_session",
+            "v65_desktop_window", "ui_copy_style"} <= result.tests
+    assert not result.unknown and not result.full
+
+
 def test_opt_in_capture_timing_selects_producer_and_consumer_tests():
     result = source("core/capture_timing.py", "", "class CaptureTiming: pass")
     assert {"runtime", "emulator_adb", "shop_refresh_runner", "analyze_shop_timing"} <= result.tests

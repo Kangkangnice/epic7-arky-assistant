@@ -319,21 +319,22 @@ def test_broken_countdown_reminder_falls_back_to_on(tmp_path: Path) -> None:
         assert loaded.countdown_reminder is True
 
 
-def test_adb_connection_session_roundtrip_and_old_default(tmp_path):
+def test_legacy_connection_configuration_is_ignored_and_removed_on_save(tmp_path):
     from auto_game_unified.core.adb_connection import AdbConnection
+    from auto_game_unified.desktop.controller import DesktopController
+    from auto_game_unified.desktop.worker import WorkerController
 
     path = tmp_path / "session.json"
-    config = AdbConnection.manual(str(tmp_path / "中文 adb.exe"), "127.0.0.1:6520", 5038)
-    session.save(path, session.SessionState(adb_connection=config))
-    assert session.load(path).adb_connection == config
-    path.write_text('{"selection":[]}', encoding="utf-8")
-    assert session.load(path).adb_connection == AdbConnection()
-
-
-def test_guided_connection_session_roundtrip(tmp_path):
-    from auto_game_unified.core.adb_connection import AdbConnection
-
-    path = tmp_path / "session.json"
-    config = AdbConnection.guided("bluestacks", str(tmp_path / "安装目录"))
-    session.save(path, session.SessionState(adb_connection=config))
-    assert session.load(path).adb_connection == config
+    for old in (
+        {"adb_path": str(tmp_path / "adb.exe"), "serial": "127.0.0.1:6520", "server_port": 5038},
+        {"discovery_brand": "bluestacks", "install_directory": str(tmp_path / "安装目录")},
+        {"adb_path": ["invalid"]},
+    ):
+        state = session.load(_write(path, {"backend": "emulator", "selection": ["arena"],
+                                          "cycles": {"arena": 3}, "adb_connection": old}))
+        assert state is not None and state.selection == ("arena",) and state.cycles["arena"] == 3
+        controller = DesktopController(worker=WorkerController(repo_parent=tmp_path))
+        controller.apply_session(state)
+        assert controller.adb_connection == AdbConnection()
+        session.save(path, state)
+        assert "adb_connection" not in json.loads(path.read_text(encoding="utf-8"))

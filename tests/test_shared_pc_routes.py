@@ -19,7 +19,6 @@ from auto_game_unified.games.epic7.modes import MODE_SPECS, PC_ONLY_ROUTES
 TEMPLATE_ROOT = (entry.ROOT / "games" / "epic7" / "templates").resolve()
 SHARED_ROUTES = sorted(set(MODE_SPECS) - PC_ONLY_ROUTES - {
     "community",  # The game exposes this workflow in the emulator only.
-    "survivor",  # The event has ended.
 })
 
 # PC 正常入口装得起来的共享路线。

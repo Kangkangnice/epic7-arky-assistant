@@ -70,7 +70,6 @@ DOC_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("games/epic7/evidence/sanctuary.py", ("docs/maintenance/sanctuary.md",)),
     ("games/epic7/evidence/shop_refresh.py", ("docs/maintenance/shop_refresh.md",)),
     ("games/epic7/evidence/story.py", ("docs/maintenance/story.md",)),
-    ("games/epic7/evidence/survivor.py", ("docs/maintenance/survivor.md",)),
     ("games/epic7/evidence/tower.py", ("docs/maintenance/tower.md",)),
     ("games/epic7/evidence/world_boss.py", ("docs/maintenance/world_boss.md",)),
     ("games/epic7/templates/achievement/", ("docs/maintenance/achievement.md",)),
@@ -86,7 +85,6 @@ DOC_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("games/epic7/templates/sanctuary/", ("docs/maintenance/sanctuary.md",)),
     ("games/epic7/templates/shop_refresh/", ("docs/maintenance/shop_refresh.md",)),
     ("games/epic7/templates/story/", ("docs/maintenance/story.md",)),
-    ("games/epic7/templates/survivor/", ("docs/maintenance/survivor.md",)),
     ("games/epic7/templates/tower/", ("docs/maintenance/tower.md",)),
     ("games/epic7/templates/world_boss/", ("docs/maintenance/world_boss.md",)),
     ("games/epic7/templates/activity_story/", ("docs/maintenance/activity_story.md",)),
@@ -184,7 +182,6 @@ DOC_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("games/epic7/craft_equipment.py", ("docs/maintenance/craft_equipment.md",)),
     ("games/epic7/repeat.py", ("docs/maintenance/repeat.md",)),
     ("games/epic7/world_boss.py", ("docs/maintenance/world_boss.md",)),
-    ("games/epic7/survivor.py", ("docs/maintenance/survivor.md",)),
     ("games/epic7/activity_story.py", ("docs/maintenance/activity_story.md",)),
     ("games/epic7/", ("docs/STATUS.md",)),
     # PC窗口、共享模板路径及入口变化须复审平台迁移文档。

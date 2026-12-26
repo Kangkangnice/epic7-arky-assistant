@@ -11,8 +11,8 @@ from auto_game_unified.games.epic7.route_contract import RouteContract
 
 MODES_SOURCE = (Path(modes.__file__)).read_text(encoding="utf-8")
 LEGACY_ROUTES = frozenset()
-# 收尾不回大厅的两条，必须写清合法终点理由。
-NOT_AT_HOME = frozenset({"survivor", "activity_story", "repeat", "blacksmith"})
+# 收尾不回大厅的路线必须写清合法终点理由。
+NOT_AT_HOME = frozenset({"activity_story", "repeat", "blacksmith"})
 # 已落地的逐条声明值；改了必须同时改声明依据（各路线手册与 route_finish_points）。
 DECLARED_ROUTES = {
     "blacksmith": ("home", frozenset({"smith_upgrade", "network"})),
@@ -41,7 +41,6 @@ DECLARED_ROUTES = {
     "moonlight_theater": ("list", frozenset({"reward_notice"})),
     # 第四批
     "repeat": ("replay", frozenset()),
-    "survivor": ("card", frozenset()),
     "activity_story": ("stage", frozenset()),
     "sanctuary": ("forest", frozenset()),
     "achievement": ("page", frozenset()),

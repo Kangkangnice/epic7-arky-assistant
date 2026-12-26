@@ -445,14 +445,15 @@ _TIER_ROW_TOLERANCE = 70        # 勾中心与行心允许的纵向偏差
 _TIER_CHECK_THRESHOLD = 0.90    # 同一张图上两个勾实测 1.0000 / 0.9873
 _TIER_LIST_REGION = (0, 150, 1300, 1132)   # 难度列表占左半边
 _TIER_CLICK_X = 220             # 点行落在名称区，不点勾本身
-# 普通支线入场亮绿位于右侧x>=1700，活动剩余天数亮绿位于左侧x<=1650。
+# 列表卡片底部文字行：左下为剩余天数，右下为入场；区间为原图像素。
 _GREEN_LO = (45, 120, 120)      # HSV：亮绿（文字描边）
 _GREEN_HI = (75, 255, 255)
-_ENTRY_BTN_MIN_X = 1700         # 「入场」两个字所在的位置
-_EVENT_MARK_MAX_X = 1650        # 「剩余 N 天」所在的位置
+_SUB_STORY_TEXT_ROWS = (446, 716)
+_SUB_STORY_TEXT_HALF_HEIGHT = 25
+_SUB_STORY_ENTRY_X = (1780, 1870)
+_SUB_STORY_EVENT_X = (1385, 1650)
 _SUB_STORY_BLOCK_MIN_AREA = 20  # 绿色连通块最小面积（滤掉噪点）
-# ⚠️ **必须给面积上限**：地图/场景页有大片绿色草地，不设上限会被当成「入场」按钮。
-# 实测「入」22x23≈250、「场」22x21≈180，一套两个字都在 100~400 之间；600 够宽也够安全。
+# 面积上限排除文字带内的大片绿色装饰；保留历史字符面积阈值。
 _SUB_STORY_BLOCK_MAX_AREA = 600
 # 地图拖动扫寻净位移为0，最多6次；无目标等待超时，不猜点。
 # 增量±480，起点y560，终点80/1040；_pan_endpoint再按安全区夹取。
@@ -1566,43 +1567,34 @@ class SideStoryStateMachine(StoryStateMachine):
     def _pick_normal_sub_story(
         self, screen: np.ndarray
     ) -> Optional[tuple[int, int]]:
-        """在已确认支线列表中选择普通条目入口。
-        亮绿x>=1700为入场，x<=1650为活动标记；同行±70px有活动标记则排除。
-        同行按面积最大定位：小绿装饰10×13面积43、中心(1863,780)，
-        入口文字22×23面积250、中心(1836,767)。无安全候选返回None。
-        """
+        """只在已确认列表的卡片底部文字行内区分入场与活动标记。"""
 
-        hsv = cv2.cvtColor(screen, cv2.COLOR_RGB2HSV)
-        mask = cv2.inRange(hsv, np.array(_GREEN_LO), np.array(_GREEN_HI))
-        count, _, stats, centroids = cv2.connectedComponentsWithStats(mask, 8)
-        entries: list[tuple[int, int, int]] = []
-        marks: list[tuple[int, int]] = []
-        for index in range(1, count):
-            area = int(stats[index][4])
-            if not (
-                _SUB_STORY_BLOCK_MIN_AREA <= area <= _SUB_STORY_BLOCK_MAX_AREA
-            ):
+        def green_blocks(bounds: tuple[int, int], center_y: int) -> list[tuple[int, int, int]]:
+            left, right = bounds
+            top = center_y + LEGACY_TOP - _SUB_STORY_TEXT_HALF_HEIGHT
+            height = 2 * _SUB_STORY_TEXT_HALF_HEIGHT + 1
+            patch = _side_crop(
+                screen, (left, top, right - left + 1, height),
+                content_pixels=self._side_content_pixels,
+            )
+            if patch.size == 0:
+                return []
+            hsv = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
+            mask = cv2.inRange(hsv, np.array(_GREEN_LO), np.array(_GREEN_HI))
+            count, _, stats, centroids = cv2.connectedComponentsWithStats(mask, 8)
+            return [
+                (left + int(centroids[i][0]), top + int(centroids[i][1]), int(stats[i][4]))
+                for i in range(1, count)
+                if _SUB_STORY_BLOCK_MIN_AREA <= int(stats[i][4]) <= _SUB_STORY_BLOCK_MAX_AREA
+            ]
+
+        for center_y in _SUB_STORY_TEXT_ROWS:
+            entries = green_blocks(_SUB_STORY_ENTRY_X, center_y)
+            if not entries or green_blocks(_SUB_STORY_EVENT_X, center_y):
                 continue
-            cx, cy = int(centroids[index][0]), int(centroids[index][1])
-            if cx >= _ENTRY_BTN_MIN_X:
-                entries.append((cx, cy, area))
-            elif cx <= _EVENT_MARK_MAX_X:
-                marks.append((cx, cy))
-        if not entries:
-            return None
-        normal = [
-            (cx, cy, area)
-            for cx, cy, area in entries
-            if not any(abs(my - cy) <= 70 for _mx, my in marks)
-        ]
-        if not normal:
-            return None
-        top_y = min(cy for _cx, cy, _area in normal)
-        same_row = [
-            (cx, cy, area) for cx, cy, area in normal if abs(cy - top_y) <= 70
-        ]
-        cx, cy, _area = max(same_row, key=lambda item: item[2])
-        return cx + 6, cy + (LEGACY_TOP if self._side_content_pixels else 0)
+            cx, cy, _area = max(entries, key=lambda item: item[2])
+            return cx + 6, cy
+        return None
 
     def _scene_action(self, screen: np.ndarray, replay: Match) -> Optional[StoryAction]:
         """场景页的推进与段落结束判据。

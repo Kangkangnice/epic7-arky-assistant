@@ -119,7 +119,6 @@ class HeroTemplates:
     auto_select_label: np.ndarray
     story_back: np.ndarray
     rating_sss: np.ndarray
-    rating_d: np.ndarray
     # 筛选、SSS材料与三组覆盖层判据为必需证据，缺失必须在开跑前报错。
     # 覆盖层识别失败可能暴露底层不可逆动作，禁止静默降级。
     # 构造期门槛见 HeroSynthStateMachine._assert_anchor_templates。
@@ -172,7 +171,6 @@ def build_hero_templates(template_root: Path) -> HeroTemplates:
         auto_select_label=load_template(str(hero / "auto_select_label.png")),
         story_back=load_template(str(navigation / "story_back.png")),
         rating_sss=load_template(str(hero / "rating_sss.png")),
-        rating_d=load_template(str(template_root / evidence.atom("rating_d").template_path)),
         filter_attribute_label=load_template(
             str(hero / "filter_attribute_label.png")
         ),

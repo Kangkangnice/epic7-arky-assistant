@@ -377,7 +377,7 @@ class HeroVisionMixin:
         if self.templates.assume_non_max_rating:
             return SafetyClass.NON_SSS
         # SSS 阈值通过即保护；未知或非有限分数不操作。
-        # 非 SSS 还需英雄信息页及按钮饱和度证据；灰区 >=0.55 须有 rating_d 正向证据。
+        # 未达到 SSS 阈值时，非 SSS 仍需英雄信息页及按钮饱和度证据。
         # 共享徽章标定：模拟器 SSS 0.9999，双端普通英雄 0.36~0.37。
         # 满刻印页提示条饱和度可达 157、徽章分 0.19，故不能用该页饱和度证明非 SSS。
         score = self._rating_score(screen)
@@ -388,8 +388,6 @@ class HeroVisionMixin:
         if not self._hero_info_tab_selected(screen):
             return SafetyClass.UNKNOWN
         if imprint_button_saturation(screen, content_pixels=self._content_pixels) < self._NON_SSS_BUTTON_SATURATION_MIN:
-            return SafetyClass.UNKNOWN
-        if score >= 0.55 and self._locate(screen, "rating_d") is None:
             return SafetyClass.UNKNOWN
         return SafetyClass.NON_SSS
 

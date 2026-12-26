@@ -632,6 +632,31 @@ class CardSwitchRunnerTests(unittest.TestCase):
 
 
 class HeroSafetyClassificationTests(unittest.TestCase):
+    def test_current_hero_rating_uses_single_sss_threshold(self):
+        """正常信息页中，有限分数仅以 SSS 阈值分档（包括实际 SS、D 的回放分数）。"""
+        for backend in ("emulator", "pc"):
+            with matching_backend(backend):
+                m = HeroSynthStateMachine(
+                    build_hero_templates(resolve_template_dir(TEMPLATES, backend))
+                )
+                screen = fixture("list_reddot")
+                for score, expected in (
+                    (0.3046, SafetyClass.NON_SSS),
+                    (0.55, SafetyClass.NON_SSS),
+                    (0.5694, SafetyClass.NON_SSS),
+                    (0.669918656, SafetyClass.NON_SSS),
+                    (0.8999, SafetyClass.NON_SSS),
+                    (0.90, SafetyClass.SSS),
+                    (0.99999, SafetyClass.SSS),
+                    (None, SafetyClass.UNKNOWN),
+                    (float("nan"), SafetyClass.UNKNOWN),
+                    (float("inf"), SafetyClass.UNKNOWN),
+                ):
+                    with self.subTest(backend=backend, score=score), patch.object(
+                        m, "_rating_score", return_value=score
+                    ):
+                        self.assertIs(m._classify_current_hero(screen), expected)
+
     def test_current_sss_is_positive_sss(self):
         self.assertIs(
             machine(verify_filter=True)._classify_current_hero(
@@ -4032,7 +4057,7 @@ def live_fixture(path: Path):
 
 
 class PcVisibleRatingTests(unittest.TestCase):
-    """伊顿评级真实样本原样 0.5694，处于 0.55~0.90 灰区；须有 D 级印记独立证据才认非 SSS，证据不足仍停手。"""
+    """PC 历史正反例：满 SSS 受保护，D 级及同名普通副本按同一阈值分类。"""
 
     def setUp(self):
         self.enterContext(matching_backend("pc"))
@@ -4045,7 +4070,7 @@ class PcVisibleRatingTests(unittest.TestCase):
         screen = live_fixture(D_RATING_LIVE)
 
         self.assertIs(self.machine._classify_current_hero(screen), SafetyClass.NON_SSS)
-        self.assertIsNotNone(self.machine._locate(screen, "rating_d"))
+        self.assertLess(self.machine._rating_score(screen), 0.90)
 
     def test_full_sss_still_short_circuits_as_sss(self):
         screen = live_fixture(PC_HERO_FIXTURES / "list_sss_pc_live_20261201.png")

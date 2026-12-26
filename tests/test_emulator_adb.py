@@ -272,13 +272,15 @@ class DiscoverGameDeviceTests(unittest.TestCase):
             discover_game_device(Path("adb.exe"), runner=runner)
         self.assertEqual([["devices"]], calls)
 
+    @patch("auto_game_unified.core.emulator_adb.psutil.Process")
     @patch("auto_game_unified.core.emulator_adb.psutil.net_connections")
     @patch("auto_game_unified.core.emulator_adb.psutil.process_iter")
-    def test_reconnects_two_emulators_on_their_actual_local_ports(self, process_iter, net_connections):
+    def test_reconnects_two_emulators_on_their_actual_local_ports(self, process_iter, net_connections, live_process):
+        live_process.return_value.create_time.return_value = 1.0
         process_iter.return_value = [
-            SimpleNamespace(pid=11, info={"name": "MuMuNxDevice.exe"}),
-            SimpleNamespace(pid=22, info={"name": "LdVBoxHeadless.exe"}),
-            SimpleNamespace(pid=33, info={"name": "unrelated.exe"}),
+            SimpleNamespace(pid=11, info={"name": "MuMuNxDevice.exe", "create_time": 1.0}),
+            SimpleNamespace(pid=22, info={"name": "LdVBoxHeadless.exe", "create_time": 1.0}),
+            SimpleNamespace(pid=33, info={"name": "unrelated.exe", "create_time": 1.0}),
         ]
         net_connections.return_value = [
             SimpleNamespace(pid=pid, status=status, laddr=SimpleNamespace(ip=ip, port=port))

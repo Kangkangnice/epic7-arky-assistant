@@ -5,13 +5,15 @@ are hints and must be corroborated by live local listener ownership.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 from time import perf_counter
-from typing import Mapping
+from typing import Callable, Mapping
 from xml.etree import ElementTree
 
 from .emulator_rules import adb_paths_for_process
@@ -21,6 +23,7 @@ from .environment_trace import note
 _MAX_FILE = 1024 * 1024
 _MAX_QUERY = 64 * 1024
 _MAX_INSTANCES = 64
+_VENDOR_QUERY_BUDGET = 6.0
 _REG_ANDROWS = r"SOFTWARE\Tencent\Androws"
 _REG_BLUESTACKS = (r"SOFTWARE\BlueStacks_nxt", r"SOFTWARE\BlueStacks_nxt_cn")
 
@@ -78,44 +81,143 @@ def parse_bluestacks_ports(text: str) -> set[int]:
     return ports
 
 
-def parse_mumu_ports(text: str) -> set[int]:
-    """Accept explicit loopback endpoints from the vendor's JSON response."""
+@dataclass(frozen=True)
+class ReportedPort:
+    """Vendor-reported local endpoint and optional concrete owner evidence."""
+
+    port: int
+    owner_pid: int | None = None
+    install_root: Path | None = None
+    rejected: bool = False
+
+
+class _AmbiguousReport(ValueError):
+    pass
+
+
+def _json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise _AmbiguousReport("duplicated JSON key")
+        result[key] = value
+    return result
+
+
+def _mumu_port_records(text: str) -> tuple[dict[str, int], set[str], set[str]] | None:
+    """Separate established endpoints, missing fields and observed instances."""
     try:
-        payload = json.loads(text)
+        payload = json.loads(text, object_pairs_hook=_json_object)
+    except _AmbiguousReport:
+        return None
     except (ValueError, RecursionError):
-        return set()
+        return {}, set(), set()
     if not isinstance(payload, dict):
-        return set()
-    rows = [payload] if "adb_port" in payload else list(payload.values())
-    ports = set()
-    for row in rows[:_MAX_INSTANCES]:
+        return {}, set(), set()
+    single = any(key in payload for key in ("adb_port", "adb_host_ip", "adb_host", "index"))
+    rows = [(str(payload.get("index", "")), payload)] if single else list(payload.items())
+    valid: dict[str, int] = {}
+    missing: set[str] = set()
+    seen: set[str] = set()
+    for key, row in rows[:_MAX_INSTANCES]:
         if not isinstance(row, dict):
             continue
-        if row.get("adb_host_ip", row.get("adb_host")) != "127.0.0.1":
+        index = str(row.get("index", key))
+        if (index and not re.fullmatch(r"[0-9]{1,4}", index)) or (key and key.isdecimal() and index != key):
+            return None
+        if index in seen:
+            valid.pop(index, None)
+            missing.discard(index)
             continue
-        port = _port(row.get("adb_port"))
-        if port is not None:
-            ports.add(port)
+        seen.add(index)
+        hosts = [row.get(key) for key in ("adb_host_ip", "adb_host") if row.get(key) not in (None, "")]
+        if len(hosts) > 1 and hosts[0] != hosts[1]:
+            continue
+        host = hosts[0] if hosts else None
+        raw_port = row.get("adb_port")
+        if host == "127.0.0.1" and (port := _port(raw_port)) is not None:
+            valid[index] = port
+        elif host in (None, "127.0.0.1") and (
+            (host is None and _port(raw_port) is not None)
+            or raw_port is None or raw_port == "" or (type(raw_port) is int and raw_port == 0)
+        ):
+            missing.add(index)
+    return valid, missing, seen
+
+
+def parse_mumu_ports(text: str) -> set[int]:
+    """Accept explicit loopback endpoints from the vendor's JSON response."""
+    records = _mumu_port_records(text)
+    return set(records[0].values()) if records is not None else set()
+
+
+def _mumu_manager_ports(info: str, fallback: Callable[[], str]) -> set[int]:
+    records = _mumu_port_records(info)
+    if records is None:
+        return set()
+    valid, missing, seen = records
+    # Never replace valid info, or assign one unindexed result to multiple
+    # missing instances. Conflicting/remote fields are not missing fields.
+    ports = set(valid.values())
+    if not missing and seen:
+        return ports
+    other = _mumu_port_records(fallback())
+    if other is None:
+        return ports
+    additional, _, _ = other
+    if not seen:
+        return set(additional.values())
+    ports.update(additional[index] for index in missing & additional.keys())
+    if len(seen) == 1 and len(missing) == 1 and len(additional) == 1 and ("" in additional or "" in missing):
+        ports.update(additional.values())
     return ports
+
+
+def _ldplayer_report(text: str) -> set[ReportedPort]:
+    """Read live seven/ten-column list2 records without splitting a title's commas."""
+    instances: dict[int, ReportedPort | None] = {}
+    ambiguous: set[int] = set()
+    for row in text.splitlines()[:_MAX_INSTANCES]:
+        index_text = row.split(",", 1)[0]
+        if not re.fullmatch(r"[0-9]{1,4}", index_text):
+            continue
+        index = int(index_text)
+        endpoint = None
+        new_fields = row.rsplit(",", 8)
+        # The newer tail has eight numeric fields. A nearly numeric eight-field
+        # tail is treated as newer even when a field is malformed; falling back
+        # to five fields could mistake width for state and DPI for owner PID.
+        # Ambiguous numeric comma titles are not enough to prove a new owner.
+        newer = (len(new_fields) == 9 and "," in new_fields[0]
+                 and sum(bool(re.fullmatch(r"-?[0-9]{1,20}", value)) for value in new_fields[1:]) >= 6)
+        tail_count = 8 if newer else 5
+        fields = new_fields if newer else row.rsplit(",", 5)
+        if len(fields) == tail_count + 1 and "," in fields[0] and fields[0].split(",", 1)[1]:
+            tail = fields[1:]
+            if (all(re.fullmatch(r"-?[0-9]{1,20}", value) for value in tail[:2])
+                    and tail[2] == "1"
+                    and all(re.fullmatch(r"[0-9]{1,10}", value) for value in tail[3:])):
+                owner = int(tail[4])
+                port = _port(5555 + 2 * index)
+                valid_dimensions = (not newer or (int(tail[5]) > 1 and int(tail[6]) > 1 and int(tail[7]) > 0))
+                if 0 < owner <= 0xFFFFFFFF and port is not None and valid_dimensions:
+                    endpoint = ReportedPort(port, owner_pid=owner)
+        if index in instances and endpoint != instances[index]:
+            ambiguous.add(index)
+        instances[index] = endpoint
+    valid = {endpoint for index, endpoint in instances.items() if endpoint is not None and index not in ambiguous}
+    # Keep contradictory owner evidence visible to discovery; do not silently
+    # reinterpret a disputed port as a legacy name-based candidate.
+    valid.update(ReportedPort(port, rejected=True) for index in ambiguous if (port := _port(5555 + 2 * index)) is not None)
+    return valid
+
+
+def parse_ldplayer_instances(text: str) -> set[ReportedPort]:
+    return {endpoint for endpoint in _ldplayer_report(text) if not endpoint.rejected}
 
 
 def parse_ldplayer_ports(text: str) -> set[int]:
-    """Derive loopback candidates from running list2 instances, not directory names."""
-    ports = set()
-    for row in text.splitlines()[:_MAX_INSTANCES]:
-        fields = row.rsplit(",", 5)
-        if len(fields) != 6:
-            continue
-        # Index and user-defined title precede five numeric fields.
-        index = fields[0].split(",", 1)[0]
-        if not re.fullmatch(r"[0-9]{1,4}", index):
-            continue
-        if fields[3] != "1" or not re.fullmatch(r"[1-9][0-9]{0,9}", fields[5]):
-            continue
-        port = _port(5555 + 2 * int(index))
-        if port is not None:
-            ports.add(port)
-    return ports
+    return {endpoint.port for endpoint in parse_ldplayer_instances(text)}
 
 
 def _read_config(path: Path) -> str:
@@ -139,13 +241,13 @@ def bluestacks_ports() -> set[int]:
     return ports
 
 
-def _query(executable: Path, args: tuple[str, ...]) -> str:
+def _query(executable: Path, args: tuple[str, ...], *, timeout: float = 3.0) -> str:
     if not executable.is_file():
         return ""
     started = perf_counter()
     try:
         result = subprocess.run([str(executable), *args], capture_output=True, check=False,
-                                timeout=3.0, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError) as error:
         note("vendor_query_failed", executable=executable.name, exception_type=type(error).__name__,
              duration_ms=round((perf_counter() - started) * 1000))
@@ -166,17 +268,34 @@ def parse_forwarded_adb_ports(text: str) -> set[int]:
         root = ElementTree.fromstring(text)
     except (ElementTree.ParseError, ValueError):
         return set()
+    def name(node: ElementTree.Element) -> str:
+        return node.tag.rsplit("}", 1)[-1]
+
+    def children(node: ElementTree.Element, tag: str) -> list[ElementTree.Element]:
+        return [child for child in node if name(child) == tag]
+
+    # Only active hardware, never disabled adapters or saved snapshots.
+    if name(root) == "VirtualBox":
+        machines = children(root, "Machine")
+    elif name(root) == "Machine":
+        machines = [root]
+    else:
+        return set()
     ports: set[int] = set()
-    for row in root.iter():
-        if row.tag.rsplit("}", 1)[-1] != "Forwarding":
-            continue
-        if row.get("guestport") != "5555" or row.get("proto", "1") not in {"1", "tcp", "TCP"}:
-            continue
-        if row.get("hostip", "") not in {"", "127.0.0.1"}:
-            continue
-        port = _port(row.get("hostport"))
-        if port is not None:
-            ports.add(port)
+    for machine in machines:
+        for hardware in children(machine, "Hardware"):
+            for network in children(hardware, "Network"):
+                for adapter in children(network, "Adapter"):
+                    if adapter.get("enabled") not in {"1", "true"}:
+                        continue
+                    for nat in children(adapter, "NAT"):
+                        for row in children(nat, "Forwarding"):
+                            if row.get("guestport") != "5555" or row.get("proto", "1") not in {"1", "tcp", "TCP"}:
+                                continue
+                            if row.get("hostip", "") not in {"", "127.0.0.1"}:
+                                continue
+                            if (port := _port(row.get("hostport"))) is not None:
+                                ports.add(port)
     return ports
 
 
@@ -202,30 +321,61 @@ def _instance_configs(root: Path, extension: str) -> set[int]:
     return ports
 
 
-def reported_ports(processes: Mapping[str, set[Path]]) -> dict[str, set[int]]:
-    """Use only tools/configs located relative to matched running vendor processes."""
-    evidence: dict[str, set[int]] = {}
+def _mumu_install_root(tool: Path, executables: set[Path]) -> Path | None:
+    """Only known frontend layouts establish an installation root for the manager."""
+    root = tool.parent
+    if root.name.casefold() == "nx_main":
+        root = root.parent
+        if not any(executable.is_relative_to(root / "nx_device") or
+                   executable.is_relative_to(root / "nx_main") for executable in executables):
+            return None
+    elif root.name.casefold() == "shell" and any(
+        executable.parent == root and executable.name.casefold() == "mumuplayer.exe" for executable in executables
+    ):
+        root = root.parent
+    elif root.name.casefold() == "bin" and root.parent.name.casefold() == "vmonitor":
+        root = root.parent.parent
+    if root == root.parent or not any(executable.is_relative_to(root) for executable in executables):
+        return None
+    return root
+
+
+def reported_ports(processes: Mapping[str, set[Path]]) -> dict[str, set[ReportedPort]]:
+    """Read bounded vendor evidence from matched running installations."""
+    evidence: dict[str, set[ReportedPort]] = {}
+    deadline = perf_counter() + _VENDOR_QUERY_BUDGET
+
+    def query(tool: Path, args: tuple[str, ...]) -> str:
+        remaining = deadline - perf_counter()
+        if remaining <= 0:
+            note("vendor_query_budget_exhausted", executable=tool.name)
+            return ""
+        return _query(tool, args, timeout=min(3.0, remaining))
+
     for family, executables in processes.items():
-        ports: set[int] = set()
+        ports: set[ReportedPort] = set()
         if family == "bluestacks":
-            ports.update(bluestacks_ports())
+            ports.update(ReportedPort(port) for port in bluestacks_ports())
         elif family in {"ldplayer", "mumu_legacy", "mumu_nx"}:
-            tools: set[Path] = set()
+            tools: list[Path] = []
             for executable in sorted(executables)[:4]:
                 if family == "ldplayer":
-                    tools.add(executable.parent / "ldconsole.exe")
-                    tools.add(executable.parent.parent / "ldconsole.exe")
+                    tools.extend((executable.parent / "ldconsole.exe", executable.parent.parent / "ldconsole.exe"))
                 else:
-                    tools.update(candidate.parent / "MuMuManager.exe"
+                    tools.extend(Path(os.path.abspath(candidate.parent / "MuMuManager.exe"))
                                  for candidate in adb_paths_for_process(executable))
-            for tool in sorted(tools)[:2]:
+            available = list(dict.fromkeys(tool for tool in tools if tool.is_absolute() and tool.is_file()))[:2]
+            for tool in available:
                 if family == "ldplayer":
-                    ports.update(parse_ldplayer_ports(_query(tool, ("list2",))))
+                    ports.update(_ldplayer_report(query(tool, ("list2",))))
                 else:
-                    found = parse_mumu_ports(_query(tool, ("info", "--vmindex", "all")))
-                    if not found:
-                        found = parse_mumu_ports(_query(tool, ("adb", "--vmindex", "all")))
-                    ports.update(found)
+                    found = _mumu_manager_ports(query(tool, ("info", "--vmindex", "all")),
+                                                lambda: query(tool, ("adb", "--vmindex", "all")))
+                    root = _mumu_install_root(tool, executables)
+                    if root is not None:
+                        ports.update(ReportedPort(port, install_root=root) for port in found)
+                    elif found:
+                        note("vendor_installation_unconfirmed", family=family, candidate_count=len(found))
         if family in {"nox", "memu", "mumu_legacy"}:
             for executable in sorted(executables)[:2]:
                 if family == "nox":
@@ -234,6 +384,7 @@ def reported_ports(processes: Mapping[str, set[Path]]) -> dict[str, set[int]]:
                     root, extension = executable.parent / "MemuHyperv VMs", ".memu"
                 else:
                     root, extension = executable.parent.parent / "vms", ".nemu"
-                ports.update(_instance_configs(root, extension))
+                # Configuration only prioritizes an existing known owner.
+                ports.update(ReportedPort(port) for port in _instance_configs(root, extension))
         evidence[family] = ports
     return evidence

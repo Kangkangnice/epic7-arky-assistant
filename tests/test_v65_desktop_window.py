@@ -966,7 +966,7 @@ def test_tower_shows_auto_execute_without_cycle_field(desktop_window):
     window._route_checks["tower"].click()
     assert window.controller.plan() == (("tower", 25),)
 
-def test_about_accepts_consent_after_initial_refusal(desktop_window, monkeypatch):
+def test_about_revisiting_consent_keeps_existing_record(desktop_window, monkeypatch):
     from auto_game_unified.desktop.onboarding import has_consent
 
     window = desktop_window

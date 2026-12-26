@@ -412,8 +412,7 @@ class QtDesktopWindow(FluentWindow):
         self._close_after_check = False
         self._pc_session_error: str | None = None
         self._last_running = False
-        # 「使用须知」确认状态。判定与落盘都在 desktop/onboarding.py（产品条款），
-        # 这里只管「没同意就别让开始任务亮起来」。
+        # 启动须知确认状态；主窗口显示前必须完成确认。
         self.consented = has_consent(self.data_root)
         self._update_info = None
         # 连点器是**独立于路线**的通用工具：一个后台线程 + 一组固定坐标，
@@ -516,12 +515,6 @@ class QtDesktopWindow(FluentWindow):
         self._poll_timer.timeout.connect(self._poll_worker)
         self._poll_timer.start(120)
 
-        # 先让主界面画出来再弹须知：反过来的话，对话框后面是一片空白，
-        # 保持界面可见，让用户知道助手仍然开着。
-        QTimer.singleShot(150, self._ensure_consent)
-        # 版本检查排在须知之后、且更晚：先把该看到的画出来，再在后台悄悄问一次。
-        # 它没有任何阻塞行为，慢也不会影响使用。
-        QTimer.singleShot(400, self._start_update_check)
     # ── 构建界面 ────────────────────────────────────────────────────────────
 
     def _build_sidebar(self) -> None:
@@ -1764,21 +1757,14 @@ class QtDesktopWindow(FluentWindow):
 
     # ── 使用须知 / 版本检查 ─────────────────────────────────────────────────
 
-    def _ensure_consent(self) -> None:
-        """首次启动（或条款改版后）确认一次使用须知。
-
-        拒绝不弹第二个窗、不拦着关窗口，只在日志里说明「开始任务」为什么点不动 ——
-        它本来就该由**按钮状态**表达，而不是一串弹窗。
-        """
+    def _ensure_consent(self) -> bool:
+        """在主窗口显示前确认首次启动或改版后的使用须知。"""
         if self.consented:
-            return
-        if not prompt_consent(self):
-            self._append_log(
-                "尚未确认使用须知，「开始任务」保持禁用。"
-                "如需重新阅读，可在「关于」页执行「重新查看使用须知」。"
-            )
-            return
+            return True
+        if not prompt_consent(None):
+            return False
         self._accept_consent()
+        return True
 
     def _accept_consent(self) -> None:
         if self.consented:
@@ -2982,6 +2968,13 @@ def main() -> int:
         data_root=DATA_ROOT,
         template_root=TEMPLATE_ROOT,
     )
+    if not window.consented and os.environ.get("ARKY_UPDATE_READY"):
+        # 新版界面已初始化，安装确认不依赖用户阅读须知的时间或选择。
+        acknowledge_startup()
+    if not window._ensure_consent():
+        window._poll_timer.stop()
+        return 0
+
     ownership = None
     if sys.platform == "win32":
         try:
@@ -2996,6 +2989,7 @@ def main() -> int:
                 window._append_log(f"上次游戏窗口未恢复：{error}")
     window._sync_from_controller()
     window.show()
+    QTimer.singleShot(400, window._start_update_check)
     if os.environ.get("ARKY_UPDATE_READY"):
         window.setEnabled(False)
 

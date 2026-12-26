@@ -151,7 +151,7 @@ FILES = {
     "desktop/worker.py": "desktop_worker desktop_controller desktop_qt_arky pc_window_fit",
     "desktop/preflight.py": "desktop_preflight pc_live_precondition desktop_controller desktop_qt_arky pc_window pc_window_background",
     "desktop/session.py": "desktop_session desktop_controller desktop_qt_arky desktop_worker",
-    "desktop_qt/app.py": "desktop_qt_arky desktop_catalog desktop_session desktop_worker ui_copy_style desktop_shutdown v65_desktop_window",
+    "desktop_qt/app.py": "desktop_qt_arky desktop_catalog desktop_session desktop_worker ui_copy_style desktop_shutdown v65_desktop_window onboarding",
     "desktop_qt/route_options_dialog.py": "route_options ui_copy_style arena_hero_lists hero_catalog",
     "games/epic7/hero_catalog.py": "hero_catalog hero_roster_check arena_hero_lists add_hero",
     "games/epic7/hero_match.py": "hero_catalog hero_roster_check arena_hero_lists add_hero",

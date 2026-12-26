@@ -77,7 +77,7 @@ from auto_game_unified.games.epic7.evidence.moonlight_theater import (
     WATCH_TEXT_REGION,
     build_moonlight_evidence,
 )
-from auto_game_unified.games.epic7.route_action import RouteAction
+from auto_game_unified.games.epic7.route_action import RouteAction, coordinate_kwargs
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.template_paths import is_template_root
@@ -603,11 +603,12 @@ class MoonlightStateMachine:
     ) -> MoonlightAction:
         return MoonlightAction(
             name=name,
-            point=point,
+            point=self._capture_point(point),
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
             reason=reason,
+            content_pixels=self._content_pixels,
         )
 
     def _finish(self, reason: str) -> None:
@@ -1017,6 +1018,15 @@ class MoonlightStateMachine:
 
     # ---- 主决策 ----
 
+    def _capture_point(self, point: tuple[int, int]) -> tuple[int, int]:
+        """把参考坐标动作点收口到当前坐标域；原图模式越界即拒绝下发。"""
+        if not self._content_pixels:
+            return point
+        physical = frame_geometry.to_render_point(point)
+        if physical is None:
+            raise UnrecognizedScreen("月光剧场动作点超出原图")
+        return physical
+
     def _scaled_point(
         self, screen: np.ndarray, point: tuple[int, int]
     ) -> tuple[int, int]:
@@ -1270,7 +1280,8 @@ class MoonlightRunner(ModeRunnerBase):
                     raise PurchaseReceiptUnclear("观览奖励已尝试领取，等待回执，未重复领取")
                 if (
                     screen is None or self.machine.observe_page(screen) is not MoonlightState.EPISODE
-                    or not self.machine._has_reward_dot(screen) or action.point != REWARD_BUTTON_POINT
+                    or not self.machine._has_reward_dot(screen)
+                    or action.point != self.machine._capture_point(REWARD_BUTTON_POINT)
                 ):
                     raise UnrecognizedScreen("观览领取按钮未获当前原图授权")
                 self.machine._claim_sent_at = self.now()
@@ -1281,7 +1292,7 @@ class MoonlightRunner(ModeRunnerBase):
                 ):
                     raise PurchaseReceiptUnclear("没有本轮领取回执授权，未关闭观览奖励")
                 close = self.machine._locate(screen, "reward_popup_close")
-                if close is None or action.point != close.center:
+                if close is None or action.point != self.machine._capture_point(close.center):
                     raise PurchaseReceiptUnclear("观览奖励关闭控件未在当前原图确认")
                 self.machine._claim_dismiss_sent = True
             try:
@@ -1425,7 +1436,7 @@ class MoonlightRunner(ModeRunnerBase):
             action = self.machine.next_action(screen)
             if action is None or not action.name.startswith("advance-story"):
                 return
-            self.runtime.click(action.point, action.name)
+            self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
             self.sleep(self.poll_seconds)
         self.runtime.log(
             f"模式={self._MODE_LABEL} 收尾前推剧情 达到上限="

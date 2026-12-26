@@ -11,8 +11,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.error import HTTPError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from http.client import HTTPConnection, HTTPSConnection, HTTPException
+from urllib.parse import urlsplit
 
 CN = timezone(timedelta(hours=8))
 URL_RE = re.compile(r"https://arky-poc-[a-z0-9-]{1,48}\.cn-(?:hangzhou|shanghai|beijing)\.log\.aliyuncs\.com/logstores/telemetry-poc/track")
@@ -35,21 +35,32 @@ def _day() -> str:
     return datetime.now(CN).date().isoformat()
 
 
-class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
-        return None
-
-
 def _post(endpoint: str, body: bytes) -> bool:
-    req = Request(endpoint, data=body, method="POST", headers={
-        "Content-Type": "application/json", "x-log-apiversion": "0.6.0",
-        "x-log-bodyrawsize": str(len(body)),
-    })
-    try:
-        with build_opener(_NoRedirect()).open(req, timeout=3) as response:
-            return response.status == 200
-    except (OSError, HTTPError):
+    url = urlsplit(endpoint)
+    if url.hostname is None:
         return False
+    connection_type: type[HTTPConnection]
+    if url.scheme == "https":
+        connection_type = HTTPSConnection
+    elif url.scheme == "http" and url.hostname == "127.0.0.1":
+        # The localhost transport is only used by the isolated regression.
+        connection_type = HTTPConnection
+    else:
+        return False
+    connection = connection_type(url.hostname, port=url.port, timeout=3)
+    try:
+        connection.request("POST", url.path, body=body, headers={
+            "Content-Type": "application/json", "x-log-apiversion": "0.6.0",
+            "x-log-bodyrawsize": str(len(body)),
+        })
+        # No implicit redirects or retries. SLS may append duplicates after a lost ACK;
+        # the event ID remains unchanged for query-time deduplication.
+        with connection.getresponse() as response:
+            return response.status == 200
+    except (OSError, HTTPException):
+        return False
+    finally:
+        connection.close()
 
 
 def _config() -> tuple[str, str] | None:

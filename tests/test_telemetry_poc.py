@@ -4,9 +4,12 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -52,7 +55,7 @@ class TelemetryTest(unittest.TestCase):
                                  error_code="ENV-ADB-003", brand="ldplayer", recheck=True)
             t.close()
         db = self.root / "telemetry-test" / ("a" * 32 + ".sqlite")
-        with sqlite3.connect(db) as c:
+        with closing(sqlite3.connect(db)) as c:
             pending = [json.loads(row) for (row,) in c.execute("SELECT row FROM pending")]
         self.assertEqual(len(pending), 2)
         with patch.dict(os.environ, TEST_ENV), patch.object(t, "_post", self.receive):
@@ -78,6 +81,51 @@ class TelemetryTest(unittest.TestCase):
             t.close()
         self.assertGreaterEqual(len(self.rows), 2)
         self.assertEqual({r["event_id"] for r in self.rows}, before)
+
+    def test_gui_worker_share_installation_and_recover_across_processes(self):
+        env = os.environ.copy() | TEST_ENV | {"TEST_ROOT": str(self.root)}
+        parent = str(Path(__file__).resolve().parents[2])
+        preamble = (
+            "from auto_game_unified.core import telemetry_poc as t;"
+            "from pathlib import Path;import os;"
+            "p=Path(os.environ['TEST_ROOT']);"
+            "t._post=lambda *args:False;"
+        )
+        gui = (
+            preamble + "t.app_started(p,'0.1.7');"
+            "t.environment_result(p,'0.1.7','emulator',passed=True,"
+            "error_code=None,brand='mumu',recheck=False);t.close()"
+        )
+        worker = (
+            preamble + "from types import SimpleNamespace;"
+            "x=t.route_session(p,'0.1.7','emulator',True);x.start('shop_refresh');"
+            "x.finish(SimpleNamespace(mode='shop_refresh',status='completed',"
+            "natural_end=False,closeout_warning=None,reached_target=lambda:True));t.close()"
+        )
+        with subprocess.Popen([sys.executable, "-c", gui], cwd=parent, env=env) as a, \
+             subprocess.Popen([sys.executable, "-c", worker], cwd=parent, env=env) as b:
+            self.assertEqual(a.wait(timeout=15), 0)
+            self.assertEqual(b.wait(timeout=15), 0)
+        db = self.root / "telemetry-test" / ("a" * 32 + ".sqlite")
+        with closing(sqlite3.connect(db)) as c:
+            pending = [json.loads(row) for (row,) in c.execute("SELECT row FROM pending")]
+        self.assertEqual(len(pending), 4)
+        self.assertEqual(len({row["install_id"] for row in pending}), 1)
+        self.assertEqual({row["event_kind"] for row in pending},
+                         {"app_start", "environment_check", "route_start", "route_end"})
+        recover = (
+            preamble + "t._post=lambda ep,body:(print(body.decode(),flush=True) or True);"
+            "t._session(p,'0.1.7');t.close()"
+        )
+        received = subprocess.run([sys.executable, "-c", recover], cwd=parent, env=env,
+                                  capture_output=True, text=True, encoding="utf-8",
+                                  timeout=15, check=True)
+        rows = [row for line in received.stdout.splitlines()
+                for row in json.loads(line)["__logs__"]]
+        self.assertEqual({row["event_id"] for row in rows},
+                         {row["event_id"] for row in pending})
+        with closing(sqlite3.connect(db)) as c:
+            self.assertEqual(c.execute("SELECT count(*) FROM pending").fetchone()[0], 0)
 
     def test_sls_http_shape_and_reject_redirect(self):
         seen = []

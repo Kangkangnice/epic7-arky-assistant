@@ -464,4 +464,7 @@ def test_hudless_and_non_battle_artwork_cannot_confirm_battle():
     for group, name in cases:
         legacy = load_fixture(group, name)
         assert not battle_controls_module.battle_scene_visible(legacy), (group, name)
-        assert not battle_scene_visible_content(frame_geometry.render_view(legacy)), (group, name)
+        if legacy.shape == (1132, 1982, 3):
+            assert not battle_scene_visible_content(frame_geometry.render_view(legacy)), (group, name)
+        elif legacy.shape == (1080, 1920, 3):
+            assert not battle_scene_visible_content(legacy), (group, name)

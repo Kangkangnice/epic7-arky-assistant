@@ -822,7 +822,7 @@ class Epic7Navigator:
         "exit_cancel": (550, 620, 500, 260),
         "exit_title_updated": (650, 400, 700, 280),
         "exit_cancel_updated": (550, 620, 500, 260),
-        "arena_mode_title": (0, 35, 350, 180),
+        "arena_mode_title": (0, 52, 350, 163),  # 两种来源都从可见标题区的首行开始。
         # 竞技场枢纽左侧栏「每周对战奖励」标题；与 evidence/arena.py 同名锚点同区同阈。
         "arena_hub_title": WEEKLY_REWARD_TITLE_REGION,
         "novice_arena": (400, 780, 650, 352),
@@ -1694,7 +1694,7 @@ class Epic7Navigator:
                 screen, SANCTUARY_FOREST_ROW, self.templates.sanctuary_forest_row,
             ).candidate
         else:
-            with trace_content_search(reference_render, frame_geometry.ContentSearchRegion((1650, 228, 270, 70))) as window:
+            with trace_reference_window(reference_source, reference_render, SANCTUARY_FOREST_ROW.region) as window:
                 size = (window.shape[1], window.shape[0])
                 forest_row = replace(
                     SANCTUARY_FOREST_ROW, region=(0, 0, *size),

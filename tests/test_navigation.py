@@ -8,6 +8,7 @@ import pytest
 
 from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import matcher
+from auto_game_unified.core.frame_geometry import render_view
 from auto_game_unified.core.matcher import find_best_template, find_template
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.arena import build_arena_evidence
@@ -1521,7 +1522,7 @@ class NavigationTests(unittest.TestCase):
             ACTIVITY_COLUMN_Y1,
         )
 
-        frame = fixture("activity_menu_raised_live_20261018").copy()
+        frame = render_view(fixture("activity_menu_raised_live_20261018")).copy()
         band = frame[ACTIVITY_COLUMN_Y0:ACTIVITY_COLUMN_Y1, 0:430].copy()
         # ⚠️ **不能用 ``np.roll``**（原来那两条用例就是栽在这儿的）：``roll`` 会把
         # 顶上被推出画面的那些行**从底部卷回来**，于是「已经滚走的行」在合成帧上
@@ -1533,7 +1534,7 @@ class NavigationTests(unittest.TestCase):
         frame[ACTIVITY_COLUMN_Y0:ACTIVITY_COLUMN_Y1, 0:430] = shifted
         return frame
 
-    def _scan_navigator(self, screens, swipes, clicks, logs, backs=None):
+    def _scan_navigator(self, screens, swipes, clicks, logs, backs=None, *, raw_landscape_capture=False):
         """回放序列及滑动、点击记录；序列耗尽重复末帧。可选 backs 记录返回动作，不传时为空操作。"""
         images = list(screens)
         sent: list = []
@@ -1549,6 +1550,8 @@ class NavigationTests(unittest.TestCase):
             emit=logs.append,
             back=(lambda: backs.append(1)) if backs is not None else (lambda: None),
             swipe=lambda *args, **kwargs: swipes.append((args, kwargs)),
+            raw_landscape_capture=raw_landscape_capture,
+            landscape_input_is_content=raw_landscape_capture,
         )
         return Epic7Navigator(
             build_navigation_templates(TEMPLATES),
@@ -1673,7 +1676,7 @@ class NavigationTests(unittest.TestCase):
         # 每一帧都是「那一行在画面之上」⇒ 扫多少次都不会出现。
         stuck = self._list_with_row_scrolled_away()
         navigator = self._scan_navigator(
-            [stuck] * 60, swipes, clicks, logs, backs
+            [stuck] * 60, swipes, clicks, logs, backs, raw_landscape_capture=True
         )
         budget = ACTIVITY_SCROLL_LIMIT_PER_DIRECTION * 3
 
@@ -1752,9 +1755,10 @@ class NavigationTests(unittest.TestCase):
         swipes: list[tuple] = []
         clicks: list[tuple] = []
         away = self._list_with_row_scrolled_away()
-        revealed = fixture("activity_menu_raised_live_20261018")
+        revealed = render_view(fixture("activity_menu_raised_live_20261018"))
         navigator = self._scan_navigator(
-            [away] * 8 + [revealed] * 60, swipes, clicks, logs
+            [away] * 8 + [revealed] * 60, swipes, clicks, logs,
+            raw_landscape_capture=True,
         )
 
         try:

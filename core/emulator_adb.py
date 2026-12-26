@@ -36,7 +36,7 @@ from .adb_raw_frame import RawFrameError, decode_opaque_rgba_bgr
 from .capture_timing import capture_part
 from .data_paths import data_root
 from .environment_trace import ProbeError, device_alias, note
-from .emulator_discovery import androws_adb_paths, androws_install_roots, reported_ports
+from .emulator_discovery import androws_adb_paths, androws_install_roots, reported_ports, windows_process_snapshot
 from .emulator_rules import (
     RULESET_VERSION, adb_paths_for_process, discovery_executable_names, discovery_families,
     listener_process_names, rule_for_process,
@@ -272,22 +272,53 @@ def _adb_candidates(brand: str = "", directory: str = "") -> Iterator[tuple[Path
             yield Path(on_path), "PATH"
 
     tool_names = discovery_executable_names(brand)
+
+    def process_candidates(executable: Path) -> Iterator[tuple[Path, str]]:
+        if not brand and executable.name.casefold() in tool_names:
+            yield executable, "running_adb"
+            return
+        rule = rule_for_process(executable.name)
+        if rule is None or (families and rule.key not in families):
+            return
+        note("emulator_rule_matched", rule=rule.key, process=executable.name)
+        for candidate in adb_paths_for_process(executable):
+            if candidate.is_file():
+                yield candidate, rule.key
+
+    # Snapshot names are only hints. Confirm each relevant actual image path,
+    # preserve PID order and the old candidate rules; any incomplete evidence
+    # leaves the complete original scan available below.
+    snapshot = windows_process_snapshot()
+    if snapshot is not None:
+        started = perf_counter()
+        paths: list[Path] = []
+        try:
+            for pid, name in snapshot:
+                key = name.casefold()
+                rule = rule_for_process(key)
+                if not ((not brand and key in tool_names) or
+                        (rule is not None and (not families or rule.key in families))):
+                    continue
+                executable = Path(psutil.Process(pid).exe())
+                if executable.name.casefold() != key:
+                    raise OSError("process name and executable path disagree")
+                paths.append(executable)
+        except (OSError, psutil.Error) as error:
+            note("adb_process_snapshot_fallback", exception_type=type(error).__name__,
+                 duration_ms=round((perf_counter() - started) * 1000))
+        else:
+            note("adb_process_candidate_paths", candidates=len(paths),
+                 duration_ms=round((perf_counter() - started) * 1000))
+            for executable in paths:
+                yield from process_candidates(executable)
+
+    # Reached only if no fast candidate passed the unchanged version check,
+    # or when snapshot evidence was unavailable. Keep every legacy fallback.
     try:
         for process in psutil.process_iter(["exe"]):
             exe = process.info.get("exe")
-            if not exe:
-                continue
-            executable = Path(exe)
-            if not brand and executable.name.casefold() in tool_names:
-                yield executable, "running_adb"
-                continue
-            rule = rule_for_process(executable.name)
-            if rule is None or (families and rule.key not in families):
-                continue
-            note("emulator_rule_matched", rule=rule.key, process=executable.name)
-            for candidate in adb_paths_for_process(executable):
-                if candidate.is_file():
-                    yield candidate, rule.key
+            if exe:
+                yield from process_candidates(Path(exe))
     except (OSError, psutil.Error) as error:
         note("adb_process_discovery_error", exception_type=type(error).__name__)
 

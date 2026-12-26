@@ -78,7 +78,7 @@ EXPECTED_RESUME_POINTS: dict[str, tuple[str, StoryState] | None] = {
     "next_stage.png": ("关卡入口", StoryState.STAGE),
     "results.png": ("结算确认", StoryState.WAIT_RESULTS),
     "reward.png": ("奖励结算", StoryState.WAIT_RESULTS),
-    "skill_animation_live_20260813.png": ("战斗中", StoryState.WAIT_BATTLE),
+    "skill_animation_live_20260813.png": None,
     "skip_confirm.png": ("跳过确认", StoryState.WAIT_SKIP_CONFIRM),
     "skip_confirm_persisted_live_20260813.png": ("跳过确认", StoryState.WAIT_SKIP_CONFIRM),
     "stage.png": ("关卡入口", StoryState.STAGE),
@@ -429,6 +429,10 @@ class StoryResumeEntryTests(unittest.TestCase):
         def fake_return_home(*, stop_probe=None):
             """照 ``Epic7Navigator.return_home`` 的语义：每帧问一次，命中就停。"""
             for screen in screens:
+                if observer.observe(screen).name == "lobby":
+                    if stop_probe is not None:
+                        stop_probe.mark_lobby_confirmed()
+                    return screen
                 if stop_probe is not None and stop_probe(screen):
                     return screen
             return screens[-1]

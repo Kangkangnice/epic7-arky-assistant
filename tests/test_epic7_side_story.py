@@ -385,11 +385,13 @@ class SideStoryBattleObservationTests(unittest.TestCase):
                     observation.result_visible,
                     f"{name} 是真实战斗帧，监督不该在这一帧收手",
                 )
-                # 而且要**照旧认作战斗中**，不能掉进「未知画面」。
-                self.assertTrue(
+                # 无 UI 的技能帧只是不确定，不能成为战斗或结算的正向证据。
+                self.assertEqual(
+                    name != "skill_animation_live_20260813",
                     observation.battle_visible,
-                    f"{name} 应该仍在「战斗中」，否则监督会一路磨到绝对超时",
                 )
+                if name == "skill_animation_live_20260813":
+                    self.assertIsNone(observation.auto_point)
                 raw = cv2.imread(str(STORY_FIXTURES / f"{name}.png"), cv2.IMREAD_COLOR)
                 screen = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
                 scores[name] = find_best_template(

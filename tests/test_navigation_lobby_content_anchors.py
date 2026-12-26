@@ -76,7 +76,7 @@ def test_lobby_probe_withholds_the_point_if_independent_anchor_reader_disagrees(
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-@pytest.mark.parametrize("fault", ["miss", "different_center"])
+@pytest.mark.parametrize("fault", ["miss", "different_center", "low_score", "different_scale", "nonfinite"])
 def test_bright_lobby_native_battle_probe_withholds_divergent_candidate(backend, fault, monkeypatch):
     from auto_game_unified.games.epic7 import lobby_text_evidence
 
@@ -92,6 +92,12 @@ def test_bright_lobby_native_battle_probe_withholds_divergent_candidate(backend,
         candidate = locate(render, template)
         assert candidate is not None
         x, y = candidate.center
+        if fault == "low_score":
+            return replace(candidate, score=0.8199999)
+        if fault == "different_scale":
+            return replace(candidate, scale=1.01)
+        if fault == "nonfinite":
+            return replace(candidate, score=float("nan"))
         return replace(candidate, center=(x, y - 52))
 
     monkeypatch.setattr(lobby_text_evidence, "locate_battle_in_render", divergent_trial)

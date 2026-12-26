@@ -80,7 +80,8 @@ def replay_side_story_exhausted(monkeypatch, tmp_path, backend, *, raw):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_side_story_original_period_actions_share_reference_coordinates(backend):
+def test_side_story_original_period_actions_keep_physical_targets(backend):
+    from dataclasses import replace
     from auto_game_unified.games.epic7.side_story import SideStoryStateMachine
 
     with matcher.matching_backend(backend):
@@ -88,7 +89,11 @@ def test_side_story_original_period_actions_share_reference_coordinates(backend)
         native = SideStoryStateMachine(templates(), content_pixels=True)
         for name in PERIOD:
             frame = fixture(name)
-            assert legacy.next_action(frame) == native.next_action(frame_geometry.render_view(frame)), name
+            expected = legacy.next_action(frame)
+            actual = native.next_action(frame_geometry.render_view(frame))
+            if expected is not None and expected.name in ("skip", "skip_confirm"):
+                expected = replace(expected, point=frame_geometry.to_render_point(expected.point), content_pixels=True)
+            assert actual == expected, name
         assert legacy.completed_cycles == native.completed_cycles == 4
         assert legacy.state is native.state
 

@@ -87,10 +87,8 @@ class BattleConfig:
 BattleObserver = Callable[[np.ndarray, np.ndarray | None], BattleObservation]
 
 
-def _valid_rgb_values(
-    content: np.ndarray, *, black_values: int = 0, exact_roi: Callable[[], np.ndarray] | None = None,
-) -> bool:
-    count = content.size + black_values
+def _valid_rgb_values(content: np.ndarray) -> bool:
+    count = content.size
     if not count:
         return False
     total = int(sum(cv2.sumElems(content)))
@@ -101,7 +99,7 @@ def _valid_rgb_values(
     # Near the cutoff preserve NumPy's decision and its original sample shape.
     if abs(variance_margin) > 1e-10 * count**2:
         return variance_margin > 0
-    return float(np.std(content if exact_roi is None else exact_roi())) >= 5.0
+    return float(np.std(content)) >= 5.0
 
 
 def valid_game_frame(screen: np.ndarray) -> bool:
@@ -126,22 +124,8 @@ def valid_game_frame(screen: np.ndarray) -> bool:
 def valid_game_frame_content(render: np.ndarray) -> bool:
     """Evaluate the same physical sample and thresholds directly from raw RGB."""
     frame_geometry.require_render_frame(render)
-    ref_w, ref_h = frame_geometry.REFERENCE_SIZE
-    top, right = round(ref_h * 0.05), round(ref_w * 0.97)
-    point = frame_geometry.to_render_point((0, top))
-    if point is None:
-        raise RuntimeError("game validity region must start in content")
-    render_y = point[1]
-    pixels = render[render_y:, :right]
-    missing = (ref_h - top) * right * 3 - pixels.size
-
-    def exact_roi() -> np.ndarray:
-        roi = frame_geometry.render_roi_for_legacy_region(render, (0, top, right, ref_h - top))
-        if roi is None:
-            raise RuntimeError("game validity region must intersect content")
-        return roi.pixels
-
-    return _valid_rgb_values(pixels, black_values=missing, exact_roi=exact_roi)
+    # The original physical sample starts five rows below the HUD edge.
+    return _valid_rgb_values(render[5:])
 
 
 class BattleSupervisor:

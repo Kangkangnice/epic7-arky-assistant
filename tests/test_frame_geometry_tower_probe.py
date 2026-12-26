@@ -6,8 +6,9 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from auto_game_unified.tests.fixture_images import ARCHIVED_BATTLE_CONTROLS
 from auto_game_unified.core import frame_geometry as geometry
-from auto_game_unified.games.epic7 import battle_controls, tower
+from auto_game_unified.games.epic7 import tower
 from auto_game_unified.tools.frame_geometry_check import inspect_native_tower_battle, main
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures/epic7_tower"
@@ -53,7 +54,7 @@ def test_terminal_precedence_in_report_when_fixture_has_conflicting_hud():
     # Synthetic counterexample: FAILED and both dark-manual HUD regions coexist.
     frame = load("battle_failed")
     donor = load(DARK)
-    for x, y, w, h in (battle_controls._CONTROL_ROI, tower.TowerStateMachine._REGIONS["auto_off"]):
+    for x, y, w, h in (ARCHIVED_BATTLE_CONTROLS, tower.TowerStateMachine._REGIONS["auto_off"]):
         frame[y : y + h, x : x + w] = donor[y : y + h, x : x + w]
     report = inspect_native_tower_battle(frame, backend="emulator")
     assert report["legacy"]["battle_visible"]

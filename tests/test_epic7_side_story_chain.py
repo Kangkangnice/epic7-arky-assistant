@@ -272,7 +272,7 @@ class NormalToBossChainTests(unittest.TestCase):
             names.append(action.name)
         # 第一次平移 = 扫寻序列第 1 步（往下拖 340）：point = 起点 + 增量
         # （终点语义，由 Runner 的 _perform_action 换发成 swipe）。
-        self.assertEqual((_PAN_START[0], _PAN_START[1] + 340), first_point)
+        self.assertEqual((990, 900), first_point)  # archived replay
         # 超过上限 ⇒ 返回 None（原地等状态超时兜底，绝不瞎点）。
         self.assertIsNone(machine.next_action(map_without_any_node()))
         self.assertEqual(len(set(names)), _PAN_LIMIT)  # 每次动作名都不同，防重发
@@ -317,10 +317,17 @@ class PanSweepGeometryTests(unittest.TestCase):
                 raw = (_PAN_START[0] + delta[0], _PAN_START[1] + delta[1])
                 self.assertEqual(raw, _pan_endpoint(delta))
 
-    def test_the_old_out_of_canvas_increments_are_clamped_not_sent_as_is(self):
-        # 回归护栏：即便有人把旧增量写回去，夹取也必须把它们拉回安全区。
-        self.assertEqual(_PAN_SAFE[1], _pan_endpoint((0, -680))[1])
-        self.assertEqual(_PAN_SAFE[3], _pan_endpoint((0, 680))[1])
+    def test_out_of_map_increments_are_rejected_before_input(self):
+        for delta in ((0, -680), (0, 680), (932, 0), (-990, 0)):
+            with self.subTest(delta=delta), self.assertRaises(ValueError):
+                _pan_endpoint(delta)
+
+    def test_sweep_preserves_each_physical_endpoint(self):
+        self.assertEqual((990, 508), _PAN_START)
+        self.assertEqual(
+            [(990, 848), (990, 28), (1410, 508), (150, 508), (990, 988), (990, 168)],
+            [_pan_endpoint(delta) for delta in _PAN_SWEEPS],
+        )
 
     def test_the_sweep_is_symmetric_in_y(self):
         # 扫完一轮 y 方向回到原点（注释里承诺过）：净位移必须为 0，

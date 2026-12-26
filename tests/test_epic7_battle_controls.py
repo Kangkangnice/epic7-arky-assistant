@@ -291,21 +291,21 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_battle_crops_keep_existing_states_and_cross_padding_dimensions(monkeypatch):
+def test_battle_crops_keep_existing_states_and_visible_dimensions(monkeypatch):
     from auto_game_unified.core import frame_geometry
 
-    original = frame_geometry.crop_at_legacy_region
+    original = frame_geometry.read_content_roi
     sizes = []
 
     def checked(frame, box):
-        x, y, w, h = box
+        x, y, w, h = box.rect
         result = original(frame, box)
-        assert np.array_equal(result, frame[y:y + h, x:x + w])
-        sizes.append(result.shape[:2])
+        assert np.array_equal(result.pixels, frame[y:y + h, x:x + w])
+        sizes.append(result.pixels.shape[:2])
         return result
 
     with monkeypatch.context() as patcher:
-        patcher.setattr(frame_geometry, "crop_at_legacy_region", checked)
+        patcher.setattr(frame_geometry, "read_content_roi", checked)
         frames = [
             load_fixture("epic7_story", "battle_auto_on_live_20260809"),
             load_fixture("epic7_arena", "battle_manual_stuck_live_20260814"),
@@ -318,7 +318,7 @@ def test_battle_crops_keep_existing_states_and_cross_padding_dimensions(monkeypa
         assert [battle_controls_module.battle_scene_visible(frame) for frame in frames] == [
             True, True, True, False,
         ]
-    assert (192, 520) in sizes and (120, 140) in sizes
+    assert (192, 520) in sizes and (113, 140) in sizes
 
 
 class RawBattleControlsTests(unittest.TestCase):
@@ -371,19 +371,20 @@ class RawBattleControlsTests(unittest.TestCase):
                 )
                 self.assertFalse(battle_scene_visible_content(render))
 
-    def test_raw_structure_preserves_local_padding_without_admitting_result_pages(self):
+    def test_raw_structure_excludes_padding_without_admitting_result_pages(self):
         def inspect_fixture(legacy, visible):
             render = frame_geometry.render_view(legacy)
             self.assertFalse(legacy[:52].any() or legacy[:, 1920:].any())
             sizes = []
-            real_read = frame_geometry.render_roi_for_legacy_region
+            real_read = frame_geometry.read_content_roi
 
             def check_patch(raw, region):
                 self.assertIs(raw, render)
-                x, y, width, height = region
+                x, y, width, height = region.rect
                 roi = real_read(raw, region)
                 self.assertIsNotNone(roi)
-                np.testing.assert_array_equal(roi.pixels, legacy[y:y + height, x:x + width])
+                self.assertTrue(np.shares_memory(raw, roi.pixels))
+                np.testing.assert_array_equal(roi.pixels, raw[y:y + height, x:x + width])
                 sizes.append(roi.pixels.shape[:2])
                 return roi
 
@@ -391,11 +392,11 @@ class RawBattleControlsTests(unittest.TestCase):
                 patch.object(cv2, "resize", side_effect=AssertionError("no raw frame stretch")),
                 patch.object(legacy_frame_archive, "embed_render_frame",
                              side_effect=AssertionError("no padded canvas allocation")),
-                patch.object(frame_geometry, "render_roi_for_legacy_region", check_patch),
+                patch.object(frame_geometry, "read_content_roi", check_patch),
             ):
                 self.assertEqual(visible, battle_scene_visible_content(render))
 
-            self.assertEqual([(192, 520), (120, 140), (780, 140)], sizes)
+            self.assertEqual([(192, 520), (113, 140), (780, 140)], sizes)
 
         for name, visible in (
             ("battle_skill_animation_live_20260825", True),

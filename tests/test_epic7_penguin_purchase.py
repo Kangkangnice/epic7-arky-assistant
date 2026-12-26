@@ -534,8 +534,7 @@ def test_ocr_ambiguity_or_failure_stays_unknown_and_blocks_the_page(
 
 
 def test_0533_altar_template_anchor_click_point_matches_content_center(templates):
-    """模板锚点返回的已是旧画布坐标，不得再叠加 52；最终落点等于原图按钮中心。"""
-    from auto_game_unified.core import frame_geometry
+    """按钮模板直接返回原图中心。"""
 
     frame = load("emulator_altar_0533_live_20261223")
     m = PenguinPurchaseStateMachine(templates, content_pixels=True)
@@ -543,9 +542,8 @@ def test_0533_altar_template_anchor_click_point_matches_content_center(templates
     assert action.name == "open-quantity"
     raw = m._read_atom(frame, "nest_buy_button").candidate.center
     assert action.point == raw
-    sent = frame_geometry.to_render_point(action.point)
-    assert sent == (raw[0], raw[1] - frame_geometry.LEGACY_TOP)
-    assert 100 <= sent[0] <= 500 and 738 <= sent[1] <= 868
+    assert action.content_pixels
+    assert 100 <= raw[0] <= 500 and 738 <= raw[1] <= 868
 
 
 def test_quantity_buy_button_click_point_matches_content_center(templates):
@@ -557,13 +555,13 @@ def test_quantity_buy_button_click_point_matches_content_center(templates):
     assert action.name == "buy"
     raw = m._read_atom(frame, "quantity_buy_text").candidate.center
     assert action.point == raw
-    assert frame_geometry.to_render_point(action.point) == (
-        raw[0], raw[1] - frame_geometry.LEGACY_TOP
-    )
+    assert action.content_pixels
+    archived = machine(templates).next_action(load("quantity_max"))
+    assert action.point == frame_geometry.to_render_point(archived.point)
 
 
 def test_0533_forest_frame_gives_an_exact_open_altar_point(templates):
-    """OCR 原图中心 → 动作 legacy 坐标 → Runtime 输入落点 → 诊断坐标，精确一致。"""
+    """OCR 原图中心和输入落点一致，诊断按声明的参考尺寸核对。"""
     from auto_game_unified.core import frame_geometry
     from auto_game_unified.games.epic7 import shared_text as st
 
@@ -576,11 +574,8 @@ def test_0533_forest_frame_gives_an_exact_open_altar_point(templates):
     assert ocr is not None
     action = m.next_action(frame)
     assert action.name == "open-altar"
-    assert action.point == (ocr.center[0], ocr.center[1] + frame_geometry.LEGACY_TOP)
-    # main.py::click_landscape -> physical_point -> to_render_point(-52)
-    assert frame_geometry.to_render_point(action.point) == ocr.center
+    assert action.content_pixels and action.point == ocr.center
     inspection = inspect_profile(
         frame, m.templates.evidence, m.templates.evidence.template_root, content_pixels=True
     )
-    assert inspection.atoms["altar_button"].center == action.point
-    assert frame_geometry.to_render_point(inspection.atoms["altar_button"].center) == ocr.center
+    assert frame_geometry.to_render_point(inspection.atoms["altar_button"].center) == action.point

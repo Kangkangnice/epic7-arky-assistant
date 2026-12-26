@@ -51,6 +51,15 @@ def test_original_shop_exact_business_evidence(backend, name, page, monkeypatch)
 
     monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_full_canvas)
     actual = build_shop_refresh_observer(template_root).observe(original, content_pixels=True)
+    def physical(point):
+        return None if point is None else frame_geometry.to_render_point(point)
+
+    reference = replace(
+        reference, refresh_point=physical(reference.refresh_point),
+        confirm_point=physical(reference.confirm_point), cancel_point=physical(reference.cancel_point),
+        rows=tuple(replace(row, item_center=physical(row.item_center), buy_point=physical(row.buy_point))
+                   for row in reference.rows),
+    )
     assert actual.page is reference.page is page
     assert actual.shelf_readability_verified is (page is ShopPage.SHOP)
     # OpenCV may sum in a different order for a non-contiguous archival ROI.
@@ -79,8 +88,11 @@ def test_real_shop_runner_purchase_keeps_centers_and_requires_correct_receipt(ra
         source, popup, sold = (frame_geometry.render_view(frame).copy() for frame in (source, popup, sold))
     observer = build_shop_refresh_observer(ROOT / "games" / "epic7" / "templates")
     clock, clicks = _Clock(), []
-    runtime = _runtime([popup, popup, sold, sold], clock=clock, clicks=clicks, swipes=[], logs=[])
-    runtime.raw_landscape_capture = raw
+    runtime = _runtime(
+        [source, popup, popup, sold, sold], clock=clock, clicks=clicks, swipes=[], logs=[],
+        raw_landscape_capture=raw, landscape_input_is_content=raw,
+    )
+    assert runtime.capture() is source
     runner = ShopRefreshRunner(ShopRefreshStateMachine(0), runtime, observer=observer, sleep=clock.sleep)
     state = runner._observe(source)
     row = next(row for row in state.rows if row.kind is ShopItemKind.COVENANT)
@@ -133,8 +145,11 @@ def test_paid_refresh_real_runner_requires_three_skystones_and_real_changed_shel
         )
     observer = build_shop_refresh_observer(resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend))
     clock, clicks = _Clock(), []
-    runtime = _runtime([popup, popup, after, after], clock=clock, clicks=clicks, swipes=[], logs=[])
-    runtime.raw_landscape_capture = raw
+    runtime = _runtime(
+        [source, popup, popup, after, after], clock=clock, clicks=clicks, swipes=[], logs=[],
+        raw_landscape_capture=raw, landscape_input_is_content=raw,
+    )
+    assert runtime.capture() is source
     machine = ShopRefreshStateMachine(1)
     runner = ShopRefreshRunner(machine, runtime, observer=observer, sleep=clock.sleep)
     machine.complete_top_scan()
@@ -144,6 +159,7 @@ def test_paid_refresh_real_runner_requires_three_skystones_and_real_changed_shel
     assert original.refresh_price == 3
     runner._refresh_transaction(source, original)
     seen = [(point, action) for point, action in clicks if action != "backend"]
+    assert [point for point, action in clicks if action == "backend"] == [point for point, _ in seen]
     assert seen == [
         (original.refresh_point, "open_refresh_confirm"),
         (runner._observe(popup).confirm_point, "confirm_refresh"),

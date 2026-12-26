@@ -54,6 +54,7 @@ from auto_game_unified.games.epic7.evidence.labyrinth_stone import (
     BUY_ROW_PAIR_TOLERANCE,
     BUY_TO_CATEGORY_DY,
     MAP_BUTTON_BLUE_RATIO,
+    MAP_BUTTON_CONTENT,
     MAP_BUTTON_MIN_SCORE,
     MAP_CANVAS,
     MERCHANT_PIN_TO_TARGET,
@@ -535,7 +536,8 @@ class LabyrinthStoneStateMachine:
     def _reference_match(self, match: Match | None, box: tuple[int, int, int, int]) -> Match | None:
         if match is None or not self._content_pixels:
             return match
-        point = (match.center[0] + box[0], match.center[1] + box[1])
+        x, y, _, _ = frame_geometry.visible_reference_region(box)
+        point = (match.center[0] + x, match.center[1] + y)
         if frame_geometry.to_render_point(point) is None:
             return None
         return replace(match, center=point)
@@ -848,6 +850,7 @@ class LabyrinthStoneStateMachine:
         return LabyrinthStoneAction(
             name=name,
             point=point,
+            content_pixels=self._content_pixels and name == "open-map",
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
@@ -1075,7 +1078,13 @@ class LabyrinthStoneStateMachine:
         # 还没传送 ⇒ 要开地图找出口。判据是**看见了才动手**，两条取或：
         #   ① 模板匹配过 0.30（走路/淡入帧实测 0.337，站定 1.000）
         #   ② 左上角那坨蓝色占比过 0.15（走路帧 0.20，站定 0.27~0.28）
-        best = self._best(screen, "map_button")
+        if self._content_pixels:
+            best = find_best_template(
+                screen, self.templates.map_button, region=MAP_BUTTON_CONTENT.rect,
+                reference_size=frame_geometry.RENDER_SIZE,
+            )
+        else:
+            best = self._best(screen, "map_button")
         ratio, centroid = map_button_blue_blob(screen, content_pixels=self._content_pixels)
         if best is not None and best.score >= MAP_BUTTON_MIN_SCORE:
             point = best.center

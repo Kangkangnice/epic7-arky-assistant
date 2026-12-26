@@ -21,6 +21,7 @@ from auto_game_unified.core.matcher import Match, best_match_with_fallback, load
 from auto_game_unified.core.recognition_trace import CONTENT_PIXELS, recognition_scope
 from auto_game_unified.core.visual_evidence import EvidenceTruth
 from auto_game_unified.core.vision_session import NativeAtomReading, combine_native_readings, read_profile_atom
+from auto_game_unified.games.epic7.battle_controls import visible_auto_glyph
 from auto_game_unified.games.epic7.evidence.common import (
     AtomEvidence,
     AtomObservation,
@@ -132,7 +133,7 @@ def inspect_profile(
                 continue
             measurement = window.pixels
             size = measurement.shape[1], measurement.shape[0]
-            origin = atom.region[:2]
+            origin = frame_geometry.visible_reference_region(atom.region)[:2]
             measurement_atom = replace(
                 atom, region=(0, 0, *size), reference_size=size, prefer_content_view=False,
             )
@@ -148,6 +149,8 @@ def inspect_profile(
                 details.append({"template": str(path), "status": "missing", "match": None})
                 continue
             template = load_template(str(path))
+            if content_pixels and key in ("auto_off", "auto_on"):
+                template = visible_auto_glyph(template)
             if strict_atom:
                 reading = read_profile_atom(measurement, measurement_atom, template, template_path=relative)
                 if content_pixels:

@@ -23,7 +23,7 @@ from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.vision_session import current_tracker
 from auto_game_unified.games.epic7.modes import get_mode
-from auto_game_unified.tests.fixture_images import read_rgb_fixture
+from auto_game_unified.tests.fixture_images import ARCHIVED_BATTLE_CONTROLS, read_rgb_fixture
 
 
 FIXTURES = main.ROOT / "tests" / "fixtures"
@@ -1367,9 +1367,21 @@ def test_knights_donation_original_preserves_pc_receipts_and_stock_guard(fixture
         native = spec.build_content_machine(TEMPLATES, spec.default_state)
         assert legacy.observe_page(frame) == native.observe_page(content)
         decision = native.next_action(content)
-        assert decision == legacy.next_action(frame)
-        assert decision is not None
-        assert (decision.name, decision.point) == expected
+        previous = legacy.next_action(frame)
+        assert previous is not None and (previous.name, previous.point) == expected
+        assert decision is not None and decision.content_pixels
+        assert (decision.name, decision.point) == (expected[0], frame_geometry.to_render_point(expected[1]))
+        assert replace(decision, point=previous.point, content_pixels=False, reason=previous.reason) == previous
+        if decision.name == "scroll-support":
+            from unittest.mock import Mock
+            from auto_game_unified.games.epic7.knights_donation import KnightsDonationRunner
+
+            runtime = Mock()
+            runner = KnightsDonationRunner(native, runtime)
+            runner._after_action_click(decision)
+            runtime.swipe.assert_called_once_with(
+                (1036, 848), (1036, 548), 400, "knights-support-scroll", content_pixels=True,
+            )
 
 
 def _replay_knights_donation(monkeypatch, tmp_path, backend, *, raw):
@@ -1734,7 +1746,7 @@ def test_repeat_original_quick_switch_and_two_receipts(monkeypatch, tmp_path, ba
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_story_original_dark_layout_does_not_override_failure(backend):
-    from auto_game_unified.games.epic7 import battle_controls, story
+    from auto_game_unified.games.epic7 import story
 
     failed = _frame("epic7_story_pc", "story_failed_pc_live_20261106").copy()
     donor = _frame("epic7_story", "battle_manual_skill_variant_live_20260815")
@@ -1746,7 +1758,7 @@ def test_story_original_dark_layout_does_not_override_failure(backend):
     # Synthetic contradiction: retain real terminal content and overlay only
     # the genuine manual ring and icon ROIs. This is not a live failure log.
     for x, y, width, height in (
-        battle_controls._CONTROL_ROI,
+        ARCHIVED_BATTLE_CONTROLS,
         machine._REGIONS["auto_off"],
     ):
         failed[y : y + height, x : x + width] = donor[y : y + height, x : x + width]

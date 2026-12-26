@@ -291,3 +291,31 @@ def test_raw_battle_controls_cannot_enter_old_resize(monkeypatch):
     monkeypatch.setattr(battle_controls, "_reference_frame", forbid)
     assert battle_controls.observe_battle_controls(raw) == battle_controls.BattleControls.TRANSITION
     assert not battle_controls.battle_scene_visible(raw)
+
+
+@pytest.mark.parametrize("reader", ["story_skip", "battle_scene"])
+def test_top_edge_readers_use_only_game_pixels(monkeypatch, reader):
+    from auto_game_unified.games.epic7 import story
+
+    raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    old_read = frame_geometry.render_roi_for_legacy_region
+
+    def check_pixels(*args, **kwargs):
+        roi = old_read(*args, **kwargs)
+        assert roi is None or np.shares_memory(roi.pixels, raw)
+        return roi
+
+    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", check_pixels)
+    if reader == "story_skip":
+        glyph = np.zeros((24, 30, 3), dtype=np.uint8)
+        glyph[2:21, 6:18] = 250
+        raw[:24, 1890:] = glyph
+        match = story.find_story_skip_button(raw, glyph, content_render=raw)
+        assert match is not None and match.center == (1905, 12)
+    else:
+        raw[68:848, :140] = 255
+        band = raw[:113, 1780:].reshape(-1, 3)
+        for count, expected in [(1343, False), (1344, True), (14280, True), (14281, False)]:
+            band[:count] = 255
+            raw[:113, 1780:] = band.reshape(113, 140, 3)
+            assert battle_controls.battle_scene_visible_content(raw) is expected

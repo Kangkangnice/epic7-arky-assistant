@@ -383,19 +383,36 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
         point = (x + dx, y + dy)
         return list(point) if geometry.is_content_point(point) else None
 
+    def same_candidate(first, second):
+        if first is None or second is None:
+            return first is second
+        # Removing blank columns changes OpenCV accumulation by a few ULPs.
+        # Both scores must independently pass the original decision threshold.
+        return (
+            first["point_in_content"] is not None
+            and first["point_in_content"] == second["point_in_content"]
+            and first["scale"] == second["scale"]
+            and min(first["score"], second["score"]) >= 0.82
+            and abs(first["score"] - second["score"]) <= 1e-6
+        )
+
     production_point = comparison_point(summarize(production_match, is_legacy=False))
-    if normal_page != shadow_page:
+    page_agrees = (
+        normal_page.name == shadow_page.name
+        and abs(normal_page.confidence - shadow_page.confidence) <= 1e-6
+    )
+    if not page_agrees:
         status = "native_page_disagrees"
     elif page != "lobby":
         status = "not_on_lobby"
     elif raw_lobby_anchor_score != shadow_page.confidence:
         status = "native_lobby_anchors_disagree"
-    elif standard != native_standard:
+    elif not same_candidate(summarize(standard, is_legacy=True), summarize(native_standard, is_legacy=True)):
         status = "native_standard_disagrees"
     elif standard is not None:
         standard_point = comparison_point(old)
         status = "same_standard_anchor" if standard_point is not None else "no_confirmed_target"
-    elif old != trial:
+    elif not same_candidate(old, trial):
         status = "native_disagrees"
     else:
         verified = comparison_point(old)
@@ -412,7 +429,7 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
     return {
         "mode": "read_only", "status": status, "input_domain": input_domain,
         "observations": 1, "recognition_backend": backend, "legacy_page": page,
-        "shadow_page": shadow_page.name, "page_matches_reference": normal_page == shadow_page,
+        "shadow_page": shadow_page.name, "page_matches_reference": page_agrees,
         "default_raw_page": production_page.name, "default_raw_point_in_content": production_point,
         "raw_lobby_anchor_score": raw_lobby_anchor_score,
         "legacy_candidate": old, "native_evidence": trial,

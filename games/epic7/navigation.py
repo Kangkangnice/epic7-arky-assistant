@@ -109,7 +109,7 @@ from auto_game_unified.games.epic7.evidence.tower import (
 )
 from auto_game_unified.games.epic7.modes import MODE_LABELS, MODE_SPECS
 from auto_game_unified.games.epic7.lobby_text_evidence import (
-    BATTLE_CONTENT_REGION,
+    LOBBY_CONTENT_REGIONS,
     LOBBY_TEXT_ANCHORS,
     locate_battle_in_unpadded_render,
     locate_battle_on_content,
@@ -822,7 +822,7 @@ class Epic7Navigator:
         "exit_cancel": (550, 620, 500, 260),
         "exit_title_updated": (650, 400, 700, 280),
         "exit_cancel_updated": (550, 620, 500, 260),
-        "arena_mode_title": (0, 35, 350, 180),
+        "arena_mode_title": (0, 52, 350, 163),  # 两种来源都从可见标题区的首行开始。
         # 竞技场枢纽左侧栏「每周对战奖励」标题；与 evidence/arena.py 同名锚点同区同阈。
         "arena_hub_title": WEEKLY_REWARD_TITLE_REGION,
         "novice_arena": (400, 780, 650, 352),
@@ -1051,16 +1051,18 @@ class Epic7Navigator:
             if content_render is None:
                 yield screen, region, REFERENCE_SIZE, (0, 0)
                 return
-            if raw_capture and name == "lobby_battle":
-                physical = (
-                    BATTLE_CONTENT_REGION
-                    if region == self._REGIONS[name]
-                    else frame_geometry.ContentSearchRegion.from_legacy(region)
-                )
+            if raw_capture:
+                physical = LOBBY_CONTENT_REGIONS.get(name) if region == self._REGIONS[name] else None
+                if physical is None:
+                    x, y, w, h = region
+                    visible = frame_geometry.clip_legacy_region_to_render(
+                        (x, y, min(w, REFERENCE_SIZE[0] - x), min(h, REFERENCE_SIZE[1] - y))
+                    )
+                    if visible is None:
+                        raise ValueError("导航识别区在游戏内容之外")
+                    physical = frame_geometry.ContentSearchRegion(visible)
                 x, y, w, h = physical.rect
                 with trace_content_search(content_render, physical) as pixels:
-                    # Native Battle candidates are already content coordinates;
-                    # do not convert them back to the legacy reference space.
                     yield pixels, (0, 0, w, h), (w, h), (x, y)
                 return
             if name in _STRICT_CONTENT_SHADOW_ANCHORS:
@@ -1070,18 +1072,11 @@ class Epic7Navigator:
                 with trace_content_search(content_render, physical) as pixels:
                     yield pixels, (0, 0, w, h), (w, h), origin
                 return
-            x, y, w, h = region
-            ref_w, ref_h = REFERENCE_SIZE
-            size = (min(w, ref_w - x), min(h, ref_h - y))
-            clipped = (x, y, *size)
-            if raw_capture:
-                with trace_reference_window(screen, content_render, clipped) as pixels:
-                    yield pixels, (0, 0, *size), size, (x, y)
-                return
-            roi = frame_geometry.render_roi_for_legacy_region(content_render, clipped)
+            x, y, w, h = frame_geometry.visible_reference_region(region)
+            roi = frame_geometry.render_roi_for_legacy_region(content_render, region, clip_reference=True)
             if roi is None:
                 raise ValueError("navigation search region is outside game content")
-            yield roi.pixels, (0, 0, *size), size, (x, y)
+            yield roi.pixels, (0, 0, w, h), (w, h), (x, y)
 
         def to_reference(match, origin):
             if match is None or origin == (0, 0):
@@ -1167,7 +1162,6 @@ class Epic7Navigator:
                 if badge is not None and abs(match.center[0] - badge.center[0]) <= 20 * sx:
                     return match
         if name == "expedition_entry":
-            # This exact window crosses the legacy right edge; keep its OCR bytes.
             return search(self._REGIONS[name], lambda pixels, box, size: confirm_text_template(
                 pixels, self.templates.expedition_entry, box,
                 "远征队", size, threshold=threshold, white_text=True,
@@ -1210,9 +1204,7 @@ class Epic7Navigator:
                 hits.append(match)
         if len(hits) != 1:
             return None
-        match = hits[0]
-        point = frame_geometry.to_legacy_point(match.center)
-        return Match(point, match.score, match.scale) if point is not None else None
+        return hits[0]
 
     def _locate_lobby_text(self, screen: np.ndarray, anchor: str) -> Match | None:
         if self._battle_content_pilot and anchor == "lobby_battle":
@@ -1420,7 +1412,8 @@ class Epic7Navigator:
         self, rgb: np.ndarray, title: Match, *, content: bool,
     ) -> tuple[np.ndarray, Match, bool] | None:
         """Use physical pixels when a normal title leaves the whole tab group inside them."""
-        center = frame_geometry.to_render_point(title.center)
+        native = content and self._raw_navigation_capture(rgb)
+        center = title.center if native else frame_geometry.to_render_point(title.center)
         if not content:
             if center is None:
                 return rgb, title, False
@@ -1678,7 +1671,7 @@ class Epic7Navigator:
                     region, SELECT_TEAM_TEXT, REFERENCE_SIZE,
                 )
             else:
-                with trace_reference_window(reference_source, reference_render, region) as window:
+                with trace_content_search(reference_render, frame_geometry.ContentSearchRegion((1450, 938, 470, 130))) as window:
                     size = (window.shape[1], window.shape[0])
                     select_team = confirm_text_template(
                         window, self.templates.lobby_worldboss_select_team[0],
@@ -1938,7 +1931,7 @@ class Epic7Navigator:
             f"尝试={attempts.clicks}/4 置信度={match.score:.3f}"
         )
         with operation_basis(self.runtime, screen):
-            self.runtime.click(match.center, action)
+            self.runtime.click(match.center, action, **({"content_pixels": True} if content else {}))
         return True
 
     def return_home(
@@ -1995,7 +1988,7 @@ class Epic7Navigator:
             if cancel is None:
                 raise RuntimeError("退出确认框缺少取消按钮锚点")
             with operation_basis(self.runtime, screen):
-                self.runtime.click(cancel.center, "取消退出游戏")
+                self.runtime.click(cancel.center, "取消退出游戏", **({"content_pixels": True} if self._raw_navigation_capture(screen) else {}))
             return True
         return False
 
@@ -2093,7 +2086,8 @@ class Epic7Navigator:
                 f"已保存诊断 {diagnostic}"
             )
         attempts.clicks += 1
-        point = arena_tab_point(self.arena_opponent_source)
+        content = self._raw_navigation_capture(screen)
+        point = arena_tab_point(self.arena_opponent_source, content_pixels=content)
         action = "切回竞技场对手页签"
         self.runtime.log(
             f"模式=导航 页面=竞技场枢纽 目标=对手列表 "
@@ -2103,7 +2097,7 @@ class Epic7Navigator:
             f"{_ARENA_TAB_RECOVERY_LIMIT}"
         )
         with operation_basis(self.runtime, screen):
-            self.runtime.click(point, action)
+            self.runtime.click(point, action, **({"content_pixels": True} if content else {}))
         return True
 
     def _locate_battle_switch(self, screen: np.ndarray, anchor: str) -> Match | None:
@@ -2131,7 +2125,7 @@ class Epic7Navigator:
             )
         if state.state != "unselected" or state.target is None:
             return None
-        if not content:
+        if not content or self._raw_navigation_capture(screen):
             return state.target
         point = frame_geometry.to_legacy_point(state.target.center)
         return Match(point, state.target.score, state.target.scale) if point is not None else None
@@ -2192,7 +2186,10 @@ class Epic7Navigator:
                 # 固定点适用于已确认来源页的控件；动态遮挡可能压低模板分数
                 # （活动按钮光球遮挡样本为 0.7282）。仍按同一目标页验收与重试预算执行。
                 offset = self._click_offset(anchor)
-                click_point = (fixed_point[0] + offset[0], fixed_point[1] + offset[1])
+                click_point = frame_geometry.point_for_capture(
+                    (fixed_point[0] + offset[0], fixed_point[1] + offset[1]),
+                    content_pixels=self._raw_navigation_capture(source_screen),
+                )
             else:
                 match = locate_anchor(source_screen, threshold)
                 if match is None:
@@ -2282,11 +2279,7 @@ class Epic7Navigator:
                 f"动作={action} 尝试={attempt}/4"
             )
             with operation_basis(self.runtime, source_screen):
-                content_click = (
-                    anchor == "lobby_battle"
-                    and fixed_point is None
-                    and self._raw_navigation_capture(source_screen)
-                )
+                content_click = self._raw_navigation_capture(source_screen)
                 self.runtime.click(
                     click_point, action, **({"content_pixels": True} if content_click else {}),
                 )
@@ -2457,8 +2450,10 @@ class Epic7Navigator:
                         f"{self._HERO_DETAIL_TAB_MAX_ATTEMPTS}"
                     )
                     with operation_basis(self.runtime, screen):
+                        content = self._raw_navigation_capture(screen)
                         self.runtime.click(
-                            self._HERO_DETAIL_TAB_POINT, "切换英雄信息"
+                            frame_geometry.point_for_capture(self._HERO_DETAIL_TAB_POINT, content_pixels=content),
+                            "切换英雄信息", **({"content_pixels": True} if content else {}),
                         )
                     hero_detail_last_click_at = self.now()
                     hero_detail_wait_logged = False
@@ -2740,11 +2735,12 @@ class Epic7Navigator:
                 f"方向={direction} 第={index}/{len(plan)}次"
             )
             with operation_basis(self.runtime, screen):
+                content = self._raw_navigation_capture(screen)
                 self.runtime.swipe(
-                    (ACTIVITY_SCROLL_X, start_y),
-                    (ACTIVITY_SCROLL_X, end_y),
-                    ACTIVITY_SCROLL_MS,
-                    f"活动页左列{direction}",
+                    frame_geometry.point_for_capture((ACTIVITY_SCROLL_X, start_y), content_pixels=content),
+                    frame_geometry.point_for_capture((ACTIVITY_SCROLL_X, end_y), content_pixels=content),
+                    ACTIVITY_SCROLL_MS, f"活动页左列{direction}",
+                    **({"content_pixels": True} if content else {}),
                 )
             self._scan_swipes_done = index
             screen = self.runtime.capture()

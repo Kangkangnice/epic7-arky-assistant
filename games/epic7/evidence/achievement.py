@@ -34,25 +34,29 @@ from auto_game_unified.games.epic7.evidence.common import (
     PageEvidence,
 )
 
-REFERENCE_SIZE = (1982, 1132)
+REFERENCE_SIZE = frame_geometry.REFERENCE_SIZE
 DEFAULT_THRESHOLD = 0.80
 
-REGIONS: dict[str, tuple[int, int, int, int]] = {
+CONTENT_REGIONS: dict[str, tuple[int, int, int, int]] = {
     # 成就页左上「成就」两个字。
-    "page_title": (55, 50, 210, 95),
+    "page_title": (55, 0, 210, 93),
     # 右下「全部领取」按钮（只用来定位与判在不在，亮/灰由颜色比例决定）。
     # ⚠️ 搜索区**紧贴按钮**（330x62）：放宽到 420x120 会把周围的暗背景算进分母，
     # 亮态占比从 0.2643 掉到 0.1427，阈值余量只剩 0.04 —— 那是自找的脆弱。
-    "claim_all": (1548, 1022, 330, 62),
+    "claim_all": (1548, 970, 330, 62),
     # 左下「持续效果上升」金色按钮。
-    "effect_upgrade": (555, 985, 360, 130),
+    "effect_upgrade": (555, 933, 360, 130),
     # 「获得成就奖励」六字标题。
-    "reward_title": (760, 200, 460, 120),
+    "reward_title": (760, 148, 460, 120),
     # 奖励弹窗底部「点击关闭」。
-    "popup_close_reward": (860, 840, 280, 100),
+    "popup_close_reward": (860, 788, 280, 100),
     # 效果升级弹窗底部「点击关闭」（比奖励弹窗右移约 148px，实测两模板互不命中）。
-    "popup_close_effect": (1010, 855, 280, 100),
+    "popup_close_effect": (1010, 803, 280, 100),
 }
+REGIONS = {key: (x, y + frame_geometry.LEGACY_TOP, w, h)
+           for key, (x, y, w, h) in CONTENT_REGIONS.items()}
+REGIONS["page_title"] = (55, 50, 210, 95)  # 旧归档包含两行边带。
+
 
 THRESHOLDS = {key: DEFAULT_THRESHOLD for key in REGIONS}
 
@@ -83,16 +87,12 @@ _PAGES = (
 # ---- 左列 4 个分类 ---------------------------------------------------------
 #
 # 成就页右栏是 5 个分类图标，只处理前 4 个（第 5 个要解锁、领取形式也不同）。
-# 位置实测：第 1 个中心 y=220，其后每个 +120；图标中心 x=91。
+# 位置实测：第 1 个中心 y=168，其后每个 +120；图标中心 x=91。
 # ⚠️ 分类名（记忆之根管理院 / 元老院 / …）**不参与识别** —— 全项目只按位置办事，
 # 免得换个账号分类名不同就又认不出。
 CLASS_COUNT = 4
-CLASS_ICON_POINTS: tuple[tuple[int, int], ...] = (
-    (91, 220),
-    (91, 340),
-    (91, 460),
-    (91, 580),
-)
+CONTENT_CLASS_POINTS = tuple((91, 168 + 120 * index) for index in range(CLASS_COUNT))
+CLASS_ICON_POINTS = tuple((x, y + frame_geometry.LEGACY_TOP) for x, y in CONTENT_CLASS_POINTS)
 
 # 每个分类图标**左上角角标**的搜索区（基准画布）。红点中心实测 (41, 图标y-30)。
 CLASS_DOT_ZONES: tuple[tuple[int, int, int, int], ...] = tuple(
@@ -135,10 +135,6 @@ def build_achievement_evidence(template_dir: Path) -> EvidenceProfile:
     )
 
 
-def _physical_region(region: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
-    return frame_geometry.ContentSearchRegion.from_legacy(region).rect
-
-
 def claim_all_green_ratio(
     screen: np.ndarray,
     *,
@@ -150,7 +146,7 @@ def claim_all_green_ratio(
     region = REGIONS["claim_all"]
     if content_pixels:
         frame_geometry.require_render_frame(screen)
-        region, reference_size = _physical_region(region), frame_geometry.RENDER_SIZE
+        region, reference_size = CONTENT_REGIONS["claim_all"], frame_geometry.RENDER_SIZE
     return hsv_fraction(
         screen, region, reference_size, lower=low, upper=high,
         round_endpoints=True,
@@ -162,10 +158,10 @@ def selected_class_index(screen: np.ndarray, *, content_pixels: bool = False) ->
     selected = []
     if content_pixels:
         frame_geometry.require_render_frame(screen)
-    for index, (_, y) in enumerate(CLASS_ICON_POINTS):
+    for index, (_, y) in enumerate(CONTENT_CLASS_POINTS if content_pixels else CLASS_ICON_POINTS):
         region = (37, y - 32, 97, 65)
         fraction = hsv_fraction(
-            screen, _physical_region(region) if content_pixels else region,
+            screen, region,
             frame_geometry.RENDER_SIZE if content_pixels else REFERENCE_SIZE,
             lower=(85, 70, 80), upper=(135, 255, 255),
         )
@@ -187,7 +183,8 @@ def find_class_dot(
     region = CLASS_DOT_ZONES[index]
     if content_pixels:
         frame_geometry.require_render_frame(screen)
-        region, reference_size = _physical_region(region), frame_geometry.RENDER_SIZE
+        x, y = CONTENT_CLASS_POINTS[index]
+        region, reference_size = (x - 75, y - 52, 54, 56), frame_geometry.RENDER_SIZE
     x, y, width, height = region
     scale_x = screen.shape[1] / reference_size[0]
     scale_y = screen.shape[0] / reference_size[1]
@@ -217,7 +214,7 @@ def find_class_dot(
             continue
         return (
             round(left + centroids[blob][0]),
-            round(top + centroids[blob][1]) + (frame_geometry.LEGACY_TOP if content_pixels else 0),
+            round(top + centroids[blob][1]),
         )
     return None
 

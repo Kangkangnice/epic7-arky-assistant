@@ -425,6 +425,7 @@ MAP_BUTTON_MIN_SCORE = 0.30
 # 蓝色块的口径：只看色相和饱和度，**不看亮度** —— 淡入时 V 会整体压低，
 # 带上亮度门槛又会被淡入骗一次（骑士团捐赠那条老教训）。
 # 房间类最低 0.1422（那间房蓝色很淡，靠模板那条兜）、走路 0.20、站定 0.27~0.28。
+MAP_BUTTON_CONTENT = frame_geometry.ContentSearchRegion((0, 0, 260, 188))
 MAP_BUTTON_BLUE_RATIO = 0.15
 
 # OpenCV HSV 里 H 是 0~179，蓝≈120。区间取 95~135，与项目里其它蓝色判据一致。
@@ -446,10 +447,10 @@ def map_button_blue_blob(
     """
     x, y, w, h = region
     if content_pixels:
-        roi = frame_geometry.render_roi_for_legacy_region(screen, region, clip_reference=True)
-        if roi is None:
-            return 0.0, None
-        x0, y0 = x, y
+        if region != REGIONS["map_button"]:
+            raise ValueError("地图按钮仅支持已标定的原图范围")
+        roi = frame_geometry.read_content_roi(screen, MAP_BUTTON_CONTENT)
+        x0, y0 = roi.origin
         crop = roi.pixels
     else:
         scale_x = screen.shape[1] / REFERENCE_SIZE[0]
@@ -466,7 +467,8 @@ def map_button_blue_blob(
         & (hue <= MAP_BUTTON_BLUE_HUE[1])
         & (sat >= MAP_BUTTON_BLUE_SAT)
     )
-    ratio = float(mask.mean())
+    # Preserve the calibrated blue-pixel requirement without manufacturing the blank top rows.
+    ratio = np.count_nonzero(mask) / (w * h) if content_pixels else float(mask.mean())
     ys, xs = np.nonzero(mask)
     if not len(xs):
         return ratio, None

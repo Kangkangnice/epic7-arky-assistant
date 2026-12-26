@@ -321,7 +321,7 @@ def test_transition_from_lobby_wakes_spectator_then_retries(original):
         )
         result = nav._transition(
             "lobby", ("shop_refresh",), "lobby_shop_entry", "进入秘密商店",
-            source_screen=lobby,
+            source_screen=runtime.capture(),
         )
 
     assert np.array_equal(result, shop)

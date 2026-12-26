@@ -2214,3 +2214,14 @@ def test_overseas_title_false_positive_does_not_become_support_confirmation(name
         assert model._locate(image, "support_confirm_title") is not None
         assert model._locate(image, "support_confirm_button") is None
         assert model.observe_page(image) is not KnightsDonationState.SUPPORT_CONFIRM
+
+
+def test_original_guild_entry_keeps_the_measured_content_center():
+    from auto_game_unified.core import frame_geometry
+
+    for name in (GH_DOT, GH_BARE):
+        raw = frame_geometry.render_view(screen(name))
+        model = KnightsDonationStateMachine(build_knights_donation_templates(TEMPLATES), content_pixels=True)
+        action = model.next_action(raw)
+        assert action.name == "open-activity" and action.content_pixels
+        assert action.point == (79, 487)

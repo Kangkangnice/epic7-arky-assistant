@@ -19,7 +19,7 @@ from typing import Any, Callable, Optional
 import cv2
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE, require_render_frame
+from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE, point_for_capture, require_render_frame
 from auto_game_unified.core.matcher import load_template
 from auto_game_unified.games.epic7.template_paths import is_pc
 from auto_game_unified.core.recovery import RecoveryGate
@@ -56,7 +56,7 @@ from auto_game_unified.games.epic7.evidence.hero_synthesis import (
 )
 
 
-HERO_INFORMATION_TAB_POINT = (65, 200)
+HERO_INFORMATION_TAB_POINT = (65, 148)
 
 
 class HeroSynthState(Enum):
@@ -246,8 +246,8 @@ class HeroSynthStateMachine(HeroVisionMixin):
     _BUTTON_DISC_RADIUS = BUTTON_DISC_RADIUS
     _BUTTON_STRUCT_MIN = 0.50  # 结构匹配下限：确认按钮存在（不限颜色）
     _REDDOT_ZONE = (1030, 942, 32, 35)  # 模拟器按用户标框收紧的刻印按钮红点区
-    _MATERIAL_CARD_ZONE = (1460, 390, 522, 610)
-    _CARD_BELOW_ZONE = (1450, 537, 520, 83)
+    _MATERIAL_CARD_ZONE = (1460, 390, 460, 610)
+    _CARD_BELOW_ZONE = (1450, 537, 470, 83)
     _DETAIL_CONTENT_ZONE = (150, 350, 550, 300)
     _HERO_INFO_TAB_ZONE = HERO_INFO_TAB_ZONE
     _EQUIPMENT_TAB_ZONE = EQUIPMENT_TAB_ZONE
@@ -272,7 +272,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
     _TRANSMIT_STRIP_ZONE = (1400, 200, 250, 800)
     _TRANSMIT_GRID_ZONE = (50, 305, 620, 405)
     _SIMULATOR_DETAIL_FP_ZONE = (150, 180, 550, 170)
-    _LIST_FP_ZONE = (1450, 200, 532, 780)
+    _LIST_FP_ZONE = (1450, 200, 470, 780)
     _HERO_IDENTITY_ZONE = (145, 165, 280, 145)
     # 星级仅框名称及星级行，上沿y230排除属性/职业/星座彩色图标。
     _STAR_STRIP_ZONE = (130, 230, 660, 55)
@@ -1186,7 +1186,8 @@ class HeroSynthStateMachine(HeroVisionMixin):
             self._confirm_page("英雄装备页")
             return HeroAction(
                 "select_hero_info_tab",
-                self._scaled_point(screen, self._HERO_INFO_TAB_POINT),
+                self._scaled_point(screen, point_for_capture(self._HERO_INFO_TAB_POINT, content_pixels=self._content_pixels)),
+                content_pixels=self._content_pixels,
                 source_page="英雄装备页",
                 target_pages=("英雄列表",),
                 reason="英雄装备标签为蓝色选中，先切回英雄信息页再开始筛选",

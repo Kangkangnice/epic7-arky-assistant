@@ -2482,14 +2482,14 @@ def test_sanctuary_reports_only_sources_with_a_confirmed_reward_popup():
     from auto_game_unified.games.epic7.evidence.sanctuary import CLAIM_ROW_CENTERS
 
     runner = _note_runner("sanctuary", completed_cycles=1)
-    claim = SimpleNamespace(name="claim-row", point=(1600, CLAIM_ROW_CENTERS[0]))
-    care = SimpleNamespace(name="care", point=(1600, CLAIM_ROW_CENTERS[2]))
+    claim = SimpleNamespace(name="claim-row", point=(1600, CLAIM_ROW_CENTERS[0]), content_pixels=False)
+    care = SimpleNamespace(name="care", point=(1600, CLAIM_ROW_CENTERS[2]), content_pixels=False)
     assert "未确认领取结果" in runner.route_note()
     runner._transition_success_detail(care, None)
     assert "未确认领取结果" in runner.route_note()
     runner._transition_success_detail(claim, None)
     assert runner.route_note() == "已确认领取：企鹅巢穴；奖励种类和数量未读取"
-    second = SimpleNamespace(name="claim-row", point=(1600, CLAIM_ROW_CENTERS[1]))
+    second = SimpleNamespace(name="claim-row", point=(1600, CLAIM_ROW_CENTERS[1]), content_pixels=False)
     runner._transition_success_detail(second, None)
     assert runner.route_note() == "已确认领取：企鹅巢穴、精灵之泉；奖励种类和数量未读取"
     runner.runtime.dry_run = True

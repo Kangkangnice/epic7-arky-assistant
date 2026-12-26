@@ -8,6 +8,7 @@ import pytest
 
 from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import matcher
+from auto_game_unified.core.frame_geometry import render_view
 from auto_game_unified.core.matcher import find_best_template, find_template
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.arena import build_arena_evidence
@@ -1395,7 +1396,7 @@ class NavigationTests(unittest.TestCase):
             "「前往活动页」排到了选中那一行前面",
         )
         gate = steps[anchors.index("web_activity_gate")]
-        self.assertEqual((1722, 985), gate.fixed_point)
+        self.assertEqual((1722, 933), gate.fixed_point)
         self.assertIn("web_activity_list", gate.targets)
         self.assertIsNone(
             gate.scroll_before_retry,
@@ -1460,7 +1461,7 @@ class NavigationTests(unittest.TestCase):
                 source_screen=slid,
                 fixed_point=gate.fixed_point,
             )
-            self.assertEqual([gate.fixed_point], clicks)
+            self.assertEqual([(1722, 985)], clicks)
 
     def test_activity_menu_row_is_tracked_wherever_the_menu_grows(self):
         """左列入口随活动数量漂移：两张真实帧从 y=460 到 686（+226px），窄区 y=400~580 无法覆盖，模板分数 0.9145。两帧均须识别活动页且定位随行移动。"""
@@ -1521,7 +1522,7 @@ class NavigationTests(unittest.TestCase):
             ACTIVITY_COLUMN_Y1,
         )
 
-        frame = fixture("activity_menu_raised_live_20261018").copy()
+        frame = render_view(fixture("activity_menu_raised_live_20261018")).copy()
         band = frame[ACTIVITY_COLUMN_Y0:ACTIVITY_COLUMN_Y1, 0:430].copy()
         # ⚠️ **不能用 ``np.roll``**（原来那两条用例就是栽在这儿的）：``roll`` 会把
         # 顶上被推出画面的那些行**从底部卷回来**，于是「已经滚走的行」在合成帧上
@@ -1533,7 +1534,7 @@ class NavigationTests(unittest.TestCase):
         frame[ACTIVITY_COLUMN_Y0:ACTIVITY_COLUMN_Y1, 0:430] = shifted
         return frame
 
-    def _scan_navigator(self, screens, swipes, clicks, logs, backs=None):
+    def _scan_navigator(self, screens, swipes, clicks, logs, backs=None, *, raw_landscape_capture=False):
         """回放序列及滑动、点击记录；序列耗尽重复末帧。可选 backs 记录返回动作，不传时为空操作。"""
         images = list(screens)
         sent: list = []
@@ -1549,6 +1550,8 @@ class NavigationTests(unittest.TestCase):
             emit=logs.append,
             back=(lambda: backs.append(1)) if backs is not None else (lambda: None),
             swipe=lambda *args, **kwargs: swipes.append((args, kwargs)),
+            raw_landscape_capture=raw_landscape_capture,
+            landscape_input_is_content=raw_landscape_capture,
         )
         return Epic7Navigator(
             build_navigation_templates(TEMPLATES),
@@ -1673,7 +1676,7 @@ class NavigationTests(unittest.TestCase):
         # 每一帧都是「那一行在画面之上」⇒ 扫多少次都不会出现。
         stuck = self._list_with_row_scrolled_away()
         navigator = self._scan_navigator(
-            [stuck] * 60, swipes, clicks, logs, backs
+            [stuck] * 60, swipes, clicks, logs, backs, raw_landscape_capture=True
         )
         budget = ACTIVITY_SCROLL_LIMIT_PER_DIRECTION * 3
 
@@ -1752,9 +1755,10 @@ class NavigationTests(unittest.TestCase):
         swipes: list[tuple] = []
         clicks: list[tuple] = []
         away = self._list_with_row_scrolled_away()
-        revealed = fixture("activity_menu_raised_live_20261018")
+        revealed = render_view(fixture("activity_menu_raised_live_20261018"))
         navigator = self._scan_navigator(
-            [away] * 8 + [revealed] * 60, swipes, clicks, logs
+            [away] * 8 + [revealed] * 60, swipes, clicks, logs,
+            raw_landscape_capture=True,
         )
 
         try:
@@ -2835,7 +2839,7 @@ class NavigationTests(unittest.TestCase):
         observation = navigator.observe(tower_home)
         self.assertEqual("tower_home", observation.name)
 
-    def test_content_route_home_keeps_full_legacy_local_search_at_right_edge(self):
+    def test_content_route_home_keeps_visible_pixels_at_right_edge(self):
         from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE
         from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
         from auto_game_unified.games.epic7.template_paths import TemplateDir
@@ -2859,9 +2863,16 @@ class NavigationTests(unittest.TestCase):
                             x, y = width - template_width + clipped, 968 - LEGACY_TOP
                             render[y:y + template_height, x:] = template[:, :template_width - clipped]
                             legacy = navigator._locate(embed_render_frame(render), name)
+                            visible = navigator._locate(render, name, content_render=render)
                             if clipped == 1:
                                 self.assertIsNotNone(legacy)
-                            self.assertEqual(legacy, navigator._locate(render, name, content_render=render))
+                                self.assertIsNotNone(visible)
+                                self.assertGreaterEqual(visible.score, 0.82)
+                                self.assertEqual(visible.center, (legacy.center[0] - 1, legacy.center[1]))
+                            else:
+                                # A heavily occluded template cannot use the old
+                                # right margin as evidence for a page transition.
+                                self.assertIsNone(visible)
 
     def test_battle_menu_identity_is_decided_by_which_tab_is_selected(self):
         """五张真实战斗页帧按实际选中标签分别识别三页；仅赛季未选中不能区分一般页与第三页。"""
@@ -3891,8 +3902,10 @@ def test_battle_tab_switch_uses_target_state_when_old_locator_misses(raw, backen
         else ("season_menu", "expedition_season_tab")
     )
     clicks = []
-    landed = iter([destination, destination])
-    rt = Runtime(lambda: next(landed), clicks.append, emit=lambda _: None, raw_landscape_capture=raw)
+    landed = iter([current, destination, destination])
+    rt = Runtime(lambda: next(landed), clicks.append, emit=lambda _: None,
+                 raw_landscape_capture=raw, landscape_input_is_content=raw)
+    current = rt.capture()
     nav = Epic7Navigator(build_navigation_templates(TEMPLATES), rt, sleep=lambda _: None)
     original = nav._locate
     fail_once = source == "activity" and target == "general"
@@ -3932,7 +3945,7 @@ def test_battle_tab_switch_uses_target_state_when_old_locator_misses(raw, backen
     assert len(clicks) == 1
     x, y = clicks[0]
     assert (150 <= x <= 230 if target == "general" else 420 <= x <= 520)
-    assert 208 <= y <= 250
+    assert (156 <= y <= 198) if raw else (208 <= y <= 250)
     assert wait_for == (["battle_other_menu"] if source == "activity" and target == "general" else [])
 
 
@@ -4086,7 +4099,7 @@ def test_original_season_switch_requires_confirmed_unselected_target(backend):
         label = "expedition_season_tab"
         unselected = nav._locate_battle_switch(source, label)
         assert unselected is not None
-        point = frame_geometry.to_render_point(unselected.center)
+        point = unselected.center
         assert point is not None
         x, y = point
         current[y+15:y+30, x-28:x+29] = (40, 72, 100)
@@ -4119,6 +4132,8 @@ def test_battle_tabs_return_home_via_quick_menu_not_escape(raw, backend, source,
 
         monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     route = (((1858, 103), "open-quick-menu"), ((1689, 945), "go-tavern"))
+    if raw:
+        route = tuple((frame_geometry.to_render_point(point), action) for point, action in route)
     attempts = []
     captures = [0, 0, 0]
 
@@ -4128,7 +4143,8 @@ def test_battle_tabs_return_home_via_quick_menu_not_escape(raw, backend, source,
         return frames[stage]
 
     class ReplayRuntime(Runtime):
-        def click(self, point, action):
+        def click(self, point, action, *, content_pixels=False):
+            assert content_pixels is raw
             assert len(attempts) < len(route)
             assert (point, action) == route[len(attempts)]
             attempts.append((point, action))
@@ -4193,17 +4209,16 @@ def test_original_arena_entry_label_completes_both_navigation_hops(backend):
     def capture():
         return (lobby if not clicks else mode if len(clicks) == 1 else ready).copy()
 
-    runtime = Runtime(capture, clicks.append, raw_landscape_capture=True, emit=lambda _: None)
+    runtime = Runtime(capture, clicks.append, raw_landscape_capture=True, landscape_input_is_content=True, emit=lambda _: None)
     templates = resolve_template_dir(TEMPLATES, backend)
     with matcher.matching_backend(backend):
         nav = Epic7Navigator(build_navigation_templates(templates), runtime,
                              template_root=templates, sleep=lambda _: None, transition_frames=8)
-        nav.navigate("arena", lobby_screen=lobby)
+        nav.navigate("arena", lobby_screen=runtime.capture())
         assert nav.observe(ready).name == "arena_ready"
     assert len(clicks) == 2
-    # Runtime's established API takes reference coordinates, 52 px below content Y.
     x, y = clicks[1]
-    assert 685 <= x <= 725 and 1030 <= y <= 1075
+    assert 685 <= x <= 725 and 978 <= y <= 1023
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
@@ -4316,8 +4331,9 @@ def test_original_activity_scan_rechecks_page_before_every_swipe(backend, transi
     if transition in ("initial_wrong_page", "already_selected"):
         assert swipes == []
     else:
+        assert (ACTIVITY_SCROLL_START_Y, ACTIVITY_SCROLL_END_Y) == (448, 848)
         assert swipes == [(
-            frame_geometry.to_render_point((ACTIVITY_SCROLL_X, ACTIVITY_SCROLL_START_Y)),
-            frame_geometry.to_render_point((ACTIVITY_SCROLL_X, ACTIVITY_SCROLL_END_Y)),
+            (ACTIVITY_SCROLL_X, ACTIVITY_SCROLL_START_Y),
+            (ACTIVITY_SCROLL_X, ACTIVITY_SCROLL_END_Y),
             ACTIVITY_SCROLL_MS,
         )]

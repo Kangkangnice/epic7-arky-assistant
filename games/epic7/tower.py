@@ -48,6 +48,7 @@ from auto_game_unified.games.epic7.stamina import (
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
+    visible_auto_glyph,
     BattleControls,
     battle_scene_visible,
     battle_scene_visible_content,
@@ -389,7 +390,7 @@ class TowerStateMachine:
     ) -> Match | None:
         if not self._content_pixels:
             return read(screen, region, self._REFERENCE_SIZE)
-        x, y, w, h = region
+        x, y, w, h = frame_geometry.visible_reference_region(region)
         with trace_reference_window(screen, screen, region) as pixels:
             match = read(pixels, (0, 0, w, h), (w, h))
         if match is None:
@@ -450,6 +451,8 @@ class TowerStateMachine:
                     f"{type(self).__name__}._OPTIONAL_TEMPLATES 并说明理由"
                 )
             return None
+        if self._content_pixels and name == "auto_off":
+            template = visible_auto_glyph(template)
         return self._measure_match(
             screen, self._REGIONS[name],
             lambda pixels, region, size: self._locate_window(pixels, template, name, region, size),
@@ -759,7 +762,6 @@ class TowerStateMachine:
     def _content_battle_match(
         self, render: np.ndarray, name: str, *, legacy_source: np.ndarray | None = None,
     ) -> Match | None:
-        # Exact local search, including any border pixels inside that window.
         # Shadow returns content coordinates; the default supervisor still
         # exchanges old action points at the horizontal Runtime boundary.
         region = self._REGIONS[name]
@@ -767,6 +769,8 @@ class TowerStateMachine:
         if template is None:
             raise ValueError(f"unsupported tower content battle anchor: {name}")
         source = render if legacy_source is None else legacy_source
+        if legacy_source is None and name == "auto_off":
+            template = visible_auto_glyph(template)
         with trace_reference_window(source, render, region) as pixels:
             height, width = pixels.shape[:2]
             local_region = (0, 0, width, height)
@@ -784,7 +788,7 @@ class TowerStateMachine:
             return None
         x, y = region[:2]
         if legacy_source is None:
-            y -= frame_geometry.LEGACY_TOP
+            y = max(0, y - frame_geometry.LEGACY_TOP)
         return Match((x + hit.center[0], y + hit.center[1]), hit.score, hit.scale)
 
     def _content_battle_anchor(self, render: np.ndarray, name: str) -> bool:

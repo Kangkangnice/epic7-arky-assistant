@@ -46,7 +46,7 @@ from auto_game_unified.core.matcher import (
     load_template,
     locate_with_fallback,
 )
-from auto_game_unified.core.recognition_trace import trace_reference_window
+from auto_game_unified.core.recognition_trace import trace_content_search, trace_reference_window
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import (
     ResourceExhausted,
@@ -141,16 +141,16 @@ def state_label(state: WorldBossState) -> str:
     return STATE_LABELS.get(state, state.value)
 
 
-# 实机走查验证过的点击点（画布坐标），随步骤推进逐个使用。
+# 操作位置取自双端原图，只有归档回放才投影到历史画布。奖励按钮优先使用文字中心。
 CLICK_POINTS = {
-    "open-team-select": (1781, 1052),   # 主页「选择队伍」
-    "build-team": (1631, 1038),         # 选择辅助队伍页「组成战斗队伍」
-    "auto-configure": (246, 1034),      # 配置队伍页「自动配置」
-    "battle-start": (1376, 1036),       # 配置队伍页「战斗开始」
-    "open-level-reward": (1730, 1036),  # 结算页「确认」→ 弹奖励
-    "open-all-chests": (961, 994),      # 奖励弹窗「全部开启」
-    "confirm-level-reward": (959, 994), # 奖励弹窗「确认」（同一按钮换字）
-    "confirm-result": (1730, 1036),     # 结算页「确认」→ 回主页
+    "open-team-select": (1781, 1000),   # 主页「选择队伍」
+    "build-team": (1631, 986),         # 选择辅助队伍页「组成战斗队伍」
+    "auto-configure": (246, 982),      # 配置队伍页「自动配置」
+    "battle-start": (1376, 984),       # 配置队伍页「战斗开始」
+    "open-level-reward": (1730, 984),  # 结算页「确认」→ 弹奖励
+    "open-all-chests": (961, 942),      # 奖励弹窗「全部开启」
+    "confirm-level-reward": (959, 942), # 奖励弹窗「确认」（同一按钮换字）
+    "confirm-result": (1730, 984),     # 结算页「确认」→ 回主页
 }
 
 _LEVEL_REWARD_OPENED_PAGE = "战斗级别奖励（已开箱）"
@@ -205,8 +205,16 @@ def _match_content_window(
     read: Callable[[np.ndarray, tuple[int, int, int, int], tuple[int, int]], Match | None],
     *, source: np.ndarray | None = None,
 ) -> Match | None:
-    """Keep local edge semantics and project action centers to the route's reference domain."""
-    with trace_reference_window(screen if source is None else source, screen, region) as pixels:
+    """Project a local hit from the actual search origin."""
+    if source is None or source is screen:
+        visible = frame_geometry.clip_legacy_region_to_render(region)
+        if visible is None:
+            raise ValueError("World Boss anchor outside game content")
+        region = visible
+        window = trace_content_search(screen, frame_geometry.ContentSearchRegion(visible))
+    else:
+        window = trace_reference_window(source, screen, region)
+    with window as pixels:
         size = (pixels.shape[1], pixels.shape[0])
         match = read(pixels, (0, 0, *size), size)
     if match is None:
@@ -512,10 +520,14 @@ def find_world_boss_skip(
 ) -> Optional[Match]:
     """共享「跳过」视觉与文字证据（两端同一份模板与阈值）。"""
     if content_pixels:
-        return _match_content_window(
-            screen, BATTLE_SKIP_REGION,
-            lambda pixels, area, size: _find_skip(pixels, template, area, size),
-        )
+        # The battle supervisor still accepts reference points from every route.
+        with trace_reference_window(screen, screen, BATTLE_SKIP_REGION) as pixels:
+            size = pixels.shape[1], pixels.shape[0]
+            hit = _find_skip(pixels, template, (0, 0, *size), size)
+        if hit is None:
+            return None
+        x, y, _, _ = frame_geometry.visible_reference_region(BATTLE_SKIP_REGION)
+        return replace(hit, center=(x + hit.center[0], y + hit.center[1]))
     return _find_skip(screen, template, BATTLE_SKIP_REGION, reference_size)
 
 
@@ -736,7 +748,10 @@ class WorldBossStateMachine:
         self._confirm_page(source_page)
         return WorldBossAction(
             name=name,
-            point=point if point is not None else CLICK_POINTS[name],
+            point=point if point is not None else frame_geometry.point_for_capture(
+                CLICK_POINTS[name], content_pixels=self.content_pixels,
+            ),
+            content_pixels=self.content_pixels,
             source_page=source_page,
             target_pages=target_pages,
             reason=reason,
@@ -818,13 +833,8 @@ class WorldBossStateMachine:
         )
 
     def _reward_button_visible(self, screen: np.ndarray, center: tuple[int, int]) -> bool:
-        if not self.content_pixels:
-            return button_highlight_visible(screen, center, self._REFERENCE_SIZE)
-        x, y = center
-        left, right = max(0, x - 42), min(self._REFERENCE_SIZE[0], x + 42)
-        region = (left, y, right - left, 38)
-        with trace_reference_window(screen, screen, region) as patch:
-            return button_highlight_visible(patch, (x - left, 0), (patch.shape[1], patch.shape[0]))
+        size = frame_geometry.RENDER_SIZE if self.content_pixels else self._REFERENCE_SIZE
+        return button_highlight_visible(screen, center, size)
 
     def _level_reward_action(self, screen: np.ndarray) -> WorldBossAction | None:
         opened = self._read_white_text(screen, _LEVEL_REWARD_BUTTON_TEXT, "确认")

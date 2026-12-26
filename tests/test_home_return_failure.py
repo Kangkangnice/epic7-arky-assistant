@@ -868,7 +868,16 @@ def test_bounded_home_return_readers_equal_canonical_legacy_archives(backend, mo
 
                 context.setattr(legacy_frame_archive, "embed_render_frame", forbid)
                 original = read_all(raw, content_pixels=True)
-            assert original == observed == expected, path
+            assert observed == expected, path
+            assert original[1] == expected[1], path
+            for current, archived in zip((*original[0].values(), *original[2:]),
+                                         (*expected[0].values(), *expected[2:]), strict=True):
+                if archived is None:
+                    assert current is None, path
+                    continue
+                assert current is not None, path
+                assert current.center == frame_geometry.to_render_point(archived.center), path
+                assert current.score == pytest.approx(archived.score, abs=1e-5), path
             if path.endswith("quick_menu_over_lobby.png"):
                 assert original[0]["quick_menu_tavern"] is not None
             if path.endswith("giveup_confirm.png"):

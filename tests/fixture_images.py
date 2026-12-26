@@ -19,6 +19,9 @@ from auto_game_unified.core.image_io import imread
 _IMREAD = imread
 _OPEN = Image.open
 
+# Control area on archived battle frames, independent of the production reader.
+ARCHIVED_BATTLE_CONTROLS = (1400, 940, 520, 192)
+
 
 def png_fixtures_of_size(root: Path, size: tuple[int, int]) -> Iterator[Path]:
     """Select PNGs by their capture dimensions without decoding their pixels."""
@@ -160,3 +163,16 @@ fixture_image_cache = FixtureImageCache(
     _fixture_cache_budget(),
 )
 read_rgb_fixture = fixture_image_cache.read_rgb_fixture
+
+
+# Historical World Boss controls, kept independent from the physical action table.
+ARCHIVED_WORLD_BOSS_CLICK_POINTS = {
+    "open-team-select": (1781, 1052),   # 主页「选择队伍」
+    "build-team": (1631, 1038),         # 选择辅助队伍页「组成战斗队伍」
+    "auto-configure": (246, 1034),      # 配置队伍页「自动配置」
+    "battle-start": (1376, 1036),       # 配置队伍页「战斗开始」
+    "open-level-reward": (1730, 1036),  # 结算页「确认」→ 弹奖励
+    "open-all-chests": (961, 994),      # 奖励弹窗「全部开启」
+    "confirm-level-reward": (959, 994), # 奖励弹窗「确认」（同一按钮换字）
+    "confirm-result": (1730, 1036),     # 结算页「确认」→ 回主页
+}

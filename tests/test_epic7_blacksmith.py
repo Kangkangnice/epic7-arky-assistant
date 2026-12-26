@@ -281,9 +281,15 @@ def test_blacksmith_original_sees_same_archived_confirms(backend, home, page, ac
         old = build_blacksmith_machine(TEMPLATES)
         new = build_blacksmith_machine(TEMPLATES, content_pixels=True)
         saved_home, saved_page = _screen(home), _screen(page)
-        assert new.next_action(render_view(saved_home)) == old.next_action(saved_home)
-        decision = new.next_action(render_view(saved_page))
-        assert decision == old.next_action(saved_page)
+        from dataclasses import replace
+        from auto_game_unified.core.frame_geometry import to_render_point
+
+        for frame in (saved_home, saved_page):
+            expected = old.next_action(frame)
+            decision = new.next_action(render_view(frame))
+            assert decision == (None if expected is None else replace(
+                expected, point=to_render_point(expected.point), content_pixels=True,
+            ))
         assert decision is not None and decision.name == action
 
 

@@ -113,7 +113,10 @@ class CraftEquipmentMachineTest(unittest.TestCase):
                         self.assertEqual(body is not None, path.stem in confirmed)
                         self.assertEqual(body is not None and button is not None, path.stem in confirmed)
 
-    def test_original_anchor_keeps_craft_and_tidy_reference_points(self) -> None:
+    def test_original_anchor_keeps_craft_and_tidy_physical_points(self) -> None:
+        from dataclasses import replace
+        from auto_game_unified.core.frame_geometry import to_render_point
+
         samples = {
             "confirm": "confirm_craft_button",
             "result": "tidy_button",
@@ -127,7 +130,7 @@ class CraftEquipmentMachineTest(unittest.TestCase):
                 expected = machine._locate(old, anchor)
                 actual = machine._locate(render_view(old).copy(), anchor, content_pixels=True)
                 self.assertIsNotNone(expected)
-                self.assertEqual(actual, expected)
+                self.assertEqual(actual, replace(expected, center=to_render_point(expected.center)))
 
     def test_original_hunt_identifies_each_target_from_each_recorded_tab(self) -> None:
         points = {
@@ -249,7 +252,8 @@ class CraftEquipmentMachineTest(unittest.TestCase):
             content_pixels=True,
         )
         fresh = machine.next_action(raw("qty_10"))
-        self.assertEqual((fresh.name, fresh.point), ("select-hunt", (601, 214)))
+        self.assertTrue(fresh.content_pixels)
+        self.assertEqual((fresh.name, fresh.point), ("select-hunt", (601, 162)))
         next_action = machine.next_action(raw("hunt_banshee"))
         self.assertEqual(next_action.name, "select-slot")
 

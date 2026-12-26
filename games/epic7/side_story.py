@@ -46,6 +46,7 @@ from auto_game_unified.core.frame_geometry import (
     render_roi_for_legacy_region,
     require_render_frame,
     to_render_point,
+    visible_reference_region,
 )
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
@@ -456,7 +457,7 @@ _SUB_STORY_BLOCK_MIN_AREA = 20  # 绿色连通块最小面积（滤掉噪点）
 # 面积上限排除文字带内的大片绿色装饰；保留历史字符面积阈值。
 _SUB_STORY_BLOCK_MAX_AREA = 600
 # 地图拖动扫寻净位移为0，最多6次；无目标等待超时，不猜点。
-# 增量±480，起点y560，终点80/1040；_pan_endpoint再按安全区夹取。
+# 原图起点 y=508，现有最大纵向扫寻幅度为 480。
 _PAN_SWEEPS: tuple[tuple[int, int], ...] = (
     (0, 340),    # 往下拖 → 露出上方（goblin 在默认视角被顶部 HUD 挡住，最先试这个）
     (0, -480),   # 拉回并越过
@@ -466,28 +467,21 @@ _PAN_SWEEPS: tuple[tuple[int, int], ...] = (
     (0, -340),
 )
 _PAN_LIMIT = 6
-_PAN_START = (990, 560)     # 滑动起点（屏幕中部地图区）
+_PAN_START = (990, 508)     # 滑动起点（屏幕中部地图区）
 _PAN_DURATION_MS = 600
 # 双击地图节点可瞬移；此处声明两次点击间隔。
 _NODE_DOUBLE_TAP_GAP_SECONDS = 0.12
-# 滑动起终点允许出现的范围：(x0, y0, x1, y1)。画布 1982x1132（见 `_CURSOR_REGION`
-# 与夹具裁剪）；四边各留 60px，避免贴边触发系统手势/被窗口层裁掉。
-_PAN_SAFE = (60, 60, 1922, 1072)
+# 六次已标定扫寻覆盖的原图范围，不能把异常配置夹到屏幕边缘。
+_PAN_SAFE = (150, 28, 1410, 988)
 
 
 def _pan_endpoint(delta: tuple[int, int]) -> tuple[int, int]:
-    """把扫寻增量换算成**安全区内**的拖动终点。
+    x, y = _PAN_START[0] + delta[0], _PAN_START[1] + delta[1]
+    if not (_PAN_SAFE[0] <= x <= _PAN_SAFE[2] and _PAN_SAFE[1] <= y <= _PAN_SAFE[3]):
+        raise ValueError("支线拖动超出已验证的地图范围")
+    return x, y
 
-    起点固定 `_PAN_START`，终点 = 起点 + 增量，再夹进 `_PAN_SAFE`。
-    夹取是第二道防线：它保证「配置被改宽」时不会再把坐标算到画面外，
-    但**不**替配置擦屁股 —— 夹完位移变小、扫寻范围变窄这种事要靠
-    `test_every_pan_endpoint_stays_inside_the_canvas` 在测试里先拦住。
-    """
 
-    return (
-        min(max(_PAN_START[0] + delta[0], _PAN_SAFE[0]), _PAN_SAFE[2]),
-        min(max(_PAN_START[1] + delta[1], _PAN_SAFE[1]), _PAN_SAFE[3]),
-    )
 # 普通关卡离开后检查是否有下一张小地图，再决定是否进入据点段。
 # 跨图门常显，只在_pending_submap窗口判断；跨图上限1次。
 _SUBMAP_JUMP_LIMIT = 1
@@ -859,8 +853,8 @@ class SideStoryStateMachine(StoryStateMachine):
             return read(screen, region, reference)
         if reference != REFERENCE_SIZE:
             raise ValueError("original side-story ROI must use the declared reference coordinates")
-        x, y, w, h = region
-        size = min(w, REFERENCE_SIZE[0] - x), min(h, REFERENCE_SIZE[1] - y)
+        x, y, width, height = visible_reference_region(region)
+        size = width, height
         with trace_reference_window(screen, screen, (x, y, *size)) as crop:
             match = read(crop, (0, 0, *size), size)
         if match is None:
@@ -877,8 +871,8 @@ class SideStoryStateMachine(StoryStateMachine):
                 screen, template, threshold, region=region,
                 reference_size=self._REFERENCE_SIZE, min_gap=min_gap,
             )
-        x, y, width, height = region
-        size = min(width, REFERENCE_SIZE[0] - x), min(height, REFERENCE_SIZE[1] - y)
+        x, y, width, height = visible_reference_region(region)
+        size = width, height
         with trace_reference_window(screen, screen, (x, y, *size)) as pixels:
             hits = find_all_templates(
                 pixels, template, threshold, region=(0, 0, *size),
@@ -910,6 +904,10 @@ class SideStoryStateMachine(StoryStateMachine):
             mode = self._MATCH_MODES.get(name, MATCH_MODE_RAW)
             best = None
             for template in templates:
+                # The map panel is presence-only. Its last 30 columns are
+                # outside the screen in the source asset (x=1790..1949).
+                if self._side_content_pixels and name == "map_panel" and template.shape[:2] == (290, 160):
+                    template = template[:, :130]
                 # ⚠️ 非文字锚点保持 ``find_template``：``locate_with_fallback``
                 # 还会激活 ``core/matcher`` 里按**锚点名**登记的平滑/缩放兜底，
                 # 而 `battle_clear` / `battle_turn_bar` / `result_title` 这些同名
@@ -1966,7 +1964,9 @@ class SideStoryStateMachine(StoryStateMachine):
             return None
         delta = _PAN_SWEEPS[(self._pan_attempts - 1) % len(_PAN_SWEEPS)]
         end = _pan_endpoint(delta)
-        return self._action(
+        if not self._side_content_pixels:
+            end = (end[0], end[1] + LEGACY_TOP)
+        action = self._action(
             f"pan_map_{self._pan_attempts}",
             end,
             source_page="关卡地图",
@@ -1977,6 +1977,8 @@ class SideStoryStateMachine(StoryStateMachine):
             ),
             target_states=(StoryState.STAGE,),
         )
+
+        return replace(action, content_pixels=self._side_content_pixels)
 
     def _map_settled(self, screen: np.ndarray) -> bool:
         """走路结束判定：地图中部内容区连续 ``_SETTLE_STREAK_NEED`` 帧几乎不变。
@@ -2238,9 +2240,11 @@ class SideStoryRunner(StoryRunner):
         """
 
         if action.name.startswith("pan_map_"):
-            self.runtime.swipe(
-                _PAN_START, action.point, _PAN_DURATION_MS, action.name
-            )
+            if action.content_pixels:
+                self.runtime.swipe(_PAN_START, action.point, _PAN_DURATION_MS, action.name, content_pixels=True)
+            else:
+                start = (_PAN_START[0], _PAN_START[1] + LEGACY_TOP)
+                self.runtime.swipe(start, action.point, _PAN_DURATION_MS, action.name)
             return
         if action.name.startswith("pick_node_"):
             self.runtime.click(action.point, action.name)

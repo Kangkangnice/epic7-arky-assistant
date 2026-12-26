@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core.battle_supervisor import (
     AutoBattleState,
     BattleConfig,

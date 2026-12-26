@@ -11,7 +11,7 @@ import pytest
 from PIL import Image
 
 from auto_game_unified import main as main_module
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core.matcher import find_template, load_template
 from auto_game_unified.core.runtime import (
     ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed, ShopScanUnconfirmed,

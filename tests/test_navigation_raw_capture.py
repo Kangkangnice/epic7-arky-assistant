@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
 from auto_game_unified.core.runtime import Runtime

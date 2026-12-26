@@ -561,7 +561,7 @@ def test_quantity_buy_button_click_point_matches_content_center(templates):
 
 
 def test_0533_forest_frame_gives_an_exact_open_altar_point(templates):
-    """OCR 原图中心和输入落点一致，诊断按声明的参考尺寸核对。"""
+    """OCR、诊断与实际输入共用同一原图中心。"""
     from auto_game_unified.core import frame_geometry
     from auto_game_unified.games.epic7 import shared_text as st
 
@@ -578,4 +578,6 @@ def test_0533_forest_frame_gives_an_exact_open_altar_point(templates):
     inspection = inspect_profile(
         frame, m.templates.evidence, m.templates.evidence.template_root, content_pixels=True
     )
-    assert frame_geometry.to_render_point(inspection.atoms["altar_button"].center) == action.point
+    assert inspection.atoms["altar_button"].center == action.point
+    assert inspection.atoms["altar_button"].reference_size == frame_geometry.RENDER_SIZE
+    assert inspection.candidate_details["altar_button"][0]["match"]["center"] == action.point

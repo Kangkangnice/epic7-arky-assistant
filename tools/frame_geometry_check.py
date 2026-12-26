@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
-from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry as geometry
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.matcher import matching_backend
@@ -26,7 +25,7 @@ if TYPE_CHECKING:
     from auto_game_unified.games.epic7.global_popups import Epic7GlobalPopupGuard
 
 
-def _capture_once(backend: str, *, content: bool = False) -> np.ndarray:
+def _capture_once(backend: str) -> np.ndarray:
     if backend == "pc":
         from auto_game_unified.core.pc_window import Epic7PcWindow
 
@@ -38,7 +37,8 @@ def _capture_once(backend: str, *, content: bool = False) -> np.ndarray:
     else:
         raise ValueError("Unknown capture backend")
     frame = window.capture_content()
-    return frame if content else legacy_frame_archive.embed_render_frame(frame)
+    geometry.require_render_frame(frame)
+    return frame
 
 
 def _read_text(screen, region, literal, reference_size):
@@ -220,9 +220,13 @@ def inspect_native_battle_controls(frame: np.ndarray, *, backend: str) -> dict:
     with matching_backend(backend):
         raw = (controls.observe_battle_controls_content(render).value,
                controls.battle_scene_visible_content(render))
-        reference = legacy_frame_archive.embed_render_frame(render) if legacy is None else legacy
-        old = (controls.observe_battle_controls(reference).value,
-               controls.battle_scene_visible(reference))
+        if legacy is None:
+            return {
+                **report, "observations": 1, "status": "native_only",
+                "native_controls": raw[0], "native_battle_visible": raw[1],
+            }
+        old = (controls.observe_battle_controls(legacy).value,
+               controls.battle_scene_visible(legacy))
     return {
         **report, "observations": 1,
         "status": "same_battle_observation" if old == raw else "native_battle_disagrees",
@@ -255,9 +259,6 @@ def inspect_native_tower_battle(frame: np.ndarray, *, backend: str) -> dict:
     }
     if render is None:
         return {**report, "status": "incompatible_historical_padding"}
-    reference = legacy_frame_archive.embed_render_frame(render) if legacy is None else legacy
-    reference = reference.view()
-    reference.setflags(write=False)
     root = Path(__file__).resolve().parents[1] / "games/epic7/templates/tower"
     machine = tower.TowerStateMachine(
         resolve_template_dir(root, backend), initial_state=tower.TowerState.BATTLE,
@@ -271,31 +272,39 @@ def inspect_native_tower_battle(frame: np.ndarray, *, backend: str) -> dict:
     runtime = Runtime(forbidden, forbidden, swipe=forbidden, wake=forbidden,
                       back=forbidden, emit=lambda _: None)
     with matching_backend(backend):
-        old = machine.observe_battle(reference, None)
         new = machine.observe_battle_content(render)
         raw_valid = valid_game_frame_content(render)
-        # Run both actual legacy guard front doors while the battle lock holds.
-        # Even if a caller mislabels the context as waiting for lobby, it must not wake.
-        unknown = UnknownScreenWake(runtime, recovery_gate=gate).handle(reference, context="战斗中")
         raw_unknown = UnknownScreenWake(runtime, recovery_gate=gate).handle_content(render, context="战斗中")
-        spectator = LobbySpectatorWake(runtime, recovery_gate=gate).handle(reference, context="等大厅")
+        if legacy is not None:
+            old = machine.observe_battle(legacy, None)
+            unknown = UnknownScreenWake(runtime, recovery_gate=gate).handle(legacy, context="战斗中")
+            spectator = LobbySpectatorWake(runtime, recovery_gate=gate).handle(legacy, context="等大厅")
 
     evidence = tower.TowerContentBattleEvidence
     terminal = new in (evidence.FAILED, evidence.CLEAR, evidence.CARD)
+    raw_phase = {
+        evidence.FAILED: "result", evidence.CLEAR: "result", evidence.CARD: "result",
+        evidence.MANUAL_HUD: "manual", evidence.AUTO_HUD: "auto",
+        evidence.INCONCLUSIVE: "inconclusive",
+    }[new]
+    native = {
+        "evidence": new.value, "terminal": terminal, "frame_valid": raw_valid, "phase": raw_phase,
+        "auto_point_and_next_action": "not_observed",
+    }
+    report.update(observations=1, has_adjacent_capture=False, native=native)
+    if legacy is None:
+        return {
+            **report, "legacy_reference": None, "status": "native_only",
+            "recovery": {"native_unknown_while_battle_locked": raw_unknown.value, "dispatch": "forbidden"},
+        }
     old_phase = (
         "result" if old.result_visible else (
             old.auto_state.value if old.battle_visible and old.auto_state.value != "unknown"
             else "inconclusive"
         )
     )
-    raw_phase = {
-        evidence.FAILED: "result", evidence.CLEAR: "result", evidence.CARD: "result",
-        evidence.MANUAL_HUD: "manual", evidence.AUTO_HUD: "auto",
-        evidence.INCONCLUSIVE: "inconclusive",
-    }[new]
     return {
-        **report, "observations": 1, "has_adjacent_capture": False,
-        "legacy_reference": "recorded" if legacy is not None else "rebuilt_comparison_only",
+        **report, "legacy_reference": "recorded",
         "status": (
             "same_tower_frame_evidence"
             if old_phase == raw_phase and old.frame_valid == raw_valid
@@ -310,11 +319,6 @@ def inspect_native_tower_battle(frame: np.ndarray, *, backend: str) -> dict:
                 geometry.to_render_point(old.auto_point) if old.auto_point is not None else None
             ),
             "allowed_action": old.allowed_action[0] if old.allowed_action is not None else None,
-        },
-        "native": {
-            "evidence": new.value, "terminal": terminal,
-            "frame_valid": raw_valid, "phase": raw_phase,
-            "auto_point_and_next_action": "not_observed",
         },
         "recovery": {
             "legacy_unknown_while_battle_locked": unknown.value,
@@ -331,16 +335,15 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
     Replays page ordering with selected foreground, lobby and battle menu
     anchors reading native content. Other page gates retain their legacy reader.
     """
-    from auto_game_unified.games.epic7.lobby_text_evidence import locate_battle_in_render
+    from auto_game_unified.games.epic7.lobby_text_evidence import locate_battle_in_render, locate_battle_in_unpadded_render
 
     render, legacy, input_domain = _native_probe_views(frame)
     if render is None:
         return {"mode": "read_only", "status": "incompatible_historical_padding",
                 "recognition_backend": backend, "verified_point_in_content": None}
     with matching_backend(backend):
-        navigator = _read_only_navigator(backend, battle_content_pilot=False)
-        # The compatibility shadow below is not the default native runtime.
-        # Exercise its actual raw-capture branch as a separate read-only consumer.
+        archived = legacy is not None
+        navigator = _read_only_navigator(backend, battle_content_pilot=False, raw=not archived)
         production = _read_only_navigator(backend, battle_content_pilot=True, raw=True)
         production_page = production.observe(render)
         production_match = (
@@ -348,19 +351,20 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
             if production_page.name == "lobby" else None
         )
         native = locate_battle_in_render(render, navigator.templates.lobby_battle)
-        # For raw input the baseline alone needs a padded frame. The native
-        # detection above completes before this frame even exists.
-        legacy = legacy_frame_archive.embed_render_frame(render) if legacy is None else legacy
-        normal_page = navigator.observe(legacy)
-        shadow_page = navigator._observe_page(legacy, content_render=render)
+        source = legacy if archived else render
+        normal_page = navigator._observe_page(source)
+        shadow_page = navigator._observe_page(source, content_render=render)
         page = normal_page.name
         reference = standard = native_standard = None
         raw_lobby_anchor_score = None
         if page == shadow_page.name == "lobby":
             raw_lobby_anchor_score = navigator.observe_lobby_anchors_content(render)
-            standard = navigator._locate(legacy, "lobby_battle")
-            native_standard = navigator._locate(legacy, "lobby_battle", content_render=render)
-            reference = standard or navigator._locate(legacy, "lobby_battle", lobby_text_fallback=True)
+            standard = navigator._locate(source, "lobby_battle")
+            native_standard = navigator._locate(source, "lobby_battle", content_render=render)
+            reference = standard or (
+                navigator._locate(source, "lobby_battle", lobby_text_fallback=True) if archived
+                else locate_battle_in_unpadded_render(render, navigator.templates.lobby_battle)
+            )
 
     def summarize(match, *, is_legacy):
         if match is None:
@@ -371,7 +375,7 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
         return {"point_in_content": list(point) if point is not None else None,
                 "score": match.score, "scale": match.scale}
 
-    old = summarize(reference, is_legacy=True)
+    old = summarize(reference, is_legacy=archived)
     trial = summarize(native, is_legacy=False)
     verified = standard_point = None
 
@@ -407,7 +411,7 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
         status = "not_on_lobby"
     elif raw_lobby_anchor_score != shadow_page.confidence:
         status = "native_lobby_anchors_disagree"
-    elif not same_candidate(summarize(standard, is_legacy=True), summarize(native_standard, is_legacy=True)):
+    elif not same_candidate(summarize(standard, is_legacy=archived), summarize(native_standard, is_legacy=archived)):
         status = "native_standard_disagrees"
     elif standard is not None:
         standard_point = comparison_point(old)
@@ -428,12 +432,13 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
         verified = standard_point = None
     return {
         "mode": "read_only", "status": status, "input_domain": input_domain,
-        "observations": 1, "recognition_backend": backend, "legacy_page": page,
+        "observations": 1, "recognition_backend": backend, "reference_page": page,
+        "reference_source": "archive" if archived else "original",
         "shadow_page": shadow_page.name, "page_matches_reference": page_agrees,
         "default_raw_page": production_page.name, "default_raw_point_in_content": production_point,
         "raw_lobby_anchor_score": raw_lobby_anchor_score,
-        "legacy_candidate": old, "native_evidence": trial,
-        "native_standard_evidence": summarize(native_standard, is_legacy=True),
+        "reference_candidate": old, "native_evidence": trial,
+        "native_standard_evidence": summarize(native_standard, is_legacy=archived),
         "verified_point_in_content": verified,
         "standard_comparison_point": standard_point,
     }
@@ -507,7 +512,6 @@ def inspect_canvas(
     legacy = legacy.view()
     legacy.setflags(write=False)
     content = geometry.render_view(legacy)
-    rebuilt = legacy_frame_archive.embed_render_frame(content)
     padding_is_zero = not (np.any(legacy[:top]) or np.any(legacy[:, width:]))
     probe = {
         "content_origin": (0, top),
@@ -525,7 +529,7 @@ def inspect_canvas(
             "content": list(geometry.RENDER_SIZE),
         },
         "padding_is_zero": padding_is_zero,
-        "exact_round_trip": np.array_equal(rebuilt, legacy),
+        "exact_round_trip": padding_is_zero,
         "anchor_points": {name: list(point) if point is not None else None for name, point in points.items()},
     }
     backend = fixture_backend if source == "fixture" else source
@@ -589,7 +593,7 @@ def main(argv: list[str] | None = None) -> int:
     source = args.backend or "fixture"
     try:
         if args.backend:
-            frame = _capture_once(args.backend, content=True) if raw_probe else _capture_once(args.backend)
+            frame = _capture_once(args.backend)
         else:
             frame_bgr = imread(args.fixture)
             if frame_bgr is None:
@@ -618,6 +622,25 @@ def main(argv: list[str] | None = None) -> int:
                 "native_lobby_anchors_disagree",
                 "native_tower_frame_disagrees",
             } else 0
+        if args.backend:
+            geometry.require_render_frame(frame)
+            report = {
+                "mode": "read_only", "source": source, "observations": 1,
+                "input_domain": "content_capture", "coordinate_domains": {"content": list(geometry.RENDER_SIZE)},
+            }
+            if args.lobby_battle_text:
+                from auto_game_unified.games.epic7.lobby_text_evidence import battle_content_region
+                with matching_backend(args.backend):
+                    match = _read_text(frame, battle_content_region(), "战斗", geometry.RENDER_SIZE)
+                report["lobby_battle_text"] = list(match.center) if match is not None else None
+            if args.lobby_battle_candidate or args.lobby_battle_navigation:
+                report["recognition_backend"] = args.backend
+                evidence = inspect_native_lobby_battle(frame, backend=args.backend)
+                report["lobby_battle_candidate"] = evidence["native_evidence"]
+                if args.lobby_battle_navigation:
+                    report["lobby_battle_navigation"] = evidence
+            print(json.dumps(report, ensure_ascii=True, indent=2))
+            return 0
         report = inspect_canvas(
             frame, source=source, lobby_battle_text=args.lobby_battle_text,
             lobby_battle_candidate=args.lobby_battle_candidate,

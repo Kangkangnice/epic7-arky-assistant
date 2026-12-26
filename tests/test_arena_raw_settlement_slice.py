@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import arena, modes

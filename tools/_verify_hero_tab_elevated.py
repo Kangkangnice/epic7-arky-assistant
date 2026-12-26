@@ -12,7 +12,7 @@ from core.pc_window import Epic7PcWindow
 
 
 window = Epic7PcWindow()
-window.click((65, 150))
+window.click_content((65, 98))
 sleep(3)
 frame = window.capture()
 output = ROOT / "runtime_diagnostics" / "hero_capture" / "33_hero_detail_tab_after_switch.png"

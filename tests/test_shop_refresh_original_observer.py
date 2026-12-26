@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     ShopItemKind, ShopPage, build_shop_refresh_observer,

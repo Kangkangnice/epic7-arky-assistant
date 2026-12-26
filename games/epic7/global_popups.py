@@ -2051,12 +2051,12 @@ class Epic7GlobalPopupGuard:
             return OriginalPopupEvidence("unsafe", "unknown_popup", "untyped-close-label")
         return OriginalPopupEvidence("not_covered", reason="unverified-foreground")
 
-    def legacy_navigation_is_blocked(self, screen: np.ndarray) -> bool:
-        """Read configured legacy popup checks without handling or dismissing anything."""
+    def navigation_is_blocked(self, screen: np.ndarray) -> bool:
+        """Run the complete configured popup veto on original pixels without dismissing."""
         try:
-            frame_geometry.render_view(screen)  # Require the legacy domain, never infer it.
+            frame_geometry.require_render_frame(screen)
             match, *_ = self._find_popup(
-                screen, allow_battle_start=True,
+                screen, allow_battle_start=True, content_render=screen,
             )
         except (ValueError, SharedNoticeCloseUnconfirmed):
             return True
@@ -2064,7 +2064,9 @@ class Epic7GlobalPopupGuard:
         # Read-only foreground veto remains conservative even if the arrow
         # offset itself would leave the usable game region.
         return match is not None or (
-            templates is not None and find_generic_click_close(screen, templates.close) is not None
+            templates is not None and _locate_text(
+                screen, templates.close, _GENERIC_CLOSE_THRESHOLD, reference_size=frame_geometry.RENDER_SIZE,
+            ) is not None
         )
 
     def _find_light_popup(

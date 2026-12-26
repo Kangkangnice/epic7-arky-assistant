@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.desktop.catalog import ROUTES
@@ -275,9 +275,12 @@ def test_game_runtime_does_not_import_archive_allocator():
     from pathlib import Path
 
     root = Path(main.__file__).parent
+    assert not (root / "tools/legacy_frame_archive.py").exists()
     for source in (root / "main.py", *root.joinpath("core").glob("*.py"),
                    *root.joinpath("desktop").glob("*.py"),
-                   *root.joinpath("games", "epic7").glob("*.py")):
+                   *root.joinpath("games", "epic7").rglob("*.py"),
+                   root / "tools/battle_return_probe.py", root / "tools/lobby_battle_acceptance.py",
+                   root / "tools/frame_geometry_check.py"):
         code = source.read_text(encoding="utf8")
         assert "legacy_frame_archive" not in code, source
         assert "embed_render_frame" not in code, source

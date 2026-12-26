@@ -322,26 +322,26 @@ def test_pc_invalidated_target_cannot_be_reused(rig, change, action):
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-@pytest.mark.parametrize("change", ["guard", "legacy-click", "legacy-drag"])
-def test_task_cannot_bypass_rejected_source(rig, backend, change):
-    rt = rig.build(backend)
+def test_windows_expose_only_content_input(rig, backend):
     window = rig.pc if backend == "pc" else rig.adb
+    for name in ("click", "swipe", "wake", "drag_background"):
+        assert not hasattr(window, name)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_task_cannot_bypass_rejected_source(rig, backend):
+    rt = rig.build(backend)
 
     def reject(runtime, frame):
         raise SceneEvidenceUnconfirmed("rejected by guard")
 
-    if change == "guard":
-        rt.set_capture_guard(reject)
-        with pytest.raises(SceneEvidenceUnconfirmed, match="rejected by guard"):
-            rt.capture()
-        with pytest.raises(SceneEvidenceUnconfirmed):
-            rt.click((100, 100), "stale", content_pixels=True)
-    elif change == "legacy-click":
-        with pytest.raises(SceneEvidenceUnconfirmed):
-            window.click((100, 152))
-    else:
-        with pytest.raises(SceneEvidenceUnconfirmed):
-            window.swipe((100, 152), (130, 180), 80)
+    rt.set_capture_guard(reject)
+    with pytest.raises(SceneEvidenceUnconfirmed, match="rejected by guard"):
+        rt.capture()
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        rt.click((100, 100), "stale", content_pixels=True)
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        rt.swipe((100, 100), (130, 128), 80, "stale", content_pixels=True)
     with pytest.raises(SceneEvidenceUnconfirmed):
         rt.back()
     assert not rig.sent and not rig.posts.called and not rig.pc._user32.SendInput.called

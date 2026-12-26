@@ -73,12 +73,13 @@ def test_unsupported_historical_padding_is_not_rebuilt_as_evidence():
     assert "legacy" not in report
 
 
-def test_cli_archived_raw_png_reports_rebuilt_reference_and_refuses_live(tmp_path, capsys):
+def test_cli_archived_raw_png_reports_native_only_and_refuses_live(tmp_path, capsys):
     path = tmp_path / "tower_content.png"
     Image.fromarray(geometry.render_view(load(DARK))).save(path)
     assert main(["--fixture", str(path), "--native-tower-battle", "--fixture-backend", "emulator"]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert report["legacy_reference"] == "rebuilt_comparison_only"
+    assert report["legacy_reference"] is None
+    assert "legacy" not in report
     assert report["input_domain"] == "content_fixture"
     assert report["native"]["evidence"] == "manual_hud"
     with pytest.raises(SystemExit, match="2"):

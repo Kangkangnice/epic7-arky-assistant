@@ -12,7 +12,6 @@ from typing import Callable, TypeVar
 
 import numpy as np
 
-from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import FrameTemplateMeasurements, matching_backend, matching_extensions_active
 from auto_game_unified.core.recognition_trace import recognition_active
@@ -59,7 +58,7 @@ def make_lobby_battle_review(
 ) -> Callable[[np.ndarray, np.ndarray], tuple[int, int] | None]:
     """Build a narrow read-only source check; it grants no input permission.
 
-    Deliberately retains the configured legacy guard and full-page observer as
+    Deliberately retains the configured popup guard and full-page observer as
     vetoes. Native-only foreground has incomplete coverage.
     """
     if (
@@ -92,17 +91,16 @@ def make_lobby_battle_review(
             return None
         return locate_original(render)
 
-    def legacy_evidence(render: np.ndarray):
-        legacy = legacy_frame_archive.embed_render_frame(render)
-        blocked = foreground.legacy_navigation_is_blocked(legacy)
-        page = navigator._observe_page(legacy).name
-        old = navigator._locate(legacy, step.anchor)
+    def full_evidence(render: np.ndarray):
+        blocked = foreground.navigation_is_blocked(render)
+        page = navigator._observe_page(render).name
+        old = navigator._locate(render, step.anchor)
         fallback = None
         if old is None:
-            fallback = navigator._locate(legacy, step.anchor, lobby_text_fallback=True)
+            fallback = navigator._locate(render, step.anchor, lobby_text_fallback=True)
         return blocked, page, old, fallback
 
-    def agrees_with_legacy(evidence, candidate: tuple[str, tuple[int, int]]) -> bool:
+    def agrees_with_full_page(evidence, candidate: tuple[str, tuple[int, int]]) -> bool:
         blocked, page, old, fallback = evidence
         if blocked or page != step.source:
             return False
@@ -111,7 +109,7 @@ def make_lobby_battle_review(
         if (old is not None) != (kind == "template"):
             return False
         match = old if old is not None else fallback
-        return match is not None and frame_geometry.to_render_point(match.center) == center
+        return match is not None and match.center == center
 
     def review(first: np.ndarray, second: np.ndarray) -> tuple[int, int] | None:
         # Stateful trace, vision and experimental matcher contexts stay serial.
@@ -123,7 +121,7 @@ def make_lobby_battle_review(
                 candidate = originals[0]
                 if candidate is None or candidate != originals[1]:
                     return None
-                if not all(agrees_with_legacy(legacy_evidence(frame), candidate) for frame in frames):
+                if not all(agrees_with_full_page(full_evidence(frame), candidate) for frame in frames):
                     return None
             else:
                 with ThreadPoolExecutor(max_workers=len(frames) * 2) as pool:
@@ -139,10 +137,10 @@ def make_lobby_battle_review(
                     def submit(reader, cache, frame):
                         return pool.submit(copy_context().run, measured, cache, reader, frame)
 
-                    # Speculative read-only legacy evidence runs alongside native
+                    # Read-only full-page evidence runs alongside local
                     # reads to stay within the 5s frame budget; it never grants input.
-                    legacy_jobs = [
-                        submit(legacy_evidence, caches[4 + index], frame)
+                    full_jobs = [
+                        submit(full_evidence, caches[4 + index], frame)
                         for index, frame in enumerate(frames)
                     ]
                     # Identical pixel content has identical read-only native
@@ -166,8 +164,8 @@ def make_lobby_battle_review(
                     candidate = originals[0]
                     if candidate is None or candidate != originals[1]:
                         return None
-                    evidences = [job.result() for job in legacy_jobs]
-                if not all(agrees_with_legacy(evidence, candidate) for evidence in evidences):
+                    evidences = [job.result() for job in full_jobs]
+                if not all(agrees_with_full_page(evidence, candidate) for evidence in evidences):
                     return None
             center = candidate[1]
             dx, dy = navigator._click_offset(step.anchor)
@@ -192,7 +190,7 @@ def verify_first_hop(backend: str) -> dict:
     guard = _complete_guard(backend, spec)
     if guard is None:
         raise SceneEvidenceUnconfirmed("完整弹窗守卫未装配")
-    navigator = _read_only_navigator(backend, battle_content_pilot=False)
+    navigator = _read_only_navigator(backend, battle_content_pilot=False, raw=True)
     window = _build_window(backend)
     report = {"backend": backend, "scope": "lobby_to_battle_menu", "confirmed": False,
               "dispatch": "not_sent"}
@@ -224,13 +222,12 @@ def verify_first_hop(backend: str) -> dict:
                 front = guard.inspect_original(frame)
                 if (front.status, front.reason) != ("not_covered", "unverified-foreground"):
                     return {**report, "status": "arrival_blocked"}
-                legacy = legacy_frame_archive.embed_render_frame(frame)
-                if (guard.legacy_navigation_is_blocked(legacy)
+                if (guard.navigation_is_blocked(frame)
                         or navigator.observe_navigation_blocker_content(frame) is not None
                         or find_season_commission_close(frame, content_render=frame) is not None):
                     return {**report, "status": "arrival_blocked"}
                 original = navigator.observe_battle_menu_anchors_content(frame).name
-                if navigator.observe(legacy).name != original:
+                if navigator.observe(frame).name != original:
                     return {**report, "status": "arrival_unconfirmed"}
                 pages.append(original)
         except (SceneEvidenceUnconfirmed, SharedNoticeCloseUnconfirmed) as error:

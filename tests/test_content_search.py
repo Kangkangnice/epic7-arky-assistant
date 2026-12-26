@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 import pytest
 
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot

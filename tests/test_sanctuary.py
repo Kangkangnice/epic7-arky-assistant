@@ -22,7 +22,7 @@ import cv2
 import numpy as np
 import pytest
 
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core.matcher import InvalidVisualMeasurement, matching_backend
 from auto_game_unified.games.epic7 import sanctuary
 from auto_game_unified.games.epic7.evidence.sanctuary import (

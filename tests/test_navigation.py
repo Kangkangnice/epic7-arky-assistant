@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import matcher
 from auto_game_unified.core.frame_geometry import render_view
 from auto_game_unified.core.matcher import find_best_template, find_template
@@ -2842,7 +2842,7 @@ class NavigationTests(unittest.TestCase):
 
     def test_content_route_home_keeps_visible_pixels_at_right_edge(self):
         from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE
-        from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
+        from auto_game_unified.tests.legacy_frame_archive import embed_render_frame
         from auto_game_unified.games.epic7.template_paths import TemplateDir
 
         width, height = RENDER_SIZE

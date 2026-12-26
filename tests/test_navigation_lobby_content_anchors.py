@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
@@ -103,8 +103,8 @@ def test_bright_lobby_native_battle_probe_withholds_divergent_candidate(backend,
     monkeypatch.setattr(lobby_text_evidence, "locate_battle_in_render", divergent_trial)
     report = inspect_native_lobby_battle(original, backend=backend)
     assert report["mode"] == "read_only"
-    assert report["legacy_page"] == report["shadow_page"] == "lobby"
-    assert report["legacy_candidate"] == baseline["legacy_candidate"]
+    assert report["reference_page"] == report["shadow_page"] == "lobby"
+    assert report["reference_candidate"] == baseline["reference_candidate"]
     assert report["status"] == "native_disagrees"
     assert report["verified_point_in_content"] is None
     assert report["standard_comparison_point"] is None
@@ -238,7 +238,7 @@ def test_lobby_comparison_rejects_default_raw_reader_regression(backend, fault, 
     monkeypatch.setattr(Epic7Navigator, "_locate", default_raw_fault)
     result = inspect_native_lobby_battle(original, backend=backend)
     assert result["status"] == "default_raw_disagrees"
-    assert result["legacy_candidate"] == baseline["legacy_candidate"]
+    assert result["reference_candidate"] == baseline["reference_candidate"]
     assert result["verified_point_in_content"] is None
     assert result["standard_comparison_point"] is None
 

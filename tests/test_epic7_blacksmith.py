@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 import pytest
 
-from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
+from auto_game_unified.tests.legacy_frame_archive import embed_render_frame
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.vision_numbers import parse_fraction
 from auto_game_unified.games.epic7.blacksmith import (

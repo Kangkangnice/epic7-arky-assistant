@@ -1472,9 +1472,9 @@ def test_review_keeps_the_two_frames_and_matcher_backend_independent(tracked, mo
         assert all((thread == main_thread) is tracked for _, _, thread in recorded)
 
 
-@pytest.mark.parametrize("case", ["fresh", "expired", "changed", "stopped", "missing"])
+@pytest.mark.parametrize("case", ["fresh", "slow", "slow_dispatch", "changed", "stopped", "missing"])
 @pytest.mark.parametrize("action", ["click", "swipe", "back"])
-def test_shop_trial_uses_actual_captured_target_and_age(adb, monkeypatch, case, action):
+def test_shop_trial_uses_actual_captured_target_without_age_cutoff(adb, monkeypatch, case, action):
     from dataclasses import replace
     from auto_game_unified.core import content_target as ct
 
@@ -1493,7 +1493,7 @@ def test_shop_trial_uses_actual_captured_target_and_age(adb, monkeypatch, case, 
     window.bind_task_input(check_stop)
     if case != "missing":
         window.capture_shop_trial(check_stop)
-    if case == "expired":
+    if case == "slow":
         clock = 15.01
     if case == "stopped":
         clock = 10.01
@@ -1501,7 +1501,10 @@ def test_shop_trial_uses_actual_captured_target_and_age(adb, monkeypatch, case, 
         target = replace(target, physical_display="519")
     operations = []
     def submit(*args, after_validation, shop_trial):
+        nonlocal clock
         assert shop_trial
+        if case == "slow_dispatch":
+            clock = 15.01
         after_validation()
         operations.append(args)
     monkeypatch.setattr(client, "click_content_target", submit)
@@ -1514,7 +1517,7 @@ def test_shop_trial_uses_actual_captured_target_and_age(adb, monkeypatch, case, 
             window.swipe_shop_trial((1300, 798), (1300, 168), 500, check_stop)
         else:
             window.back_shop_trial(check_stop)
-    if case == "fresh":
+    if case in {"fresh", "slow", "slow_dispatch"}:
         send()
         assert len(operations) == 1 and operations[0][0] == target
     else:

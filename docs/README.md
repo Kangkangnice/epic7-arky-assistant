@@ -61,7 +61,6 @@
 | 英雄合成 | [英雄合成](maintenance/hero_synthesis.md) |
 | 支线故事 | [支线故事](maintenance/side_story.md) |
 | 刷书签 | [刷书签](maintenance/shop_refresh.md) · [专项提速例外、开关及回归](maintenance/shop_refresh.md#专用开关调用边界与验收入口) |
-| 活动（已结束） | [活动小游戏路线规则](maintenance/survivor.md) |
 | 活动剧情 | [活动剧情路线规则](maintenance/activity_story.md) |
 | 铁匠之路 | [铁匠之路路线规则](maintenance/blacksmith.md) |
 | 世界首领战 | [世界首领战路线规则](maintenance/world_boss.md) |

@@ -54,7 +54,6 @@ ROUTE_LABELS = {
     "expedition": "远征",
     "tower": "月塔",
     "repeat": "重复刷图",
-    "survivor": "活动小游戏",
     "activity_story": "活动剧情",
     "community": "社区签到",
     "achievement": "成就领取",

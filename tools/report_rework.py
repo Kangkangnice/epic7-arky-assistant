@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ROUTE_LABELS = {
     "arena": "竞技场", "story": "主线", "expedition": "远征", "tower": "月塔",
     "repeat": "重复刷图", "side_story": "支线故事", "moonlight_theater": "月光剧场",
-    "hero_synthesis": "英雄合成", "shop_refresh": "刷书签", "survivor": "活动",
+    "hero_synthesis": "英雄合成", "shop_refresh": "刷书签",
     "activity_story": "活动剧情", "world_boss": "世界首领战",
     "knights_donation": "骑士团捐赠", "labyrinth_stone": "迷宫强化石",
     "sanctuary": "圣域收菜", "achievement": "成就领取",

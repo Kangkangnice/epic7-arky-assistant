@@ -20,7 +20,6 @@ class Epic7ModeRegistryTests(unittest.TestCase):
                 "repeat",
                 "hero_synthesis",
                 "shop_refresh",
-                "survivor",
                 "world_boss",
                 "knights_donation",
                 "labyrinth_stone",
@@ -45,7 +44,6 @@ class Epic7ModeRegistryTests(unittest.TestCase):
         self.assertEqual("team", get_mode("repeat").default_state)
         self.assertEqual("hero_list", get_mode("hero_synthesis").default_state)
         self.assertEqual("scan_top", get_mode("shop_refresh").default_state)
-        self.assertEqual("card", get_mode("survivor").default_state)
         self.assertEqual("home", get_mode("world_boss").default_state)
         self.assertEqual("guild_home", get_mode("knights_donation").default_state)
         self.assertEqual("battle_menu", get_mode("labyrinth_stone").default_state)
@@ -90,15 +88,6 @@ class Epic7ModeRegistryTests(unittest.TestCase):
             get_mode("side_story").default_cycles,
             "两条都是「一次打光」的路线，上限口径必须一致",
         )
-
-    def test_survivor_starts_inside_the_activity_without_navigation(self):
-        survivor = get_mode("survivor")
-
-        # 起点固定是用户人工停好的「选第一张卡」页，只有这一个合法起始状态。
-        self.assertEqual("card", survivor.resolve_state(None))
-        self.assertFalse(survivor.needs_navigation)
-        with self.assertRaisesRegex(ValueError, "不适用于模式 survivor"):
-            survivor.resolve_state("battle")
 
     def test_each_mode_validates_only_its_own_resume_states(self):
         self.assertEqual("active", get_mode("story").resolve_state("active"))
@@ -295,11 +284,11 @@ class TemplateRootConventionTests(unittest.TestCase):
 
     这是 2026-09-27 批次 5 普查的落地：10 个工厂里 ``template_root`` 与
     ``template_root / "<路线名>"`` 两种写法并存（``arena`` / ``hero_synthesis`` /
-    ``shop_refresh`` / ``survivor`` 用根，其余 6 条用子目录）。
+    ``shop_refresh`` 用根，其余 6 条用子目录）。
 
     实测（2026-09-27）：传错一层会**当场** ``FileNotFoundError`` —— 不是静默失效。
     所以这条测试守的不是「判据准不准」，而是「模板根这件事每条路线都有人验过一遍」，
-    顺带补上之前只覆盖 6 条的缺口（fodder / shop_refresh / survivor / labyrinth_stone
+    顺带补上之前只覆盖 6 条的缺口（fodder / shop_refresh / labyrinth_stone
     原先没有直接构造过）。
     """
 

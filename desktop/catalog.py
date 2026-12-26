@@ -18,8 +18,8 @@ PRODUCT_VERSION = "0.1.7"
 # - `GROUP_ONDEMAND`（按需）：**内容常驻、但跑不跑看当下需不需要**。主线 / 英雄合成 /
 #   支线故事 / 月光剧场都属于这档 —— 它们不是限时内容，只是不用天天跑。
 # - `GROUP_SEASON`（赛季）：**按赛季轮换**的路线。赛季一换，内容与阶段就变了。
-# - `GROUP_SOLO`（单独）：**起点必须由人先摆好、只能单跑**的路线。活动剧情与活动小游戏
-#   如此；重复刷图同样需要用户预先摆放起点。
+# - `GROUP_SOLO`（单独）：**起点必须由人先摆好、只能单跑**的路线。活动剧情、
+#   重复刷图等需要用户预先摆放起点。
 #   组内路线由 `RouteInfo.standalone_only`（= `needs_navigation=False`）派生，
 #   界面据此与其它路线**双向互斥**。
 #
@@ -214,7 +214,7 @@ class RouteInfo:
 
     @property
     def hidden(self) -> bool:
-        """已下线路线：任务中心与现状页不展示，实现保留供以后恢复上线。"""
+        """暂时停用的路线：任务中心与现状页不展示，实现保留供以后恢复上线。"""
         return self.mode in OFFLINE_ROUTES
 
     @property
@@ -228,7 +228,7 @@ class RouteInfo:
 
     @property
     def selectable(self) -> bool:
-        """界面上还能不能勾选；已下线、已结束活动与暂缓任务保留说明与实现，但不参与执行。"""
+        """界面上还能不能勾选；暂时停用或暂停的路线不参与执行。"""
         return not self.expired and not self.paused and not self.hidden
 
     @property
@@ -357,13 +357,6 @@ ROUTES = (
         "注意事项\n"
         "· 购买商品会消耗金币\n"
         "· 不购买其他商品",
-    ),
-    RouteInfo(
-        "survivor",
-        "曾用于夏日活动中的类吸血鬼幸存者小游戏，支持自动选卡、走位及重复挑战。\n"
-        "· 当前活动已结束，暂不可使用",
-        group=GROUP_SOLO,
-        expired=True,
     ),
     RouteInfo(
         "activity_story",
@@ -500,8 +493,7 @@ def routes_in_group(group: str, backend: str | None = None) -> tuple[RouteInfo, 
 def grouped_routes() -> tuple[tuple[str, tuple[RouteInfo, ...]], ...]:
     """面板从上到下的分组内容：``((分组名, 该组路线), ...)``。
 
-    ⚠️ **空组不返回**。目前三个分组都非空，但「活动」是随活动开合出现的 ——
-    哪天 `survivor` 撤了，界面上不该留一个光秃秃的「活动」标题。
+    ⚠️ **空组不返回**，界面上不留没有任务的分组标题。
     这个过滤放在这里（而不是界面层写 `if routes:`），是为了让「面板渲染什么」
     只有一处来源；界面层拿到什么就画什么。
     """
@@ -546,7 +538,6 @@ ROUTE_EMPHASIS: Mapping[str, tuple[str, ...]] = {
     "craft_equipment": (
         "出售及萃取不可撤销，需提前确认游戏内的「快速选择」规则",
     ),
-    "survivor": ("当前活动已结束，暂不可使用",),
 }
 
 #: 分组说明里需要真正加粗的短语。

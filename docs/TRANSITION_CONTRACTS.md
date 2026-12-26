@@ -52,7 +52,7 @@
 | 接线（走基类主循环，6 条路线） | `games/epic7/runner_base.py::ModeRunnerBase._stable_next_action` |
 | 接线（**事务型**基类的 `run()`，远征） | `games/epic7/transactional_runner_base.py::TransactionalRunnerBase.run` |
 | 接线（继承**事务型**基类、但自带 `run()`，竞技场） | `arena.py::ArenaRunner.run` —— 共享转场验收、失败诊断、战斗移交、收尾骨架；因循环策略不同保留独立 `run()` 并在其中接入结论门槛。 |
-| 非「每帧下结论」形态的路线 | `shop_refresh` / `survivor`：结论都在 `_wait_stable` 稳定之后或超时之后，见 `modes.CONCLUSION_GATE_DECLARATION` |
+| 非「每帧下结论」形态的路线 | `shop_refresh`：结论都在 `_wait_stable` 稳定之后或超时之后，见 `modes.CONCLUSION_GATE_DECLARATION` |
 
 ### 护栏（两道，缺一不可）
 
@@ -459,7 +459,6 @@
 | `side_story` | 支线故事 | 同构主循环，按声明确认目标页面或页内状态。 |
 | `world_boss` | 世界首领战 | 同构主循环，按声明确认目标页面或页内状态。 |
 | `shop_refresh` | 刷书签 | 独立主循环，用稳定目标页和购买或刷新回执确认。 |
-| `survivor` | 活动 | 独立主循环，使用稳定页面与时限；动作出口仍有缺口。 |
 | `repeat` | 重复刷图 | 使用同构主循环，仍缺动作级出入口声明。 |
 | `knights_donation` | 骑士团捐赠 | 同构主循环，按声明确认目标页面或页内状态。 |
 | `sanctuary` | 圣域收菜 | 同构主循环，按声明确认目标页面或页内状态。 |
@@ -524,7 +523,7 @@ class NewRouteRunner(ModeRunnerBase):
 **表态 2：进豁免名单**（`games/epic7/modes.py::TRANSITION_EXEMPT`）
 
 写明「用自己的什么机制验收」，例如竞技场用 `source_state` / `target_states` 且缺合同直接 `raise`、
-刷书签用自己的 `_wait_stable`。⚠️ 名单里标着**已知欠债**的条目（`survivor` / `repeat`）
+刷书签用自己的 `_wait_stable`。⚠️ 名单里标着**已知欠债**的条目（`repeat`）
 是真缺判据，不是「用了别的机制」—— 写在那里是为了让缺口在明处。
 
 英雄合成启用基类强制开关，同页材料变更通过共享字段 `in_page_evidence` 声明槽位数与材料行位置（`slots=N;rows=…`）。不能把当前页塞进目标页集合充作变化证据：页面身份没有改变时，这种声明无法验收实际动作结果。
@@ -538,7 +537,7 @@ class NewRouteRunner(ModeRunnerBase):
 | 加载期自查 | `modes._assert_transition_stance_declared()`，import 时执行 | **报错，程序起不来** |
 | 护栏测试 | `tests/test_transition_contracts.py::TransitionStanceTests` | 自查被人删掉时兜住 |
 
-**开关只由 `ModeRunnerBase` 主循环读取。** `shop_refresh` / `survivor` 使用独立主循环，`arena` / `expedition` / `tower` 使用 `TransactionalRunnerBase`；这些路线须按各自执行器的验收机制检查，不能仅凭设置同名属性认定已强制校验。
+**开关只由 `ModeRunnerBase` 主循环读取。** `shop_refresh` 使用独立主循环，`arena` / `expedition` / `tower` 使用 `TransactionalRunnerBase`；这些路线须按各自执行器的验收机制检查，不能仅凭设置同名属性认定已强制校验。
 
 `in_page_evidence` 目前是**声明性字段**：机器能校验“填了没有”，不能校验“填得对不对”。
 所以填它的同时，仍要按上面契约模板的字段说明把证据写清楚，别拿一句“页面变了”敷衍。

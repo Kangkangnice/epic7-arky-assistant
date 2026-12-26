@@ -43,7 +43,6 @@ ROUTES = {
     "penguin_purchase": "penguin_purchase epic7_penguin_purchase",
     "achievement": "achievement",
     "community": "community community_pages community_numbers community_redeem_receipt community_original_channel",
-    "survivor": "survivor_runner survivor_choice survivor_evidence",
     "craft_equipment": "epic7_craft_equipment",
     "moonlight_theater": "moonlight_theater moonlight_receipt_content",
 }
@@ -80,6 +79,7 @@ MATCH = "matcher matcher_nonfinite scaled_template_matching vision_session visio
 SAFETY = "manual_stop_propagation execution_safety safety_fail_closed transition_contracts"
 FILES = {
     "tools/gen_status.py": "status_doc docs_index",
+    "tools/gen_route_icons.py": "desktop_v65_assets desktop_catalog",
     "tools/report_anchor_ledger.py": "anchor_ledger",
     "tools/_audit_icon_vs_text.py": "vision_category_probe vision_baseline visual_control_catalog",
     "desktop_qt/autoclicker.py": "autoclicker v65_desktop_window ui_c1_rendering",
@@ -344,7 +344,7 @@ def _module(result, path, symbols):
         result.add(SAFETY + " conclusion_gate battle_safety_invariants")
     elif path == "games/epic7/runner_base.py":
         result.add(SAFETY + " conclusion_gate battle_safety_invariants finish_at_home")
-        _routes(result, " ".join(sorted(ROUTES.keys() - set(TRANSACTION.split()) - {"shop_refresh", "survivor"})))
+        _routes(result, " ".join(sorted(ROUTES.keys() - set(TRANSACTION.split()) - {"shop_refresh"})))
     elif path == "games/epic7/stamina.py":
         _routes(result, STAMINA)
         result.add("ticket_exhaustion route_options")
@@ -466,10 +466,77 @@ def _asset(result, path):
         result.unknown.append(path)
 
 
-def select(files, contents=None):
+def _dict_keys(source, symbol):
+    """Read the named literal registry without importing candidate code."""
+    for node in ast.parse(source).body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+            value = node.value
+            if getattr(target, "id", "") == symbol and isinstance(value, ast.Dict):
+                if all(isinstance(key, ast.Constant) and isinstance(key.value, str)
+                       for key in value.keys):
+                    return {key.value for key in value.keys}
+    return None
+
+
+def _route_owns_path(route, path):
+    prefixes = (
+        f"games/epic7/{route}_", f"games/epic7/evidence/{route}_",
+        f"games/epic7/templates/{route}/",
+        f"tests/fixtures/epic7_{route}/", f"tests/fixtures/epic7_{route}_pc/",
+        f"tests/test_{route}_", f"tests/test_epic7_{route}_",
+        f"docs/manual_review/{route}/", f"docs/flowcharts/assets/{route}-",
+        f"tools/_verify_{route}_",
+    )
+    exact = {
+        f"games/epic7/{route}.py", f"games/epic7/evidence/{route}.py",
+        f"tests/test_{route}.py", f"tests/test_epic7_{route}.py",
+        f"docs/maintenance/{route}.md", f"docs/flowcharts/assets/{route}.svg",
+        f"desktop/icons/{route}.png", f"desktop_qt/assets/icons/{route}.png",
+    }
+    return path in exact or path.startswith(prefixes)
+
+
+def _retired_route_deletions(files, contents, deleted_files):
+    """Accept only actual, complete removal of an already-offline route's own files."""
+    if not contents or not deleted_files or not {
+        "games/epic7/modes.py", "tools/regression_scope.py",
+    } <= set(files):
+        return set()
+    modes_before, modes_after = contents("games/epic7/modes.py")
+    scope_before, scope_after = contents("tools/regression_scope.py")
+    old_modes = _dict_keys(modes_before, "MODE_SPECS")
+    new_modes = _dict_keys(modes_after, "MODE_SPECS")
+    old_scope = _dict_keys(scope_before, "ROUTES")
+    new_scope = _dict_keys(scope_after, "ROUTES")
+    if any(keys is None for keys in (old_modes, new_modes, old_scope, new_scope)):
+        return set()
+    retired = (
+        _control_changes(modes_before, "OFFLINE_ROUTES")
+        & (old_modes - new_modes) & (old_scope - new_scope)
+    )
+    owned = set()
+    for route in retired:
+        if f"games/epic7/{route}.py" not in deleted_files:
+            continue
+        owned.update(path for path in deleted_files if _route_owns_path(route, path)
+                     and not any(len(other) >= len(route) and _route_owns_path(other, path)
+                                 for other in new_modes))
+    return owned
+
+
+def select(files, contents=None, deleted_files=()):
     result = Scope()
     suite = _suite()
+    retired_deletions = _retired_route_deletions(files, contents, set(deleted_files))
+    if retired_deletions:
+        result.full.append("F4 正式移除已下线路线及专属测试")
+        result.add(GATE + " " + PACK + " modes desktop_catalog desktop_session desktop_controller "
+                   "desktop_worker route_contract_wiring project_layout template_paths "
+                   "status_doc docs_index desktop_v65_assets v65_desktop_window")
     for path in files:
+        if path in retired_deletions:
+            continue
         p = PurePosixPath(path)
         if check.is_project_doc(path) or check.bounded_behavior_tests(path) or (
             p.parent.as_posix() + "/" == check.HERO_ROSTER_PREFIX and (p.suffix == ".png" or p.name == "meta.json")

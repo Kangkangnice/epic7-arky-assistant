@@ -53,7 +53,6 @@ class RouteComplianceTests(unittest.TestCase):
         for mode, fragment in (
             ("shop_refresh", "_wait_stable"),
             ("repeat", "RepeatAction"),
-            ("survivor", "_observe_stable"),
         ):
             row = next(row for label, row in rows.items() if f"`{mode}`" in label)
             self.assertEqual("达标", row["结论"], row)

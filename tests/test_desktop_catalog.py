@@ -41,7 +41,6 @@ def test_catalog_lists_every_route_in_menu_order():
         "repeat",
         "side_story",
         "shop_refresh",
-        "survivor",
         "activity_story",
         "blacksmith",
         "world_boss",
@@ -72,18 +71,6 @@ def test_community_explains_daily_exchange_and_limits():
     assert "不执行点赞任务" in community.description
     assert "可在设置中调整兑换项目" in community.description
     assert "仅支持国服" in community.description
-
-
-def test_survivor_keeps_a_short_history_and_ended_notice():
-    survivor = route_by_name("survivor")
-
-    assert survivor.label == "活动"
-    assert survivor.display_label == "活动（已结束）"
-    # 确认稿只保留简短历史与结束状态；旧的启动页、玩法细节不再重复。
-    assert "夏日活动" in survivor.description
-    assert "当前活动已结束，暂不可使用" in survivor.description
-    assert "选第一张卡" not in survivor.description
-    assert survivor.selectable is False
 
 
 def test_shop_refresh_explains_cycle_semantics():
@@ -301,8 +288,7 @@ def test_group_membership_is_what_the_user_asked_for():
     依据用户 2026-10-18 的口述：
       - 「英雄合成、主线、狗粮、支线故事、月光剧场，这几个都是按需」；
       - 「剩下的就是每日」；
-      - 赛季（会轮换的远征 + 月塔）与活动（survivor）沿用 2026-10-08 的结论；
-      - 活动剧情（2026-10-31 新增）与活动小游戏同属**限时活动** ⇒ 活动组。
+      - 远征、月塔按赛季轮换；活动剧情等必须人工摆放起点的任务单独执行。
     """
     expected = {
         catalog.GROUP_DAILY: [
@@ -329,10 +315,9 @@ def test_group_membership_is_what_the_user_asked_for():
     }
     for group, modes in expected.items():
         assert [route.mode for route in catalog.routes_in_group(group)] == modes
-    # 已下线路线不再出现在任务中心分组里，但实现与手册保留。
-    for mode in ("survivor", "story_star"):
-        assert route_by_name(mode).hidden is True
-        assert all(mode not in modes for modes in expected.values())
+    # 暂缓路线不再出现在任务中心分组里。
+    assert route_by_name("story_star").hidden is True
+    assert all("story_star" not in modes for modes in expected.values())
 
 
 def test_grouped_routes_returns_display_order_and_skips_empty_groups():

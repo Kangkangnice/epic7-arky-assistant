@@ -76,9 +76,9 @@ class PlanDeclarationTests(unittest.TestCase):
     def test_a_plan_on_a_route_without_navigation_is_rejected(self):
         borrowed = modes.MODE_SPECS["story"].navigation_plan
         broken = dataclasses.replace(
-            modes.MODE_SPECS["survivor"], navigation_plan=borrowed
+            modes.MODE_SPECS["activity_story"], navigation_plan=borrowed
         )
-        with mock.patch.dict(modes.MODE_SPECS, {"survivor": broken}):
+        with mock.patch.dict(modes.MODE_SPECS, {"activity_story": broken}):
             with self.assertRaisesRegex(RuntimeError, "needs_navigation=False"):
                 modes._assert_navigation_declared()
 

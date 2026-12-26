@@ -19,13 +19,7 @@ from auto_game_unified.games.epic7.transactional_runner_base import (
 )
 
 
-FINISH_HOME_EXEMPT = {
-    "survivor": (
-        "刻意例外：活动小游戏须人工进入后单独执行，needs_navigation=False，"
-        "没有已声明的回大厅导航链。执行器仅管理小游戏内部循环；"
-        "结束时停在当前页，不授权从未识别的活动页面返回大厅。"
-    ),
-}
+FINISH_HOME_EXEMPT: dict[str, str] = {}
 
 
 def _finish_home_verdict(

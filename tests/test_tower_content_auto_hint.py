@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from auto_game_unified.tests.fixture_images import ARCHIVED_BATTLE_CONTROLS
 from auto_game_unified.core import frame_geometry as geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import battle_controls, global_popups, tower
@@ -47,7 +48,8 @@ def test_real_dark_manual_native_anchor_matches_legacy(configured):
     old = machine._locate(archive, "auto_off")
     assert old is not None
     hint = machine.inspect_content_auto_hint(original, foreground_guard=guard)
-    assert hint == tower.TowerContentAutoHint((1689, 46), pytest.approx(old.score))
+    assert hint == tower.TowerContentAutoHint((1689, 46), pytest.approx(old.score, abs=0.001))
+    assert hint.score >= machine._THRESHOLDS["auto_off"]
     assert hint.content_point == geometry.to_render_point(old.center)
     assert hint.foreground == "unverified"
 
@@ -91,7 +93,7 @@ def test_unimplemented_foreground_guard_policy_suppresses_candidate(configured):
 def test_foreground_wins_over_synthetic_hud(configured, name):
     machine, guard = configured
     archive = load("epic7_tower", name)
-    for region in (battle_controls._CONTROL_ROI, machine._REGIONS["auto_off"]):
+    for region in (ARCHIVED_BATTLE_CONTROLS, machine._REGIONS["auto_off"]):
         paste(archive, dark(), region)
     assert machine._locate(archive, "auto_off") is not None
     if name == "card":
@@ -125,7 +127,7 @@ def test_original_tower_runner_handoff_prefers_settlement_and_never_toggles(conf
     machine, _ = configured
     archive = dark()
     terminal = load("epic7_tower", "battle_failed")
-    for region in (battle_controls._CONTROL_ROI, machine._REGIONS["auto_off"]):
+    for region in (ARCHIVED_BATTLE_CONTROLS, machine._REGIONS["auto_off"]):
         paste(terminal, archive, region)
     frames = iter(geometry.render_view(frame) for frame in (archive, archive, terminal, terminal))
     clicks = []

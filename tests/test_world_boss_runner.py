@@ -20,10 +20,10 @@ from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.matcher import find_best_template, matching_backend
 from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, StaminaExhausted
 from auto_game_unified.games.epic7.battle_controls import battle_scene_visible
+from auto_game_unified.tests.fixture_images import ARCHIVED_WORLD_BOSS_CLICK_POINTS as CLICK_POINTS
 from auto_game_unified.games.epic7.world_boss import (
     BATTLE_SKIP_REGION,
     BATTLE_SKIP_THRESHOLD,
-    CLICK_POINTS,
     SELECT_TEAM_BAR_RELATIVE_V,
     SELECT_TEAM_ENABLED_GREEN_RATIO,
     WEEKLY_CHEST_BOX,

@@ -19,7 +19,7 @@ from typing import Any, Callable, Optional
 import cv2
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE, require_render_frame
+from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE, point_for_capture, require_render_frame, to_render_point
 from auto_game_unified.core.matcher import load_template
 from auto_game_unified.games.epic7.template_paths import is_pc
 from auto_game_unified.core.recovery import RecoveryGate
@@ -56,7 +56,7 @@ from auto_game_unified.games.epic7.evidence.hero_synthesis import (
 )
 
 
-HERO_INFORMATION_TAB_POINT = (65, 200)
+HERO_INFORMATION_TAB_POINT = (65, 148)
 
 
 class HeroSynthState(Enum):
@@ -246,8 +246,8 @@ class HeroSynthStateMachine(HeroVisionMixin):
     _BUTTON_DISC_RADIUS = BUTTON_DISC_RADIUS
     _BUTTON_STRUCT_MIN = 0.50  # 结构匹配下限：确认按钮存在（不限颜色）
     _REDDOT_ZONE = (1030, 942, 32, 35)  # 模拟器按用户标框收紧的刻印按钮红点区
-    _MATERIAL_CARD_ZONE = (1460, 390, 522, 610)
-    _CARD_BELOW_ZONE = (1450, 537, 520, 83)
+    _MATERIAL_CARD_ZONE = (1460, 390, 460, 610)
+    _CARD_BELOW_ZONE = (1450, 537, 470, 83)
     _DETAIL_CONTENT_ZONE = (150, 350, 550, 300)
     _HERO_INFO_TAB_ZONE = HERO_INFO_TAB_ZONE
     _EQUIPMENT_TAB_ZONE = EQUIPMENT_TAB_ZONE
@@ -272,7 +272,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
     _TRANSMIT_STRIP_ZONE = (1400, 200, 250, 800)
     _TRANSMIT_GRID_ZONE = (50, 305, 620, 405)
     _SIMULATOR_DETAIL_FP_ZONE = (150, 180, 550, 170)
-    _LIST_FP_ZONE = (1450, 200, 532, 780)
+    _LIST_FP_ZONE = (1450, 200, 470, 780)
     _HERO_IDENTITY_ZONE = (145, 165, 280, 145)
     # 星级仅框名称及星级行，上沿y230排除属性/职业/星座彩色图标。
     _STAR_STRIP_ZONE = (130, 230, 660, 55)
@@ -450,6 +450,23 @@ class HeroSynthStateMachine(HeroVisionMixin):
     def _confirm_page(self, label: str) -> None:
         self._confirmed_page = label
 
+    def _capture_point(self, name: str, point: tuple[int, int]) -> tuple[int, int]:
+        """把参考坐标动作点收口到当前坐标域；原图模式越界即拒绝下发。"""
+        if not self._content_pixels or name == "select_hero_info_tab":
+            return point
+        physical = to_render_point(point)
+        if physical is None:
+            raise UnrecognizedScreen("英雄合成动作点落在游戏内容之外")
+        return physical
+
+    def _action(self, name: str, point: tuple[int, int], **kwargs) -> HeroAction:
+        return HeroAction(
+            name=name,
+            point=self._capture_point(name, point),
+            content_pixels=self._content_pixels,
+            **kwargs,
+        )
+
     def _simulator_transition_action(
         self,
         name: str,
@@ -462,7 +479,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         in_page_evidence: str = "",
         transition_kind: str = "",
     ) -> HeroAction:
-        return HeroAction(
+        return self._action(
             name=name,
             point=point,
             source_page=source_page,
@@ -502,7 +519,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         if observation is FilterObservation.FILTER_OPEN_STAR3_UNSELECTED:
             self.state = HeroSynthState.FILTER
             self._filter_close_pending = False
-            return True, HeroAction(
+            return True, self._action(
                 "select_star3",
                 self._scaled_point(screen, self._STAR3_POINT),
                 source_page="筛选面板（三星未选中）",
@@ -522,7 +539,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 if row is None or row[0]:
                     return True, None
                 unselected = row[1]
-                return True, HeroAction(
+                return True, self._action(
                     "select_grade_sort",
                     self._offset_point(
                         screen, unselected.center, self._GRADE_SORT_CLICK_OFFSET
@@ -542,7 +559,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 if row is None or not row[0]:
                     return True, None
                 selected = row[1]
-                return True, HeroAction(
+                return True, self._action(
                     "set_grade_sort_desc",
                     self._offset_point(
                         screen, selected.center, self._GRADE_SORT_DESC_OFFSET
@@ -558,7 +575,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 )
             if sort_observation is GradeSortObservation.GRADE_DESCENDING:
                 self._filter_close_pending = True
-                return True, HeroAction(
+                return True, self._action(
                     "close_filter",
                     self._scaled_point(screen, self._FUNNEL_POINT),
                     source_page="筛选面板（三星已选中）",
@@ -583,7 +600,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 # 记录“正在等待筛选面板”；半加载 UNKNOWN 只能等待，
                 # 不能落回英雄列表分支再次点击漏斗。
                 self.state = HeroSynthState.FILTER
-                return True, HeroAction(
+                return True, self._action(
                     "open_filter",
                     self._scaled_point(screen, self._FUNNEL_POINT),
                     source_page="英雄列表",
@@ -705,7 +722,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
             )
         self._previous_card_context = None
         self._imprint_empty_observations = 0
-        return HeroAction(
+        return self._action(
             "open_imprint",
             point,
             source_page="英雄列表",
@@ -758,7 +775,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 if card_rating is SafetyClass.SSS
                 else "当前英雄非SSS但刻印按钮无红点，跳过"
             )
-        return HeroAction(
+        return self._action(
             f"next_card_{sig}",
             self._scaled_point(
                 screen, self._NEXT_CARD_POINT
@@ -1190,9 +1207,9 @@ class HeroSynthStateMachine(HeroVisionMixin):
             ):
                 return None
             self._confirm_page("英雄装备页")
-            return HeroAction(
+            return self._action(
                 "select_hero_info_tab",
-                self._scaled_point(screen, self._HERO_INFO_TAB_POINT),
+                self._scaled_point(screen, point_for_capture(self._HERO_INFO_TAB_POINT, content_pixels=self._content_pixels)),
                 source_page="英雄装备页",
                 target_pages=("英雄列表",),
                 reason="英雄装备标签为蓝色选中，先切回英雄信息页再开始筛选",
@@ -1253,7 +1270,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         )
         if best is not None and best.score >= self._button_struct_min:
             if not self.filter_verified:
-                return HeroAction(
+                return self._action(
                     "open_filter",
                     self._scaled_point(
                         screen, self._FUNNEL_POINT
@@ -1289,7 +1306,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         if hero_class is SafetyClass.UNKNOWN:
             return None
         if not self.filter_verified:
-            return HeroAction(
+            return self._action(
                 "open_filter",
                 self._scaled_point(
                     screen, self._FUNNEL_POINT

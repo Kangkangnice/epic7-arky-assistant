@@ -127,6 +127,7 @@ def test_discovery_and_selected_check(tmp_path, pc_error, adb_error, selected):
         candidate = result[selected]
         report = verify_environment_target(tmp_path, candidate, platform_name="Windows")
         assert report.can_start
+        assert report.screen_size == (1920, 1080)
         assert report.detection_id == candidate.report.detection_id
         trace = _latest(tmp_path, selected)
         assert trace["status"] == "passed"

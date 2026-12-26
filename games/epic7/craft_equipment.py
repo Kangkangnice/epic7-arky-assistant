@@ -44,7 +44,9 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import ContentSearchRegion, REFERENCE_SIZE, to_legacy_point
+from auto_game_unified.core.frame_geometry import (
+    ContentSearchRegion, REFERENCE_SIZE, clip_legacy_region_to_render, is_content_point,
+)
 from auto_game_unified.core.matcher import Match, find_all_templates, load_template, locate_with_fallback
 from auto_game_unified.core.recognition_trace import trace_content_search, trace_reference_window
 from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_foreground_white_text
@@ -402,8 +404,11 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
             return self._locate_window(screen, name, atom.region, atom.reference_size)
         if atom.reference_size != REFERENCE_SIZE:
             raise ValueError("original craft anchors require the declared reference geometry")
-        x, y, w, h = atom.region
-        with trace_reference_window(screen, screen, atom.region) as pixels:
+        visible = clip_legacy_region_to_render(atom.region)
+        if visible is None:
+            raise UnrecognizedScreen("装备制作识别区超出原图")
+        x, y, w, h = visible
+        with trace_content_search(screen, ContentSearchRegion(visible)) as pixels:
             match = self._locate_window(pixels, name, (0, 0, w, h), (w, h))
         if match is None:
             return None
@@ -631,6 +636,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
         return RouteAction(
             name=name,
             point=point,
+            content_pixels=self._content_pixels,
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
@@ -735,8 +741,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
 
         plan = self.plan
         if native_point is not None:
-            point = to_legacy_point(native_point)
-            if point is None:
+            if not is_content_point(native_point):
                 raise UnrecognizedScreen("装备制作原图控件不在游戏可输入范围内")
             evidence = {
                 "select-hunt": "计划讨伐页签独立点亮",
@@ -744,7 +749,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
                 "set-quantity-10": "制作次数的 10 档正向选中",
             }
             return self._action(
-                step, point, source_page=page.value, in_page_evidence=evidence[step],
+                step, native_point, source_page=page.value, in_page_evidence=evidence[step],
                 reason=evidence[step],
             )
         if step == "select-hunt":

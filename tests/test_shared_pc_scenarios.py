@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import get_mode
@@ -484,10 +484,13 @@ def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, r
     monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
     monkeypatch.setattr(main, "_make_stop_requested", lambda *_: lambda: False)
     capture_options = {} if raw is None else {"raw_landscape_capture": raw}
-    runtime = main._build_runtime("achievement", dry_run=False, window_backend=backend)
     if raw is False:
-        runtime.raw_landscape_capture = False
-        runtime._capture = lambda: legacy_frame_archive.embed_render_frame(window.capture_content())
+        runtime = Runtime(
+            capture=lambda: legacy_frame_archive.embed_render_frame(window.capture_content()),
+            click=click, swipe=unexpected_input, back=unexpected_input, diagnostic_dir=tmp_path,
+        )
+    else:
+        runtime = main._build_runtime("achievement", dry_run=False, window_backend=backend)
     monkeypatch.setattr(runtime, "_emit", logs.append)
     monkeypatch.setattr(runtime, "_monotonic", lambda: ticks * 5.0)
     monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)

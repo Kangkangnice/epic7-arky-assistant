@@ -35,6 +35,7 @@ from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
+    visible_auto_glyph,
     BattleControls,
     battle_scene_visible,
     battle_scene_visible_content,
@@ -57,7 +58,7 @@ from auto_game_unified.games.epic7.stamina import (
     next_stamina_decision,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
-from auto_game_unified.games.epic7.route_action import RouteAction
+from auto_game_unified.games.epic7.route_action import RouteAction, coordinate_kwargs
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.shared_text import (
     confirm_text_template,
@@ -84,6 +85,7 @@ from auto_game_unified.games.epic7.evidence.story import (
 _WATCH_STORY_REFERENCE_SIZE = STORY_REFERENCE_SIZE
 _WATCH_STORY_REGION = WATCH_STORY_REGION
 _STORY_SKIP_REGION = STORY_SKIP_REGION
+_SKIP_CONTENT = frame_geometry.ContentSearchRegion((1700, 0, 220, 148))
 _STORY_SKIP_CONFIRM_REGION = STORY_SKIP_CONFIRM_REGION
 _STORY_SKIP_PROMPT_REGION = (595, 465, 815, 135)
 _BATTLE_GUIDE_TITLE_REGION = BATTLE_GUIDE_TITLE_REGION
@@ -362,13 +364,15 @@ def find_story_skip_button(
         )
         search = screen[y : y + height, x : x + width]
     else:
-        x, y = ref_x, ref_y
-        roi = frame_geometry.render_roi_for_legacy_region(
-            content_render, _STORY_SKIP_REGION, clip_reference=True,
-        )
-        if roi is None:
-            return None
+        roi = frame_geometry.read_content_roi(content_render, _SKIP_CONTENT)
         search = roi.pixels
+        x, y = roi.origin
+        ref_width, ref_height = _SKIP_CONTENT.rect[2:]
+        # The 160×115 capture surrounds the glyph with blank margins. At the
+        # measured y=43 its full box starts above the screen. Keep the same
+        # centre and all foreground pixels (rows 52–88) on both clients.
+        if template.shape[:2] == (115, 160):
+            template = template[16:-16]
     search_hsv = cv2.cvtColor(search, cv2.COLOR_RGB2HSV)
     template_hsv = cv2.cvtColor(template, cv2.COLOR_RGB2HSV)
     lower = np.array([0, 0, 120])
@@ -396,12 +400,9 @@ def find_story_skip_confirm(
     button_region = _STORY_SKIP_CONFIRM_REGION
     button_reference = _WATCH_STORY_REFERENCE_SIZE
     if content_render is not None:
-        roi = frame_geometry.render_roi_for_legacy_region(content_render, button_region)
-        if roi is None:
-            return None
-        button_frame = roi.pixels
-        button_reference = (button_frame.shape[1], button_frame.shape[0])
-        button_region = (0, 0, *button_reference)
+        button_frame = content_render
+        button_reference = frame_geometry.RENDER_SIZE
+        button_region = (850, 548, 600, 300)
     button = find_template(
         button_frame,
         template,
@@ -416,14 +417,9 @@ def find_story_skip_confirm(
     prompt_region = _STORY_SKIP_PROMPT_REGION
     prompt_reference = _WATCH_STORY_REFERENCE_SIZE
     if content_render is not None:
-        roi = frame_geometry.render_roi_for_legacy_region(content_render, prompt_region)
-        if roi is None:
-            return None
-        prompt_frame = roi.pixels
-        prompt_reference = (prompt_frame.shape[1], prompt_frame.shape[0])
-        prompt_region = (0, 0, *prompt_reference)
-        x, y = _STORY_SKIP_CONFIRM_REGION[:2]
-        button = Match((x + button.center[0], y + button.center[1]), button.score, button.scale)
+        prompt_frame = content_render
+        prompt_reference = frame_geometry.RENDER_SIZE
+        prompt_region = (595, 413, 815, 135)
     if any(
         find_exact_text(prompt_frame, prompt_region, prompt, prompt_reference)
         for prompt in ("确定要跳过故事吗？", "确定要跳过故事吗?")
@@ -694,6 +690,22 @@ class StoryStateMachine:
     def _confirm_page(self, page: str) -> None:
         self._confirmed_page = page
 
+    # 这几个动作的落点已直接按原图物理像素给出，其余动作仍是旧参考画布坐标。
+    _CONTENT_SOURCE_ACTIONS = frozenset({"skip", "skip_confirm", "team_scroll"})
+
+    @property
+    def _action_content_pixels(self) -> bool:
+        return self._content_pixels
+
+    def _capture_point(self, name: str, point: tuple[int, int]) -> tuple[int, int]:
+        """把参考坐标动作点收口到当前坐标域；原图模式越界即拒绝下发。"""
+        if not self._content_pixels or name in self._CONTENT_SOURCE_ACTIONS:
+            return point
+        physical = frame_geometry.to_render_point(point)
+        if physical is None:
+            raise UnrecognizedScreen("主线动作点落在游戏内容之外")
+        return physical
+
     def _action(
         self,
         name: str,
@@ -708,7 +720,8 @@ class StoryStateMachine:
         self._confirm_page(source_page)
         return StoryAction(
             name=name,
-            point=point,
+            point=self._capture_point(name, point),
+            content_pixels=self._action_content_pixels,
             source_page=source_page,
             target_pages=target_pages,
             advance_any=advance_any,
@@ -746,12 +759,10 @@ class StoryStateMachine:
         if not self._content_pixels:
             yield screen, box, self._REFERENCE_SIZE, (0, 0)
             return
-        x, y, w, h = box
-        width, height = self._REFERENCE_SIZE
-        clipped = (x, y, min(w, width - x), min(h, height - y))
+        clipped = frame_geometry.visible_reference_region(box)
         with trace_reference_window(screen, screen, clipped) as pixels:
             size = (pixels.shape[1], pixels.shape[0])
-            yield pixels, (0, 0, *size), size, box[:2]
+            yield pixels, (0, 0, *size), size, clipped[:2]
 
     def _reference_match(self, match: Match | None, origin: tuple[int, int]) -> Match | None:
         result = _story_button_point(match, origin)
@@ -808,6 +819,8 @@ class StoryStateMachine:
             )
         atom = self._vision_profile.atoms.get(name)
         template = getattr(self.templates, name)
+        if self._content_pixels and name in ("auto_off", "auto_on"):
+            template = visible_auto_glyph(template)
         threshold = self._THRESHOLDS.get(name, self.templates.threshold)
         with self._search_window(screen, self._REGIONS[name]) as (pixels, region, size, origin):
             if atom is not None and (atom.strict_native or self._vision_profile.strict_native):
@@ -847,7 +860,7 @@ class StoryStateMachine:
 
     # 黄圈为队伍空位的可见证据；不满员时先处理编队。
     _TEAM_MAX_PLACEMENTS = 4
-    _TEAM_SCROLL_POINT = (1550, 640)
+    _TEAM_SCROLL_POINT = (1550, 588)
     # 英雄列表指纹区（参考画布坐标）。取列表主体，避开顶部滚动公告与底部按钮。
     _TEAM_LIST_FP_ZONE = (1420, 220, 430, 560)
     # 「问了没紫加号」连续几次就判定满员。第一次允许是判据抖动（加号点了画面还没刷），
@@ -939,7 +952,10 @@ class StoryStateMachine:
         self, screen: np.ndarray, reason: str
     ) -> Optional[StoryAction]:
         """发一次「换下一个英雄」：动作发出前先记下列表指纹，滑完用它验收。"""
-        action = self._team_action("team_scroll", self._TEAM_SCROLL_POINT, reason)
+        start = self._TEAM_SCROLL_POINT
+        if not self._content_pixels:
+            start = (start[0], start[1] + frame_geometry.LEGACY_TOP)
+        action = self._team_action("team_scroll", start, reason)
         if action is not None:
             self._team_list_fp = self._team_list_fingerprint(screen)
         return action
@@ -1137,6 +1153,9 @@ class StoryStateMachine:
                 # 体力不足弹窗压在上面时零开战：此时「开始战斗」要么被弹窗吞掉，
                 # 要么（PC 半透明遮罩）直接按在弹窗后面的按钮上。体力补给由上层处理。
                 allowed_action = ("start_mission", start.center)
+        if allowed_action is not None:
+            name, point = allowed_action
+            allowed_action = (name, self._capture_point(name, point))
         progressing = (
             auto_state is AutoBattleState.AUTO
             and (meaningful_change_content if self._content_pixels else meaningful_change)(previous_screen, screen)
@@ -1164,7 +1183,8 @@ class StoryStateMachine:
             result_visible=result_visible,
             frame_valid=(valid_game_frame_content if self._content_pixels else valid_game_frame)(screen),
             auto_state=auto_state,
-            auto_point=auto_point,
+            auto_point=None if auto_point is None else self._capture_point("enable_auto", auto_point),
+            content_pixels=self._action_content_pixels,
             business_progress=progressing,
             allowed_action=allowed_action,
             pre_battle_business_visible=stamina_popup is not None,
@@ -1723,10 +1743,10 @@ class StoryRunner(ModeRunnerBase):
         if action.name == "team_scroll":
             start = action.point
             self.runtime.swipe(
-                start, (start[0], start[1] - 120), 400, action.name
+                start, (start[0], start[1] - 120), 400, action.name, **coordinate_kwargs(action)
             )
             return
-        self.runtime.click(action.point, action.name)
+        super()._perform_action(action)
 
     def _action_retry_seconds(self, action_name: str) -> float:
         """配队页内动作采用 1.5 秒；已审查的普通转场采用公共间隔。"""

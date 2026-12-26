@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.runtime import PORTRAIT_PIXELS, SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7 import community as cm
@@ -48,9 +48,9 @@ def channels(monkeypatch, tmp_path):
 def test_both_channels_publish_original_frames_and_use_matching_coordinates(channels):
     runtime, switch, phone, window, portrait, landscape, guard, history = channels
     assert runtime.capture() is landscape
-    runtime.click((1700, 600), "enter-portrait")
+    runtime.click((1700, 548), "enter-portrait", content_pixels=True)
     window.click_content.assert_called_once_with((1700, 548))
-    assert history.record_operation.call_args.kwargs["point_coordinate_space"] == "legacy_canvas_px"
+    assert history.record_operation.call_args.kwargs["point_coordinate_space"] == "game_content_px"
     phone.is_portrait.return_value = True
     switch.expect("portrait")
     assert runtime.capture() is portrait
@@ -73,7 +73,7 @@ def test_both_channels_publish_original_frames_and_use_matching_coordinates(chan
     history.observe.assert_called_with(landscape, image_coordinate_space="game_content_px")
     assert not runtime.is_registered_portrait_frame(portrait)
     assert guard.call_count == 2
-    runtime.click((100, 250), "again-landscape")
+    runtime.click((100, 198), "again-landscape", content_pixels=True)
     window.click_content.assert_called_with((100, 198))
     assert phone.click.call_count == 1
 

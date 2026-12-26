@@ -4,7 +4,8 @@ from dataclasses import replace
 
 import numpy as np
 
-from auto_game_unified.core.recognition_trace import trace_reference_window
+from auto_game_unified.core.recognition_trace import trace_content_search
+from auto_game_unified.core.frame_geometry import ContentSearchRegion
 from auto_game_unified.core.battle_supervisor import valid_game_frame_content
 from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.visual_evidence import AtomEvidence
@@ -12,8 +13,8 @@ from auto_game_unified.games.epic7.evidence.pet_adoption import HOUSE_ADOPT_BUTT
 
 
 def _anchor_score(render: np.ndarray, atom: AtomEvidence, template: np.ndarray) -> float | None:
-    # 标题搜索框越过内容上沿 7 行，保留局部补边及原有搜索范围。
-    with trace_reference_window(render, render, atom.region) as pixels:
+    region = ContentSearchRegion((60, 0, 240, 93) if atom is HOUSE_TITLE else (1150, 938, 380, 120))
+    with trace_content_search(render, region) as pixels:
         size = pixels.shape[1], pixels.shape[0]
         local = replace(atom, region=(0, 0, *size), reference_size=size, prefer_content_view=False)
         hit = read_profile_atom(pixels, local, template).candidate

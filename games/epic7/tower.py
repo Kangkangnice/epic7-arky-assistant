@@ -48,6 +48,7 @@ from auto_game_unified.games.epic7.stamina import (
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
+    visible_auto_glyph,
     BattleControls,
     battle_scene_visible,
     battle_scene_visible_content,
@@ -388,7 +389,7 @@ class TowerStateMachine:
     ) -> Match | None:
         if not self._content_pixels:
             return read(screen, region, self._REFERENCE_SIZE)
-        x, y, w, h = region
+        x, y, w, h = frame_geometry.visible_reference_region(region)
         with trace_reference_window(screen, screen, region) as pixels:
             match = read(pixels, (0, 0, w, h), (w, h))
         if match is None:
@@ -418,8 +419,7 @@ class TowerStateMachine:
             screen, dark_manual_corroboration=lambda: True,
         ) is not BattleControls.MANUAL_CONTROLS:
             return None
-        point = frame_geometry.to_legacy_point(hint.center)
-        return replace(hint, center=point) if point is not None else None
+        return hint
 
     def _battle_visible(self, screen: np.ndarray) -> bool:
         if self._content_pixels:
@@ -449,6 +449,8 @@ class TowerStateMachine:
                     f"{type(self).__name__}._OPTIONAL_TEMPLATES 并说明理由"
                 )
             return None
+        if self._content_pixels and name == "auto_off":
+            template = visible_auto_glyph(template)
         return self._measure_match(
             screen, self._REGIONS[name],
             lambda pixels, region, size: self._locate_window(pixels, template, name, region, size),
@@ -540,6 +542,15 @@ class TowerStateMachine:
     def _confirm_page(self, label: str) -> None:
         self._confirmed_page = label
 
+    def _capture_point(self, point: tuple[int, int]) -> tuple[int, int]:
+        """把参考坐标动作点收口到当前坐标域；原图模式越界即拒绝下发。"""
+        if not self._content_pixels:
+            return point
+        physical = frame_geometry.to_render_point(point)
+        if physical is None:
+            raise ValueError("月塔动作点落在游戏内容之外")
+        return physical
+
     def _action(
         self,
         name: str,
@@ -552,13 +563,14 @@ class TowerStateMachine:
     ) -> TowerAction:
         return TowerAction(
             name,
-            point,
+            self._capture_point(point),
             source_page=source_page,
             target_pages=tuple(state_label(item) for item in target_states),
             reason=reason,
             source_state=self.state,
             target_states=target_states,
             starts_battle=starts_battle,
+            content_pixels=self._content_pixels,
         )
 
     def commit(self, action: TowerAction, target: TowerState) -> None:
@@ -759,7 +771,6 @@ class TowerStateMachine:
     def _content_battle_match(
         self, render: np.ndarray, name: str, *, legacy_source: np.ndarray | None = None,
     ) -> Match | None:
-        # Exact local search, including any border pixels inside that window.
         # Shadow returns content coordinates; the default supervisor still
         # exchanges old action points at the horizontal Runtime boundary.
         region = self._REGIONS[name]
@@ -767,6 +778,8 @@ class TowerStateMachine:
         if template is None:
             raise ValueError(f"unsupported tower content battle anchor: {name}")
         source = render if legacy_source is None else legacy_source
+        if legacy_source is None and name == "auto_off":
+            template = visible_auto_glyph(template)
         with trace_reference_window(source, render, region) as pixels:
             height, width = pixels.shape[:2]
             local_region = (0, 0, width, height)
@@ -784,7 +797,7 @@ class TowerStateMachine:
             return None
         x, y = region[:2]
         if legacy_source is None:
-            y -= frame_geometry.LEGACY_TOP
+            y = max(0, y - frame_geometry.LEGACY_TOP)
         return Match((x + hit.center[0], y + hit.center[1]), hit.score, hit.scale)
 
     def _content_battle_anchor(self, render: np.ndarray, name: str) -> bool:
@@ -899,6 +912,7 @@ class TowerStateMachine:
                 AutoBattleState.AUTO if auto else AutoBattleState.UNKNOWN
             ),
             auto_point=None if toggle is None else toggle.center,
+            content_pixels=True,
             business_progress=valid and meaningful_change_content(previous_screen, screen),
             allowed_action=None,
             auto_evidence=evidence.value,

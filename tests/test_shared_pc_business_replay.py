@@ -18,12 +18,12 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.vision_session import current_tracker
 from auto_game_unified.games.epic7.modes import get_mode
-from auto_game_unified.tests.fixture_images import read_rgb_fixture
+from auto_game_unified.tests.fixture_images import ARCHIVED_BATTLE_CONTROLS, read_rgb_fixture
 
 
 FIXTURES = main.ROOT / "tests" / "fixtures"
@@ -310,13 +310,14 @@ def _run_replay(
                 assert "raw_landscape_capture" not in kwargs or kwargs["raw_landscape_capture"] is True
             else:
                 assert kwargs.get("raw_landscape_capture", False) is raw_landscape_capture
-            archive = kwargs.get("raw_landscape_capture") is False
-            if archive:
-                kwargs["raw_landscape_capture"] = True
-            runtime = real_build_runtime(*args, **kwargs)
-            if archive:
-                runtime.raw_landscape_capture = False
-                runtime._capture = lambda: legacy_frame_archive.embed_render_frame(window.capture_content())
+            if raw_landscape_capture is False:
+                # 归档截图与预期动作共用参考坐标，仅在回放端装配。
+                runtime = Runtime(
+                    capture=lambda: legacy_frame_archive.embed_render_frame(window.capture_content()),
+                    click=click, swipe=swipe, back=back, diagnostic_dir=tmp_path,
+                )
+            else:
+                runtime = real_build_runtime(*args, **kwargs)
             monkeypatch.setattr(runtime, "_monotonic", lambda: ticks / 4)
             monkeypatch.setattr(runtime, "_emit", logs.append)
             monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
@@ -407,7 +408,7 @@ def test_explicit_original_runtime_excludes_padding_and_rejects_wrong_domain(mon
         "sanctuary", dry_run=False, window_backend=backend, raw_landscape_capture=True,
     )
     assert runtime.capture() is original
-    runtime.click((90, 312), "目标准确换算")
+    runtime.click((90, 260), "原图点直达", content_pixels=True)
     window.click_content.assert_called_once_with((90, 260))
     for shape in ((1132, 1982, 3), (1920, 1080, 3)):
         window.capture_content.return_value = np.zeros(shape, dtype=np.uint8)
@@ -1116,11 +1117,11 @@ def test_expedition_original_difficulty_receipt_matches_archived_screen(backend,
     with matcher.matching_backend(backend):
         legacy = spec.build_machine(TEMPLATES, "difficulty")
         native = spec.build_content_machine(TEMPLATES, "difficulty")
-        assert native.next_action(frame_geometry.render_view(frame)) == legacy.next_action(frame)
+        previous = legacy.next_action(frame)
+        assert previous is not None and previous.name == expected
+        assert previous.point == (1125, 945)
         observation = native.next_action(frame_geometry.render_view(frame))
-        assert observation is not None
-        assert observation.name == expected
-        assert observation.point == (1125, 945)
+        assert observation == replace(previous, point=(1125, 893), content_pixels=True)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -1367,9 +1368,21 @@ def test_knights_donation_original_preserves_pc_receipts_and_stock_guard(fixture
         native = spec.build_content_machine(TEMPLATES, spec.default_state)
         assert legacy.observe_page(frame) == native.observe_page(content)
         decision = native.next_action(content)
-        assert decision == legacy.next_action(frame)
-        assert decision is not None
-        assert (decision.name, decision.point) == expected
+        previous = legacy.next_action(frame)
+        assert previous is not None and (previous.name, previous.point) == expected
+        assert decision is not None and decision.content_pixels
+        assert (decision.name, decision.point) == (expected[0], frame_geometry.to_render_point(expected[1]))
+        assert replace(decision, point=previous.point, content_pixels=False, reason=previous.reason) == previous
+        if decision.name == "scroll-support":
+            from unittest.mock import Mock
+            from auto_game_unified.games.epic7.knights_donation import KnightsDonationRunner
+
+            runtime = Mock()
+            runner = KnightsDonationRunner(native, runtime)
+            runner._after_action_click(decision)
+            runtime.swipe.assert_called_once_with(
+                (1036, 848), (1036, 548), 400, "knights-support-scroll", content_pixels=True,
+            )
 
 
 def _replay_knights_donation(monkeypatch, tmp_path, backend, *, raw):
@@ -1734,7 +1747,7 @@ def test_repeat_original_quick_switch_and_two_receipts(monkeypatch, tmp_path, ba
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_story_original_dark_layout_does_not_override_failure(backend):
-    from auto_game_unified.games.epic7 import battle_controls, story
+    from auto_game_unified.games.epic7 import story
 
     failed = _frame("epic7_story_pc", "story_failed_pc_live_20261106").copy()
     donor = _frame("epic7_story", "battle_manual_skill_variant_live_20260815")
@@ -1746,7 +1759,7 @@ def test_story_original_dark_layout_does_not_override_failure(backend):
     # Synthetic contradiction: retain real terminal content and overlay only
     # the genuine manual ring and icon ROIs. This is not a live failure log.
     for x, y, width, height in (
-        battle_controls._CONTROL_ROI,
+        ARCHIVED_BATTLE_CONTROLS,
         machine._REGIONS["auto_off"],
     ):
         failed[y : y + height, x : x + width] = donor[y : y + height, x : x + width]

@@ -19,9 +19,9 @@ def test_pc_fixed_point_allows_same_client_translation_but_not_owner_change(monk
     current = [initial]
     sent = []
 
-    def click(point, *, content_coordinates, target, check_target):
+    def click(point, *, target, check_target):
         check_target()
-        sent.append((point, target.hwnd, content_coordinates))
+        sent.append((point, target.hwnd))
 
     window = SimpleNamespace(
         set_input_mode=lambda mode: None,
@@ -33,7 +33,7 @@ def test_pc_fixed_point_allows_same_client_translation_but_not_owner_change(monk
     binding = Epic7PcWindow.bind_fixed_point(window)
     current[0] = replace(initial, rect=WindowRect(15, 20, 1920, 1080))
     binding.dispatch((50, 60), lambda: None)
-    assert sent == [((50, 60), 42, True)]
+    assert sent == [((50, 60), 42)]
     current[0] = replace(initial, pid=99)
     with pytest.raises(RuntimeError):
         binding.dispatch((50, 60), lambda: None)

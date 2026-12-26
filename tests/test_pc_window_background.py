@@ -7,7 +7,6 @@ from unittest.mock import MagicMock, Mock, patch
 import numpy as np
 
 from auto_game_unified.core.pc_window import (
-    LEGACY_TOP,
     PC_INPUT_BACKGROUND,
     PC_INPUT_ENV,
     PC_INPUT_FOREGROUND,
@@ -58,8 +57,8 @@ class InputModeSwitchTests(unittest.TestCase):
     def test_click_dispatches_to_background_when_selected(self):
         self.game.set_input_mode(PC_INPUT_BACKGROUND)
         with patch.object(self.game, "_background_click") as background:
-            self.game.click((900, 1000))
-        background.assert_called_once_with((900, 1000))
+            self.game.click_content((900, 1000))
+        background.assert_called_once_with((900, 1000), target=None, check_target=self.game._check_capture_stop)
 
 
 class BackgroundClickMessageTests(unittest.TestCase):
@@ -69,13 +68,13 @@ class BackgroundClickMessageTests(unittest.TestCase):
             patch.object(self.game, "_ensure_input_allowed"),
             patch.object(self.game, "_validated_rect", return_value=self.rect),
         ):
-            self.game.click(point)
+            self.game.click_content(point)
 
     def test_stop_before_down_and_release_after_down(self):
         from auto_game_unified.core.runtime import ManualStop
 
         user32 = self.game._user32
-        self.game.set_capture_stop_check(Mock(side_effect=[None, ManualStop()]))
+        self.game.set_capture_stop_check(Mock(side_effect=[None, None, None, ManualStop()]))
         with self.assertRaises(ManualStop):
             self._run((900, 1000))
         self.assertEqual(user32.PostMessageW.call_count, 1)
@@ -113,7 +112,7 @@ class BackgroundClickMessageTests(unittest.TestCase):
             patch.object(self.game, "_sleep"),
             patch.object(self.game, "activate") as activate,
         ):
-            self.game.click((900, 1000 + LEGACY_TOP))
+            self.game.click_content((900, 1000))
             self.game.back()
         pos = (1000 << 16) | 900
         self.assertEqual([c.args for c in self.game._user32.PostMessageW.call_args_list],
@@ -140,8 +139,8 @@ class BackgroundClickMessageTests(unittest.TestCase):
             patch.object(self.game, "activate") as activate,
         ):
             canvas = self.game.capture()
-            self.game.click((900, 1000 + LEGACY_TOP))
-            self.game.swipe((1380, 447), (710, 447), 48)
+            self.game.click_content((900, 1000))
+            self.game.swipe_content((1380, 447), (710, 447), 48)
             self.game.back()
         self.assertEqual(canvas.shape, (1080, 1920, 3))
         self.assertEqual(
@@ -182,7 +181,7 @@ class BackgroundClickMessageTests(unittest.TestCase):
             patch.object(self.game, "_validated_rect", return_value=self.rect),
             patch.object(self.game, "activate", side_effect=AssertionError("后台禁止置前")),
         ):
-            self.game.swipe(start, end, 48)
+            self.game.swipe_content(start, end, 48)
 
     def test_drag_routes_use_client_messages_in_both_axes(self):
         user32 = self.game._user32
@@ -195,8 +194,8 @@ class BackgroundClickMessageTests(unittest.TestCase):
                 user32.PostMessageW.reset_mock()
                 self._swipe(start, end)
                 events = [call.args for call in user32.PostMessageW.call_args_list]
-                first = ((start[1] - LEGACY_TOP) << 16) | start[0]
-                last = ((end[1] - LEGACY_TOP) << 16) | end[0]
+                first = ((start[1]) << 16) | start[0]
+                last = ((end[1]) << 16) | end[0]
                 self.assertEqual(events[0], (123, _WM_MOUSEMOVE, 0, first))
                 self.assertEqual(events[1], (123, _WM_LBUTTONDOWN, _MK_LBUTTON, first))
                 self.assertEqual(events[-2], (123, _WM_MOUSEMOVE, _MK_LBUTTON, last))
@@ -218,7 +217,7 @@ class BackgroundClickMessageTests(unittest.TestCase):
 
     def test_drag_rejects_invalid_endpoint_before_press(self):
         with self.assertRaisesRegex(RuntimeError, "渲染区外"):
-            self._swipe((1200, 850), (1200, LEGACY_TOP - 1))
+            self._swipe((1200, 850), (1200, -1))
         self.game._user32.PostMessageW.assert_not_called()
 
     def test_out_of_bounds_is_rejected_even_when_game_is_foreground(self):
@@ -229,7 +228,7 @@ class BackgroundClickMessageTests(unittest.TestCase):
             patch.object(self.game, "_validated_rect", return_value=self.rect),
             self.assertRaisesRegex(RuntimeError, "渲染区外"),
         ):
-            self.game.click((900, LEGACY_TOP - 1))
+            self.game.click_content((900, -1))
         self.game._user32.PostMessageW.assert_not_called()
 
 

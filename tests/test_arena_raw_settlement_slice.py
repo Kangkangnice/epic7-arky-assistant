@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import arena, modes
@@ -170,9 +170,12 @@ def test_content_arena_team_matches_legacy_business_decisions(backend, name, use
         def outcome(machine, screen):
             try:
                 action = machine.next_action(screen)
-                return (action.name, action.point, tuple(state.value for state in action.target_states))
             except Exception as error:  # noqa: BLE001 —— 对照旧逻辑也必须同一种停止
                 return ("error", type(error).__name__)
+            assert action.content_pixels is (machine is current)
+            point = action.point if action.content_pixels else frame_geometry.to_render_point(action.point)
+            assert point is not None and frame_geometry.is_content_point(point)
+            return (action.name, point, tuple(state.value for state in action.target_states))
 
         assert outcome(current, raw) == outcome(previous, legacy)
 
@@ -227,7 +230,12 @@ def test_content_arena_list_preferences_match_legacy(setting, value):
         def outcome(machine, screen):
             try:
                 action = machine.next_action(screen)
-                return (action.name, action.point, tuple(state.value for state in action.target_states))
+                # 统一到 1920×1080 物理像素后对照，旧画布动作点须经同一边界换算。
+                point = (
+                    action.point if screen.shape == (*frame_geometry.RENDER_SIZE[::-1], 3)
+                    else frame_geometry.to_render_point(action.point)
+                )
+                return (action.name, point, tuple(state.value for state in action.target_states))
             except Exception as error:  # noqa: BLE001
                 return ("error", type(error).__name__)
 
@@ -302,13 +310,18 @@ def test_original_arena_quick_count_exhaustion_only_sends_native_cancel(backend)
         assert 573 <= expected[0] <= 869 and 718 <= expected[1] <= 806
         machine = _content_arena_machine(templates, initial_state=arena.ArenaState.QUICK_WAIT)
         screens = iter(chain(raw_frames, repeat(raw_frames[-1], 15)))
-        def dispatch_reference(point):
-            actual = frame_geometry.to_render_point(point)
-            assert actual is not None
-            clicks.append(actual)
+        def dispatch_content(point):
+            assert frame_geometry.is_content_point(point)
+            clicks.append(point)
 
-        runner = arena.ArenaRunner(machine, Runtime(lambda: next(screens), dispatch_reference),
-                                   sleep=lambda _seconds: None)
+        runner = arena.ArenaRunner(
+            machine,
+            Runtime(
+                lambda: next(screens), dispatch_content,
+                raw_landscape_capture=True, landscape_input_is_content=True,
+            ),
+            sleep=lambda _seconds: None,
+        )
         assert runner._quick_count_cancel(raw_frames[0]) is None
         assert runner._quick_count_cancel(raw_frames[-1]) is None
         assert runner.run(max_cycles=1) == 0
@@ -344,8 +357,8 @@ def test_original_arena_flag_offer_uses_same_action_as_reference(backend, fixtur
         else:
             current_action = current.next_action(raw)
             assert current_action.name == previous_action.name == "purchase-friendship-ticket"
-            assert current_action.point == previous_action.point
-            assert frame_geometry.to_render_point(current_action.point) is not None
+            assert current_action.content_pixels and not previous_action.content_pixels
+            assert current_action.point == frame_geometry.to_render_point(previous_action.point)
             assert current.action_source_visible(raw, current_action) == previous.action_source_visible(
                 legacy_image, previous_action,
             )
@@ -374,7 +387,7 @@ def test_production_arena_quick_entry_treats_flag_popup_as_team(backend, fixture
         )
         machine.quick_battle_enabled = True
         action = machine.next_action(team)
-        assert action.name == "start-quick-battle"
+        assert action.name == "start-quick-battle" and action.content_pixels
         # 普通队伍页本身不是快速开战生效，不能靠垫底的 TEAM 提前提交。
         assert machine.action_target_state(team, action) is None
         target = machine.action_target_state(popup, action)
@@ -387,7 +400,7 @@ def test_production_arena_quick_entry_treats_flag_popup_as_team(backend, fixture
         except arena.TicketExhausted:
             follow = None
         if follow is not None:
-            assert follow.name == "purchase-friendship-ticket"
+            assert follow.name == "purchase-friendship-ticket" and follow.content_pixels
             assert arena.ArenaState.TEAM in follow.target_states
 
 
@@ -418,13 +431,16 @@ def test_original_arena_refresh_requires_new_roster_before_counting(backend, fre
         assert not machine._native_refresh_has_new_roster(start, start.copy())
         assert machine._native_refresh_has_new_roster(start, new)
 
-        def send_reference(point):
-            native = frame_geometry.to_render_point(point)
-            assert native is not None
-            clicks.append(native)
+        def send_content(point):
+            assert frame_geometry.is_content_point(point)
+            clicks.append(point)
 
         runner = arena.ArenaRunner(
-            machine, Runtime(lambda: next(replay), send_reference),
+            machine,
+            Runtime(
+                lambda: next(replay), send_content,
+                raw_landscape_capture=True, landscape_input_is_content=True,
+            ),
             sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
             refresh_mode="gold" if gold else "free",
             max_gold_refreshes=1 if scenario == "paid" else 0,
@@ -467,9 +483,9 @@ def test_candidate_tab_switch_uses_positive_active_tab_and_one_reference_point(b
             assert action is None
         else:
             assert action is not None
-            assert action.point == arena.arena_tab_point(wanted)
             expected_native = (1661, 326) if wanted == "npc" else (1661, 176)
-            assert frame_geometry.to_render_point(action.point) == expected_native
+            assert action.content_pixels and action.point == expected_native
+            assert frame_geometry.to_render_point(arena.arena_tab_point(wanted)) == expected_native
             assert machine.action_source_visible(raw, action) == legacy.action_source_visible(
                 legacy_frame, action,
             )
@@ -527,8 +543,20 @@ def test_content_arena_manual_battle_reports_auto_toggle_point(backend):
         previous = legacy_machine.observe_battle(legacy, None)
         assert content.battle_visible is previous.battle_visible is True
         assert content.auto_state is previous.auto_state is AutoBattleState.MANUAL
-        assert content.auto_point == previous.auto_point
-        assert content.auto_point is not None
+        # The archive fell back to a fixed point. In the visible window the
+        # same glyph as the enemy-turn fixture can be located directly.
+        assert previous.auto_point == (1690, 96)
+        enemy_turn = _frame("epic7_arena", "battle_auto_off_enemy_turn_live_20260826")
+        anchor = legacy_machine._locate(enemy_turn, "auto_off")
+        assert anchor is not None and anchor.center == (1693, 93)
+        assert content.content_pixels
+        assert content.auto_point == frame_geometry.to_render_point(anchor.center) == (1693, 41)
+        assert content_machine._locate(raw, "auto_off").score >= 0.99
+        # 同一图标出现在敌方回合，但没有手动控件布局，不能提供点击落点。
+        unknown = content_machine.observe_battle(frame_geometry.render_view(enemy_turn), None)
+        assert not unknown.battle_visible
+        assert unknown.auto_state is AutoBattleState.UNKNOWN
+        assert unknown.auto_point is None
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

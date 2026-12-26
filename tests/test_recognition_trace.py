@@ -73,6 +73,20 @@ def test_non_template_observation_preserves_real_details_without_fabricated_scor
         assert "coordinate_space" not in event
 
 
+def test_original_shop_trace_records_the_visible_row_on_the_capture():
+    import numpy as np
+    from auto_game_unified.games.epic7.evidence.shop_purchase import _record_shop
+
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    with recognition_scope():
+        note_frame(frame)
+        _record_shop("shop_row", "combined", "quota_unavailable", frame=frame,
+                     details={"row_y": 312}, content_pixels=True)
+        event = recognition_snapshot()[0]
+        assert event["coordinate_space"] == "game_content_px"
+        assert event["details"] == {"row_y": 260, "row_coordinate_space": "game_content_px"}
+
+
 def test_content_trace_and_operation_image_refer_to_the_same_capture(tmp_path, monkeypatch):
     import json
     from zipfile import ZipFile
@@ -82,7 +96,7 @@ def test_content_trace_and_operation_image_refer_to_the_same_capture(tmp_path, m
     import pytest
 
     from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, operation_basis
-    from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
+    from auto_game_unified.tests.legacy_frame_archive import embed_render_frame
     from auto_game_unified.core.recognition_trace import CONTENT_PIXELS, record_observation
     from auto_game_unified.core.runtime import Runtime
 

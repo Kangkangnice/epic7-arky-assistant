@@ -13,7 +13,7 @@
 
 ## 安全性
 
-1. 必须显式给坐标（--point 画布x,画布y），没有默认危险目标；
+1. 必须显式给坐标（--point 原图x,原图y），没有默认危险目标；
 2. `--variant hover` 只移动光标 + 发移动消息，**不按下、不松开**，连点击都不算；
 3. 结束时一定把光标挪回原位（try/finally），并核对是否挪回；
 4. `--require-idle` 检查「最近 1.5 秒用户没碰键鼠」且「两帧画面静止」，否则直接退出；
@@ -23,17 +23,17 @@
 ## 用法（仓库根 D:\\AI\\codex\\auto_game 下）
 
     # 1) 最安全：只 hover，看游戏有没有 hover 高亮/提示
-    python auto_game_unified/tools/probe_background_input.py --point 1093,196 --variant hover --require-idle
+    python auto_game_unified/tools/probe_background_input.py --point 1093,144 --variant hover --require-idle
 
     # 2) 三种变体一次跑完（hover / 直接点 / 假装激活再点）
-    python auto_game_unified/tools/probe_background_input.py --point 1093,196 --variant all --require-idle
+    python auto_game_unified/tools/probe_background_input.py --point 1093,144 --variant all --require-idle
 
     # 3) 关掉「移动系统光标」，单独看纯 PostMessage 是否被处理
-    python auto_game_unified/tools/probe_background_input.py --point 1093,196 --variant hover --no-set-cursor
+    python auto_game_unified/tools/probe_background_input.py --point 1093,144 --variant hover --no-set-cursor
 
     # 4) 用户正在玩：有界等待「空闲 + 画面静止」后自动测，多个候选点一次扫完。
     #    无人值守只允许 hover（绝不点击）；等不到就一条消息都不发，安全退出。
-    python auto_game_unified/tools/probe_background_input.py --point "1500,90;1093,196;960,1000" --variant hover --require-idle --wait-idle 180
+    python auto_game_unified/tools/probe_background_input.py --point "1500,38;1093,144;960,948" --variant hover --require-idle --wait-idle 180
 
 ## 判定口径
 
@@ -58,7 +58,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from auto_game_unified.core.image_io import imwrite  # noqa: E402
-from auto_game_unified.core.pc_window import LEGACY_TOP, Epic7PcWindow  # noqa: E402
+from auto_game_unified.core.pc_window import Epic7PcWindow  # noqa: E402
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -164,7 +164,7 @@ def main() -> int:
     parser.add_argument(
         "--point",
         required=True,
-        help="画布坐标 x,y（1982x1132 口径）；多个候选点用 ; 分隔，逐个 hover",
+        help="原图坐标 x,y（1920x1080 口径）；多个候选点用 ; 分隔，逐个 hover",
     )
     parser.add_argument(
         "--variant",
@@ -195,10 +195,9 @@ def main() -> int:
     except ValueError:
         print("--point 格式应为 x,y 或 x1,y1;x2,y2")
         return 2
-    for canvas_x, canvas_y in points:
-        client_x, client_y = canvas_x, canvas_y - LEGACY_TOP
+    for client_x, client_y in points:
         if not (0 <= client_x < 1920 and 0 <= client_y < 1080):
-            print(f"坐标越界：canvas=({canvas_x},{canvas_y}) → client=({client_x},{client_y})")
+            print(f"坐标越界：client=({client_x},{client_y})")
             return 2
 
     # ⚠️ 无人值守时绝不点击：自动等待 + 真实点击会让「用户不在电脑前」时
@@ -283,13 +282,12 @@ def main() -> int:
     saved_cursor = cursor_pos()
 
     try:
-        for index, (canvas_x, canvas_y) in enumerate(points):
+        for index, (client_x, client_y) in enumerate(points):
             # 等待期间用户可能把游戏切回前台：那时真鼠标自己就会 hover，
             # 结果会被误读成「后台消息生效」—— 发现就停，宁可没有结论。
             if describe(hwnd)["foreground"] and not args.allow_foreground:
                 print("游戏已切到前台，停止验证（避免把真鼠标 hover 当成后台消息生效）")
                 break
-            client_x, client_y = canvas_x, canvas_y - LEGACY_TOP
             for variant in variants:
                 tag = f"{index}_{variant}"
                 before = window.capture()
@@ -314,7 +312,6 @@ def main() -> int:
                     "point_index": index,
                     "variant": variant,
                     "sent": sent,
-                    "canvas": [canvas_x, canvas_y],
                     "client": [client_x, client_y],
                     "frame_mean_diff": round(mean_diff, 3),
                     "changed_pixel_percent": round(changed, 2),

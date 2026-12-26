@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7.evidence.moonlight_receipt_content import moonlight_viewing_receipt_content
@@ -60,7 +60,7 @@ def _original_receipt_runner(backend, frame_box, clicks, *, emit=lambda _: None)
     )
     runtime = Runtime(
         capture=lambda: frame_box[0].copy(), click=clicks.append,
-        raw_landscape_capture=True, emit=emit,
+        raw_landscape_capture=True, landscape_input_is_content=True, emit=emit,
     )
     return machine, runtime, MoonlightRunner(machine, runtime, sleep=lambda _: None)
 
@@ -91,7 +91,9 @@ def test_original_moonlight_receipt_accepts_only_bound_claim_and_verified_exit(b
         # A valid viewing reward is not owned before an actual claim input.
         assert machine.next_action(runtime.capture()) is None
         with pytest.raises(PurchaseReceiptUnclear):
-            runner._perform_action(MoonlightAction(name="close-reward", point=(959, 842)))
+            runner._perform_action(
+                MoonlightAction(name="close-reward", point=frame_geometry.to_render_point((959, 842)))
+            )
         assert not clicks
 
         frame_box[0] = episode
@@ -100,29 +102,33 @@ def test_original_moonlight_receipt_accepts_only_bound_claim_and_verified_exit(b
         assert action is not None and action.name == "claim-reward"
         assert machine._claim_sent_at is None and not machine.claimed_current
         assert machine.next_action(screen) == action
+        claim_point = frame_geometry.to_render_point((1307, 932))
+        close_point = frame_geometry.to_render_point((964, 842))
         runner._perform_action(action)
-        assert clicks == [(1307, 932)]
+        assert clicks == [claim_point]
         assert machine._claim_sent_at is not None and not machine.claimed_current
         with pytest.raises(PurchaseReceiptUnclear):
             runner._perform_action(action)
         with pytest.raises(PurchaseReceiptUnclear):
             runner._close_out()
-        assert clicks == [(1307, 932)]
+        assert clicks == [claim_point]
 
         frame_box[0] = blocker
         assert machine.next_action(runner._capture_frame()) is None
         with pytest.raises(PurchaseReceiptUnclear):
-            runner._perform_action(MoonlightAction(name="close-reward", point=(959, 893)))
-        assert clicks == [(1307, 932)]
+            runner._perform_action(
+                MoonlightAction(name="close-reward", point=frame_geometry.to_render_point((959, 893)))
+            )
+        assert clicks == [claim_point]
 
         frame_box[0] = reward
         close = machine.next_action(runner._capture_frame())
         assert close is not None and close.name == "close-reward"
-        assert close.point == (964, 842)
+        assert close.point == close_point
         with pytest.raises(PurchaseReceiptUnclear):
-            runner._perform_action(replace(close, point=(959, 893)))
+            runner._perform_action(replace(close, point=frame_geometry.to_render_point((959, 893))))
         runner._perform_action(close)
-        assert clicks == [(1307, 932), (964, 842)]
+        assert clicks == [claim_point, close_point]
         assert not machine.claimed_current
         with pytest.raises(PurchaseReceiptUnclear):
             runner._perform_action(close)
@@ -167,6 +173,7 @@ def test_original_moonlight_runner_dispatches_owned_reward_once(backend, monkeyp
     with matching_backend(backend):
         runtime = Runtime(
             capture=capture, click=calls.append, raw_landscape_capture=True,
+            landscape_input_is_content=True,
             monotonic=lambda: float(ticks), emit=logs.append,
         )
         runtime.set_capture_guard(guard.handle_original)
@@ -176,8 +183,12 @@ def test_original_moonlight_runner_dispatches_owned_reward_once(backend, monkeyp
         )
         runner = MoonlightRunner(machine, runtime, sleep=lambda _: None)
         assert runner.run(max_cycles=1) == 1
-        assert calls[:2] == [(1307, 932), (964, 842)]
-        assert calls.count((1307, 932)) == calls.count((964, 842)) == 1
+        expected_calls = [
+            frame_geometry.to_render_point((1307, 932)),
+            frame_geometry.to_render_point((964, 842)),
+        ]
+        assert calls[:2] == expected_calls
+        assert calls.count(expected_calls[0]) == calls.count(expected_calls[1]) == 1
         assert any("完成=close-reward" in line for line in logs)
         assert machine._claim_sent_at is None and machine.claimed_current
         assert runtime.find_unknown_popup(runtime.last_frame()) is None
@@ -228,6 +239,7 @@ def test_original_moonlight_runner_ticket_to_owned_reward(backend, monkeypatch):
     with matching_backend(backend):
         runtime = Runtime(
             capture=capture, click=click, raw_landscape_capture=True,
+            landscape_input_is_content=True,
             monotonic=lambda: float(ticks), emit=logs.append,
         )
         runtime.set_capture_guard(guard.handle_original)

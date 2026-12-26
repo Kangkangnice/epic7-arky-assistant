@@ -21,6 +21,7 @@ from auto_game_unified.core.matcher import Match, best_match_with_fallback, load
 from auto_game_unified.core.recognition_trace import CONTENT_PIXELS, recognition_scope
 from auto_game_unified.core.visual_evidence import EvidenceTruth
 from auto_game_unified.core.vision_session import NativeAtomReading, combine_native_readings, read_profile_atom
+from auto_game_unified.games.epic7.battle_controls import visible_auto_glyph
 from auto_game_unified.games.epic7.evidence.common import (
     AtomEvidence,
     AtomObservation,
@@ -64,7 +65,7 @@ def inspect_profile(
     *,
     content_pixels: bool = False,
 ) -> ProfileInspection:
-    """Read bounded evidence; published measurements stay in the declared reference."""
+    """Report measurements in the same pixel space as the inspected image."""
     if content_pixels:
         frame_geometry.require_render_frame(screen)
     observations: dict[str, AtomObservation] = {}
@@ -72,22 +73,13 @@ def inspect_profile(
     candidate_details: dict[str, list[dict[str, Any]]] = {}
     unsupported: set[str] = set()
     for key, atom in profile.atoms.items():
+        report_size = frame_geometry.RENDER_SIZE if content_pixels else atom.reference_size
+        report_region = atom.region
         if atom.ocr_literal:
+            if content_pixels:
+                report_region = frame_geometry.ContentSearchRegion.from_legacy(atom.region).rect
             reading = read_literal_atom(screen, atom, content_pixels=content_pixels)
             match = reading.attempt.match
-            if content_pixels:
-                # Literal OCR returns original content pixels; diagnostics stay
-                # in legacy canvas coordinates like the rest of this profile.
-                match = None if match is None else replace(
-                    match, center=(match.center[0], match.center[1] + frame_geometry.LEGACY_TOP)
-                )
-                candidate = None if reading.candidate is None else replace(
-                    reading.candidate,
-                    center=(reading.candidate.center[0],
-                            reading.candidate.center[1] + frame_geometry.LEGACY_TOP),
-                )
-                reading = replace(reading, candidate=candidate,
-                                  attempt=replace(reading.attempt, match=match))
             details: list[dict[str, Any]] = [{
                 "template": str(template_root / atom.template_path), "mode": "ocr",
                 "cardinality": atom.cardinality, "status": reading.truth.value,
@@ -98,8 +90,8 @@ def inspect_profile(
             truths[key] = reading.truth
             observations[key] = AtomObservation(
                 key=key, template=str(template_root / atom.template_path),
-                config=profile.config_path, region=atom.region,
-                reference_size=atom.reference_size, threshold=atom.threshold,
+                config=profile.config_path, region=report_region,
+                reference_size=report_size, threshold=atom.threshold,
                 observed=reading.truth is EvidenceTruth.PRESENT,
                 score=match.score if match is not None else None,
                 center=match.center if match is not None else None,
@@ -126,13 +118,14 @@ def inspect_profile(
                 candidate_details[key] = details
                 truths[key] = EvidenceTruth.UNKNOWN
                 observations[key] = AtomObservation(
-                    key, str(template_path), profile.config_path, atom.region,
-                    atom.reference_size, atom.threshold, False, None, None,
+                    key, str(template_path), profile.config_path, (0, 0, 0, 0),
+                    report_size, atom.threshold, False, None, None,
                 )
                 continue
             measurement = window.pixels
             size = measurement.shape[1], measurement.shape[0]
-            origin = atom.region[:2]
+            origin = window.origin
+            report_region = (*origin, *size)
             measurement_atom = replace(
                 atom, region=(0, 0, *size), reference_size=size, prefer_content_view=False,
             )
@@ -148,6 +141,8 @@ def inspect_profile(
                 details.append({"template": str(path), "status": "missing", "match": None})
                 continue
             template = load_template(str(path))
+            if content_pixels and key in ("auto_off", "auto_on"):
+                template = visible_auto_glyph(template)
             if strict_atom:
                 reading = read_profile_atom(measurement, measurement_atom, template, template_path=relative)
                 if content_pixels:
@@ -189,9 +184,8 @@ def inspect_profile(
         )
         if strict_atom:
             group = combine_native_readings(
-                tuple(strict_readings), (frame_geometry.REFERENCE_SIZE if content_pixels
-                                         else (screen.shape[1], screen.shape[0])),
-                atom.reference_size, cardinality=atom.cardinality,
+                tuple(strict_readings), (screen.shape[1], screen.shape[0]),
+                report_size, cardinality=atom.cardinality,
             )
             truths[key] = group.truth
             observed = group.truth is EvidenceTruth.PRESENT
@@ -203,7 +197,7 @@ def inspect_profile(
                 details.append({"group_status": group.truth.value, "rejection": group.rejection})
         observations[key] = AtomObservation(
             key=key, template=str(best_path), config=profile.config_path,
-            region=atom.region, reference_size=atom.reference_size,
+            region=report_region, reference_size=report_size,
             threshold=atom.threshold, observed=observed,
             score=best.score if best is not None else None,
             center=best.center if best is not None else None,
@@ -314,7 +308,7 @@ def save_runtime_evidence_diagnostic(
                          attempt=attempt, evidence=evidence, conclusion=conclusion)
         if content_pixels:
             arguments["image_coordinate_space"] = CONTENT_PIXELS
-            arguments["evidence_coordinate_space"] = "legacy_canvas_px"
+            arguments["evidence_coordinate_space"] = CONTENT_PIXELS
         if buffered and isinstance(history, FailureHistory):
             history.retain_evidence(resolved_legacy, evidence_entries(evidence_screen, **arguments))
             output = resolved_legacy.with_suffix("") / "evidence.json"

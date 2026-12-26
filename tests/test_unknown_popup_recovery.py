@@ -89,7 +89,7 @@ def test_original_pixel_close_agrees_with_archived_reference_examples():
                 reference_match = find_generic_click_close(legacy, template)
                 original_match = find_generic_close_content(frame_geometry.render_view(legacy), template)
                 assert reference_match is not None and original_match is not None
-                assert original_match.center == reference_match.center
+                assert original_match.center == frame_geometry.to_render_point(reference_match.center)
                 assert abs(original_match.score - reference_match.score) < 1e-5
 
 
@@ -205,8 +205,11 @@ def test_runner_closes_only_after_ten_seconds_unknown_and_then_resumes(tmp_path,
         assert len(read_unknown_popup_evidence(first)) == 2
         clicks.append((time[0], point))
 
-    runtime = Runtime(lambda: screen, click, raw_landscape_capture=True,
-                      diagnostic_dir=tmp_path / "epic7_story", monotonic=lambda: time[0])
+    runtime = Runtime(
+        lambda: screen, click, raw_landscape_capture=True,
+        landscape_input_is_content=True,
+        diagnostic_dir=tmp_path / "epic7_story", monotonic=lambda: time[0],
+    )
     runtime.set_unknown_popup_finder(lambda frame: find_generic_close_content(frame, template).center)
     runner = ModeRunnerBase(machine, runtime, sleep=lambda seconds: time.__setitem__(0, time[0] + seconds))
     runner._TIMEOUT_SECONDS = {State.WAIT_RESULTS: 45}
@@ -240,8 +243,11 @@ def test_known_incomplete_business_page_never_enters_generic_recovery(tmp_path, 
     first = tmp_path / "session" / "first_failure.zip"
     first.parent.mkdir()
     monkeypatch.setenv(FAILURE_WINDOW_ENV, str(first))
-    runtime = Runtime(lambda: screen, click, raw_landscape_capture=True,
-                      diagnostic_dir=tmp_path / "epic7_story", monotonic=lambda: time[0])
+    runtime = Runtime(
+        lambda: screen, click, raw_landscape_capture=True,
+        landscape_input_is_content=True,
+        diagnostic_dir=tmp_path / "epic7_story", monotonic=lambda: time[0],
+    )
     runtime.set_unknown_popup_finder(finder)
     runner = ModeRunnerBase(Machine(), runtime, sleep=lambda seconds: time.__setitem__(0, time[0] + seconds))
     runner._ALLOW_UNKNOWN_SCREEN_WAKE = False

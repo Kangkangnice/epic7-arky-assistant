@@ -9,7 +9,6 @@ from typing import Any
 
 import numpy as np
 
-from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.recognition_trace import recognition_active
@@ -34,7 +33,9 @@ class _ProposedClick(Exception):
 
 
 class _PlanningRuntime(Runtime):
-    def click(self, point: tuple[int, int], action: str) -> None:
+    def click(self, point: tuple[int, int], action: str, *, content_pixels: bool = False) -> None:
+        if not content_pixels or not frame_geometry.is_content_point(point):
+            raise SceneEvidenceUnconfirmed("返回动作必须使用原图落点")
         raise _ProposedClick(point, action)
 
 
@@ -62,7 +63,8 @@ def _propose(
                 raise SceneEvidenceUnconfirmed("返回试点拟操作的截图已变化")
             return observation
 
-    runtime = _PlanningRuntime(capture, _deny, swipe=_deny, wake=_deny, back=_deny, emit=lambda _: None)
+    runtime = _PlanningRuntime(capture, _deny, swipe=_deny, wake=_deny, back=_deny, emit=lambda _: None,
+                               raw_landscape_capture=True, landscape_input_is_content=True)
     planner = FrozenNavigator(
         navigator.templates, runtime, template_root=template_root,
         sleep=lambda _: None, battle_content_pilot=False,
@@ -76,15 +78,14 @@ def _propose(
 
 def _checked_page(
     navigator: Epic7Navigator, guard: Epic7GlobalPopupGuard, raw: np.ndarray,
-) -> tuple[PageObservation, np.ndarray]:
+) -> PageObservation:
     foreground = guard.inspect_original(raw)
     if (foreground.status, foreground.reason) != ("not_covered", "unverified-foreground"):
         raise SceneEvidenceUnconfirmed("原图前景阻止返回试点")
-    frame = legacy_frame_archive.embed_render_frame(raw)
-    if guard.legacy_navigation_is_blocked(frame) or find_season_commission_close(raw, content_render=raw):
+    if guard.navigation_is_blocked(raw) or find_season_commission_close(raw, content_render=raw):
         raise SceneEvidenceUnconfirmed("前景阻止返回试点")
 
-    observation = navigator.observe(frame)
+    observation = navigator.observe(raw)
     page = observation.name
     blocker = navigator.observe_navigation_blocker_content(raw)
     if page in _BATTLE_PAGES:
@@ -98,7 +99,7 @@ def _checked_page(
         accepted = False
     if not accepted:
         raise SceneEvidenceUnconfirmed("原图与完整判页未共同确认允许的返回页面")
-    return observation, frame
+    return observation
 
 
 def verify_battle_return(
@@ -124,7 +125,7 @@ def verify_battle_return(
     def reader() -> tuple[Epic7Navigator, Epic7GlobalPopupGuard]:
         return (
             Epic7Navigator(
-                templates, Runtime(_deny, _deny, emit=lambda _: None),
+                templates, Runtime(_deny, _deny, emit=lambda _: None, raw_landscape_capture=True),
                 template_root=template_root, battle_content_pilot=False,
             ),
             _complete_guard(backend, MODE_SPECS["expedition"]),
@@ -157,10 +158,10 @@ def verify_battle_return(
     def read_pair(first, second, *, pool, expected=None):
         def inspect(reader_tuple, image):
             navigator, guard = reader_tuple
-            observation, legacy = _checked_page(navigator, guard, image)
+            observation = _checked_page(navigator, guard, image)
             proposal = None
             if expected is not None and observation.name in expected:
-                proposal = _propose(navigator, legacy, observation, template_root)
+                proposal = _propose(navigator, image, observation, template_root)
             return observation, proposal
 
         # Capture identity and age are checked twice by the slot, including
@@ -195,7 +196,7 @@ def verify_battle_return(
         if (first_proposal.action != action or second_proposal.action != action
                 or first_proposal.point != second_proposal.point):
             return None
-        return frame_geometry.to_render_point(first_proposal.point)
+        return first_proposal.point
 
     with matching_backend(backend), ThreadPoolExecutor(max_workers=2) as pool:
         expected = _BATTLE_PAGES

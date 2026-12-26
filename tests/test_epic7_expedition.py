@@ -787,3 +787,26 @@ class PcSeasonEntryTests(unittest.TestCase):
 
         with matching_backend("pc"):
             assert self.navigator._locate(covered, "expedition_entry") is None
+
+
+def test_content_actions_land_on_physical_points():
+    from auto_game_unified.core import frame_geometry
+
+    archived = recorded_screen("posters")
+    raw = frame_geometry.render_view(archived)
+    templates = build_expedition_templates(
+        ROOT / "games" / "epic7" / "templates" / "expedition"
+    )
+    legacy = ExpeditionStateMachine(templates, initial_state=ExpeditionState.POSTERS)
+    native = ExpeditionStateMachine(
+        templates, initial_state=ExpeditionState.POSTERS, content_pixels=True
+    )
+
+    expected = legacy.next_action(archived)
+    actual = native.next_action(raw)
+
+    assert expected is not None and actual is not None
+    assert actual.name == expected.name == "select-first-poster"
+    assert actual.content_pixels is True
+    assert actual.point == frame_geometry.to_render_point(expected.point)
+    assert frame_geometry.is_content_point(actual.point)

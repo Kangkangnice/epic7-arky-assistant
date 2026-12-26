@@ -102,11 +102,6 @@ class ContentFrameSlot(Generic[_Target]):
     def task_bound(self) -> bool:
         return self._task_stop is not None
 
-    def begin_legacy_input(self) -> None:
-        self.clear()
-        if self.task_bound:
-            raise SceneEvidenceUnconfirmed("任务输入必须经过原图目标核验")
-
     def record_source(
         self, target: _Target, started: float, frame: np.ndarray | None = None,
     ) -> None:

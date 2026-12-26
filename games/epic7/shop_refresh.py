@@ -434,11 +434,11 @@ class _ShopTiming:
         n = self.capture_breakdown.calls[part]
         return f"{self.capture_breakdown.elapsed_ns[part] / 1e6:.1f}/{n}" if n else "未记录"
 
-    def click(self, runtime: Runtime, point: tuple[int, int], action: str) -> None:
+    def click(self, runtime: Runtime, point: tuple[int, int], action: str, *, content_pixels: bool) -> None:
         started = perf_counter_ns()
         self.dispatch_attempts += 1
         try:
-            runtime.click(point, action)
+            runtime.click(point, action, **({"content_pixels": True} if content_pixels else {}))
         finally:
             self.dispatch_ns += perf_counter_ns() - started
 
@@ -581,9 +581,9 @@ class ShopRefreshRunner:
 
     def _timed_click(self, timing: _ShopTiming | None, point: tuple[int, int], action: str) -> None:
         if timing is None:
-            self.runtime.click(point, action)
+            self.runtime.click(point, action, **({"content_pixels": True} if self._uses_original_capture() else {}))
         else:
-            timing.click(self.runtime, point, action)
+            timing.click(self.runtime, point, action, content_pixels=self._uses_original_capture())
 
     def _poll_wait(
         self, timing: _ShopTiming | None, *, after_frame_work_seconds: float = 0.0,
@@ -957,7 +957,7 @@ class ShopRefreshRunner:
             f"目标={row.kind.value} 尝试=1/{retry.max_attempts} 价格={popup.purchase_price}"
         )
         with operation_basis(self.runtime, _popup_screen):
-            self.runtime.click(popup.confirm_point, "confirm_purchase")
+            self._timed_click(None, popup.confirm_point, "confirm_purchase")
 
         deadline = self.now() + self.transaction_timeout
         stable = StableObservation(required=2)

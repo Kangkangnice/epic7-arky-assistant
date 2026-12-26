@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import Match, matching_backend
 from auto_game_unified.core.runtime import Runtime
@@ -75,12 +75,12 @@ def test_literal_requires_visual_agreement(navigator, monkeypatch, offset):
 
 
 def test_synthetic_straddling_row_is_not_fully_visible(navigator):
-    """模拟旧窗口右侧十列含模板像素；仅用于说明边界差异。"""
+    """模拟旧窗口右侧十列含模板像素；默认原图不得接纳屏幕外证据。"""
     full = read_rgb_fixture(FIXTURES / "epic7_sanctuary/lobby_entry.png", crop_to_reference=False).copy()
     template = navigator.templates.sanctuary_forest_row
     height, width = template.shape[:2]
     full[300:300 + height, 1930 - width:1930] = template
-    assert navigator.observe(full).name == "sanctuary_home"
+    assert navigator.observe(full).name != "sanctuary_home"
     assert sanctuary_home_score_content(frame_geometry.render_view(full).copy(), template) is None
 
 

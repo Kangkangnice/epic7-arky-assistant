@@ -286,7 +286,7 @@ class PcWindowSafetyTests(unittest.TestCase):
             patch("auto_game_unified.core.pc_window.pyautogui.click") as click,
         ):
             with self.assertRaisesRegex(RuntimeError, "未能置前"):
-                self.game.click((991, 566))
+                self.game.click_content((991, 514))
 
         click.assert_not_called()
 
@@ -301,7 +301,7 @@ class PcWindowSafetyTests(unittest.TestCase):
             patch("auto_game_unified.core.pc_window.pyautogui.click") as click,
         ):
             with self.assertRaisesRegex(RuntimeError, "管理员权限"):
-                self.game.click((991, 566))
+                self.game.click_content((991, 514))
 
         click.assert_not_called()
 
@@ -381,7 +381,7 @@ class PcWindowSafetyTests(unittest.TestCase):
         activate.assert_not_called()
         screenshot.assert_not_called()
 
-    def test_click_subtracts_legacy_top_padding_before_sending_input(self):
+    def test_click_adds_only_client_origin_before_sending_input(self):
         with (
             patch.object(self.game, "activate", return_value=123),
             patch.object(
@@ -395,9 +395,9 @@ class PcWindowSafetyTests(unittest.TestCase):
             ),
             patch.object(self.game, "_send_click", create=True) as click,
         ):
-            self.game.click((991, 566))
+            self.game.click_content((991, 514))
 
-        click.assert_called_once_with((1001, 534))
+        click.assert_called_once_with((1001, 534), check_stop=self.game._check_capture_stop)
 
     def test_click_never_hands_focus_back_after_input(self):
         """PC 前台点击完成后不自动切回先前窗口，避免反复切换焦点。"""
@@ -419,10 +419,10 @@ class PcWindowSafetyTests(unittest.TestCase):
             patch.object(
                 self.game,
                 "_send_click",
-                side_effect=lambda point: calls.append(("click", point)),
+                side_effect=lambda point, **_: calls.append(("click", point)),
             ),
         ):
-            self.game.click((991, 566))
+            self.game.click_content((991, 514))
 
         self.assertEqual([("click", (1001, 534))], calls)
 
@@ -444,7 +444,7 @@ class PcWindowSafetyTests(unittest.TestCase):
             patch.object(game, "_send_click"),
             patch.object(game, "_restore_foreground", return_value=True),
         ):
-            game.click((991, 566))
+            game.click_content((991, 514))
 
         self.assertIn("类型=点击", events[-1])
         self.assertIn("前置=成功", events[-1])
@@ -469,7 +469,7 @@ class PcWindowSafetyTests(unittest.TestCase):
             patch.object(game, "_send_click"),
             patch.object(game, "_restore_foreground") as restore,
         ):
-            game.click((991, 566))
+            game.click_content((991, 514))
 
         self.assertIn("类型=点击", events[-1])
         self.assertIn("保持在前台=是", events[-1])
@@ -501,7 +501,7 @@ class PcWindowSafetyTests(unittest.TestCase):
             ),
             patch.object(self.game, "_send_click"),
         ):
-            self.game.click((991, 566))
+            self.game.click_content((991, 514))
 
         self.game._user32.SetForegroundWindow.assert_not_called()
 
@@ -534,7 +534,7 @@ class PcWindowSafetyTests(unittest.TestCase):
         )
         self.assertEqual([0.08], delays)
 
-    def test_click_rejects_a_point_in_the_top_padding(self):
+    def test_click_rejects_a_point_above_the_frame(self):
         with (
             patch.object(self.game, "activate", return_value=123),
             patch.object(self.game, "_ensure_input_allowed"),
@@ -546,7 +546,7 @@ class PcWindowSafetyTests(unittest.TestCase):
             patch.object(self.game, "_send_click", create=True) as click,
         ):
             with self.assertRaisesRegex(RuntimeError, "PC 游戏渲染区外"):
-                self.game.click((100, 51))
+                self.game.click_content((100, -1))
 
         click.assert_not_called()
 
@@ -894,7 +894,7 @@ class Epic7PcWindowSwipeTests(unittest.TestCase):
         self.game.set_input_mode(pc_window.PC_INPUT_FOREGROUND)
 
     def test_swipe_translates_both_endpoints_into_client_coordinates(self):
-        """画布坐标 → 客户区要减 LEGACY_TOP(52)，再叠加窗口左上角。"""
+        """原图坐标只叠加窗口客户区左上角。"""
         with (
             patch.object(self.game, "activate", return_value=123),
             patch.object(self.game, "_ensure_input_allowed"),
@@ -905,12 +905,11 @@ class Epic7PcWindowSwipeTests(unittest.TestCase):
             ),
             patch.object(self.game, "_send_swipe", create=True) as send,
         ):
-            self.game.swipe((400, 800), (400, 200), 300)
+            self.game.swipe_content((400, 748), (400, 148), 300)
 
-        send.assert_called_once_with((410, 768), (410, 168), 300)
+        send.assert_called_once_with((410, 768), (410, 168), 300, check_stop=self.game._check_capture_stop)
 
-    def test_swipe_rejects_a_point_in_the_top_padding(self):
-        """落在顶部黑边（0..51）的坐标一律拒绝 —— 那是补边，不是游戏渲染区。"""
+    def test_swipe_rejects_a_point_above_the_frame(self):
         with (
             patch.object(self.game, "activate", return_value=123),
             patch.object(self.game, "_ensure_input_allowed"),
@@ -922,7 +921,7 @@ class Epic7PcWindowSwipeTests(unittest.TestCase):
             patch.object(self.game, "_send_swipe", create=True) as send,
         ):
             with self.assertRaises(RuntimeError):
-                self.game.swipe((400, 800), (400, 10), 300)
+                self.game.swipe_content((400, 800), (400, -1), 300)
 
         send.assert_not_called()
 

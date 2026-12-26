@@ -102,9 +102,9 @@ def _runtime(
     )
     original_click = runtime.click
 
-    def named_click(point: tuple[int, int], action: str) -> None:
+    def named_click(point: tuple[int, int], action: str, **kwargs) -> None:
         clicks.append((point, action))
-        original_click(point, action)
+        original_click(point, action, **kwargs)
 
     runtime.click = named_click
     return runtime
@@ -1001,14 +1001,14 @@ def test_runner_hands_off_stable_transaction_frames_to_next_scan(
     def shelf(fingerprint: str, layout: str = "top") -> ShopObservation:
         return ShopObservation(
             page=ShopPage.SHOP, layout=layout, complete_layout=layout, list_fingerprint=fingerprint,
-            refresh_point=(330, 1045), refresh_price=3,
+            refresh_point=(330, 993), refresh_price=3,
         )
 
     top = shelf("0000000000000000")
     bottom = shelf("ffffffffffffffff", "bottom")
     observations = {
         10: top, 30: bottom, 31: bottom,
-        40: ShopObservation(page=ShopPage.REFRESH_CONFIRM, confirm_point=(1120, 742)),
+        40: ShopObservation(page=ShopPage.REFRESH_CONFIRM, confirm_point=(1120, 690)),
         50: top, 70: bottom,
     }
     frames = {value: np.full((1080, 1920, 3), value, dtype=np.uint8) for value in observations}

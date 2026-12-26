@@ -8,7 +8,9 @@ import re
 import cv2
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import clip_legacy_region_to_render, crop_at_legacy_region, require_render_frame
+from auto_game_unified.core.frame_geometry import (
+    LEGACY_TOP, clip_legacy_region_to_render, crop_at_legacy_region, require_render_frame,
+)
 from auto_game_unified.core.matcher import best_match
 from auto_game_unified.core.recognition_trace import CONTENT_PIXELS, frame_id, record_observation, trace_reference_window
 from auto_game_unified.games.epic7.community_numbers import load_digit_glyphs, read_digits, read_pair
@@ -41,7 +43,7 @@ def _record_shop(name, method, result, *, frame, details, content_pixels, region
     if frame_id(frame) is None:
         return
     if "row_y" in details:
-        details = {**details, "row_coordinate_space": "legacy_canvas_px"}
+        details = {**details, "row_y": details["row_y"] - LEGACY_TOP, "row_coordinate_space": CONTENT_PIXELS}
     content_region = None if region is None else clip_legacy_region_to_render(region)
     record_observation(name, method, result, frame=frame, region=content_region, threshold=threshold,
                        details=details, coordinate_space=CONTENT_PIXELS)

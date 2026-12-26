@@ -112,23 +112,23 @@ class WindowInputSafetyTests(unittest.TestCase):
         self.client = _client()
         self.window = Epic7Window(client=self.client)
 
-    def test_click_subtracts_the_52px_top_margin(self):
+    def test_click_uses_the_captured_pixel(self):
         with patch.object(self.client, "tap") as tap:
-            self.window.click((1790, 326))
+            self.window.click_content((1790, 274))
         tap.assert_called_once_with(1790, 274)
 
     def test_click_rejects_coordinates_outside_render_area(self):
-        for point in ((10, 20), (1950, 500)):
+        for point in ((10, -1), (1950, 500)):
             with self.subTest(point=point):
                 with self.assertRaisesRegex(RuntimeError, "渲染区外点击"):
-                    self.window.click(point)
+                    self.window.click_content(point)
 
-    def test_swipe_is_converted_and_rejects_chrome_coordinates(self):
+    def test_swipe_preserves_pixels_and_rejects_invalid_start(self):
         with patch.object(self.client, "swipe") as swipe:
-            self.window.swipe((1300, 850), (1300, 220), 500)
+            self.window.swipe_content((1300, 798), (1300, 168), 500)
         swipe.assert_called_once_with(1300, 798, 1300, 168, 500)
         with self.assertRaisesRegex(RuntimeError, "渲染区外滑动"):
-            self.window.swipe((1300, 20), (1300, 220), 500)
+            self.window.swipe_content((1300, -1), (1300, 220), 500)
 
     def test_content_dispatches_raw_adb_pixels_including_both_corners(self):
         with patch.object(self.client, "_runner") as run:
@@ -188,11 +188,11 @@ class WindowInputSafetyTests(unittest.TestCase):
             patch.object(self.window, "activate", side_effect=AssertionError("must not activate")),
             patch.object(self.client, "tap"),
         ):
-            self.window.click((1000, 600))
+            self.window.click_content((1000, 600))
 
     def test_wake_is_a_plain_click(self):
         with patch.object(self.client, "tap") as tap:
-            self.window.wake((1000, 600))
+            self.window.wake_content((1000, 548))
         tap.assert_called_once_with(1000, 548)
 
 

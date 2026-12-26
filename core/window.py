@@ -2,7 +2,7 @@
 
 实际使用要求 ADB 可发现、唯一运行中的游戏实例及符合路线的画面与输入口径；
 兼容和放行范围以 docs/STATUS.md 与用户手册为准。
-对上层提供 capture / click / swipe / wake / back / activate / process_id /
+对上层提供 capture / click_content / swipe_content / wake_content / back / activate / process_id /
 ensure_input_channel / set_event_sink 等接口。横屏任务截图与输入共用 1920x1080
 游戏内容坐标。竖屏由 PortraitChannel 处理。
 """
@@ -84,8 +84,6 @@ class Epic7Window:
     """
 
     _RENDER_SIZE = frame_geometry.RENDER_SIZE
-    _LEGACY_SIZE = frame_geometry.REFERENCE_SIZE
-    _LEGACY_TOP = frame_geometry.LEGACY_TOP
 
     def __init__(
         self,
@@ -401,16 +399,6 @@ class Epic7Window:
 
     # ── 输入 ────────────────────────────────────────────────────────────────
 
-    def _to_render(self, point: tuple[int, int], action: str) -> tuple[int, int]:
-        render_point = frame_geometry.to_render_point(point)
-        if render_point is None:
-            raise RuntimeError(f"拒绝在安卓渲染区外{action}：{point}")
-        return render_point
-
-    def click(self, point: tuple[int, int]) -> None:
-        self._bound_content.begin_legacy_input()
-        self._client.tap(*self._to_render(point, "点击"))
-
     def _require_content(self, point: tuple[int, int], action: str) -> None:
         if not frame_geometry.is_content_point(point):
             raise RuntimeError(f"拒绝在安卓渲染区外{action}：{point}")
@@ -425,17 +413,6 @@ class Epic7Window:
                 return
             target, check = source
             self._client.click_content_target(target, point, after_validation=check)
-
-    def swipe(
-        self,
-        start: tuple[int, int],
-        end: tuple[int, int],
-        duration_ms: int,
-    ) -> None:
-        self._bound_content.begin_legacy_input()
-        self._swipe_render(
-            self._to_render(start, "滑动"), self._to_render(end, "滑动"), duration_ms,
-        )
 
     def swipe_content(
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
@@ -459,10 +436,6 @@ class Epic7Window:
         if duration_ms <= 0:
             raise ValueError("滑动时长必须大于 0")
         self._client.swipe(*start, *end, duration_ms)
-
-    def wake(self, point: tuple[int, int]) -> None:
-        """ADB 注入不需要真鼠标唤醒界面层，点击即可。"""
-        self.click(point)
 
     def wake_content(self, point: tuple[int, int]) -> None:
         self.click_content(point)

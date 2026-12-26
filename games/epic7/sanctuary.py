@@ -237,6 +237,7 @@ class SanctuaryStateMachine:
         return SanctuaryAction(
             name=name,
             point=point,
+            content_pixels=self._content_pixels,
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
@@ -267,14 +268,14 @@ class SanctuaryStateMachine:
             # ⚠️ 从上到下取第一行（``claimable_rows`` 已按 y 排序）：凭分数挑会在
             # 两行之间来回跳 —— 实测两行的分数只差 0.001~0.01 且帧间会互相反超。
             target = rows[0]
-            others = "、".join(claim_row_label(m.center[1]) for m in rows[1:]) or "无"
+            others = "、".join(claim_row_label(m.center[1], content_pixels=self._content_pixels) for m in rows[1:]) or "无"
             return self._action(
                 "claim-row",
                 point=target.center,
                 source_page=state_label(SanctuaryState.FOREST),
                 target_pages=(state_label(SanctuaryState.CLAIM_POPUP),),
                 reason=(
-                    f"可领 {len(rows)} 行，先点最上面那行（{claim_row_label(target.center[1])}"
+                    f"可领 {len(rows)} 行，先点最上面那行（{claim_row_label(target.center[1], content_pixels=self._content_pixels)}"
                     f"@{target.center} 得分 {target.score:.4f}）；其余待领={others}"
                 ),
             )
@@ -435,7 +436,7 @@ class SanctuaryRunner(ModeRunnerBase):
     ) -> str:
         # 公共执行器只在点击已通过目标页验收后调用；不按尝试点击记账。
         if not self.runtime.dry_run and previous_action.name == "claim-row":
-            source = claim_row_label(previous_action.point[1]).partition("·")[2]
+            source = claim_row_label(previous_action.point[1], content_pixels=previous_action.content_pixels).partition("·")[2]
             self._claimed_sources.append(source)
         return super()._transition_success_detail(previous_action, current_action)
 

@@ -2353,7 +2353,12 @@ class QtDesktopWindow(FluentWindow):
             self._notify("error", "导出失败", str(error))
             return
         self._append_log(f"没有可用的运行诊断包，仅导出环境诊断：{path}")
-        self._notify("success", "仅导出环境诊断（不含运行现场）", str(path))
+        selected = self._select_report_file(path)
+        self._notify(
+            "success" if selected else "warning",
+            "仅导出环境诊断（不含运行现场）" if selected else "环境诊断已导出，文件定位失败",
+            str(path),
+        )
 
     # ── 说明区 / 日志 / 会话 ────────────────────────────────────────────────
 

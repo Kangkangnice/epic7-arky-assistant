@@ -1115,17 +1115,22 @@ def test_exports_the_saved_run_not_the_current_selection(desktop_window, monkeyp
     archive = reports / _SAVED_REPORT
     notices = []
     monkeypatch.setattr(window, "_notify", lambda *args: notices.append(args))
-    monkeypatch.setattr(app.QtDesktopWindow, "_select_report_file", staticmethod(lambda _: True))
+    selected = []
+    monkeypatch.setattr(app.QtDesktopWindow, "_select_report_file",
+                        staticmethod(lambda path: selected.append(path) or True))
     assert tuple(window.controller.selection) == ("world_boss",)
     assert window.worker.latest_report is None
 
     window._on_export_clicked()
     assert notices[-1] == ("success", "运行诊断包", str(archive))
     assert list(reports.glob("*.zip")) == [archive]
+    assert selected == [archive]
 
     archive.unlink()
     window._on_export_clicked()
     assert "不含运行现场" in notices[-1][1]
+    assert len(selected) == 2 and str(selected[-1]) == notices[-1][2]
+    assert selected[-1].is_file()
     with ZipFile(notices[-1][2]) as fallback:
         assert '"mode": null' in fallback.read("metadata.json").decode()
         assert all("world_boss" not in name for name in fallback.namelist())
@@ -1145,6 +1150,42 @@ def test_exports_the_saved_run_not_the_current_selection(desktop_window, monkeyp
 
     window._on_check_done(RuntimeError("窗口不可用"))
     assert session.load(window._session_path).last_run.report_name is None
+
+
+def test_environment_export_location_failure_preserves_zip(desktop_window, monkeypatch):
+    from zipfile import ZipFile
+    from auto_game_unified.desktop_qt import app
+
+    window = desktop_window
+    selected, notices = [], []
+    monkeypatch.setattr(window, "_notify", lambda *args: notices.append(args))
+    monkeypatch.setattr(app.QtDesktopWindow, "_select_report_file",
+                        staticmethod(lambda path: selected.append(path) or False))
+
+    window._on_export_clicked()
+
+    assert len(selected) == 1 and selected[0].is_file()
+    assert notices[-1] == ("warning", "环境诊断已导出，文件定位失败", str(selected[0]))
+    with ZipFile(selected[0]) as archive:
+        assert '"mode": null' in archive.read("metadata.json").decode()
+
+
+def test_environment_export_failure_does_not_open_file(desktop_window, monkeypatch):
+    from auto_game_unified.desktop_qt import app
+
+    window = desktop_window
+    selected, notices = [], []
+    monkeypatch.setattr(window, "_notify", lambda *args: notices.append(args))
+    monkeypatch.setattr(app.QtDesktopWindow, "_select_report_file",
+                        staticmethod(lambda path: selected.append(path) or True))
+
+    def fail(*args, **kwargs):
+        raise OSError("导出测试失败")
+
+    monkeypatch.setattr(app, "export_diagnostics", fail)
+    window._on_export_clicked()
+    assert not selected
+    assert notices[-1] == ("error", "导出失败", "导出测试失败")
 
 
 @pytest.mark.parametrize("desktop_window", ["restart-with-report"], indirect=True)

@@ -80,7 +80,7 @@ class Emulator:
 
 
 def _latest(root, backend):
-    return json.loads((root / "runtime_logs" / f"environment-{backend}-latest.json").read_text())
+    return json.loads((root / "runtime_logs" / f"environment-{backend}-latest.json").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize(

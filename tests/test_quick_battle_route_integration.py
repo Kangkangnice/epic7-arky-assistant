@@ -257,18 +257,24 @@ def test_arena_quick_option_does_not_change_supervisor_allowed_action():
     assert observation.allowed_action[0] == "switch-to-normal-battle"
 
 
-def test_simulator_routes_use_auto_off_icon_before_player_skill_turn():
-    screen = fixture(
-        "epic7_arena",
-        "battle_auto_off_enemy_turn_live_20260826",
-    )
-    machines = (
-        ArenaStateMachine(build_templates(TEMPLATES)),
-        StoryStateMachine(build_story_templates(TEMPLATES / "story")),
-        ExpeditionStateMachine(TEMPLATES / "expedition"),
+def test_simulator_routes_require_confirmed_battle_ui_before_auto_toggle():
+    enemy_turn = fixture("epic7_arena", "battle_auto_off_enemy_turn_live_20260826")
+    cases = (
+        (ArenaStateMachine(build_templates(TEMPLATES)),
+         "epic7_arena", "battle_manual_stuck_live_20260814"),
+        (StoryStateMachine(build_story_templates(TEMPLATES / "story")),
+         "epic7_story", "battle_manual_skill_variant_live_20260815"),
+        (ExpeditionStateMachine(TEMPLATES / "expedition"),
+         "epic7_expedition", "battle_manual_waiting_live"),
     )
 
-    for machine in machines:
-        observation = machine.observe_battle(screen, None)
-        assert observation.auto_state is AutoBattleState.MANUAL
-        assert observation.auto_point is not None
+    for machine, group, name in cases:
+        unknown = machine.observe_battle(enemy_turn, None)
+        assert unknown.battle_visible is False
+        assert unknown.auto_state is AutoBattleState.UNKNOWN
+        assert unknown.auto_point is None
+
+        confirmed = machine.observe_battle(fixture(group, name), None)
+        assert confirmed.battle_visible is True
+        assert confirmed.auto_state is AutoBattleState.MANUAL
+        assert confirmed.auto_point is not None

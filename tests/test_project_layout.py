@@ -222,21 +222,6 @@ class ProjectLayoutTests(unittest.TestCase):
         fixture_dir = ROOT / "tests" / "fixtures" / "epic7_repeat"
         self.assertEqual(expected, {path.name for path in fixture_dir.glob("*.png")})
 
-    def test_epic7_survivor_fixture_set_exists(self):
-        expected = {
-            # 循环的四个页面各一张，顺序即一轮的运行顺序。
-            "first_card_select.png",
-            "battle_live_probe.png",
-            "level_up.png",
-            "result.png",
-            # 活动三选一实时帧；标题渲染变体。
-            "level_up_live_20260916.png",
-            # 三选一半透明面板及键位遮挡变体；用于文字锚点回归。
-            "level_up_live_20260916_2129.png",
-        }
-        fixture_dir = ROOT / "tests" / "fixtures" / "epic7_survivor"
-        self.assertEqual(expected, {path.name for path in fixture_dir.glob("*.png")})
-
     def test_epic7_world_boss_fixture_set_exists(self):
         expected = {
             # 世界首领战完整流程逐页样本。

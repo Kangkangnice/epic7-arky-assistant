@@ -1,4 +1,4 @@
-"""「收尾回首页」的契约测试（10 条路线，豁免 1 条）。
+"""「收尾回首页」的契约测试。
 
 用户 2026-09-25 的诉求：一条路线跑完之后，游戏要**自己退回首页**，
 这样后面串多个任务时才能衔接得上（此前 10 条路线**一条都没有**这个动作，
@@ -21,7 +21,6 @@
   knights_donation / 迷宫强化石）：收尾在基类 `run()` 里统一接了。
 - **自带独立主循环的 3 条**（arena / expedition / shop_refresh）：各自声明
   `_close_out()`、各自接退出口。
-- **1 条豁免**（survivor）：见 `finish_home.FINISH_HOME_EXEMPT`。
 """
 
 import inspect
@@ -493,8 +492,8 @@ class FinishHomeDeclarationTests(unittest.TestCase):
         self.assertNotIn("FINISH_HOME_EXEMPT", source.replace("已挪到", ""))
 
     def test_every_route_declares_its_stance(self):
-        """当前 10 条路线：9 条接了收尾、1 条豁免（survivor）。"""
-        self.assertSetEqual({"survivor"}, set(FINISH_HOME_EXEMPT))
+        """当前没有独立主循环需要豁免回首页声明。"""
+        self.assertEqual({}, FINISH_HOME_EXEMPT)
         # 跑一遍不抛错 = 全员表过态。
         _assert_finish_home_declared()
 
@@ -540,12 +539,6 @@ class FinishHomeDeclarationTests(unittest.TestCase):
 
         with mock.patch.object(StoryRunner, "run", fake_run):
             _assert_finish_home_declared()  # 不抛错即通过
-
-    def test_the_exempt_reason_says_why(self):
-        """豁免必须写明理由，不能留个空壳。"""
-        reason = FINISH_HOME_EXEMPT["survivor"]
-        self.assertGreater(len(reason), 60, "豁免理由太短，等于没写")
-        self.assertIn("刻意例外", reason)
 
     def test_a_bare_runner_without_close_out_is_rejected(self):
         """反证：裸定义且不调 `_close_out()` 的路线必须被拦住。

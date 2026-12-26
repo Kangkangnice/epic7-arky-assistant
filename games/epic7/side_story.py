@@ -61,7 +61,6 @@ from auto_game_unified.core.recognition_trace import trace_content_search, trace
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import ResourceExhausted, Runtime, StaminaExhausted
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
-from auto_game_unified.games.epic7.battle_controls import battle_scene_visible, battle_scene_visible_content
 from auto_game_unified.games.epic7.evidence.moonlight_theater import (
     REFERENCE_SIZE as _MOONLIGHT_REFERENCE_SIZE,
     REGIONS as _MOONLIGHT_REGIONS,
@@ -2199,8 +2198,7 @@ def detect_resume_point(
             return ResumePoint(label, state)
     # ⚠️ 局内**排在最后**：本路线有页面会被这条判成局内（见模块头），
     # 前面十四个锚点先认完，剩下还像战斗的才当「用户停在战斗里」交给战斗监督。
-    battle_visible = battle_scene_visible_content if machine._side_content_pixels else battle_scene_visible
-    if battle_visible(screen):
+    if machine._battle_visible(screen):
         return ResumePoint("战斗中", StoryState.WAIT_BATTLE)
     return None
 

@@ -31,7 +31,6 @@ class Epic7ModeRegistryTests(unittest.TestCase):
                 "moonlight_theater",
                 "activity_story",
                 "achievement",
-                "story_star",
                 "pet_adoption",
                 "penguin_purchase",
                 "craft_equipment",
@@ -268,7 +267,6 @@ class RouteHookRegistryTests(unittest.TestCase):
             "arena": {"runner_options"},
             # 这些路线向执行层传递生命之叶开关及使用上限。
             "story": {"runner_options"},
-            "story_star": {"runner_options"},
             "repeat": {"runner_options"},
             "world_boss": {"runner_options"},
             "side_story": {"runner_options"},

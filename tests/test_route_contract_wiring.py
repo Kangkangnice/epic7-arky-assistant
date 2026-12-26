@@ -45,7 +45,6 @@ DECLARED_ROUTES = {
     "activity_story": ("stage", frozenset()),
     "sanctuary": ("forest", frozenset()),
     "achievement": ("page", frozenset()),
-    "story_star": ("episode", frozenset()),
     "pet_adoption": ("shop", frozenset()),
     "penguin_purchase": ("成长祭坛", frozenset()),
     "craft_equipment": ("制作结果页", frozenset({"equipment_bag_full"})),
@@ -67,7 +66,7 @@ def valid_contract(mode: str) -> RouteContract:
 
 class RouteContractWiringTests(unittest.TestCase):
     def test_every_real_route_has_contract_or_backlog(self):
-        self.assertEqual(22, len(modes.MODE_SPECS))
+        self.assertEqual(DECLARED_ROUTES.keys() | LEGACY_ROUTES, modes.MODE_SPECS.keys())
         for name, spec in modes.MODE_SPECS.items():
             with self.subTest(route=name):
                 self.assertEqual(

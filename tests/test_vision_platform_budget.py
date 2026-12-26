@@ -36,7 +36,6 @@ PLATFORM_BRANCH_FILES = frozenset(
         "games/epic7/modes.py",
         "games/epic7/navigation.py",
         "games/epic7/story.py",
-        "games/epic7/story_star.py",
         "games/epic7/tower.py",
     }
 )

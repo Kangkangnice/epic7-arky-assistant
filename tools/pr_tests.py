@@ -40,7 +40,7 @@ def plan(base, head="HEAD"):
         new = git("show", f"{head}:{path}") if path in after else ""
         return old, new
 
-    return files, regression_scope.select(files, contents)
+    return files, regression_scope.select(files, contents, deleted_files=before - after)
 
 
 def main():

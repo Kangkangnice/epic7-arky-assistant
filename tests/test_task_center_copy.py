@@ -135,12 +135,6 @@ EXPECTED_DESCRIPTIONS = {
         "· 剧情无法跳过，运行耗时较长"
     ),
     "achievement": "自动领取各分类下已完成的成就奖励，并完成可进行的持续效果升级。",
-    "story_star": (
-        "自动查找并挑战主线中未达到三星的关卡，帮助补齐主线星数。\n"
-        "· 覆盖第六时代及 Episode 1～5\n"
-        "· 自动跳过已达三星的关卡\n"
-        "· 体力不足时默认使用生命之叶，可在设置中关闭或限制数量"
-    ),
     "pet_adoption": (
         "自动完成每日免费宠物领养，并按设置购买宠物用品。\n"
         "· 支持购买一般饲料及两种宠物玩具，默认不购买\n"
@@ -292,7 +286,7 @@ EXPECTED_OPTIONS = {
 }
 
 STAMINA_MODES = (
-    "story", "story_star", "repeat", "world_boss", "side_story", "tower",
+    "story", "repeat", "world_boss", "side_story", "tower",
 )
 
 
@@ -318,7 +312,7 @@ def test_option_copy_defaults_and_ranges_match_the_confirmed_copy():
             assert option.group == group, f"{mode}.{key} 分段"
 
 
-def test_stamina_options_are_shared_by_online_routes_and_keep_retired_range():
+def test_stamina_options_are_shared_by_online_routes():
     expected = EXPECTED_OPTIONS["story"]
     for mode in STAMINA_MODES:
         options = options_for(mode)
@@ -334,7 +328,7 @@ def test_stamina_options_are_shared_by_online_routes_and_keep_retired_range():
             if minimum is not None:
                 assert option.minimum == minimum
             if maximum is not None:
-                assert option.maximum == (99 if mode == "story_star" else maximum)
+                assert option.maximum == maximum
 
 
 def test_removed_redundant_lines_do_not_come_back():

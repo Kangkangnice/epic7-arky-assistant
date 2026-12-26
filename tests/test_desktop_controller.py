@@ -103,44 +103,28 @@ class DesktopControllerTest(unittest.TestCase):
         self.assertEqual(worker.requests[0].modes, ("arena",))
         self.assertTrue(any("已结束" in note for note in worker.notices))
 
-    def test_paused_star_is_dropped_from_old_sessions_groups_and_plans(self) -> None:
-        """暂缓任务保留卡片，但旧会话、单选、整组和绕过界面的计划都不许启动它。"""
-        worker = _RecordingWorker()
-        c = DesktopController(worker=worker)
-        c.apply_session(SessionState(selection=("story_star", "arena")))
-        self.assertEqual(c.selection, ["arena"])
-
-        c.toggle("story_star", True)
-        self.assertEqual(c.selection, ["arena"])
-
-        group_controller = DesktopController(worker=_RecordingWorker())
-        group_controller.select_group(route_by_name("story_star").group)
-        self.assertNotIn("story_star", group_controller.selection)
-
-        # 普通主线在两种后端仍能排入计划。
-        c.toggle("story", True)
-        self.assertIn("story", c.selection)
-        c.select_backend("pc")
-        self.assertIn("story", dict(c.resolve_plan()[0]))
-
-        c.selection = ["story_star", "arena"]
-        c.preflight_report = SimpleNamespace(can_start=True)
-        c.start()
-        self.assertEqual(worker.requests[0].modes, ("arena",))
-        self.assertTrue(any("暂缓" in note for note in worker.notices))
-        self.assertFalse(any("已结束" in note for note in worker.notices))
-
-        # 只剩暂缓任务时仍要明确报错，不许静默什么都不跑。
-        only = DesktopController(worker=_RecordingWorker())
-        only.apply_session(SessionState(selection=("story_star",)))
-        self.assertEqual(only.selection, [])
-        with self.assertRaises(RuntimeError) as caught:
-            only.resolve_plan()
-        self.assertIn("至少要勾选一条路线", str(caught.exception))
-        only.selection = ["story_star"]
-        with self.assertRaises(RuntimeError) as caught:
-            only.resolve_plan()
-        self.assertIn("暂缓", str(caught.exception))
+    def test_paused_route_is_dropped_from_old_sessions_groups_and_plans(self) -> None:
+        """模拟暂停的路线，旧会话、单选、整组选中和执行计划均不得启动。"""
+        from unittest.mock import patch
+        with patch("auto_game_unified.desktop.catalog.PAUSED_ROUTES", frozenset({"expedition"})):
+            worker = _RecordingWorker()
+            c = DesktopController(worker=worker)
+            c.apply_session(SessionState(selection=("expedition", "arena")))
+            self.assertEqual(c.selection, ["arena"])
+            c.toggle("expedition", True)
+            self.assertEqual(c.selection, ["arena"])
+            group_controller = DesktopController(worker=_RecordingWorker())
+            group_controller.select_group(route_by_name("expedition").group)
+            self.assertNotIn("expedition", group_controller.selection)
+            c.selection = ["expedition", "arena"]
+            c.preflight_report = SimpleNamespace(can_start=True)
+            c.start()
+            self.assertEqual(worker.requests[0].modes, ("arena",))
+            self.assertTrue(any("暂缓" in note for note in worker.notices))
+            only = DesktopController(worker=_RecordingWorker())
+            only.selection = ["expedition"]
+            with self.assertRaisesRegex(RuntimeError, "暂缓"):
+                only.resolve_plan()
 
     def test_fixed_cycle_route_ignores_user_input(self) -> None:
         c = self.controller
@@ -189,12 +173,13 @@ class DesktopControllerTest(unittest.TestCase):
         c.start()
         self.assertFalse(worker.requests[0].countdown_reminder)
 
-    def test_paused_star_does_not_block_normal_story_on_emulator(self) -> None:
-        """新路线只影响它自己：补星暂缓后不可勾选，普通主线必须照常跑。"""
+    def test_retired_route_does_not_block_normal_story_on_emulator(self) -> None:
+        """旧版会话中的已删除路线不影响普通主线。"""
         worker = _RecordingWorker()
         c = DesktopController(worker=worker)
-        c.toggle("story", True)
-        c.toggle("story_star", True)
+        c.apply_session(SessionState(selection=("story_star", "story")))
+        with self.assertRaisesRegex(ValueError, "未知路线"):
+            c.toggle("story_star", True)
         c.preflight_report = SimpleNamespace(can_start=True)
 
         c.start()
@@ -305,7 +290,7 @@ class DesktopControllerTest(unittest.TestCase):
     def test_empty_selection_still_raises_instead_of_silently_doing_nothing(self) -> None:
         worker = _RecordingWorker()
         c = DesktopController(worker=worker)
-        c.toggle("story_star", True)  # 暂缓任务勾不上，等于一条都没选
+        c.apply_session(SessionState(selection=("story_star",)))  # 下线路线已从旧会话清除
         c.preflight_report = SimpleNamespace(can_start=True)
 
         with self.assertRaises(RuntimeError) as caught:

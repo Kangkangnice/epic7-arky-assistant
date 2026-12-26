@@ -880,11 +880,13 @@ class PetAdoptionRunner(ModeRunnerBase):
             if purchase not in self.machine.submitted_rows:
                 self.machine.submitted_rows.append(purchase)
         if action.name == "scroll-shop":
+            raw = self.machine._content_pixels
             self.runtime.swipe(
-                SHOP_SCROLL_START,
-                SHOP_SCROLL_END,
+                self.machine._capture_point(SHOP_SCROLL_START),
+                self.machine._capture_point(SHOP_SCROLL_END),
                 SHOP_SCROLL_DURATION_MS,
                 "pet-shop-scroll",
+                **({"content_pixels": True} if raw else {}),
             )
 
     def _log_cycle_completed(self) -> None:

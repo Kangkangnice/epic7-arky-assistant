@@ -3107,7 +3107,11 @@ class ArenaRunner(TransactionalRunnerBase):
             f"坐标={cancel.center} 目标页面=队伍选择（不购买）"
         )
         with operation_basis(self.runtime, screen):
-            self.runtime.click(cancel.center, "dismiss-quick-count")
+            raw = getattr(self.machine, "_content_pixels", False) is True
+            point = frame_geometry.to_render_point(cancel.center) if raw else cancel.center
+            if point is None:
+                return False
+            self.runtime.click(point, "dismiss-quick-count", **({"content_pixels": True} if raw else {}))
         for _ in range(10):
             self.sleep(self.poll_seconds)
             try:
@@ -3144,7 +3148,11 @@ class ArenaRunner(TransactionalRunnerBase):
             f"坐标={cancel.center} 目标页面=对手列表"
         )
         with operation_basis(self.runtime, screen):
-            self.runtime.click(cancel.center, "dismiss-purchase")
+            raw = getattr(self.machine, "_content_pixels", False) is True
+            point = frame_geometry.to_render_point(cancel.center) if raw else cancel.center
+            if point is None:
+                return False
+            self.runtime.click(point, "dismiss-purchase", **({"content_pixels": True} if raw else {}))
         # 等画面真的离开弹窗（最多 5 秒）：关掉了才算终点已下移。
         # 关不掉也不硬来 —— 返回 False，让上层照旧收尾并把这个事实记进日志。
         for _ in range(10):
@@ -3887,8 +3895,9 @@ class ArenaRunner(TransactionalRunnerBase):
                     native_confirm_sent = True
                 with operation_basis(self.runtime, screen):
                     self.runtime.click(
-                        refresh_confirm.center,
+                        frame_geometry.to_render_point(refresh_confirm.center) if raw else refresh_confirm.center,
                         "confirm-free-refresh",
+                        **({"content_pixels": True} if raw else {}),
                     )
                 pending_gold_refresh = using_paid
                 settled.reset()

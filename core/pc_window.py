@@ -244,6 +244,7 @@ class Epic7PcWindow:
         self._task_approval: WindowApproval | None = None
         self._managed_target_lost = False
         self._input_mode = PC_INPUT_BACKGROUND
+        self._discovered_owner: tuple[int, int, int, float] | None = None
 
     def set_event_sink(self, sink: Callable[[str], None] | None) -> None:
         self._event_sink = sink
@@ -328,6 +329,11 @@ class Epic7PcWindow:
         owner.EnumWindows(enum_cb, 0)
         return results
 
+    def discover_target(self) -> None:
+        """Find and pin one eligible PC window without restoring, resizing or capturing it."""
+        hwnd = self._find_window()
+        self._discovered_owner = (hwnd, *self._content_owner(hwnd))
+
     def _find_window(self):
         matches = []
         candidate_count = 0
@@ -357,6 +363,9 @@ class Epic7PcWindow:
         if approval is not None and matches[0] != approval.binding.hwnd:
             self._managed_target_lost = True
             raise SceneEvidenceUnconfirmed("当前任务的 PC 游戏窗口已变化，须重新检测环境")
+        discovered = getattr(self, "_discovered_owner", None)
+        if discovered is not None and (matches[0], *self._content_owner(matches[0])) != discovered:
+            raise ProbeError("已发现的 PC 游戏窗口已变化，请重新检测环境。", "ENV-GAME-002")
         return matches[0]
 
     def _observe_candidate_geometry(self, hwnd, candidate: int) -> None:

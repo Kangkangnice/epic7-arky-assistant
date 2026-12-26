@@ -106,6 +106,49 @@ def imprint_one_remaining_after_add():
     return screen
 
 
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("raw", [False, True])
+def test_imprint_full_slots_stop_adding_even_if_up_remains(backend, raw):
+    """用真实空槽、已入槽与仍有 Up 的画面构造六槽满页。"""
+    screen = imprint_one_remaining_after_add()
+    x, y, w, h = HeroSynthStateMachine._IMPRINT_SLOT_ZONES[0]
+    filled = screen[y : y + h, x : x + w].copy()
+    for x, y, w, h in HeroSynthStateMachine._IMPRINT_SLOT_ZONES[1:]:
+        screen[y : y + h, x : x + w] = filled
+    if raw:
+        screen = render_view(screen)
+    with matching_backend(backend):
+        m = HeroSynthStateMachine(
+            build_hero_templates(resolve_template_dir(TEMPLATES, backend)), content_pixels=raw
+        )
+        m.state = HeroSynthState.IMPRINT_ADD
+        assert m._imprint_filled_slot_count(screen) == 6
+        assert m._find_up_card(screen) is not None
+        assert m._classify_material_page(screen) is SafetyClass.NON_SSS
+        assert m.next_action(screen) is None
+        action = m.next_action(screen)
+        assert action is not None and action.name == "start_synthesis"
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("raw", [False, True])
+def test_imprint_partial_slots_with_up_still_add_after_repeated_previews(backend, raw):
+    """相同帧的只读预览不能把未满、仍可加料的页面变成合成。"""
+    screen = imprint_one_remaining_after_add()
+    if raw:
+        screen = render_view(screen)
+    with matching_backend(backend):
+        m = HeroSynthStateMachine(
+            build_hero_templates(resolve_template_dir(TEMPLATES, backend)), content_pixels=raw
+        )
+        m.state = HeroSynthState.IMPRINT_ADD
+        assert m._imprint_filled_slot_count(screen) == 1
+        assert m._find_up_card(screen) is not None
+        for _ in range(5):
+            action, _ = m.preview(screen)
+            assert action is not None and action.name.startswith("add_material_")
+
+
 def sss_only_material_page():
     """从 SSS 材料实拍页移除普通材料的 Up! 标记，模拟只剩 SSS 材料。"""
     screen = fixture("imprint_sss_material").copy()

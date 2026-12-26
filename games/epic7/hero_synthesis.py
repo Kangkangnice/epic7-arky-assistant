@@ -333,8 +333,6 @@ class HeroSynthStateMachine(HeroVisionMixin):
     _NONZERO_COST_YELLOW_MIN = 300
     _TRANSMIT_HIGHLIGHT_ZONE = (1600, 200, 380, 800)
     _READINESS_OBSERVATIONS = 2
-    # 加料后槽位数不增加的次数预算；材料卡仍可见不代表可继续加料。
-    _IMPRINT_ADD_NO_PROGRESS_LIMIT = 3
     # 刻印页「既不能加料也不能合成」连续确认多少次就返回英雄列表换下一个。
     _IMPRINT_ESCAPE_OBSERVATIONS = 3
     # 「已达最高献身技能级别，无法继续刻印记忆。」提示条的裁框与阈值。
@@ -425,11 +423,6 @@ class HeroSynthStateMachine(HeroVisionMixin):
         self._imprint_empty_observations = 0
         # 刻印页「既不能加料也不能合成」的连续确认次数（逃生门用，两端共用）。
         self._imprint_escape_observations = 0
-        if templates.pc:
-            # 「加材料」的进展跟踪：上一次动作时的已填槽位数，以及连续无进展的次数。
-            # 连续未观察到槽位数增加时切换英雄。
-            self._imprint_add_last_slots = -1
-            self._imprint_add_no_progress = 0
         self._list_end_observations = 0
         self._list_end_fingerprint: Optional[str] = None
         self._current_card_observation: Optional[str] = None
@@ -955,7 +948,6 @@ class HeroSynthStateMachine(HeroVisionMixin):
             raise UnrecognizedScreen("合成结果覆盖层未完整识别，禁止点击底层返回")
 
         # 6. 刻印界面（绿色刻印按钮与完整材料槽共同作为页面证据）
-        pc = getattr(self.templates, "pc", False)
         green_button_present = self._green_button_present(screen)
         complete_imprint_page = (
             green_button_present and self._imprint_slots_present(screen)
@@ -1049,7 +1041,6 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 if back is None:
                     return None
                 self._confirm_page("刻印加材料")
-                self._imprint_add_no_progress = 0
                 return self._simulator_transition_action(
                     "back_to_list",
                     back,
@@ -1088,198 +1079,78 @@ class HeroSynthStateMachine(HeroVisionMixin):
             complete_imprint_page
         ):
             filled_slots = self._imprint_filled_slot_count(screen)
-            if pc:
-                # 槽满不再加料；已填槽橙像素标定2.2万~2.7万，门槛5000。
-                slots_full = filled_slots >= len(self._IMPRINT_SLOT_ZONES)
-                if up is not None and not slots_full:
-                    # 非空槽位连续无增长时判断加料无进展；空槽位仍允许有界重试。
-                    if filled_slots > 0:
-                        if filled_slots == self._imprint_add_last_slots:
-                            self._imprint_add_no_progress += 1
-                        else:
-                            self._imprint_add_no_progress = 0
-                            self._imprint_add_last_slots = filled_slots
-                        if (
-                            self._imprint_add_no_progress
-                            >= self._IMPRINT_ADD_NO_PROGRESS_LIMIT
-                        ):
-                            # 加料无进展不等于不可合成；绿按钮仍在且费用非零时
-                            # 转入合成，否则退出当前英雄。
-                            if self._imprint_cost_nonzero(screen):
-                                self._imprint_add_no_progress = 0
-                                self._imprint_add_last_slots = -1
-                                return self._simulator_transition_action(
-                                    "start_synthesis",
-                                    self._scaled_point(
-                                        screen, self._GREEN_BTN_POINT
-                                    ),
-                                    source_page="刻印加材料",
-                                    target_pages=("合成确认", "合成结果"),
-                                    reason=(
-                                        "材料加不动但费用非零 ⇒ 材料已够，"
-                                        f"直接合成（已填槽位={filled_slots}）"
-                                    ),
-                                    in_page_evidence=self._material_observation(
-                                        filled_slots, []
-                                    ),
-                                )
-                            back = self._back_point(screen)
-                            if back is not None:
-                                self._imprint_add_no_progress = 0
-                                self._imprint_add_last_slots = -1
-                                return self._simulator_transition_action(
-                                    "back_to_list",
-                                    back,
-                                    source_page="刻印加材料",
-                                    target_pages=("英雄列表",),
-                                    reason=(
-                                        f"连续 {self._IMPRINT_ADD_NO_PROGRESS_LIMIT} 次"
-                                        f"加材料后槽位仍为 {filled_slots} 且费用为 0，"
-                                        "判定该英雄无法继续刻印，换下一个"
-                                    ),
-                                )
+            slots_full = filled_slots >= len(self._IMPRINT_SLOT_ZONES)
+            if up is not None and not slots_full:
+                self._imprint_empty_observations = 0
+                self.state = HeroSynthState.IMPRINT_ADD
+                x, y, tag = up
+                material_observation = self._material_observation(
+                    filled_slots, self._ordinary_up_rows(screen)
+                )
+                return self._simulator_transition_action(
+                    f"add_material_{filled_slots}_{tag}",
+                    self._scaled_point(screen, (x, y)),
+                    source_page="刻印加材料",
+                    target_pages=("刻印加材料", "刻印SSS材料"),
+                    reason=(
+                        f"发现普通Up材料，已填槽位={filled_slots}，目标={tag}"
+                    ),
+                    in_page_evidence=material_observation,
+                    transition_kind="material_change",
+                )
+            if self.state is HeroSynthState.IMPRINT_ADD:
+                # 槽满且合成按钮有效可进入合成；未满时仍须已有材料且费用非零。
+                # “没看到 Up”不等于材料已经加完。
+                cost_nonzero = self._imprint_cost_nonzero(screen)
+                if filled_slots == 0 and not cost_nonzero:
                     self._imprint_empty_observations = 0
-                    self.state = HeroSynthState.IMPRINT_ADD
-                    x, y, tag = up
-                    material_observation = self._material_observation(
-                        filled_slots, self._ordinary_up_rows(screen)
-                    )
+                    visible_card = self._find_visible_material_card(screen)
+                    if (
+                        visible_card is None
+                        or material_page_class is not SafetyClass.NON_SSS
+                    ):
+                        return None
+                    x, y, tag = visible_card
                     return self._simulator_transition_action(
                         f"add_material_{filled_slots}_{tag}",
                         self._scaled_point(screen, (x, y)),
                         source_page="刻印加材料",
                         target_pages=("刻印加材料", "刻印SSS材料"),
                         reason=(
-                            f"发现普通Up材料，已填槽位={filled_slots}，目标={tag}"
-                        ),
-                        in_page_evidence=material_observation,
-                        transition_kind="material_change",
-                    )
-                if self.state is HeroSynthState.IMPRINT_ADD:
-                    # “没看到 Up”只表示识别结果为空，不表示材料已加完。必须看到
-                    # 中间槽内已有材料，且费用从 0 变为非 0，才允许进入合成。
-                    cost_nonzero = self._imprint_cost_nonzero(screen)
-                    if filled_slots == 0 and not cost_nonzero:
-                        self._imprint_empty_observations = 0
-                        visible_card = self._find_visible_material_card(screen)
-                        if (
-                            visible_card is None
-                            or material_page_class is not SafetyClass.NON_SSS
-                        ):
-                            return None
-                        x, y, tag = visible_card
-                        return self._simulator_transition_action(
-                            f"add_material_{filled_slots}_{tag}",
-                            self._scaled_point(screen, (x, y)),
-                            source_page="刻印加材料",
-                            target_pages=("刻印加材料", "刻印SSS材料"),
-                            reason=(
-                                "SSS评级已明确排除且检测到普通材料卡，"
-                                "Up标记未识别，使用材料卡轮廓定位"
-                            ),
-                            in_page_evidence=self._material_observation(
-                                filled_slots, []
-                            ),
-                            transition_kind="material_change",
-                        )
-                    # 六槽均填、绿按钮可见且连续确认时，不额外要求费用非零。
-                    # 费用遮罩样本黄色像素0，低于300门槛。
-                    if filled_slots == 0 or (not slots_full and not cost_nonzero):
-                        self._imprint_empty_observations = 0
-                        return None
-                    self._imprint_empty_observations += 1
-                    if (
-                        self._imprint_empty_observations
-                        < self._READINESS_OBSERVATIONS
-                    ):
-                        return None
-                    self._imprint_empty_observations = self._READINESS_OBSERVATIONS
-                    return self._simulator_transition_action(
-                        "start_synthesis",
-                        self._scaled_point(
-                            screen, self._GREEN_BTN_POINT
-                        ),
-                        source_page="刻印加材料",
-                        target_pages=("合成确认", "合成结果"),
-                        reason=(
-                            "Up材料已清空，"
-                            f"已填槽位={filled_slots}，费用非零，连续确认=2"
+                            "SSS评级已明确排除且检测到普通材料卡，"
+                            "Up标记未识别，使用材料卡轮廓定位"
                         ),
                         in_page_evidence=self._material_observation(
                             filled_slots, []
                         ),
+                        transition_kind="material_change",
                     )
-            else:
-                if up is not None:
+                if filled_slots == 0 or (not slots_full and not cost_nonzero):
                     self._imprint_empty_observations = 0
-                    self.state = HeroSynthState.IMPRINT_ADD
-                    x, y, tag = up
-                    material_observation = self._material_observation(
-                        filled_slots, self._ordinary_up_rows(screen)
-                    )
-                    return self._simulator_transition_action(
-                        f"add_material_{filled_slots}_{tag}",
-                        self._scaled_point(screen, (x, y)),
-                        source_page="刻印加材料",
-                        target_pages=("刻印加材料", "刻印SSS材料"),
-                        reason=(
-                            f"发现普通Up材料，已填槽位={filled_slots}，目标={tag}"
-                        ),
-                        in_page_evidence=material_observation,
-                        transition_kind="material_change",
-                    )
-                if self.state is HeroSynthState.IMPRINT_ADD:
-                    # “没看到 Up”只表示识别结果为空，不表示材料已加完。必须看到
-                    # 中间槽内已有材料，且费用从 0 变为非 0，才允许进入合成。
-                    cost_nonzero = self._imprint_cost_nonzero(screen)
-                    if filled_slots == 0 and not cost_nonzero:
-                        self._imprint_empty_observations = 0
-                        visible_card = self._find_visible_material_card(screen)
-                        if (
-                            visible_card is None
-                            or material_page_class is not SafetyClass.NON_SSS
-                        ):
-                            return None
-                        x, y, tag = visible_card
-                        return self._simulator_transition_action(
-                            f"add_material_{filled_slots}_{tag}",
-                            self._scaled_point(screen, (x, y)),
-                            source_page="刻印加材料",
-                            target_pages=("刻印加材料", "刻印SSS材料"),
-                            reason=(
-                                "SSS评级已明确排除且检测到普通材料卡，"
-                                "Up标记未识别，使用材料卡轮廓定位"
-                            ),
-                            in_page_evidence=self._material_observation(
-                                filled_slots, []
-                            ),
-                            transition_kind="material_change",
-                        )
-                    if filled_slots == 0 or not cost_nonzero:
-                        self._imprint_empty_observations = 0
-                        return None
-                    self._imprint_empty_observations += 1
-                    if (
-                        self._imprint_empty_observations
-                        < self._READINESS_OBSERVATIONS
-                    ):
-                        return None
-                    self._imprint_empty_observations = self._READINESS_OBSERVATIONS
-                    return self._simulator_transition_action(
-                        "start_synthesis",
-                        self._scaled_point(
-                            screen, self._GREEN_BTN_POINT
-                        ),
-                        source_page="刻印加材料",
-                        target_pages=("合成确认", "合成结果"),
-                        reason=(
-                            "Up材料已清空，"
-                            f"已填槽位={filled_slots}，费用非零，连续确认=2"
-                        ),
-                        in_page_evidence=self._material_observation(
-                            filled_slots, []
-                        ),
-                    )
+                    return None
+                self._imprint_empty_observations += 1
+                if (
+                    self._imprint_empty_observations
+                    < self._READINESS_OBSERVATIONS
+                ):
+                    return None
+                self._imprint_empty_observations = self._READINESS_OBSERVATIONS
+                return self._simulator_transition_action(
+                    "start_synthesis",
+                    self._scaled_point(
+                        screen, self._GREEN_BTN_POINT
+                    ),
+                    source_page="刻印加材料",
+                    target_pages=("合成确认", "合成结果"),
+                    reason=(
+                        f"槽位已满，已填槽位={filled_slots}，连续确认=2"
+                        if slots_full else
+                        f"Up材料已清空，已填槽位={filled_slots}，费用非零，连续确认=2"
+                    ),
+                    in_page_evidence=self._material_observation(
+                        filled_slots, []
+                    ),
+                )
             back = self._back_point(screen)
             if back is None:
                 raise UnrecognizedScreen("刻印画面缺少返回箭头")

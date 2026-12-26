@@ -16,6 +16,8 @@
 
 ## 第三方组件
 
+- [adbutils](https://github.com/openatx/adbutils)（MIT）：仅用于模拟器环境检测的只读 ADB 通信，随分发包保留许可证。
+
 - 桌面界面的 [PySide6-Fluent-Widgets 源码](https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6)适用其独立许可。免安装版附有随构建所用发行包提供的 `LICENSE-Fluent-Widgets.txt`。[PySide6 的源代码与许可信息](https://pypi.org/project/PySide6/)见上游发行页。发行前按[发布手册](docs/howto/release.md)复核实际版本和分发条件。
 
 - `packaging/languages/ChineseSimplified.isl` —— Inno Setup 安装界面的简体中文消息文件，

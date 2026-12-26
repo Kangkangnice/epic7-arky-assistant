@@ -49,6 +49,7 @@ def test_only_latest_artifacts_survive(tmp_path: Path, monkeypatch):
         assert bundle.read("ArkyAssistant/LICENSE") == (REPO / "LICENSE").read_bytes()
         assert bundle.read("ArkyAssistant/NOTICE.md") == (REPO / "NOTICE.md").read_bytes()
         assert b"GNU GENERAL PUBLIC LICENSE" in bundle.read("ArkyAssistant/LICENSE-Fluent-Widgets.txt")
+        assert b"MIT License" in bundle.read("ArkyAssistant/LICENSE-adbutils.txt")
     assert not stale_zip.exists()
     assert not stale_installer.exists()
     assert evidence.read_bytes() == b"old"

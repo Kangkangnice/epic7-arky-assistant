@@ -1,0 +1,180 @@
+"""Protocol and identity tests; no real device or input required."""
+from __future__ import annotations
+
+import hashlib
+import socketserver
+import subprocess
+import threading
+from pathlib import Path
+
+import pytest
+
+from auto_game_unified.core.adb_detection_transport import DetectionRunner, confirmed_alias_query
+from auto_game_unified.core.emulator_adb import GAME_PACKAGES, reuse_confirmed_game_device
+
+
+class AdbHandler(socketserver.StreamRequestHandler):
+    def handle(self):
+        while header := self.rfile.read(4):
+            command = self.rfile.read(int(header, 16)).decode()
+            self.server.commands.append(command)
+            if command.startswith("host-serial:") and command.endswith(":features"):
+                content = b"shell_v2"
+                self.wfile.write(b"OKAY" + f"{len(content):04x}".encode() + content)
+                return
+            if command == "host:version":
+                self.wfile.write(b"OKAY00040029")
+                return
+            if command.startswith("host:tport:serial:"):
+                self.wfile.write(b"OKAY" + b"\x01" + b"\x00" * 7)
+                continue
+            if command.startswith("shell,v2:"):
+                self.wfile.write(b"OKAY")
+                for kind, payload in ((1, b"Physical density: 280\n"), (2, b""), (3, b"\x00")):
+                    self.wfile.write(bytes([kind]) + len(payload).to_bytes(4, "little") + payload)
+                return
+            self.wfile.write(b"FAIL0003bad")
+            return
+
+
+@pytest.fixture
+def server():
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), AdbHandler) as adb:
+        adb.commands = []
+        worker = threading.Thread(target=adb.serve_forever, daemon=True)
+        worker.start()
+        yield adb
+        adb.shutdown()
+        worker.join()
+
+
+def test_real_adbutils_shell_v2_only_for_readonly(server, tmp_path):
+    adb = tmp_path / "adb.exe"
+    adb.touch()
+    calls = []
+
+    def cli(path, args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, b"cli", b"")
+
+    run = DetectionRunner(cli, server.server_address[1])
+    cmd = ["-s", "emulator-5554", "shell", "wm density"]
+    result = run(adb, cmd)
+    assert result.stdout == b"Physical density: 280\n"
+    assert result.stderr == b"" and result.returncode == 0
+    assert not calls
+    assert "shell,v2:wm density" in server.commands
+    for args in (["-s", "emulator-5554", "shell", "input", "tap", "1", "2"],
+                 ["-s", "emulator-5554", "exec-out", "screencap", "-p"], ["connect", "127.0.0.1:5555"]):
+        assert run(adb, args).stdout == b"cli"
+    assert len(calls) == 3
+
+
+def test_socket_unavailable_falls_back_without_starting_other_adb(tmp_path, monkeypatch):
+    adb = tmp_path / "adb.exe"
+    adb.touch()
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("implicit adb startup"))
+    def cli(path, args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, b"cli", b"")
+    import socket
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: (_ for _ in ()).throw(ConnectionRefusedError()))
+    run = DetectionRunner(cli, 5038)
+    for _ in range(2):
+        assert run(adb, ["-s", "emulator-5554", "shell", "wm density"]).stdout == b"cli"
+    assert len(calls) == 2
+
+
+BOOT = b"12345678-1234-1234-1234-123456789abc"
+DIGEST = hashlib.sha256(BOOT).hexdigest()
+PKG = GAME_PACKAGES[0]
+
+
+def alias_output(*, boot=BOOT, package=PKG, pid=123):
+    return (b"ARKY_DISCOVERY_BOOT\n" + boot + b"\nARKY_DISCOVERY_FOCUS\n"
+            + f"mResumedActivity: ActivityRecord{{123 u0 {package}/.Main t1}}\n".encode()
+            + f"ARKY_DISCOVERY_PID\n{pid}\nARKY_DISCOVERY_END\n".encode())
+
+
+@pytest.mark.parametrize("count", [1, 2, 4])
+def test_recheck_one_list_and_one_grouped_query_per_alias(count):
+    calls = []
+    serials = [f"127.0.0.1:{5555+i}" for i in range(count)]
+    def runner(adb, args, **kwargs):
+        calls.append(args)
+        if args == ["devices"]:
+            output = "\n".join(f"{s}\tdevice" for s in serials).encode()
+        else:
+            assert args[-1] == confirmed_alias_query(PKG)
+            output = alias_output()
+        return subprocess.CompletedProcess(args, 0, output, b"")
+    result = reuse_confirmed_game_device(Path("adb.exe"), serials[-1], PKG, DIGEST, runner)
+    assert result is not None and result.serial == serials[-1] and result.game_pid == 123
+    assert len(calls) == count + 1
+    assert calls[1][1] == serials[-1]
+
+
+@pytest.mark.parametrize("bad", [alias_output(boot=b"abcdefab-1234-1234-1234-123456789abc"),
+                                 alias_output(pid=124), alias_output(package="other.game"), b"bad"])
+def test_distinct_or_unproved_alias_requires_full_discovery(bad):
+    def runner(adb, args, **kwargs):
+        if args == ["devices"]:
+            output = b"one\tdevice\ntwo\tdevice\n"
+        else:
+            output = alias_output() if args[1] == "one" else bad
+        return subprocess.CompletedProcess(args, 0, output, b"")
+    assert reuse_confirmed_game_device(Path("adb.exe"), "one", PKG, DIGEST, runner) is None
+
+
+def test_previously_confirmed_window_reuses_identity_and_keeps_runtime_cli(tmp_path, monkeypatch):
+    from auto_game_unified.core import window
+    from auto_game_unified.core.adb_connection import AdbConnection
+
+    adb = tmp_path / "adb.exe"
+    adb.touch()
+    serial = "127.0.0.1:5555"
+    cli_calls = []
+    def cli(path, args, **kwargs):
+        cli_calls.append(args)
+        output = (f"{serial}\tdevice\n".encode() if args == ["devices"] else
+                  alias_output() if args[-1] == confirmed_alias_query(PKG) else b"ping\n")
+        return subprocess.CompletedProcess(args, 0, output, b"")
+    monkeypatch.setattr(window, "_run", cli)
+    monkeypatch.setattr(window, "_adb_version", lambda *a: pytest.fail("repeat executable version"))
+    monkeypatch.setattr(window, "discover_game_device", lambda *a, **k: pytest.fail("repeat complete discovery"))
+    # Existing-service failure is safe and does not change the grouped query.
+    monkeypatch.setenv("ADB_SERVER_SOCKET", "tcp:127.0.0.1:5037")
+    config = AdbConnection(str(adb), serial, expected_package=PKG, expected_boot_identity=DIGEST)
+    subject = window.Epic7Window(connection=config)
+    assert subject.confirmed_connection() == config
+    assert subject.adb_client.device.game_pid == 123
+    assert len(cli_calls) == 2
+    subject.ensure_input_channel()
+    assert cli_calls[-1] == ["-s", serial, "shell", "echo", "ping"]
+
+
+@pytest.mark.parametrize("count", [1, 3, 4])
+def test_grouped_recheck_same_target_as_original_with_fewer_cli_calls(count):
+    from auto_game_unified.core.emulator_adb import discover_game_device
+    serials = [f"127.0.0.1:{5555+i}" for i in range(count)]
+    calls = []
+    def runner(adb, args, **kwargs):
+        calls.append(args)
+        if args == ["devices"]:
+            output = "\n".join(f"{s}\tdevice" for s in serials).encode()
+        elif args[-1] == confirmed_alias_query(PKG):
+            output = alias_output()
+        elif "dumpsys" in args:
+            output = f"mResumedActivity: ActivityRecord{{123 u0 {PKG}/.Main t1}}\n".encode()
+        elif "pidof" in args:
+            output = b"123\n"
+        else:
+            output = BOOT + b"\n"
+        return subprocess.CompletedProcess(args, 0, output, b"")
+    old = discover_game_device(Path("adb.exe"), runner=runner, selected_serial=serials[-1], expected_package=PKG)
+    old_calls = len(calls)
+    calls.clear()
+    new = reuse_confirmed_game_device(Path("adb.exe"), serials[-1], PKG, DIGEST, runner)
+    assert old == new
+    assert len(calls) == count + 1 < old_calls

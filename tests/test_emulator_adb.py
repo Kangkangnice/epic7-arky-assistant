@@ -35,6 +35,13 @@ from auto_game_unified.core.emulator_adb import (
 from auto_game_unified.core.window import Epic7Window
 
 
+@pytest.fixture(autouse=True)
+def _use_injected_legacy_process_listing(monkeypatch):
+    """Existing discovery cases mock psutil; do not inspect the actual host."""
+    from auto_game_unified.core import emulator_adb
+    monkeypatch.setattr(emulator_adb, "windows_process_snapshot", lambda: None)
+
+
 def _result(stdout: bytes = b"", stderr: bytes = b"", returncode: int = 0):
     return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
 

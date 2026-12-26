@@ -29,6 +29,68 @@ _REG_ANDROWS = r"SOFTWARE\Tencent\Androws"
 _REG_BLUESTACKS = (r"SOFTWARE\BlueStacks_nxt", r"SOFTWARE\BlueStacks_nxt_cn")
 
 
+def windows_process_snapshot() -> tuple[tuple[int, str], ...] | None:
+    """Enumerate names and PIDs once; None means use full legacy discovery.
+
+    The Windows Tool Help API provides executable basenames without opening
+    every process to read its image path. Only candidates need path queries.
+    """
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class ProcessEntry32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG),
+            ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    started = perf_counter()
+    try:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        create = kernel.CreateToolhelp32Snapshot
+        create.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        create.restype = wintypes.HANDLE
+        first, next_entry = kernel.Process32FirstW, kernel.Process32NextW
+        for read in (first, next_entry):
+            read.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry32W)]
+            read.restype = wintypes.BOOL
+        close = kernel.CloseHandle
+        close.argtypes = [wintypes.HANDLE]
+        close.restype = wintypes.BOOL
+        handle = create(0x00000002, 0)  # TH32CS_SNAPPROCESS
+        if handle in (None, ctypes.c_void_p(-1).value):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            entry = ProcessEntry32W()
+            entry.dwSize = ctypes.sizeof(entry)
+            if not first(handle, ctypes.byref(entry)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            entries: dict[int, str] = {}
+            while True:
+                pid, name = int(entry.th32ProcessID), str(entry.szExeFile)
+                if pid not in (0, 4):
+                    if pid in entries or not name:
+                        raise OSError("incomplete process snapshot")
+                    entries[pid] = name
+                if not next_entry(handle, ctypes.byref(entry)):
+                    if ctypes.get_last_error() != 18:  # ERROR_NO_MORE_FILES
+                        raise ctypes.WinError(ctypes.get_last_error())
+                    break
+        finally:
+            close(handle)
+    except (OSError, AttributeError, ValueError) as error:
+        note("adb_process_snapshot_failed", exception_type=type(error).__name__,
+             duration_ms=round((perf_counter() - started) * 1000))
+        return None
+    note("adb_process_snapshot", processes=len(entries), duration_ms=round((perf_counter() - started) * 1000))
+    return tuple(sorted(entries.items()))
+
+
 def _registry_string(key: str, name: str) -> tuple[str, ...]:
     if sys.platform != "win32":
         return ()

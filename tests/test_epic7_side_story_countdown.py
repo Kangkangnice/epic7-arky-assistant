@@ -417,6 +417,42 @@ def test_moonlight_free_stays_unknown_when_the_card_was_never_seen():
     assert machine.moonlight_free is None
 
 
+@pytest.mark.parametrize("content_pixels", [False, True])
+@pytest.mark.parametrize("countdown_only", [False, True])
+def test_single_normal_card_ignores_green_art_outside_card_text(
+    content_pixels, countdown_only,
+):
+    # Reuse the existing ordinary card at row 1 on the list, with a green
+    # background fragment beside the header and unrelated green art on the left.
+    frame = list_page().copy()
+    frame[277:521, 1385:1885] = frame[547:791, 1385:1885].copy()
+    frame[547:791, 1385:1885] = 0
+    frame[159:171, 1867:1877] = (0, 230, 0)
+    frame[485:505, 1300:1310] = (0, 230, 0)
+    if content_pixels:
+        frame = frame[52:1132, :1920].copy()
+    machine = build_side_story_machine(
+        TEMPLATES, countdown_only=countdown_only, content_pixels=content_pixels,
+    )
+    action = machine.next_action(frame)
+    assert action is not None and action.name == "enter_normal_sub_story"
+    assert action.point[1] == 497 and 1825 <= action.point[0] <= 1850
+
+
+@pytest.mark.parametrize("content_pixels", [False, True])
+def test_no_normal_card_does_not_click_green_art_outside_card_text(content_pixels):
+    frame = list_page().copy()
+    # Keep only the activity row; there is no ordinary entry in the second row.
+    frame[547:791, 1385:1885] = 0
+    frame[159:171, 1867:1877] = (0, 230, 0)
+    if content_pixels:
+        frame = frame[52:1132, :1920].copy()
+    machine = build_side_story_machine(
+        TEMPLATES, countdown_only=True, content_pixels=content_pixels,
+    )
+    assert machine._pick_normal_sub_story(frame) is None
+
+
 def test_normal_entry_point_ignores_the_small_decoration_on_the_button_edge():
     """入口点击落在文字而非小绿装饰；标定文字面积250、装饰43，目标约(1842,767)。"""
 

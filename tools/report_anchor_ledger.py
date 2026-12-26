@@ -97,7 +97,6 @@ from auto_game_unified.games.epic7.evidence import (
     sanctuary,
     shop_refresh,
     story as story_evidence,
-    story_star,
     tower,
     world_boss as world_boss_evidence,
 )
@@ -140,8 +139,7 @@ SUFFIXES = ("_title", "_close", "_button", "_confirm", "_cancel", "_ok", "_icon"
 EVIDENCE_MODULES = (
     achievement, arena, craft_equipment, expedition, hero_synthesis,
     knights_donation, labyrinth_stone, moonlight_theater, penguin_purchase,
-    pet_adoption, sanctuary, shop_refresh, story_evidence, story_star,
-    tower, world_boss_evidence,
+    pet_adoption, sanctuary, shop_refresh, story_evidence, tower, world_boss_evidence,
 )
 CODE_MODULES = (
     navigation, global_popups, side_story, activity_story, world_boss,

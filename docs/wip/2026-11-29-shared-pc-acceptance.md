@@ -1,14 +1,16 @@
 ---
 route: 共享 PC 视觉集中验收
-status: in-progress
+status: abandoned
 owner: Codex
 started: 2026-11-29
-next_step: 按已有离线证据逐条做 PC 实机闭环；不新增任何图片，PC 差异只用共享判据、尺度或 OCR 解决，解决不了的保持安全阻断并登记证据缺口。
+next_step: 历史交接已停止使用；现行路线与验收范围以 STATUS、维护手册及 GitHub Issues 为准。
 ---
 
 # 共享素材 PC 集中验收
 
-## 当前边界
+> **历史记录，不再作为开发或验收入口。** 主线补星已正式退役；下文保留当时的事实与历史证据，不能用于恢复本路线、指导当前开发或替代当前验收范围。现行路线见 [STATUS](../STATUS.md)，任务以 GitHub Issues 为准。
+
+## 当时边界
 
 正常 PC 入口已切到共享模板；不再以覆盖图路线作为正常试用入口。实际可选/暂停/不支持状态见[生成现状](../STATUS.md)，用户操作与结束位置按[路线手册](../flowcharts/README.md)。
 

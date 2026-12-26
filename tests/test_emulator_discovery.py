@@ -350,21 +350,111 @@ def test_no_new_port_discovery_if_unique_game_is_registered(tmp_path, monkeypatc
     assert calls[0] == ["devices"] and len(calls) == 3
 
 
-def test_local_repair_budget_preserves_explicit_server_and_never_accepts_partial_attempts(monkeypatch):
-    ticks = iter([0.0, 0.0, 8.5, 10.1])
-    monkeypatch.setattr(emulator_adb, "perf_counter", lambda: next(ticks))
+@pytest.mark.parametrize("slow_port,other_game", [(5555, False), (5555, True), (5557, True)])
+def test_slow_owned_port_retains_complete_discovery(tmp_path, monkeypatch, slow_port, other_game):
+    adb = _adb_file(tmp_path)
+    monkeypatch.setattr(emulator_adb, "_local_emulator_ports", lambda *_: [5555, 5557])
+    connected = set()
     calls = []
+    pkg = emulator_adb.GAME_PACKAGES[0]
 
-    def run(adb, command, *, server_port=None, timeout=20.0):
-        calls.append((command, server_port, timeout))
-        return subprocess.CompletedProcess(command, 0, b"", b"")
+    def run(_adb, args, *, server_port=None, timeout=20.0):
+        calls.append((args, server_port, timeout))
+        output = b""
+        if args == ["devices"]:
+            output = "".join(f"127.0.0.1:{port}\tdevice\n" for port in sorted(connected)).encode()
+        elif args[0] == "connect":
+            port = int(args[1].split(":")[-1])
+            # A genuine endpoint can complete after 3s but within the CLI timeout.
+            if port == slow_port and timeout < 4.0:
+                raise subprocess.TimeoutExpired(args, timeout)
+            connected.add(port)
+        elif "dumpsys" in args:
+            port = int(args[1].split(":")[-1])
+            package = pkg if port == slow_port or other_game else "other.app"
+            output = f"mResumedActivity: ActivityRecord{{123 u0 {package}/.Main t1}}\n".encode()
+        elif "pidof" in args:
+            output = args[1].split(":")[-1].encode()
+        else:
+            pytest.fail(f"unexpected ADB command: {args}")
+        return subprocess.CompletedProcess(args, 0, output, b"")
 
     monkeypatch.setattr(emulator_adb, "_run", run)
-    commands = tuple(["connect", f"127.0.0.1:{port}"] for port in (5555, 5557, 5559))
-    with pytest.raises(emulator_adb.EmulatorNotFound) as caught:
-        emulator_adb._repair_adb(Path("adb.exe"), partial(run, server_port=5038), commands, local_connect=True)
-    assert caught.value.code == "ENV-ADB-006"
-    assert calls == [(commands[0], 5038, 3.0), (commands[1], 5038, 1.5)]
+    runner = partial(run, server_port=5038)
+    if other_game:
+        with pytest.raises(emulator_adb.EmulatorNotFound) as caught:
+            emulator_adb.discover_game_device(adb, runner=runner)
+        assert caught.value.code == "ENV-GAME-003"
+    else:
+        assert emulator_adb.discover_game_device(adb, runner=runner).serial == f"127.0.0.1:{slow_port}"
+    assert calls[:4] == [
+        (["devices"], 5038, 20.0),
+        (["connect", "127.0.0.1:5555"], 5038, 20.0),
+        (["connect", "127.0.0.1:5557"], 5038, 20.0),
+        (["devices"], 5038, 20.0),
+    ]
+    assert sum(args == ["devices"] for args, _, _ in calls) == 2
+
+
+@pytest.mark.parametrize(
+    "late_state,late_serial,late_game,expected",
+    [
+        ("missing", "127.0.0.1:5557", False, "ENV-ADB-006"),
+        ("device", "127.0.0.1:5557", False, "ok"),
+        ("device", "emulator-5556", False, "ok"),
+        ("device", "127.0.0.1:5557", True, "ENV-GAME-003"),
+        ("offline", "127.0.0.1:5557", False, "ok"),
+        ("unauthorized", "127.0.0.1:5557", False, "ok"),
+        ("refused", "127.0.0.1:5557", False, "ok"),
+    ],
+)
+def test_connect_timeout_requires_observed_result_not_extra_commands(
+    tmp_path, monkeypatch, late_state, late_serial, late_game, expected,
+):
+    adb = _adb_file(tmp_path)
+    monkeypatch.setattr(emulator_adb, "_local_emulator_ports", lambda *_: [5555, 5557, 5559])
+    pkg = emulator_adb.GAME_PACKAGES[0]
+    primary = "127.0.0.1:5559"
+    commands = []
+    observed = {}
+
+    def run(_adb, args, *, server_port=None, timeout=20.0):
+        commands.append(args)
+        output = b""
+        if args == ["devices"]:
+            output = "".join(f"{serial}\t{state}\n" for serial, state in observed.items()).encode()
+        elif args[0] == "connect":
+            assert timeout == 20.0 and server_port == 5038
+            if args[1] == "127.0.0.1:5557":
+                if late_state == "refused":
+                    return subprocess.CompletedProcess(args, 1, b"", b"connection refused")
+                if late_state != "missing":
+                    observed[late_serial] = late_state
+                raise subprocess.TimeoutExpired(args, timeout)
+            if args[1] == primary:
+                observed[primary] = "device"
+        elif "dumpsys" in args:
+            package = pkg if args[1] == primary or late_game else "other.app"
+            output = f"mResumedActivity: ActivityRecord{{123 u0 {package}/.Main t1}}\n".encode()
+        elif "pidof" in args:
+            output = b"123" if args[1] == primary else b"456"
+        else:
+            pytest.fail(f"unexpected ADB command: {args}")
+        return subprocess.CompletedProcess(args, 0, output, b"")
+
+    monkeypatch.setattr(emulator_adb, "_run", run)
+    runner = partial(run, server_port=5038)
+    if expected == "ok":
+        assert emulator_adb.discover_game_device(adb, runner=runner).serial == primary
+    else:
+        with pytest.raises(emulator_adb.EmulatorNotFound) as caught:
+            emulator_adb.discover_game_device(adb, runner=runner)
+        assert caught.value.code == expected
+    assert commands[:5] == [
+        ["devices"], ["connect", "127.0.0.1:5555"], ["connect", "127.0.0.1:5557"],
+        ["connect", "127.0.0.1:5559"], ["devices"],
+    ]
+    assert commands.count(["devices"]) == 2
 
 
 def test_mumu_manager_without_proven_installation_is_not_authoritative(tmp_path, monkeypatch):

@@ -118,7 +118,7 @@ auto_game_unified/
 | 图像与文字 | NumPy、OpenCV、Pillow；OCR 由 `core/vision_ocr.py` 管理 RapidOCR ONNX Runtime 实例，`core/vision_numbers.py` 负责分数和百分比的区域映射与读取，业务条件由路线判断。Unicode 路径统一使用 `core/image_io.py`。 |
 | 平台 I/O | 模拟器采用 ADB 设备发现、screencap 与输入；PC 后台通过 WGC 读取窗口帧，只投递窗口输入消息；遇到不支持的动作停止。前台模式读取可见客户区并使用系统输入。 |
 
-模拟器发现规则由 `core/emulator_rules.py` 统一维护；文件名和相对目录线索参考 [MaaFramework Windows 发现源码](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/MaaToolkit/AdbDevice/AdbDeviceWin32Finder.cpp) 及项目既有进程清单，独立实现。候选只代表发现线索，雷电、MuMu、蓝叠、夜神、逍遥、AVD、Androws 的实机支持仍以验收记录为准。发现优先使用 PATH，再通过 Windows 标准进程快照筛选已知程序名、查询候选实际路径，失败回退完整旧进程枚举，之后继续匹配厂商布局及有界安装根搜索；版本验证通过才进入标准连接。已找到唯一游戏时不新增发现动作。仅未发现游戏时，从实际运行的厂商前端查询管理器和活动配置，以现存回环监听与进程身份核对候选；已知进程监听作为有界兜底，确切归属冲突不降级。默认不重建共享 ADB 服务，候选过多或没有完成有界连接尝试时安全阻止。后续仍需通过游戏包名、有效进程查询、实例唯一性和画面检查。已确认连接的复检优先合并同一别名的只读身份查询，保留全部在线别名核验与异常完整发现；使用 adbutils 的现有服务通信，不改变抓图和输入。详见[环境兼容性与验收边界](ENVIRONMENT_COMPATIBILITY.md)。
+模拟器发现规则由 `core/emulator_rules.py` 统一维护；文件名和相对目录线索参考 [MaaFramework Windows 发现源码](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/MaaToolkit/AdbDevice/AdbDeviceWin32Finder.cpp) 及项目既有进程清单，独立实现。候选只代表发现线索，雷电、MuMu、蓝叠、夜神、逍遥、AVD、Androws 的实机支持仍以验收记录为准。发现优先使用 PATH，再通过 Windows 标准进程快照筛选已知程序名、查询候选实际路径，失败回退完整旧进程枚举，之后继续匹配厂商布局及有界安装根搜索；版本验证通过才进入标准连接。已找到唯一游戏时不新增发现动作。仅未发现游戏时，从实际运行的厂商前端查询管理器和活动配置，以现存回环监听与进程身份核对候选；已知进程监听作为有界兜底，确切归属冲突不降级。默认不重建共享 ADB 服务，候选过多或有连接超时且最终设备列表无法确认其状态时安全阻止，所有已确认候选沿用原 ADB 命令有界超时并完整尝试。后续仍需通过游戏包名、有效进程查询、实例唯一性和画面检查。已确认连接的复检优先合并同一别名的只读身份查询，保留全部在线别名核验与异常完整发现；使用 adbutils 的现有服务通信，检测专用 socket 等待上限 3 秒，异常保留原 CLI，不改变抓图和输入。详见[环境兼容性与验收边界](ENVIRONMENT_COMPATIBILITY.md)。
 
 完整的环境适配范围、来源和验收边界见 [环境兼容性](ENVIRONMENT_COMPATIBILITY.md)。
 | 运行与开发依赖 | [requirements.txt](../requirements.txt) 为运行依赖声明；[requirements-dev.txt](../requirements-dev.txt) 引入 pytest、Ruff、mypy。开发、视觉 CI 和源码运行使用 [.python-version](../.python-version) 声明的 Python 3.13.14。 |
@@ -236,7 +236,7 @@ auto_game_unified/
 
 `runner_base.py` 的 `ModeRunnerBase` 统一实现**同构线**的公共主循环，覆盖主线 `story` 与它的两个子类
 （支线故事 / 活动剧情）、重复刷图、英雄合成、骑士团捐赠、圣域收菜、迷宫强化石、月光剧场、世界首领战、
-成就领取、社区签到，以及后续新增的宠物领养、企鹅购买、装备制作与主线补星。
+成就领取、社区签到、宠物领养、企鹅购买和装备制作。
 逐条归类以 `modes.MODE_SPECS` 和类定义为准，本页不记条数。
 
 - 空跑短路、两帧稳定确认、同名动作默认 45 秒重试间隔、4 次点击上限。页内滚动等可重复动作可由路线显式登记到 `_REPEATABLE_ACTIONS` 豁免该点击上限，默认名单为空。
@@ -372,7 +372,7 @@ auto_game_unified/
 英雄合成使用 `templates/hero/` 的页面与控件判据。批量维护时用 `tools.check --plan` 从实际文件选定回归，
 执行顺序见[游戏更新手册](howto/game_update.md)。
 
-维护频繁、可用离线反例验证的独立行为，可按实际调用关系设立定向合并边界。首个实例是补星的篇章选卡；状态机消费候选结果并执行转场。边界的登记、升级全量与发布条件见[测试与回归规范](decisions/0020-cloud-regression.md)。
+维护频繁、可用离线反例验证的独立行为，可按实际调用关系设立定向合并边界。状态机消费候选结果并执行转场。边界的登记、升级全量与发布条件见[测试与回归规范](decisions/0020-cloud-regression.md)。
 
 ## 视觉证据诊断
 

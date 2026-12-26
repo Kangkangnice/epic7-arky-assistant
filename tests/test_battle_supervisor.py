@@ -1061,3 +1061,19 @@ def test_default_validity_keeps_nonzero_sampled_margin_and_matches_archives(monk
     n = len(ready)
     assert valid_game_frame(invented_margin)
     assert len(ready) == n  # Nonzero sampled margin uses the preserved historical rule.
+
+
+@pytest.mark.parametrize("after_entry", [False, True])
+def test_missing_battle_ui_never_authorizes_auto_input(after_entry):
+    auto = BattleObservation(False, True, False, True, AutoBattleState.AUTO)
+    blind = BattleObservation(
+        False, False, False, True, AutoBattleState.MANUAL, auto_point=(1690, 96),
+    )
+    result = replace(blind, auto_state=AutoBattleState.UNKNOWN, auto_point=None, result_visible=True)
+    frames = ([auto, auto] if after_entry else []) + [blind, blind, result, result]
+    supervisor, gate, observe, clicks, logs, diagnostics = make_supervisor(frames)
+    assert supervisor.run(observe, cycle=1) is BattleOutcome.RESULT_REACHED
+    assert clicks == []
+    assert diagnostics == []
+    assert any("阶段=战斗 状态=已进入" in line for line in logs) is after_entry
+    assert not gate.locked

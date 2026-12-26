@@ -53,7 +53,6 @@ from auto_game_unified.games.epic7.battle_controls import (
     battle_scene_visible_content,
     observe_battle_controls,
     observe_battle_controls_content,
-    resolve_auto_state,
 )
 from auto_game_unified.games.epic7.evidence.common import EvidenceProfile
 from auto_game_unified.games.epic7.evidence.tower import (
@@ -731,11 +730,12 @@ class TowerStateMachine:
                     return target
             return None
         if action.name == "enable-auto-battle":
-            # 自动战斗开启后这个图标会消失；用「图标没了但仍在局内」判成功。
-            if (
-                self._locate(screen, "auto_off") is None
-                and self._battle_visible(screen)
-            ):
+            # 自动开启必须看到自动头像布局；技能暂时隐藏图标不是开启成功。
+            controls = (
+                observe_battle_controls_content(screen) if self._content_pixels
+                else observe_battle_controls(screen)
+            )
+            if controls is BattleControls.AUTO_CONTROLS:
                 return TowerState.BATTLE
             return None
         if action.name in ("battle-start", "confirm-battle-guide", "restore-heroes"):
@@ -926,16 +926,13 @@ class TowerStateMachine:
         controls = observe_battle_controls(screen)
         auto = locate("auto_off")
         auto_score = "无" if auto is None else f"{auto.score:.4f}"
-        # 布局强证据与图标弱证据的合并见 `resolve_auto_state`。
-        resolved = resolve_auto_state(controls, auto is not None)
+        resolved = controls
         auto_state = {
             BattleControls.AUTO_CONTROLS: AutoBattleState.AUTO,
             BattleControls.MANUAL_CONTROLS: AutoBattleState.MANUAL,
             BattleControls.TRANSITION: AutoBattleState.UNKNOWN,
         }[resolved]
         auto_evidence = f"布局={controls.value} 自动关图标={auto_score}"
-        if resolved is not controls:
-            auto_evidence += " 来源=右上角自动关闭图标"
         progressing = valid_game_frame(screen) and meaningful_change(
             previous_screen, screen
         )
@@ -1081,7 +1078,10 @@ class TowerStateMachine:
                     return None
                 raise UnrecognizedScreen("月塔原图战斗画面未获得明确布局证据")
             auto_off = self._locate(screen, "auto_off")
-            if auto_off is not None:
+            if (
+                auto_off is not None
+                and observe_battle_controls(screen) is BattleControls.MANUAL_CONTROLS
+            ):
                 if self.auto_click_attempted:
                     return None
                 self.auto_click_attempted = True

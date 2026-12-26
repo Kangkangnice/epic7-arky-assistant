@@ -37,6 +37,7 @@ from auto_game_unified.core.failure_history import freeze_before_retry, operatio
 from auto_game_unified.core.supervisor import StableObservation
 from auto_game_unified.core.visual_geometry import hsv_fraction
 from auto_game_unified.games.epic7.shared_text import confirm_text_template
+from auto_game_unified.games.epic7.unknown_screen import LobbySpectatorWake
 from auto_game_unified.games.epic7.evidence.labyrinth_stone import (
     REFERENCE_SIZE,
     REGIONS as LABYRINTH_REGIONS,
@@ -202,17 +203,19 @@ def return_home_v2(
     道理 —— 一套判据全项目只该有一处，抄第二份迟早漂移。**退出确认框尤其要交给它**：
     那种框上按 ESC 等于「确认退出」，会把游戏真的退掉。
 
-    ``stop_probe`` 是「接力」钩子，语义与老流程**完全一致**（每确认一帧稳定画面
-    就问一次，返回 True 就当场停下、把这一帧交还调用方）。它必须排在**所有动作之前**
-    —— 排在后面的话，一个认不出页面的接力点会被 ESC 先按掉。
+    ``stop_probe`` 是「接力」钩子。大厅已确认时不执行探针；其余稳定页面在明确
+    路障处理后检查接力点。命中即交还当前画面。
 
-    画面有效且连续判页稳定后，若没有可用的点击动作，按一次 ESC 并重新观察。
+    开局允许接力且有效画面仍未知时，在所有明确动作均未识别的情况下只点击中心一次。
+    此后只观察，等待确认大厅或明确接力点；未能确认时按现有预算停止。
+    无接力资格或已识别其他页面时保留原返回动作。
 
     返回「到家」的那一帧（或者接力命中的那一帧）。
     """
     runtime.log("模式=导航 目标=大厅 流程=v2 状态=开始")
     back_count = 0
     invalid_count = 0
+    waiting_resume = False
     # 只为了让「120 秒超时」那条报错说清**最后停在哪一页** —— 没有这个，
     # 事故报告里就只剩「超过 120 秒」五个字，跟 8 行一模一样的动作日志对不上。
     last_observed = ""
@@ -246,23 +249,33 @@ def return_home_v2(
 
     while True:
         if runtime.now() - started_at >= _OBSERVATION_SECONDS:
+            if waiting_resume:
+                diagnostic = _save(runtime, "opening_resume_unconfirmed")
+                raise SceneEvidenceUnconfirmed(
+                    f"开局接力待确认超过 {_OBSERVATION_SECONDS:.0f} 秒；"
+                    f"未确认大厅或接力点，已保存诊断 {diagnostic}"
+                )
             diagnostic = _save(runtime, "return_home_v2_timeout")
             raise RuntimeError(
                 f"返回首页失败：超过 {_OBSERVATION_SECONDS:.0f} 秒仍未回到大厅"
                 f"（最后一帧认作页面={last_observed or '未知'}）；"
                 f"已保存诊断 {diagnostic}"
             )
-        screen = runtime.capture()
+        # 一次探测后暂停全局弹窗守卫的主动操作，等待明确画面。
+        screen = runtime.capture_unguarded() if waiting_resume else runtime.capture()
         if runtime.diagnostic_dir is not None:
             runtime.save_current_frame(screen)
 
         # 无效游戏帧只等，不执行返回动作；持续无效时退出并保留诊断。
         # 帧有效性与导航层共用，每个有效帧只进行一次判页。
         if not valid_frame(screen):
+            if stop_probe is not None:
+                stable.reset()
             invalid_count += 1
             if invalid_count >= invalid_frame_limit:
                 diagnostic = _save(runtime, "return_home_v2_black_screen")
-                raise RuntimeError(
+                error_type = SceneEvidenceUnconfirmed if waiting_resume else RuntimeError
+                raise error_type(
                     f"返回首页失败：画面持续黑屏或非游戏帧"
                     f"（连续 {invalid_count} 帧）；已保存诊断 {diagnostic}"
                 )
@@ -278,11 +291,11 @@ def return_home_v2(
 
         # ① 大厅 —— **必须第一个问**。大厅右上角也有蓝色四格，晚一步就会去点它。
         #
-        # 正常返回前必须调用已提供的接力探针，供入口检查确认探针参与过判定。
-        # 连续两帧认出大厅才可返回，避免把转场中的大厅交给下一步导航。
+        # 连续两帧认出大厅即返回，不再让路线探针覆写已确认的大厅身份。
         if observed == "lobby" and is_stable:
-            if stop_probe is not None:
-                stop_probe(screen)
+            mark_lobby = getattr(stop_probe, "mark_lobby_confirmed", None)
+            if callable(mark_lobby):
+                mark_lobby()
             runtime.log("模式=导航 流程=v2 页面=大厅 状态=已确认")
             retry_recovered(runtime, "回大厅动作无效")
             return screen
@@ -297,6 +310,18 @@ def return_home_v2(
         # 「回家」全程只有这一处稳定判据，和全项目口径一致，好维护、好扩展。
         if not is_stable:
             runtime.log("模式=导航 流程=v2 状态=等画面稳定 原因=页面身份还在变")
+            sleep(poll_seconds)
+            continue
+
+        # 一次未知画面探测后只等待明确接力点或上方已确认的大厅。
+        # 未知不是战斗证据，也不允许恢复、ESC 或再次点击。
+        if waiting_resume:
+            if stop_probe is not None and observed not in {
+                "friendship_points_popup", "arena_rank_promotion",
+                "story_playing", "story_skip_confirm", "exit_dialog",
+            } and stop_probe(screen):
+                runtime.log("模式=导航 流程=v2 动作=接力点命中 状态=停止返回大厅")
+                return screen
             sleep(poll_seconds)
             continue
 
@@ -453,6 +478,25 @@ def return_home_v2(
                 stable.reset()
                 sleep(poll_seconds)
                 continue
+
+        if (
+            stop_probe is not None
+            and observed == "unknown"
+            and not any((pause_menu, finish, activity_close, notice))
+            and not verifier.is_retired("打开快捷菜单", observed)
+            and not runtime.dry_run
+        ):
+            center = LobbySpectatorWake.CENTER
+            point = center if content_pixels else frame_geometry.to_legacy_point(center)
+            if point is None:
+                raise SceneEvidenceUnconfirmed("开局接力探测点超出游戏内容")
+            waiting_resume = True
+            runtime.log("模式=导航 流程=v2 动作=探测未知画面 次数=1/1 状态=待确认接力")
+            with operation_basis(runtime, screen):
+                runtime.click(point, "opening-resume-probe", content_pixels=content_pixels)
+            stable.reset()
+            sleep(poll_seconds)
+            continue
 
         # 未找到可用返回动作：按一次 ESC，重新观察后再决定下一步。
         back_count = verifier.press_esc(back_count, observed, screen, "兜底")

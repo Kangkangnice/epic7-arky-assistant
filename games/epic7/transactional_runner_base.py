@@ -674,6 +674,18 @@ class TransactionalRunnerBase:
                 self._close_out()
                 return self.machine.completed_cycles
             except UnrecognizedScreen as error:
+                if (
+                    self._SETTLED_BATTLE_STATE is not None
+                    and state_before is self._SETTLED_BATTLE_STATE
+                    and getattr(self.machine, "resumed_from", None) is state_before
+                ):
+                    # 接力已经确认局内；此帧可能正隐藏 UI。交监督等待原有结算，
+                    # 不启用普通未知页面唤醒，也不因此建立开战授权。
+                    self._run_committed_battle(cycle=self.machine.completed_cycles + 1)
+                    state_started = self.now()
+                    stable.reset()
+                    conclusion_gate.reset()
+                    continue
                 freeze_before_retry(self.runtime, "页面识别异常", f"页面识别异常：{error}")
                 if (
                     isinstance(error, UnknownPage)

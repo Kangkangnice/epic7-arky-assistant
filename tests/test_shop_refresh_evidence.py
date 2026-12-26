@@ -841,3 +841,52 @@ def test_shelf_layout_uses_fixed_green_button_phase_on_both_backends(
     assert shelf_layout(legacy) == expected
     assert shelf_layout(render_view(legacy), content_pixels=True) == expected
 
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("shop_top_live", "top"),
+        ("shop_bottom_live", "bottom"),
+        ("covenant_purchased_row_live_20260831", "top"),
+        ("mystic_purchased_row_live_20260831", "bottom"),
+        ("friendship_purchased_row_scrolled_live_20261111", "bottom"),
+        ("refresh_confirm_live", None),
+        ("shop_frame_blackout_pc_live_20261126", None),
+    ],
+)
+def test_complete_fixed_shop_slots_on_real_archive(backend, name, expected):
+    observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
+    legacy = _screen(name)
+    assert observer.observe(legacy).complete_layout == expected
+    assert observer.observe(render_view(legacy), content_pixels=True).complete_layout == expected
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize(("name", "layout"), [("shop_top_live", "top"), ("shop_bottom_live", "bottom")])
+def test_complete_shop_slots_accept_sold_controls_but_reject_missing_slot(backend, name, layout):
+    observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
+    raw = render_view(_screen(name)).copy()
+    sold = render_view(_screen("mystic_purchased_row_live_20260831"))
+    slots = shop_evidence.SHELF_SLOTS[layout]
+    # Controlled construction uses only an actual 0/1 control from the archive;
+    # it is a detector test, not a claim of an observed all-sold session.
+    for y in slots:
+        raw[y - 67:y + 14, 1590:1870] = sold[533:614, 1590:1870]
+    observation = observer.observe(raw, content_pixels=True)
+    assert observation.page is ShopPage.SHOP
+    assert observation.complete_layout == layout
+    raw[slots[-1] - 90:slots[-1] + 35, 1500:] = 0
+    assert observer.observe(raw, content_pixels=True).complete_layout is None
+
+
+@pytest.mark.parametrize("name", ["secret_shop_page_pc_20261104_072013", "secret_shop_page_pc_20261104_072146",
+                                  "secret_shop_page_pc_20261104_072304", "shop_refresh_unknown_pc_live_20261106"])
+def test_complete_slots_on_pc_actual_archive(name):
+    from auto_game_unified.core.matcher import load_template
+
+    image = load_template(str(PC_FIXTURES / f"{name}.png"))
+    observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, "pc"))
+    expected = "bottom" if "unknown" in name else "top"
+    assert observer.observe(render_view(image), content_pixels=True).complete_layout == expected

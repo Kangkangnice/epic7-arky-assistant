@@ -1882,7 +1882,13 @@ class Epic7Navigator:
             f"置信度={close.score:.3f} 动作={action}"
         )
         with operation_basis(self.runtime, screen):
-            self.runtime.click(close.center, action)
+            raw = self._raw_navigation_capture(screen)
+            point = frame_geometry.to_render_point(close.center) if raw else close.center
+            if point is None:
+                raise RuntimeError(f"全局弹窗[{page_label(observation.name)}]关闭点落在原图之外")
+            self.runtime.click(
+                point, action, **({"content_pixels": True} if raw else {})
+            )
         return True
 
     def _recover_story(
@@ -2301,14 +2307,24 @@ class Epic7Navigator:
                 screen, observation = self._capture()
                 is_stable = stable.update(observation.name)
                 if is_stable and "season_menu" in targets and observation.name in ("unknown", "season_menu"):
-                    if self._raw_navigation_capture(screen):
+                    raw = self._raw_navigation_capture(screen)
+                    if raw:
                         notice = find_season_commission_close(screen, content_render=screen)
                     else:
                         notice = find_season_commission_close(screen)
                     if notice is not None:
                         if commission_close_at is None:
                             with operation_basis(self.runtime, screen):
-                                self.runtime.click(notice.center, "关闭暗影情报商人委托提示")
+                                point = (
+                                    frame_geometry.to_render_point(notice.center)
+                                    if raw else notice.center
+                                )
+                                if point is None:
+                                    raise SharedNoticeCloseUnconfirmed("暗影情报商人委托提示关闭点落在原图之外")
+                                self.runtime.click(
+                                    point, "关闭暗影情报商人委托提示",
+                                    **({"content_pixels": True} if raw else {}),
+                                )
                             commission_close_at = self.now()
                         elif self.now() - commission_close_at >= self._COMMISSION_CLOSE_TIMEOUT_SECONDS:
                             raise SharedNoticeCloseUnconfirmed("暗影情报商人委托提示点击关闭后仍在，已停止输入")

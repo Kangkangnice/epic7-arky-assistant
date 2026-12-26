@@ -1,4 +1,5 @@
 """Archived Tower battle detection on the explicit original-frame shadow path."""
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -176,7 +177,14 @@ def test_original_tower_team_actions_preserve_overlay_priority(machine, name, ex
     frame = read_tower(name)
     original = geometry.render_view(frame)
     action = native.next_action(original)
-    assert action == legacy.next_action(frame)
+    expected_legacy = legacy.next_action(frame)
+    assert action == (
+        None if expected_legacy is None else replace(
+            expected_legacy,
+            point=geometry.to_render_point(expected_legacy.point),
+            content_pixels=True,
+        )
+    )
     assert action is not None and action.name == expected
     if name != "team":
         start = legacy.next_action(read_tower("team"))
@@ -197,7 +205,14 @@ def test_original_tower_stamina_requires_three_atoms_and_preserves_no_purchase_b
         machine.templates, initial_state=tower.TowerState.TEAM, content_pixels=True,
     )
     assert native._stamina_shortage(original) == legacy._stamina_shortage(old) is True
-    assert native.next_action(original) == legacy.next_action(old)
+    expected_legacy = legacy.next_action(old)
+    assert native.next_action(original) == (
+        None if expected_legacy is None else replace(
+            expected_legacy,
+            point=geometry.to_render_point(expected_legacy.point),
+            content_pixels=True,
+        )
+    )
     native.stamina_budget = StaminaBudget(enabled=False)
     with pytest.raises(tower.StaminaShortage):
         native.next_action(original)

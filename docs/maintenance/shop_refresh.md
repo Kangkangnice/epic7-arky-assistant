@@ -124,7 +124,7 @@ flowchart TD
 | 模拟器原始帧试验 | 用无损像素减少 PNG 编码解码耗时 | 模拟器秘密商店首帧直接 Raw，其他路线默认 PNG；Raw 每帧和路线输入都复核同一传输、启动实例、前台游戏窗口会话、显示器；身份不明停止，仅获取失败或格式不兼容回退同源 PNG，禁止换目标 |
 | 同行控件更严格匹配 | 区分购买提示层图标和实际货架，减少跨行误匹配 | 商品模板分数与报价不变；无同行购买或售罄控件的单独图标不属于货架行，按非货架候选忽略 |
 
-**公共代码边界**：共享取图计时、原有调用兼容的可选入口可以用于专项观测，但不构成修改公共默认规则的许可。商店短文字 OCR 使用独立缓存配置，轻量弹窗及 Raw 输入只在商店运行阶段启用；其他调用方继续使用原公共行为。 视口记录的前导空格、完全重复项去重、方向 0/1/3 及已绑定显示器复核仅由商店显式启用；不按品牌分支，公共同会话调用维持原方向及判据。PC/ADB 取图公共文件须与最新主线逐项合并核验。无关路线须保持原行为；共享技术缺陷的独立修复需另行登记和验证，不得借提速专项强制迁移。专项有未完成的安全条件时不得视为已批准的放行例外。
+**公共代码边界**：共享取图计时、原有调用兼容的可选入口可以用于专项观测，但不构成修改公共默认规则的许可。商店短文字 OCR 使用独立缓存配置，轻量弹窗及 Raw 输入只在商店运行阶段启用；其他调用方继续使用原公共行为。 公共同会话统一归一化视口前导空格与完全重复项，并校验方向 0/1/3、1920×1080 横屏及显示器身份，不按模拟器品牌分支。PC/ADB 取图公共文件须与最新主线逐项合并核验。无关路线须保持原行为；共享技术缺陷的独立修复需另行登记和验证，不得借提速专项强制迁移。专项有未完成的安全条件时不得视为已批准的放行例外。
 
 ### 专用开关、调用边界与验收入口
 
@@ -133,7 +133,7 @@ flowchart TD
 | 选择或入口 | 秘密商店运行期 | 其他路线及进出店导航 | 规范与回归 |
 | --- | --- | --- | --- |
 | `ModeSpec.emulator_raw_capture_trial_env` / `EPIC7_SHOP_ADB_RAW_TRIAL` | 仅模拟器实跑注册，未设置或 1 时直接 Raw；0 关闭 | 未登记；公共 PNG（PC 公共 WGC） | `test_main_story.py` |
-| `shop_trial=True`、`capture_shop_trial` / `click_shop_trial` 等 | 同源 Raw 与已绑定 PNG、商店专用视口与输入复核 | 默认 False；公共同会话判据、PNG 和输入保持原义 | `test_emulator_adb.py`、`test_content_target.py` |
+| `shop_trial=True`、`capture_shop_trial` / `click_shop_trial` 等 | 同源 Raw 与已绑定 PNG、公共视口及商店输入复核 | 默认 False；使用公共视口判据、PNG 和普通输入 | `test_emulator_adb.py`、`test_content_target.py` |
 | `prefer_white_mask`、`shop_fast_literal` | 商店 PC 共享标签及轻量日期/登录标题显式选择，短文字引擎独立缓存 | 默认 False；公共 OCR 构造、表示和回退不变 | `test_vision_ocr.py`、`test_global_popups.py` |
 | `popup_guard_light` / `popup_full_check_pending` | 首次商店抓帧完整检查，随后只检查登记的四类；Runner 的作用域结束即关闭 | 默认 False；正常离店、异常退出及其他路线调用完整守卫 | `test_global_popups.py`、`test_shop_refresh_runner.py` |
 | `ShopRefreshRunner._wait_after_frame`、单次货架帧交接、未动帧跳过识别 | 仅本路线节省重复取图、识别和轮询等待，交易成功仍需相应证据 | 原公共重试账本、轮询与视觉判定不变 | `test_shop_refresh_runner.py`、`test_runtime.py` |

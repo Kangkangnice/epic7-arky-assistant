@@ -7,9 +7,12 @@ import socket
 import subprocess
 from pathlib import Path
 from time import perf_counter
-from typing import Callable
+from typing import Callable, TYPE_CHECKING
 
 from .environment_trace import note
+
+if TYPE_CHECKING:
+    from adbutils import AdbClient, AdbDevice
 
 # Match only the explicitly supported read-only queries. Mutating commands and
 # binary capture always use the original transport.
@@ -49,7 +52,7 @@ def verify_adbutils_installation() -> str:
     return __version__
 
 
-def _existing_client(port: int):
+def _existing_client(port: int) -> AdbClient:
     # The pinned library's default connection retries by starting an adb server.
     # Override only that hook: no alternate executable and no implicit server
     # startup/restart. All ADB framing and shell protocol remain in adbutils.
@@ -91,8 +94,8 @@ class DetectionRunner:
         self._disabled = port is None and any(os.environ.get(key) for key in (
             "ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_ADB_SERVER_PORT", "ANDROID_ADB_SERVER_HOST",
         ))
-        self._client = None
-        self._devices = {}
+        self._client: AdbClient | None = None
+        self._devices: dict[str, AdbDevice | None] = {}
 
     def __call__(self, adb: Path, args: list[str], *, timeout: float | None = None) -> subprocess.CompletedProcess:
         command = _read_only_shell(args)

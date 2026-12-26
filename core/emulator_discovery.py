@@ -6,6 +6,7 @@ are hints and must be corroborated by live local listener ownership.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -370,7 +371,7 @@ def reported_ports(processes: Mapping[str, set[Path]]) -> dict[str, set[Reported
                     ports.update(_ldplayer_report(query(tool, ("list2",))))
                 else:
                     found = _mumu_manager_ports(query(tool, ("info", "--vmindex", "all")),
-                                                lambda: query(tool, ("adb", "--vmindex", "all")))
+                                                partial(query, tool, ("adb", "--vmindex", "all")))
                     root = _mumu_install_root(tool, executables)
                     if root is not None:
                         ports.update(ReportedPort(port, install_root=root) for port in found)

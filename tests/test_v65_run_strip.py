@@ -31,7 +31,7 @@ def test_compact_strip_shows_current_status_and_processed_routes(qt_app):
         qt_app.processEvents()
         panel = runner.panel
         available = qt_app.primaryScreen().availableGeometry()
-        assert panel.size().toTuple() == (140, 164)
+        assert panel.size().toTuple() == (130, 164)
         assert panel.frameGeometry().bottomRight().toTuple() == (
             available.right() - 88, available.bottom() - 26,
         )
@@ -55,6 +55,7 @@ def test_compact_strip_shows_current_status_and_processed_routes(qt_app):
         assert panel.findChild(QLabel, "runStripCount") is None
         assert panel._current_ring.size().toTuple() == (38, 38)
         assert panel._total_ring.size().toTuple() == (50, 50)
+        assert panel._total_ring.x() - (panel._current_ring.x() + panel._current_ring.width()) == 9
         assert panel._total_ring.accessibleDescription() == "1/2"
         runner.note_line("每日任务进度：world_boss units 1 2")
         assert panel._current_ring.accessibleDescription() == "50%"
@@ -105,7 +106,7 @@ def test_companion_actions_appear_on_hover_and_drag_persists(qt_app, monkeypatch
     monkeypatch.setattr(brand, "motion_enabled", lambda: False)
     screen = qt_app.primaryScreen().availableGeometry()
     origin = screen.topLeft() + QPoint(30, 60)
-    if QRect(origin, QSize(140, 164)).contains(QCursor.pos()):
+    if QRect(origin, QSize(130, 164)).contains(QCursor.pos()):
         origin += QPoint(160, 0)
     runner = FloatingRunner(origin.toTuple())
     actions = []
@@ -127,7 +128,7 @@ def test_companion_actions_appear_on_hover_and_drag_persists(qt_app, monkeypatch
         qt_app.processEvents()
         assert bubble.isVisible()
         assert button.isVisible()
-        assert bubble.pos() == origin + QPoint(120, -18)
+        assert bubble.pos() == origin + QPoint(110, -18)
         QTest.mouseMove(bubble, QPoint(30, 26))
         QTest.qWait(200)
         assert bubble.isVisible()
@@ -191,12 +192,12 @@ def test_drag_clamps_to_the_target_screens_work_area(qt_app, monkeypatch):
         runner.show_strip()
         runner.panel.drag_moved.emit(QPoint(-100, 440), QPoint(-25, 450))
         runner.panel.drag_finished.emit()
-        assert runner.panel.pos() == QPoint(-140, 316)
+        assert runner.panel.pos() == QPoint(-130, 316)
         assert screen.availableGeometry().contains(runner.panel.frameGeometry())
 
         runner.hide_all()
         runner.show_strip()
-        assert runner.panel.pos() == QPoint(-140, 316)
+        assert runner.panel.pos() == QPoint(-130, 316)
     finally:
         runner.hide_all()
         runner.animation.stop()

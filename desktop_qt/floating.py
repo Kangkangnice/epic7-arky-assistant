@@ -26,7 +26,7 @@ from auto_game_unified.desktop.run_progress import (
 from auto_game_unified.desktop_qt import brand
 from auto_game_unified.desktop_qt.mascot import ArkyAnimation, ArkyMascot
 
-STRIP_WIDTH = 140
+STRIP_WIDTH = 130
 STRIP_HEIGHT = 164
 _RIGHT_GAP = 88
 _BOTTOM_GAP = 26
@@ -76,16 +76,16 @@ _FRAME_ART = """
   <path d="{outline}" stroke="{rim}" stroke-width=".8" fill="url(#face)"/>
 </g>
 """
-_PLAQUE_OUTLINE = "M31 5H109Q134 5 134 30V101Q134 126 109 126H31Q6 126 6 101V30Q6 5 31 5Z"
+_PLAQUE_OUTLINE = "M31 5H99Q124 5 124 30V101Q124 126 99 126H31Q6 126 6 101V30Q6 5 31 5Z"
 _PLAQUE_TRIM = """
 <g fill="{accent}" stroke="#604c40" stroke-width=".65">
-  <path d="M6 24L10 30L6 36L2 30Z M134 24L138 30L134 36L130 30Z"/>
-  <path d="M49 126H64L70 122L76 126H91L76 127L70 130L64 127Z"/>
+  <path d="M6 24L10 30L6 36L2 30Z M124 24L128 30L124 36L120 30Z"/>
+  <path d="M44 126H59L65 122L71 126H86L71 127L65 130L59 127Z"/>
 </g>
-<path fill="#fff6d0" d="M6 26L7 30L6 32L4 30Z M134 26L135 30L134 32L132 30Z"/>
-<path fill="none" stroke="{accent}" stroke-width="1.5" stroke-linecap="round" d="M11 104Q13 119 29 121M129 104Q127 119 111 121"/>
-<path fill="none" stroke="#b9d3e8" stroke-opacity="0.84" stroke-width="2.6" stroke-linecap="round" d="M120.26 12.89Q124.70 15.28 126.75 20.05"/>
-<circle cx="128.06" cy="24.59" r="1.65" fill="#b9d3e8" fill-opacity="0.8"/>
+<path fill="#fff6d0" d="M6 26L7 30L6 32L4 30Z M124 26L125 30L124 32L122 30Z"/>
+<path fill="none" stroke="{accent}" stroke-width="1.5" stroke-linecap="round" d="M11 104Q13 119 29 121M119 104Q117 119 101 121"/>
+<path fill="none" stroke="#b9d3e8" stroke-opacity="0.84" stroke-width="2.6" stroke-linecap="round" d="M110.26 12.89Q114.70 15.28 116.75 20.05"/>
+<circle cx="118.06" cy="24.59" r="1.65" fill="#b9d3e8" fill-opacity="0.8"/>
 """
 _BUBBLE_QSS = """
 QPushButton {
@@ -536,7 +536,7 @@ class RunPanel(QWidget):
         self._current_ring = _ProgressRing(self, 38, "当前任务进度")
         self._current_ring.move(19, 109)
         self._total_ring = _ProgressRing(self, 50, "总路线处理进度")
-        self._total_ring.move(76, 101)
+        self._total_ring.move(66, 101)
         for widget in (self._mascot, self._icon, self._title):
             widget.setAttribute(Qt.WA_TransparentForMouseEvents)
 
@@ -556,7 +556,7 @@ class RunPanel(QWidget):
         if palette != self._palette:
             self._palette = palette
             paths = _FRAME_ART.format(outline=_PLAQUE_OUTLINE, rim=rim) + _PLAQUE_TRIM.format(accent=accent)
-            self._plaque = _svg("0 0 140 132", paths)
+            self._plaque = _svg(f"0 0 {STRIP_WIDTH} 132", paths)
             self._title.setStyleSheet(f"color: {title}; font-size: 12px; font-weight: 700;")
 
         if progress.active_mode:
@@ -572,7 +572,7 @@ class RunPanel(QWidget):
         self._title.setToolTip(notice)
         self._icon.setVisible(not notice)
         icon_width = 0 if notice else 26
-        line = self._title.fontMetrics().elidedText(line, Qt.ElideLeft if notice else Qt.ElideRight, 124 - icon_width)
+        line = self._title.fontMetrics().elidedText(line, Qt.ElideLeft if notice else Qt.ElideRight, STRIP_WIDTH - 16 - icon_width)
         label_width = self._title.fontMetrics().horizontalAdvance(line)
         x = (STRIP_WIDTH - icon_width - label_width) // 2
         self._icon.move(x, 73)

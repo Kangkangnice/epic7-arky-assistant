@@ -108,6 +108,7 @@ _TEXT_FALLBACK_ATOMS = frozenset({
     "sss_material_warning_title",
     "imprint_result_title",
     "transmit_reward_title",
+    "transmit_reward_close",
 })
 
 _REGION_FOR_TEMPLATE = {

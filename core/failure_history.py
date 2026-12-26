@@ -451,11 +451,18 @@ def _bounded_incident(metadata: dict, entries: dict[str, bytes], limit: int) -> 
 @contextmanager
 def operation_basis(runtime: "Runtime", screen: "np.ndarray | None") -> Iterator[None]:
     history = getattr(runtime, "failure_history", None)
-    if isinstance(history, FailureHistory) and screen is not None:
-        with history.operation_basis(screen):
+    bind = getattr(runtime, "bind_operation_basis", None)
+    try:
+        if bind is not None:
+            bind(screen)
+        if isinstance(history, FailureHistory) and screen is not None:
+            with history.operation_basis(screen):
+                yield
+        else:
             yield
-    else:
-        yield
+    finally:
+        if bind is not None:
+            bind(None)
 
 
 def freeze_before_retry(runtime: "Runtime", reason: str, detail: str = "") -> None:

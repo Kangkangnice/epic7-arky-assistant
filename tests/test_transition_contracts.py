@@ -145,6 +145,12 @@ class CurrentDecisionRetryTests(unittest.TestCase):
         )
         self.assertEqual([((10, 10), "open")], self._clicks_for(current))
 
+    def test_changed_coordinate_space_blocks_retry(self):
+        changed = FakeAction(
+            "open", source_page="source", target_pages=("target",), content_pixels=True
+        )
+        self.assertEqual([((10, 10), "open")], self._clicks_for(changed))
+
     def test_same_current_action_retries_at_current_coordinate(self):
         current = FakeAction(
             "open", point=(20, 30), source_page="source", target_pages=("target",)

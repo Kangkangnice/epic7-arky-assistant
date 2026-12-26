@@ -524,6 +524,7 @@ def raw_shop_scroll_difference(before: np.ndarray, after: np.ndarray) -> float:
     return cv2.norm(a, b, cv2.NORM_L1) / a.size
 
 
+# 秘密商店在册货位数量（离线标定三段存档 2026-09-14：顶→底覆盖 6 个连续货位）。
 def changed_shop_rows(
     left: tuple[str, ...], right: tuple[str, ...]
 ) -> tuple[int, int]:

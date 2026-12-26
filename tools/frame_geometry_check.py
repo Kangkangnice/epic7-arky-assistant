@@ -136,7 +136,7 @@ def _lobby_battle_candidate(legacy: np.ndarray, content: np.ndarray) -> dict:
     }
 
 
-def _read_only_navigator(backend: str, *, battle_content_pilot: bool):
+def _read_only_navigator(backend: str, *, battle_content_pilot: bool, raw: bool = False):
     """Use production navigation without a capture or an input channel."""
     from auto_game_unified.core.runtime import Runtime
     from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
@@ -149,7 +149,8 @@ def _read_only_navigator(backend: str, *, battle_content_pilot: bool):
     templates = resolve_template_dir(root, backend)
     loaded = build_navigation_templates(templates)
     runtime = Runtime(forbidden, forbidden, swipe=forbidden, wake=forbidden,
-                      back=forbidden, emit=lambda _: None)
+                      back=forbidden, emit=lambda _: None,
+                      raw_landscape_capture=raw, landscape_input_is_content=raw)
     return Epic7Navigator(
         loaded, runtime, template_root=templates, battle_content_pilot=battle_content_pilot,
     )
@@ -338,6 +339,14 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
                 "recognition_backend": backend, "verified_point_in_content": None}
     with matching_backend(backend):
         navigator = _read_only_navigator(backend, battle_content_pilot=False)
+        # The compatibility shadow below is not the default native runtime.
+        # Exercise its actual raw-capture branch as a separate read-only consumer.
+        production = _read_only_navigator(backend, battle_content_pilot=True, raw=True)
+        production_page = production.observe(render)
+        production_match = (
+            production._locate(render, "lobby_battle", lobby_text_fallback=True)
+            if production_page.name == "lobby" else None
+        )
         native = locate_battle_in_render(render, navigator.templates.lobby_battle)
         # For raw input the baseline alone needs a padded frame. The native
         # detection above completes before this frame even exists.
@@ -374,6 +383,7 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
         point = (x + dx, y + dy)
         return list(point) if geometry.is_content_point(point) else None
 
+    production_point = comparison_point(summarize(production_match, is_legacy=False))
     if normal_page != shadow_page:
         status = "native_page_disagrees"
     elif page != "lobby":
@@ -390,10 +400,20 @@ def inspect_native_lobby_battle(frame: np.ndarray, *, backend: str) -> dict:
     else:
         verified = comparison_point(old)
         status = "same_fallback_and_point" if verified is not None else "no_confirmed_target"
+    # Preserve previous diagnostics, but never present a verified coordinate
+    # if the actual default route reader classifies the page or point differently.
+    if status in (
+        "same_standard_anchor", "same_fallback_and_point", "not_on_lobby", "no_confirmed_target",
+    ) and (
+        production_page.name != page or production_point != (verified or standard_point)
+    ):
+        status = "default_raw_disagrees"
+        verified = standard_point = None
     return {
         "mode": "read_only", "status": status, "input_domain": input_domain,
         "observations": 1, "recognition_backend": backend, "legacy_page": page,
         "shadow_page": shadow_page.name, "page_matches_reference": normal_page == shadow_page,
+        "default_raw_page": production_page.name, "default_raw_point_in_content": production_point,
         "raw_lobby_anchor_score": raw_lobby_anchor_score,
         "legacy_candidate": old, "native_evidence": trial,
         "native_standard_evidence": summarize(native_standard, is_legacy=True),
@@ -577,6 +597,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2 if report["status"] in {
                 "incompatible_historical_padding", "native_disagrees",
                 "native_page_disagrees", "native_standard_disagrees", "native_battle_disagrees",
+                "default_raw_disagrees",
                 "native_lobby_anchors_disagree",
                 "native_tower_frame_disagrees",
             } else 0

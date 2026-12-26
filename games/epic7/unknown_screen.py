@@ -183,8 +183,8 @@ class LobbySpectatorWake:
     最多两次；调用方重新识别大厅才算成功，不以点击发出作为成功。
     """
 
-    # 安全区：真机观赏模式帧上这点落在角色立绘中央、没有任何按钮；与远征唤醒
-    # (1000, 600) 同一坐标。观赏模式下点任意处都会退出展示、恢复完整 UI。
+    # 安全区：1920×1080 原图内容坐标下落在角色立绘中央、没有任何按钮；
+    # 与远征唤醒 (1000, 600) 同一处；观赏模式下点任意处都会退出展示、恢复完整 UI。
     CENTER = (1000, 600)
     MAX_ATTEMPTS = 2  # 与远征 wake-campfire-ui 一致
 
@@ -250,7 +250,9 @@ class LobbySpectatorWake:
             self.runtime.save_diagnostic(
                 f"lobby_spectator_before_click_{self._attempts}", screen
             )
-        self.runtime.click(self.CENTER, "唤醒大厅观赏模式")
+        self.runtime.click(
+            self.CENTER, "唤醒大厅观赏模式", **({"content_pixels": True} if content else {}),
+        )
         self.runtime.log(
             f"页面=大厅观赏模式 状态=点击中心安全区退出展示 "
             f"次数={self._attempts}/{self.max_attempts} 坐标={self.CENTER} "

@@ -52,7 +52,7 @@ from auto_game_unified.games.epic7.community_numbers import Readout, read_pair
 from auto_game_unified.games.epic7.evidence.community_entry import locate_original_web_community
 from auto_game_unified.games.epic7.preview_state import restore as restore_state
 from auto_game_unified.games.epic7.preview_state import snapshot as snapshot_state
-from auto_game_unified.games.epic7.route_action import RouteAction
+from auto_game_unified.games.epic7.route_action import RouteAction, coordinate_kwargs
 from auto_game_unified.games.epic7.runner_base import NOT_STABLE, ModeRunnerBase
 
 # 竖屏基准画布坐标；横屏入口另行注明。
@@ -1098,6 +1098,7 @@ class CommunityStateMachine:
         未确认不代表点击无效，等待或按当前入口预算处理。
         """
         entry_point = WEB_COMMUNITY_ENTRY
+        original_entry = False
         if (
             self._original_web_entry is not None
             and self.state in (CommunityState.WEB_ENTRY, CommunityState.ENTERING)
@@ -1107,6 +1108,7 @@ class CommunityStateMachine:
                 self.last_reason = "未确认网页活动列表上的游戏社区入口"
                 return None
             entry_point = point
+            original_entry = True
         if self.state is CommunityState.WEB_ENTRY:
             self.state = CommunityState.ENTERING
             self.last_reason = "网页活动列表上点「游戏社区」，之后模拟器会切成竖屏"
@@ -1116,6 +1118,7 @@ class CommunityStateMachine:
                 source_page="web_activity_list",
                 target_pages=_COMMUNITY_ENTRY_PAGES,
                 reason=self.last_reason,
+                content_pixels=original_entry,
             )
         if self.state is CommunityState.ENTERING:
             # ⚠️ 这里能收到横屏帧，只说明「**此刻**还没转过来」，
@@ -1135,6 +1138,7 @@ class CommunityStateMachine:
                 source_page="web_activity_list",
                 target_pages=_COMMUNITY_ENTRY_PAGES,
                 reason=self.last_reason,
+                content_pixels=original_entry,
             )
         if self.state is CommunityState.RECOVERING:
             # 恢复期间已退回横屏，停止本轮，不重新进入社区。
@@ -2767,6 +2771,7 @@ class CommunityRunner(ModeRunnerBase):
                 end,
                 FEED_TASK_SCROLL_MS,
                 action.name,
+                **coordinate_kwargs(action),
             )
         else:
             super()._perform_action(action)

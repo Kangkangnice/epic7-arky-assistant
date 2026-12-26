@@ -4,7 +4,7 @@ ADB 发现使用有限的厂商安装线索，抓图与输入统一走标准协�
 游戏包名匹配及受支持的画面尺寸。按游戏 PID 和安卓启动标识去重后仍有多个实例则报错。
 既有 MuMu 实测：渲染区 1920x1080、screencap 与 tap 坐标一致、同一实例可暴露多个
 设备号；抓帧约 1.1 秒。品牌无关的协议不等于所有模拟器都已实机验收。
-基准画布与 Epic7Window 一致（1982x1132 / 顶部 52px 偏移）。
+横屏任务使用原始游戏像素，截图和输入须对应同一设备、游戏进程与显示区域。
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
-from time import perf_counter, sleep
+from time import monotonic, perf_counter, sleep
 from typing import Callable, Iterator, TypedDict
 
 import cv2
@@ -29,6 +29,7 @@ import psutil
 from . import frame_geometry
 from .adb_connection import PNG_FILE_BINDING_PATTERN, WINDOW_SESSION_PATTERN, is_loopback_serial
 from .adb_png_recovery import decode_verified_png, recover_png
+from .runtime import SceneEvidenceUnconfirmed
 from .adb_raw_frame import RawFrameError, decode_opaque_rgba_bgr
 from .capture_timing import capture_part
 from .data_paths import data_root
@@ -766,6 +767,7 @@ class AdbEmulatorClient:
         self.boot_identity = ""
         self._render_trial: str | None = None
         self._render_trial_target: AdbContentTarget | None = None
+        self._render_trial_frame_started_at: float | None = None
         self._png_file_target: AdbContentTarget | None = None
         self._last_png_recovery_method = ""
 
@@ -951,13 +953,23 @@ class AdbEmulatorClient:
         """The shop-only capture and input target; never used by other routes."""
         return self._render_trial_target
 
+    def shop_trial_has_unbound_png_fallback(self) -> bool:
+        """An already-selected ordinary PNG path carries no shop target."""
+        return self._render_trial == "png" and self._render_trial_target is None
+
+    def shop_trial_frame_started_at(self) -> float | None:
+        """Start time of the exact returned bound shop sample, not the calibration batch."""
+        return self._render_trial_frame_started_at
+
     def _shop_png(self, target: AdbContentTarget) -> np.ndarray:
+        started = monotonic()
         frame, actual = self.capture_content_target(target, shop_trial=True)
         # First-frame RAW transport failure may leave only transport/boot/package
         # bound. PNG must perform its own guarded capture and bind the window.
         if (target.physical_display or target.window_session) and actual != target:
             raise RuntimeError("秘密商店取图目标变化，停止运行")
         self._render_trial_target = actual
+        self._render_trial_frame_started_at = started
         return frame
 
     def capture_render_trial(
@@ -965,6 +977,7 @@ class AdbEmulatorClient:
     ) -> np.ndarray:
         """Shop-only direct lossless RAW, with same-target PNG on capture failure."""
         check_stop()
+        self._render_trial_frame_started_at = None
         target = self._render_trial_target
         if target is None:
             # The first RAW capture binds the physical display and exact window
@@ -991,6 +1004,7 @@ class AdbEmulatorClient:
         return frame
 
     def _raw_trial_frame(self, target: AdbContentTarget) -> np.ndarray:
+        started = monotonic()
         try:
             with capture_part("adb_guarded", transport="同会话原始帧"):
                 result = self._run_content_target(
@@ -1012,7 +1026,9 @@ class AdbEmulatorClient:
         if result.stderr:
             raise RawFrameError("模拟器同会话取图失败")
         with capture_part("decode"):
-            return decode_opaque_rgba_bgr(raw, frame_geometry.RENDER_SIZE)
+            frame = decode_opaque_rgba_bgr(raw, frame_geometry.RENDER_SIZE)
+        self._render_trial_frame_started_at = started
+        return frame
 
     def _content_transport(self) -> int:
         result = self._runner(self.adb, ["devices", "-l"])
@@ -1061,7 +1077,7 @@ class AdbEmulatorClient:
             or (target.window_session and not re.fullmatch(WINDOW_SESSION_PATTERN, target.window_session))
             or (not read and not target.window_session)
         ):
-            raise RuntimeError("模拟器的内容目标已变化，已拒绝抓图或输入")
+            raise SceneEvidenceUnconfirmed("模拟器的内容目标已变化，已拒绝抓图或输入")
         # The operation and identity checks share one shell and transport.
         # ADB exec-out does not reliably carry a remote shell exit status.
         guard = (
@@ -1070,7 +1086,7 @@ class AdbEmulatorClient:
             'sum=$(printf "%s" "$boot" | sha256sum) || guard_fail 41; '
             f'[ "${{sum%% *}}" = "{target.boot}" ] || guard_fail 42; '
         )
-        # This pilot only understands one unscaled landscape default display.
+        # Task input requires one unscaled landscape default display.
         # Refuse absent or multiple display/focus records rather than guessing
         # which display was captured or allowing Android to choose the tap target.
         guard += (
@@ -1177,8 +1193,10 @@ class AdbEmulatorClient:
         }
         if marker in stages:
             note("adb_content_guard_rejected", stage=stages[marker])
-            raise RuntimeError(f"模拟器同会话操作失败，校验阶段={stages[marker]}，未重试")
+            raise SceneEvidenceUnconfirmed(f"模拟器同会话操作失败，校验阶段={stages[marker]}，未重试")
         # Do not leak boot identity, script text, or client stderr from this path.
+        if result.returncode in (41, 42, 43, 44, 45, 46):
+            raise SceneEvidenceUnconfirmed("模拟器同会话操作失败，无法确认原模拟器、游戏进程或横屏显示区域，未重试")
         if result.returncode != 0 or (not read and any(
             marker in _output_bytes(result).lower() for marker in _INPUT_FAILURE_MARKERS
         )) or (
@@ -1196,10 +1214,21 @@ class AdbEmulatorClient:
             **_fixed_point_binding_options(fixed_point),
         )
         actual, raw = _bound_content_response(target, result.stdout or b"")
-        if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        # Identity check stays separate from image decoding: a rejected target
+        # can never switch to another capture source.
+        if (target.physical_display or target.window_session) and actual != target:
+            raise SceneEvidenceUnconfirmed("秘密商店取图目标变化，停止运行")
+        with capture_part("decode"):
+            frame = (
+                cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+                if raw.startswith(b"\x89PNG\r\n\x1a\n") else None
+            )
+            if frame is None:
+                recovered = recover_png(raw)
+                frame = recovered[0] if recovered is not None else None
+        if frame is None:
             raise RuntimeError("同会话抓图未返回 PNG")
-        frame = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
-        if frame is None or tuple(frame.shape[1::-1]) != frame_geometry.RENDER_SIZE:
+        if tuple(frame.shape[1::-1]) != frame_geometry.RENDER_SIZE:
             raise RuntimeError("同会话画面不符合横屏内容尺寸")
         return frame, actual
 

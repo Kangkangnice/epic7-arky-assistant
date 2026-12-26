@@ -415,3 +415,19 @@ class RawBattleControlsTests(unittest.TestCase):
                     observe_battle_controls_content(invalid)
                 with self.assertRaisesRegex(ValueError, "raw game RGB frame"):
                     battle_scene_visible_content(invalid)
+
+    def test_route_representative_frames_keep_auto_on_without_manual_reversal(self):
+        cases = (
+            ("epic7_expedition", "battle_auto_already_on_live", BattleControls.AUTO_CONTROLS),
+            ("epic7_expedition", "battle_manual_waiting_live", BattleControls.MANUAL_CONTROLS),
+            ("epic7_repeat", "battle", BattleControls.AUTO_CONTROLS),
+            ("epic7_arena", "battle", BattleControls.MANUAL_CONTROLS),
+            ("epic7_tower", "battle_manual_auto_icon_dead_zone", BattleControls.TRANSITION),
+        )
+        for group, name, expected in cases:
+            with self.subTest(group=group, fixture=name):
+                legacy = load_fixture(group, name)
+                render = frame_geometry.render_view(legacy).copy()
+                self.assertEqual(expected, observe_battle_controls_content(render))
+                if expected is BattleControls.AUTO_CONTROLS:
+                    self.assertEqual(BattleControls.AUTO_CONTROLS, observe_battle_controls(legacy))

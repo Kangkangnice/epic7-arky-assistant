@@ -150,6 +150,8 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "core/pc_window.py": ("pc_window", "content_target", "default_input_guards"),
     "core/window.py": ("window", "content_target", "default_input_guards"),
     "core/emulator_adb.py": ("emulator_adb", "content_target", "default_input_guards"),
+    "core/emulator_discovery.py": ("emulator_discovery", "emulator_adb", "desktop_preflight"),
+    "core/emulator_rules.py": ("emulator_discovery", "emulator_adb", "adb_connection", "desktop_preflight", "desktop_diagnostics"),
     "core/evidence_diagnostics.py": ("evidence_diagnostics", "unicode_paths"),
     "games/epic7/moonlight_theater.py": ("moonlight_theater", "unicode_paths"),
     # 测试共用的夹具读图与缓存（不是 ``test_*.py``，按 prefixes 规则映射不到）。

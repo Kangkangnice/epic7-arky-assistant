@@ -25,6 +25,21 @@ def test_desktop_window_io_consumer_mapping(path, expected):
     assert not warnings
 
 
+@pytest.mark.parametrize(("path", "expected"), [
+    ("core/emulator_discovery.py", {"emulator_discovery", "emulator_adb", "desktop_preflight"}),
+    ("core/emulator_rules.py", {"emulator_discovery", "emulator_adb", "adb_connection",
+                                "desktop_preflight", "desktop_diagnostics"}),
+])
+def test_emulator_discovery_catalog_selects_actual_consumers(path, expected):
+    result = source(path, "RULESET_VERSION = 3", "RULESET_VERSION = 4")
+    assert expected <= result.tests
+    assert not result.unknown and not result.full
+    assert ci.decision(result, "submit") == "targeted"
+    picked, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert {f"test_{name}.py" for name in expected} <= set(picked)
+    assert not warnings
+
+
 def test_removed_adb_dialog_selects_desktop_connection_consumers():
     result = source("desktop_qt/adb_dialog.py", "class AdbConnectionDialog: pass", "")
     assert {"desktop_qt_arky", "desktop_preflight", "desktop_controller", "desktop_session",

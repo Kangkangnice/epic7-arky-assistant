@@ -19,14 +19,21 @@ class AdbHandler(socketserver.StreamRequestHandler):
             command = self.rfile.read(int(header, 16)).decode()
             self.server.commands.append(command)
             if command.startswith("host-serial:") and command.endswith(":features"):
-                content = b"shell_v2"
+                feature_wait = getattr(self.server, "feature_wait", None)
+                if feature_wait is not None:
+                    feature_wait.wait(5)
+                    return
+                content = getattr(self.server, "features", b"shell_v2")
                 self.wfile.write(b"OKAY" + f"{len(content):04x}".encode() + content)
                 return
             if command == "host:version":
-                self.wfile.write(b"OKAY00040029")
+                self.wfile.write(b"OKAY0004" + getattr(self.server, "version", b"0029"))
                 return
             if command.startswith("host:tport:serial:"):
                 self.wfile.write(b"OKAY" + b"\x01" + b"\x00" * 7)
+                continue
+            if command.startswith("host:transport:"):
+                self.wfile.write(b"OKAY")
                 continue
             if command.startswith("shell,v2:"):
                 self.wfile.write(b"OKAY")
@@ -68,6 +75,76 @@ def test_real_adbutils_shell_v2_only_for_readonly(server, tmp_path):
                  ["-s", "emulator-5554", "exec-out", "screencap", "-p"], ["connect", "127.0.0.1:5555"]):
         assert run(adb, args).stdout == b"cli"
     assert len(calls) == 3
+
+
+def test_feature_handshake_timeout_keeps_cli_fallback_bounded(server, tmp_path, monkeypatch):
+    import socket
+
+    adb = tmp_path / "adb.exe"
+    adb.touch()
+    server.feature_wait = threading.Event()
+    original = socket.create_connection
+    requested_timeouts = []
+    calls = []
+
+    class RecordingSocket:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def settimeout(self, value):
+            requested_timeouts.append(value)
+            # Exercise a real socket timeout without waiting seconds in the regression.
+            self.inner.settimeout(0.5)
+
+        def __getattr__(self, name):
+            return getattr(self.inner, name)
+
+    monkeypatch.setattr(socket, "create_connection",
+                        lambda *a, **kw: RecordingSocket(original(*a, **kw)))
+
+    def cli(path, args, **kwargs):
+        calls.append(args)
+        server.feature_wait.set()
+        return subprocess.CompletedProcess(args, 0, b"cli", b"")
+
+    try:
+        run = DetectionRunner(cli, server.server_address[1])
+        cmd = ["-s", "emulator-5554", "shell", "wm density"]
+        other = ["-s", "emulator-5556", "shell", "wm density"]
+        assert run(adb, cmd).stdout == b"cli"
+        assert run(adb, other).stdout == b"cli"
+        assert calls == [cmd, other]
+        assert requested_timeouts == [3.0]
+        assert server.commands == ["host-serial:emulator-5554:features"]
+    finally:
+        server.feature_wait.set()
+
+
+def test_legacy_device_without_shell_v2_keeps_original_cli(server, tmp_path):
+    adb = tmp_path / "adb.exe"
+    adb.touch()
+    server.features = b"cmd"
+    calls = []
+
+    def cli(path, args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, b"Physical density: 280\n", b"")
+
+    cmd = ["-s", "emulator-5554", "shell", "wm density"]
+    run = DetectionRunner(cli, server.server_address[1])
+    assert run(adb, cmd).stdout == b"Physical density: 280\n"
+    assert calls == [cmd]
+    assert server.commands == ["host-serial:emulator-5554:features"]
+
+
+def test_legacy_server_with_shell_v2_uses_transport_without_extra_cli(server, tmp_path):
+    adb = tmp_path / "adb.exe"
+    adb.touch()
+    server.version = b"0028"
+    run = DetectionRunner(lambda *_a, **_kw: pytest.fail("unexpected CLI fallback"), server.server_address[1])
+    result = run(adb, ["-s", "emulator-5554", "shell", "wm density"])
+    assert result.returncode == 0 and result.stdout == b"Physical density: 280\n"
+    assert "host:transport:emulator-5554" in server.commands
 
 
 def test_socket_unavailable_falls_back_without_starting_other_adb(tmp_path, monkeypatch):

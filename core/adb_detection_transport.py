@@ -78,7 +78,7 @@ def _existing_client(port: int) -> AdbClient:
 
         def make_connection(self, timeout=None):
             connection = ExistingConnection(self.host, self.port)
-            connection.conn.settimeout(timeout or 3.0)
+            connection.conn.settimeout(min(timeout or 3.0, 3.0))
             return connection
 
     return ExistingClient(host="127.0.0.1", port=port)

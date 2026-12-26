@@ -52,7 +52,9 @@ class CardSwitchMotionObserver:
     required_settle_frames: int = 3
     content_pixels: bool = False
 
-    _LIST_ZONE = (1450, 200, 532, 780)
+    # 只观察右侧卡片主体，避开立绘边缘、顶部空白与滚动条。
+    # 原图 x=1615..1899, y=275..912；旧画布高度偏移 52。
+    _LIST_ZONE = (1615, 327, 285, 638)
 
     def __post_init__(self) -> None:
         self.phase = MotionPhase.WAITING_DEPARTURE

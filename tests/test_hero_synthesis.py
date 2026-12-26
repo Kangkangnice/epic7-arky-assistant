@@ -106,6 +106,103 @@ def imprint_one_remaining_after_add():
     return screen
 
 
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("raw", [False, True])
+def test_imprint_full_slots_stop_adding_even_if_up_remains(backend, raw):
+    """用真实空槽、已入槽与仍有 Up 的画面构造六槽满页。"""
+    screen = imprint_one_remaining_after_add()
+    x, y, w, h = HeroSynthStateMachine._IMPRINT_SLOT_ZONES[0]
+    filled = screen[y : y + h, x : x + w].copy()
+    for x, y, w, h in HeroSynthStateMachine._IMPRINT_SLOT_ZONES[1:]:
+        screen[y : y + h, x : x + w] = filled
+    if raw:
+        screen = render_view(screen)
+    with matching_backend(backend):
+        m = HeroSynthStateMachine(
+            build_hero_templates(resolve_template_dir(TEMPLATES, backend)), content_pixels=raw
+        )
+        m.state = HeroSynthState.IMPRINT_ADD
+        assert m._imprint_filled_slot_count(screen) == 6
+        assert m._find_up_card(screen) is not None
+        assert m._classify_material_page(screen) is SafetyClass.NON_SSS
+        assert m.next_action(screen) is None
+        action = m.next_action(screen)
+        assert action is not None and action.name == "start_synthesis"
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("raw", [False, True])
+def test_imprint_partial_slots_with_up_still_add_after_repeated_previews(backend, raw):
+    """相同帧的只读预览不能把未满、仍可加料的页面变成合成。"""
+    screen = imprint_one_remaining_after_add()
+    if raw:
+        screen = render_view(screen)
+    with matching_backend(backend):
+        m = HeroSynthStateMachine(
+            build_hero_templates(resolve_template_dir(TEMPLATES, backend)), content_pixels=raw
+        )
+        m.state = HeroSynthState.IMPRINT_ADD
+        assert m._imprint_filled_slot_count(screen) == 1
+        assert m._find_up_card(screen) is not None
+        for _ in range(5):
+            action, _ = m.preview(screen)
+            assert action is not None and action.name.startswith("add_material_")
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("raw", [False, True])
+def test_imprint_material_scores_are_reused_within_one_decision(backend, raw):
+    """整页与每个 Up 行各评分一次；新帧重新评分。"""
+    screen = fixture("imprint_up_cards_no_sss")
+    if raw:
+        screen = render_view(screen)
+    with matching_backend(backend):
+        m = HeroSynthStateMachine(
+            build_hero_templates(resolve_template_dir(TEMPLATES, backend)), content_pixels=raw
+        )
+        m.state = HeroSynthState.IMPRINT_ADD
+        rows = m._up_badge_rows(screen)
+        assert len(rows) == 2
+        with patch.object(m, "_material_page_sss_score", wraps=m._material_page_sss_score) as page_score, patch.object(
+            m, "_material_sss_score", wraps=m._material_sss_score
+        ) as row_score:
+            for _ in range(2):
+                page_score.reset_mock()
+                row_score.reset_mock()
+                action = m.next_action(screen.copy())
+                assert action is not None and action.name.startswith("add_material_")
+                assert page_score.call_count == 1
+                assert row_score.call_count == len(rows)
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_card_rating_and_duplicate_context_are_independent_of_reason(backend):
+    """改变动作说明不应改变 SSS 上下文或翻卡稳定签名。"""
+    with matching_backend(backend):
+        m = HeroSynthStateMachine(build_hero_templates(resolve_template_dir(TEMPLATES, backend)))
+        m.filter_verified = True
+        runner = HeroSynthRunner(m, Runtime(lambda: None, lambda *_: None))
+        actual_sss = m.next_action(fixture("list_grey_3s"))
+        assert actual_sss is not None and actual_sss.transition_kind == "card_change"
+        assert actual_sss.card_rating is SafetyClass.SSS
+        changed = replace(actual_sss, reason="满刻印英雄，跳过")
+        outcome = (HeroSynthState.HERO_LIST, 0)
+        assert runner._stable_action_signature(changed, outcome) == runner._stable_action_signature(actual_sss, outcome)
+        m.arm_adjacent_sss_context(changed)
+        assert m._previous_card_context == (changed.in_page_evidence, SafetyClass.SSS)
+        m._previous_card_context = None
+
+        actual_non_sss = m.next_action(fixture("list_no_reddot"))
+        assert actual_non_sss is not None and actual_non_sss.transition_kind == "card_change"
+        assert actual_non_sss.card_rating is SafetyClass.NON_SSS
+        misleading = replace(actual_non_sss, reason="当前英雄为SSS，跳过")
+        assert runner._stable_action_signature(misleading, outcome) == runner._stable_action_signature(actual_non_sss, outcome)
+        m.arm_adjacent_sss_context(misleading)
+        assert m._previous_card_context is None
+        different_rating = replace(actual_sss, card_rating=SafetyClass.NON_SSS)
+        assert runner._stable_action_signature(different_rating, outcome) != runner._stable_action_signature(actual_sss, outcome)
+
+
 def sss_only_material_page():
     """从 SSS 材料实拍页移除普通材料的 Up! 标记，模拟只剩 SSS 材料。"""
     screen = fixture("imprint_sss_material").copy()
@@ -236,6 +333,18 @@ class CardSwitchMotionObserverTests(unittest.TestCase):
             self.assertFalse(observer.update(base.copy()))
 
         self.assertIsNot(observer.phase, MotionPhase.SETTLED)
+
+    def test_portrait_edge_outside_card_body_does_not_enter_motion_evidence(self):
+        base = fixture("list_reddot")
+        animated = base.copy()
+        # The prior entire-list window also contained this animated portrait edge.
+        # The card-body crop must not observe changes outside its fixed bounds.
+        animated[327:965, 1450:1615] = 255 - animated[327:965, 1450:1615]
+        observer = CardSwitchMotionObserver(base)
+        for _ in range(6):
+            self.assertFalse(observer.update(animated))
+        self.assertIs(observer.phase, MotionPhase.WAITING_DEPARTURE)
+        self.assertEqual(0.0, observer.samples[-1].baseline_difference)
 
     def test_central_portrait_animation_is_outside_motion_roi(self):
         base = fixture("list_reddot")
@@ -466,6 +575,7 @@ class CardSwitchRunnerTests(unittest.TestCase):
             target_pages=("英雄列表",),
             reason="当前英雄为SSS，跳过",
             in_page_evidence="hero-abc",
+            card_rating=SafetyClass.SSS,
             transition_kind="card_change",
         )
         runner.machine._last_screen = base
@@ -551,6 +661,7 @@ class CardSwitchRunnerTests(unittest.TestCase):
             source_page="英雄列表",
             reason="当前英雄非SSS但刻印按钮无红点，跳过，详情指纹=old",
             in_page_evidence="hero-a",
+            card_rating=SafetyClass.NON_SSS,
         )
         new = HeroAction(
             "next_card_new",
@@ -558,6 +669,7 @@ class CardSwitchRunnerTests(unittest.TestCase):
             source_page="英雄列表",
             reason="当前英雄非SSS但刻印按钮无红点，跳过，详情指纹=new",
             in_page_evidence="hero-a",
+            card_rating=SafetyClass.NON_SSS,
         )
         stable = StableObservation(required=2)
         outcome = (HeroSynthState.HERO_LIST, 0)
@@ -587,6 +699,7 @@ class CardSwitchRunnerTests(unittest.TestCase):
             source_page="英雄列表",
             reason="当前英雄为SSS，跳过，详情指纹=a",
             in_page_evidence="hero-a",
+            card_rating=SafetyClass.SSS,
         )
         hero_b = HeroAction(
             "next_card_b",
@@ -594,6 +707,7 @@ class CardSwitchRunnerTests(unittest.TestCase):
             source_page="英雄列表",
             reason="当前英雄为SSS，跳过，详情指纹=b",
             in_page_evidence="hero-b",
+            card_rating=SafetyClass.SSS,
         )
         stable = StableObservation(required=2)
         outcome = (HeroSynthState.HERO_LIST, 0)
@@ -620,6 +734,31 @@ class CardSwitchRunnerTests(unittest.TestCase):
 
 
 class HeroSafetyClassificationTests(unittest.TestCase):
+    def test_current_hero_rating_uses_single_sss_threshold(self):
+        """正常信息页中，有限分数仅以 SSS 阈值分档（包括实际 SS、D 的回放分数）。"""
+        for backend in ("emulator", "pc"):
+            with matching_backend(backend):
+                m = HeroSynthStateMachine(
+                    build_hero_templates(resolve_template_dir(TEMPLATES, backend))
+                )
+                screen = fixture("list_reddot")
+                for score, expected in (
+                    (0.3046, SafetyClass.NON_SSS),
+                    (0.55, SafetyClass.NON_SSS),
+                    (0.5694, SafetyClass.NON_SSS),
+                    (0.669918656, SafetyClass.NON_SSS),
+                    (0.8999, SafetyClass.NON_SSS),
+                    (0.90, SafetyClass.SSS),
+                    (0.99999, SafetyClass.SSS),
+                    (None, SafetyClass.UNKNOWN),
+                    (float("nan"), SafetyClass.UNKNOWN),
+                    (float("inf"), SafetyClass.UNKNOWN),
+                ):
+                    with self.subTest(backend=backend, score=score), patch.object(
+                        m, "_rating_score", return_value=score
+                    ):
+                        self.assertIs(m._classify_current_hero(screen), expected)
+
     def test_current_sss_is_positive_sss(self):
         self.assertIs(
             machine(verify_filter=True)._classify_current_hero(
@@ -1832,12 +1971,12 @@ class HeroListTransitionTests(unittest.TestCase):
         m.next_action(fixture("list_reddot"))
 
         with patch.object(
-            m, "_sss_material_present", wraps=m._sss_material_present
-        ) as sss_material_present:
+            m, "_classify_material_page", wraps=m._classify_material_page
+        ) as classify_material_page:
             action = m.next_action(sss_only_material_page())
 
         self.assertEqual("abort_imprint_to_transmit", action.name)
-        self.assertEqual(1, sss_material_present.call_count)
+        self.assertEqual(1, classify_material_page.call_count)
 
     def test_next_card_actions_explain_each_skip_with_detail_fingerprint(self):
         cases = (
@@ -1862,13 +2001,17 @@ class HeroListTransitionTests(unittest.TestCase):
         m = machine(verify_filter=True)
         screen = fixture("list_no_reddot")
 
-        # 2026-12-01：分类改用 `_rating_score` 分档后，`_is_max_rating` 每次
-        # `next_action` 只被问一次（用于收尾原因），所以这里按一次一拍给序列。
-        with patch.object(m, "_is_max_rating", side_effect=(True, False)):
+        # 身份来自静态内容，识别评级变化不应改变卡片身份。
+        with patch.object(
+            m, "_classify_current_hero", side_effect=(SafetyClass.SSS, SafetyClass.NON_SSS)
+        ):
             first = m.next_action(screen)
             second = m.next_action(screen)
 
         self.assertEqual(first.name, second.name)
+        self.assertEqual(first.in_page_evidence, second.in_page_evidence)
+        self.assertIs(first.card_rating, SafetyClass.SSS)
+        self.assertIs(second.card_rating, SafetyClass.NON_SSS)
         self.assertIn("当前英雄为SSS", first.reason)
         self.assertIn("当前英雄非SSS但刻印按钮无红点", second.reason)
 
@@ -4020,7 +4163,7 @@ def live_fixture(path: Path):
 
 
 class PcVisibleRatingTests(unittest.TestCase):
-    """伊顿评级真实样本原样 0.5694，处于 0.55~0.90 灰区；须有 D 级印记独立证据才认非 SSS，证据不足仍停手。"""
+    """PC 历史正反例：满 SSS 受保护，D 级及同名普通副本按同一阈值分类。"""
 
     def setUp(self):
         self.enterContext(matching_backend("pc"))
@@ -4033,7 +4176,7 @@ class PcVisibleRatingTests(unittest.TestCase):
         screen = live_fixture(D_RATING_LIVE)
 
         self.assertIs(self.machine._classify_current_hero(screen), SafetyClass.NON_SSS)
-        self.assertIsNotNone(self.machine._locate(screen, "rating_d"))
+        self.assertLess(self.machine._rating_score(screen), 0.90)
 
     def test_full_sss_still_short_circuits_as_sss(self):
         screen = live_fixture(PC_HERO_FIXTURES / "list_sss_pc_live_20261201.png")

@@ -9,6 +9,8 @@ PyAutoGUI==0.9.54
 PyGetWindow==0.0.9
 # 保持已有 Windows wheel 兼容基线。
 psutil==5.9.8
+# 仅环境检测使用现有 ADB 服务的只读通信。
+adbutils==2.12.0
 
 # Qt / Fluent 是唯一交互界面所需依赖，发布前核对实际版本和许可。
 PySide6>=6.8,<7

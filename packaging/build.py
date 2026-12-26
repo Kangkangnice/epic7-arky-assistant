@@ -174,6 +174,11 @@ def make_zip(version: str) -> Path:
     if fluent_license is None:
         raise SystemExit("无法找到构建环境中 PySide6-Fluent-Widgets 随附的许可证")
     shutil.copyfile(fluent.locate_file(fluent_license), app_dir / "LICENSE-Fluent-Widgets.txt")
+    adbutils = distribution("adbutils")
+    adbutils_license = next((path for path in adbutils.files or () if path.name == "LICENSE"), None)
+    if adbutils_license is None:
+        raise SystemExit("无法找到构建环境中 adbutils 随附的许可证")
+    shutil.copyfile(adbutils.locate_file(adbutils_license), app_dir / "LICENSE-adbutils.txt")
 
     from auto_game_unified.desktop.update_install import write_manifest
 

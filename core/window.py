@@ -20,6 +20,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.adb_detection_transport import DetectionRunner
 from auto_game_unified.core.adb_connection import AdbConnection, environment_connection
 from auto_game_unified.core.content_target import (
     BoundContentFrame, ContentFrameSlot, ContentObservationPair, observe_content_pair,
@@ -33,7 +34,7 @@ from auto_game_unified.core.emulator_adb import (
     DisplayDensity,
     EmulatorNotFound,
     find_adb,
-    discover_game_device,
+    discover_game_device, reuse_confirmed_game_device,
 )
 
 
@@ -100,6 +101,7 @@ class Epic7Window:
         self.title = title
         self.viewport = WindowViewport(self._rect)
         config = connection if connection is not None else environment_connection()
+        self._detection_runner: DetectionRunner | None = None
         if client is not None:
             self._client = client
         else:
@@ -111,14 +113,24 @@ class Epic7Window:
                 find_adb(brand=config.discovery_brand, directory=config.install_directory)
                 if config.discovery_brand or config.install_directory else find_adb()
             )
-            if config.adb_path and _adb_version(adb) is None:
-                raise EmulatorNotFound("指定的 ADB 程序未通过版本验证。", "ENV-ADB-002")
             runner = partial(_run, server_port=config.server_port) if config.server_port is not None else _run
-            chosen = device or discover_game_device(
-                adb, runner=runner, selected_serial=config.serial, expected_package=config.expected_package,
+            self._detection_runner = DetectionRunner(runner, config.server_port)
+            reused = None
+            if device is None and config.expected_boot_identity and adb.is_file():
+                reused = reuse_confirmed_game_device(
+                    adb, config.serial, config.expected_package, config.expected_boot_identity,
+                    self._detection_runner,
+                )
+            if reused is None and config.adb_path and _adb_version(adb) is None:
+                raise EmulatorNotFound("指定的 ADB 程序未通过版本验证。", "ENV-ADB-002")
+            chosen = device or reused or discover_game_device(
+                adb, runner=self._detection_runner, selected_serial=config.serial, expected_package=config.expected_package,
             )
             self._client = AdbEmulatorClient(adb, chosen, runner=runner)
-            self._client.confirm_boot_identity(config.expected_boot_identity)
+            if reused is None:
+                self._client.confirm_boot_identity(config.expected_boot_identity, runner=self._detection_runner)
+            else:
+                self._client.boot_identity = config.expected_boot_identity
             if config.png_file_target:
                 self._client.restore_png_file_binding(config.png_file_target)
         self.connection = AdbConnection(
@@ -154,7 +166,7 @@ class Epic7Window:
 
     def display_density(self) -> DisplayDensity:
         """环境检测读取的模拟器 DPI。"""
-        return self._client.display_density()
+        return self._client.display_density(runner=self._detection_runner) if self._detection_runner else self._client.display_density()
 
     # ── 抓图 ────────────────────────────────────────────────────────────────
 

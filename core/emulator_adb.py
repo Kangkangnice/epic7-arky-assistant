@@ -29,6 +29,7 @@ import psutil
 
 from . import frame_geometry
 from .adb_connection import PNG_FILE_BINDING_PATTERN, WINDOW_SESSION_PATTERN, is_loopback_serial
+from .adb_detection_transport import CONFIRMED_MARKER, DetectionRunner, confirmed_alias_query
 from .adb_png_recovery import decode_verified_png, recover_png
 from .runtime import SceneEvidenceUnconfirmed
 from .adb_raw_frame import RawFrameError, decode_opaque_rgba_bgr
@@ -214,6 +215,8 @@ def _run(
 
 def _command_kind(args: list[str]) -> str:
     command = args[2:] if args[:1] == ["-s"] else args
+    if len(command) == 2 and command[0] == "shell" and command[1].startswith("echo " + CONFIRMED_MARKER):
+        return "shell confirmed alias"
     if command[:2] == ["shell", "dumpsys"]:
         return "shell foreground activity"
     if command[:2] == ["shell", "pidof"]:
@@ -569,7 +572,8 @@ def _repair_adb(
             # a timeout; two-argument offline runners keep their existing contract.
             if timeout is not None and runner is _run:
                 result = _run(adb, command, timeout=timeout)
-            elif timeout is not None and isinstance(runner, partial) and runner.func is _run:
+            elif timeout is not None and (isinstance(runner, DetectionRunner) or
+                                         isinstance(runner, partial) and runner.func is _run):
                 result = runner(adb, command, timeout=timeout)
             else:
                 result = runner(adb, command)
@@ -703,6 +707,58 @@ def _local_emulator_ports(adb: Path | None = None) -> list[int]:
     note("adb_port_evidence", confirmed=sorted(preferred)[:32],
          fallback_count=len(fallback - preferred), reported_families=sorted(evidence))
     return sorted(preferred) + sorted(fallback - preferred)
+
+
+def reuse_confirmed_game_device(
+    adb: Path, serial: str, package: str, boot: str,
+    runner: Callable[..., subprocess.CompletedProcess],
+) -> AdbDeviceSpec | None:
+    """Fast recheck: all current online aliases must prove the same game and boot.
+
+    Unknown, distinct or changed targets fall through to ordinary discovery;
+    no reuse decision relies solely on an earlier successful report.
+    """
+    if not serial or package not in GAME_PACKAGES or not boot:
+        return None
+    try:
+        listed = runner(adb, ["devices"])
+        _raise_on_adb_error(listed, "设备发现")
+        online = [parts[0] for line in _output_bytes(listed).decode("utf-8", "replace").splitlines()
+                  if len(parts := line.split()) >= 2 and parts[1] == "device"]
+        if serial not in online or len(online) > _MAX_LOCAL_CONNECTS:
+            return None
+        online.remove(serial)
+        online.insert(0, serial)
+        first_pid: int | None = None
+        query = confirmed_alias_query(package)
+        markers = CONFIRMED_MARKER.encode("ascii")
+        for alias in online:
+            result = runner(adb, ["-s", alias, "shell", query], timeout=_ADB_VERSION_TIMEOUT)
+            if result.returncode or result.stderr:
+                return None
+            match = re.fullmatch(
+                markers + rb"BOOT\r?\n(.*?)\r?\n" + markers + rb"FOCUS\r?\n(.*?)\r?\n"
+                + markers + rb"PID\r?\n(.*?)\r?\n" + markers + rb"END\r?\n?",
+                result.stdout or b"", re.DOTALL,
+            )
+            if not match:
+                return None
+            observed = _boot_identity_digest(subprocess.CompletedProcess([], 0, match[1], b""))
+            focus = re.search(rb"(?:mResumedActivity|topResumedActivity|ResumedActivity)\s*[:=][^\n]*?\s([\w.]+)/", match[2])
+            pids = match[3].split()
+            if (observed != boot or not focus or focus[1] != package.encode("ascii")
+                    or not pids or not all(p.isdigit() and len(p) <= 10 and 0 < int(p) <= 2147483647 for p in pids)):
+                return None
+            pid = int(pids[0])
+            if first_pid is not None and pid != first_pid:
+                return None
+            first_pid = pid
+        if first_pid is not None:
+            note("adb_confirmed_target_reused", online_aliases=len(online), package=package)
+            return AdbDeviceSpec(serial, first_pid, package)
+    except (OSError, subprocess.SubprocessError, RuntimeError):
+        pass
+    return None
 
 
 def discover_game_device(
@@ -876,10 +932,12 @@ class AdbEmulatorClient:
         _raise_on_adb_error(result, "指令")
         return _output_bytes(result)
 
-    def display_density(self) -> DisplayDensity:
+    def display_density(self, *, runner: Callable[..., subprocess.CompletedProcess] | None = None) -> DisplayDensity:
         """读取设备显示密度；查询或解析失败按 ENV-DPI-001 报出。"""
         try:
-            output = self.run_shell("wm density").decode("utf-8", "replace")
+            result = (runner or self._runner)(self.adb, [*self._base(), "shell", "wm density"])
+            _raise_on_adb_error(result, "指令")
+            output = _output_bytes(result).decode("utf-8", "replace")
         except (OSError, subprocess.SubprocessError, RuntimeError) as error:
             note("display_density_query_failed", device=device_alias(self.device.serial),
                  reason="query_failed", exception_type=type(error).__name__)
@@ -1385,10 +1443,11 @@ class AdbEmulatorClient:
         if b"ping" not in _output_bytes(result).lower():
             raise RuntimeError("模拟器输入通道探测无回显")
 
-    def confirm_boot_identity(self, expected: str = "") -> str:
+    def confirm_boot_identity(self, expected: str = "", *,
+                              runner: Callable[..., subprocess.CompletedProcess] | None = None) -> str:
         """Pin the observed Android boot, without exporting its raw ID or digest."""
         try:
-            result = self._runner(
+            result = (runner or self._runner)(
                 self.adb, [*self._base(), "shell", "cat", "/proc/sys/kernel/random/boot_id"],
                 timeout=_ADB_VERSION_TIMEOUT,
             )

@@ -143,13 +143,14 @@ FILES = {
     "core/window.py": "window_capture emulator_adb manual_stop_propagation content_target default_input_guards",
     "core/pc_capture_wgc.py": "pc_capture_wgc pc_window window_capture manual_stop_propagation",
     "core/pc_capture_gdi.py": "pc_capture_gdi pc_window window_capture",
+    "core/adb_detection_transport.py": "adb_detection_transport adb_connection emulator_adb desktop_preflight window_capture",
     "core/adb_png_recovery.py": "emulator_adb desktop_preflight",
     "core/adb_connection.py": "adb_connection emulator_adb desktop_preflight desktop_controller desktop_session desktop_worker",
     "core/adb_raw_frame.py": "emulator_adb benchmark_shop_adb_capture",
     "core/capture_timing.py": "runtime emulator_adb pc_window pc_capture_wgc shop_refresh_runner analyze_shop_timing",
     "tools/benchmark_shop_adb_capture.py": "benchmark_shop_adb_capture",
     "tools/analyze_shop_timing.py": "analyze_shop_timing",
-    "core/emulator_adb.py": "emulator_adb emulator_discovery desktop_preflight content_target default_input_guards "
+    "core/emulator_adb.py": "adb_detection_transport emulator_adb emulator_discovery desktop_preflight content_target default_input_guards "
                             "home_bound_adb fixed_point_targets autoclicker shop_refresh_runner benchmark_shop_adb_capture",
     "core/emulator_discovery.py": "emulator_discovery emulator_adb desktop_preflight",
     "core/emulator_rules.py": "emulator_discovery emulator_adb adb_connection desktop_preflight desktop_diagnostics",

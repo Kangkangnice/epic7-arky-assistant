@@ -56,6 +56,18 @@ class FakePcWindow:
         return screen
 
 
+def test_emulator_preflight_must_not_fall_back_when_target_is_uncertain():
+    class UnconfirmedWindow(FakeWindow):
+        def capture_task_preview(self):
+            raise RuntimeError("无法确认内容输入的游戏进程")
+
+        def capture_content(self):
+            pytest.fail("must not retry via the serial after a rejected target check")
+
+    report = run_preflight(window_factory=UnconfirmedWindow, platform_name="Windows")
+    assert not report.can_start and "游戏进程" in report.message
+
+
 def test_preflight_passes_for_valid_capture_without_route_templates():
     report = run_preflight(
         window_factory=FakeWindow,

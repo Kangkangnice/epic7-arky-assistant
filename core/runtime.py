@@ -139,9 +139,12 @@ class Runtime:
         log_backups: int = DEFAULT_LOG_BACKUPS,
         monotonic: Callable[[], float] = default_monotonic,
         raw_landscape_capture: bool = False,
+        landscape_input_is_content: bool = False,
     ) -> None:
         self._capture: Callable[[], np.ndarray | PortraitCapture] = capture
         self.raw_landscape_capture = raw_landscape_capture
+        # Callback coordinates are independent of the capture format.
+        self._landscape_input_is_content = landscape_input_is_content
         self._click = click
         self._swipe = swipe
         self._wake = wake
@@ -154,6 +157,8 @@ class Runtime:
         self._emit = emit or (lambda message: print(message, flush=True))
         self._stop_requested = stop_requested
         self._input_channel_probe = input_channel_probe
+        self._operation_basis: Callable[[np.ndarray | None], None] | None = None
+        self._basis_frame: np.ndarray | None = None
         self._last_screen: np.ndarray | None = None
         self._capture_returned_at: float | None = None
         self._capture_elapsed: float | None = None
@@ -377,34 +382,56 @@ class Runtime:
     def now(self) -> float:
         return self._monotonic() - self._paused_seconds
 
-    def _record_operation(self, kind: str, action: str, parameters: dict[str, object]) -> None:
+    def _input_point(
+        self, point: tuple[int, int], content_pixels: bool, operation: str,
+    ) -> tuple[int, int]:
+        """Project only unmigrated landscape actions. Portrait owns its own coordinates."""
+        if type(content_pixels) is not bool:
+            raise ValueError("坐标来源必须明确")
+        if content_pixels:
+            if not self._landscape_input_is_content or self._input_capture_space != CONTENT_PIXELS:
+                raise SceneEvidenceUnconfirmed("当前通道不接受横屏原图坐标")
+            if not frame_geometry.is_content_point(point):
+                raise SceneEvidenceUnconfirmed(f"拒绝在游戏内容外{operation}：{point}")
+            return point
+        if self.dry_run or self._input_capture_space == PORTRAIT_PIXELS or not self._landscape_input_is_content:
+            return point
+        physical = frame_geometry.to_render_point(point)
+        if physical is None:
+            raise SceneEvidenceUnconfirmed(f"拒绝在游戏内容外{operation}：{point}")
+        return physical
+
+    def _record_operation(
+        self, kind: str, action: str, parameters: dict[str, object], *, content_pixels: bool = False,
+    ) -> None:
         self._capture_returned_at = None
         self._capture_elapsed = None
         if self.failure_history is not None:
             try:
-                self.failure_history.record_operation(
-                    kind, action, parameters, point_coordinate_space=(
-                        (PORTRAIT_PIXELS if self._input_capture_space == PORTRAIT_PIXELS else "legacy_canvas_px")
-                        if self.raw_landscape_capture and kind in {"click", "swipe"} else None
-                    ),
-                )
+                space = None
+                if self.raw_landscape_capture and kind in {"click", "swipe"}:
+                    space = self._input_capture_space if content_pixels else "legacy_canvas_px"
+                    if self._input_capture_space == PORTRAIT_PIXELS:
+                        space = PORTRAIT_PIXELS
+                self.failure_history.record_operation(kind, action, parameters, point_coordinate_space=space)
             except Exception as error:
                 self._emit(f"操作证据留存失败：{error}")
 
-    def click(self, point: tuple[int, int], action: str) -> None:
+    def click(self, point: tuple[int, int], action: str, *, content_pixels: bool = False) -> None:
         self._stop_if_requested()
         channel = None if self.dry_run else self._select_portrait_input(point)
+        target = self._input_point(point, content_pixels, "点击")
         prefix = "空跑 " if self.dry_run else ""
         self.log(f"{prefix}发起点击 动作={action} 坐标={point}")
         if not self.dry_run:
-            self._record_operation("click", action, {"point": point})
+            self._record_operation("click", action, {"point": point}, content_pixels=content_pixels)
             self._stop_if_requested()
             if channel is not None:
                 channel.click(point)
             elif action == "wake-campfire-ui" and self._wake is not None:
-                self._wake(point)
+                self._wake(target)
             else:
-                self._click(point)
+                self._click(target)
 
     def ensure_input_channel(self) -> None:
         """检查模拟器输入通道；未配置探针时直接返回。
@@ -422,9 +449,13 @@ class Runtime:
         end: tuple[int, int],
         duration_ms: int,
         action: str,
+        *,
+        content_pixels: bool = False,
     ) -> None:
         self._stop_if_requested()
         channel = None if self.dry_run else self._select_portrait_input(start, end)
+        first = self._input_point(start, content_pixels, "滑动")
+        last = self._input_point(end, content_pixels, "滑动")
         prefix = "空跑 " if self.dry_run else ""
         self.log(
             f"{prefix}发起滑动 动作={action} 起点={start} 终点={end} "
@@ -435,9 +466,12 @@ class Runtime:
         dispatch = channel.swipe if channel is not None else self._swipe
         if dispatch is None:
             raise RuntimeError("未配置滑动动作")
-        self._record_operation("swipe", action, {"start": start, "end": end, "duration_ms": duration_ms})
+        self._record_operation(
+            "swipe", action, {"start": start, "end": end, "duration_ms": duration_ms},
+            content_pixels=content_pixels,
+        )
         self._stop_if_requested()
-        dispatch(start, end, duration_ms)
+        dispatch(first, last, duration_ms)
 
     def back(self, action: str = "back") -> None:
         self._stop_if_requested()
@@ -449,6 +483,22 @@ class Runtime:
             self._record_operation("back", action, {"key": "ESC"})
             self._stop_if_requested()
             self._back()
+
+    def set_operation_basis(self, callback: Callable[[np.ndarray | None], None] | None) -> None:
+        self._operation_basis = callback
+
+    def bind_operation_basis(self, screen: np.ndarray | None) -> np.ndarray | None:
+        previous = self._basis_frame
+        if self._operation_basis is not None:
+            self._operation_basis(screen)
+            self._basis_frame = screen
+        return previous
+
+    def check_landscape_input(self) -> None:
+        """The platform may have captured pixels that a later page check rejected."""
+        self._stop_if_requested()
+        if self._input_capture_space != CONTENT_PIXELS:
+            raise SceneEvidenceUnconfirmed("横屏截图未通过检查，须重新判页")
 
     def check_stop(self) -> None:
         """Expose the same stop/report mechanism to interruptible platform waits."""

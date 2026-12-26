@@ -3,8 +3,8 @@
 实际使用要求 ADB 可发现、唯一运行中的游戏实例及符合路线的画面与输入口径；
 兼容和放行范围以 docs/STATUS.md 与用户手册为准。
 对上层提供 capture / click / swipe / wake / back / activate / process_id /
-ensure_input_channel / set_event_sink 等接口。1920x1080 渲染帧嵌入 1982x1132 基准画布，
-顶部 52px 黑边；输入按同一坐标换算。竖屏由 PortraitChannel 处理。
+ensure_input_channel / set_event_sink 等接口。横屏任务截图与输入共用 1920x1080
+游戏内容坐标。竖屏由 PortraitChannel 处理。
 """
 
 from __future__ import annotations
@@ -162,9 +162,28 @@ class Epic7Window:
         """Capture native game RGB; equivalent to capture_content()."""
         return self.capture_content()
 
+    def bind_task_input(self, check_stop: Callable[[], None]) -> None:
+        self._bound_content.bind_task(check_stop)
+
+    def bind_operation_basis(self, frame: np.ndarray | None) -> None:
+        bound = getattr(self, "_bound_content", None)
+        if bound is not None:
+            bound.expect_source(frame)
+
+    def capture_task_preview(self) -> np.ndarray:
+        """Probe the task's display and process without authorizing an action."""
+        self._bound_content.clear()
+        render, _, _ = self._read_bound_content()
+        return render
+
     def capture_content(self) -> np.ndarray:
         """Capture native game RGB without adding borders."""
         self._bound_content.clear()
+        if self._bound_content.task_bound:
+            render, target, started = self._read_bound_content()
+            frame_geometry.require_render_frame(render)
+            self._bound_content.record_source(target, started, render)
+            return render
         render = self._capture_rgb()
         frame_geometry.require_render_frame(render)
         return render
@@ -181,48 +200,76 @@ class Epic7Window:
             raise SceneEvidenceUnconfirmed(f"秘密商店同会话操作未确认：{error}") from error
 
     def capture_shop_trial(self, check_stop: Callable[[], None]) -> np.ndarray:
-        """秘密商店专用 Raw/同源 PNG 取图，返回 RGB；仍由 Runtime 执行当前守卫。"""
+        """Return the shop-only Raw/PNG sample with its actual target and age."""
         self._bound_content.clear()
+
+        if self._bound_content.task_bound and self._client.shop_trial_has_unbound_png_fallback():
+            # Once qualification selected an unbound fallback, do not fetch a
+            # frame we cannot authorize and then fetch another on every poll.
+            check_stop()
+            return self._shop_target_operation(self.capture_content)
+
         def capture() -> np.ndarray:
             bgr = self._client.capture_render_trial(check_stop=check_stop, report=self._emit)
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             frame_geometry.require_render_frame(rgb)
+            if self._bound_content.task_bound:
+                target = self._client.shop_trial_target()
+                started = self._client.shop_trial_frame_started_at()
+                if target is None or started is None:
+                    # Unbound PNG is not evidence for guarded task input. Use a
+                    # fresh public protected PNG rather than rebind old pixels.
+                    return self.capture_content()
+                self._bound_content.record_source(target, started, rgb)
             return rgb
         return self._shop_target_operation(capture)
 
-    def click_shop_trial(self, point: tuple[int, int], check_stop: Callable[[], None]) -> None:
-        self._bound_content.clear()
+    def _shop_dispatch(
+        self, operation: Callable[[AdbContentTarget, Callable[[], None]], None],
+        fallback: Callable[[], None], check_stop: Callable[[], None],
+    ) -> None:
+        """Dispatch only the target of the captured shop sample."""
+        self._bound_content.discard_review()
         target = self._client.shop_trial_target()
         if target is None:
             check_stop()
-            self.click_content(point)
-        else:
-            self._shop_target_operation(lambda: self._client.click_content_target(
-                target, point, after_validation=check_stop, shop_trial=True,
-            ))
+            fallback()
+            return
+        with self._bound_content.task_action() as source:
+            if source is None:
+                self._shop_target_operation(lambda: operation(target, check_stop))
+                return
+            captured_target, check = source
+            if captured_target != target:
+                raise SceneEvidenceUnconfirmed("秘密商店截图后模拟器目标已变化")
+
+            def verify() -> None:
+                check_stop()
+                check()
+
+            verify()
+            self._shop_target_operation(lambda: operation(target, verify))
+
+    def click_shop_trial(self, point: tuple[int, int], check_stop: Callable[[], None]) -> None:
+        self._require_content(point, "点击")
+        self._shop_dispatch(lambda target, verify: self._client.click_content_target(
+            target, point, after_validation=verify, shop_trial=True,
+        ), lambda: self.click_content(point), check_stop)
 
     def swipe_shop_trial(self, start: tuple[int, int], end: tuple[int, int],
                          duration_ms: int, check_stop: Callable[[], None]) -> None:
-        self._bound_content.clear()
-        target = self._client.shop_trial_target()
-        if target is None:
-            check_stop()
-            self.swipe_content(start, end, duration_ms)
-        else:
-            self._shop_target_operation(lambda: self._client.swipe_content_target(
-                target, start, end, duration_ms, after_validation=check_stop, shop_trial=True,
-            ))
+        self._require_content(start, "滑动")
+        self._require_content(end, "滑动")
+        if type(duration_ms) is not int or duration_ms <= 0:
+            raise ValueError("滑动时长必须为正整数")
+        self._shop_dispatch(lambda target, verify: self._client.swipe_content_target(
+            target, start, end, duration_ms, after_validation=verify, shop_trial=True,
+        ), lambda: self.swipe_content(start, end, duration_ms), check_stop)
 
     def back_shop_trial(self, check_stop: Callable[[], None]) -> None:
-        self._bound_content.clear()
-        target = self._client.shop_trial_target()
-        if target is None:
-            check_stop()
-            self.back()
-        else:
-            self._shop_target_operation(lambda: self._client.back_content_target(
-                target, after_validation=check_stop, shop_trial=True,
-            ))
+        self._shop_dispatch(lambda target, verify: self._client.back_content_target(
+            target, after_validation=verify, shop_trial=True,
+        ), self.back, check_stop)
 
     def bind_fixed_point(self):
         """Select a display by read-only capture and pin every later ADB click."""
@@ -349,7 +396,7 @@ class Epic7Window:
         return render_point
 
     def click(self, point: tuple[int, int]) -> None:
-        self._bound_content.clear()
+        self._bound_content.begin_legacy_input()
         self._client.tap(*self._to_render(point, "点击"))
 
     def _require_content(self, point: tuple[int, int], action: str) -> None:
@@ -358,9 +405,14 @@ class Epic7Window:
 
     def click_content(self, point: tuple[int, int]) -> None:
         """Tap an integer pixel in the raw 1920×1080 game image."""
-        self._bound_content.clear()
+        self._bound_content.discard_review()
         self._require_content(point, "点击")
-        self._client.tap(*point)
+        with self._bound_content.task_action() as source:
+            if source is None:
+                self._client.tap(*point)
+                return
+            target, check = source
+            self._client.click_content_target(target, point, after_validation=check)
 
     def swipe(
         self,
@@ -368,7 +420,7 @@ class Epic7Window:
         end: tuple[int, int],
         duration_ms: int,
     ) -> None:
-        self._bound_content.clear()
+        self._bound_content.begin_legacy_input()
         self._swipe_render(
             self._to_render(start, "滑动"), self._to_render(end, "滑动"), duration_ms,
         )
@@ -377,12 +429,17 @@ class Epic7Window:
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
     ) -> None:
         """Swipe between two raw game pixels without a legacy coordinate transform."""
-        self._bound_content.clear()
+        self._bound_content.discard_review()
         self._require_content(start, "滑动")
         self._require_content(end, "滑动")
         if type(duration_ms) is not int or duration_ms <= 0:
             raise ValueError("滑动时长必须为正整数")
-        self._swipe_render(start, end, duration_ms)
+        with self._bound_content.task_action() as source:
+            if source is None:
+                self._swipe_render(start, end, duration_ms)
+                return
+            target, check = source
+            self._client.swipe_content_target(target, start, end, duration_ms, after_validation=check)
 
     def _swipe_render(
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
@@ -400,8 +457,12 @@ class Epic7Window:
 
     def back(self) -> None:
         """安卓标准返回键。"""
-        self._bound_content.clear()
-        self._client.back()
+        with self._bound_content.task_action() as source:
+            if source is None:
+                self._client.back()
+                return
+            target, check = source
+            self._client.back_content_target(target, after_validation=check)
 
     def activate(self) -> None:
         """ADB 是安卓内部注入，不依赖前台焦点，无需激活窗口。"""

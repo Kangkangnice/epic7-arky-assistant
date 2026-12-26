@@ -653,6 +653,39 @@ _TEMPLATE_CACHE: dict[str, tuple[tuple[int, int], np.ndarray]] = {}
 # 不缓存响应图以控制内存占用。
 MATCH_CACHE_ENABLED = False
 MATCH_CACHE_SIZE = 20000
+
+_FrameMatchKey = tuple[str, str, tuple[int, ...], str, tuple[int, ...], bytes, bytes]
+_FrameMatchValue = tuple[float, tuple[int, int]]
+
+
+class FrameTemplateMeasurements:
+    """Reuse exact template measurements within a single captured frame."""
+
+    def __init__(self) -> None:
+        self._results: dict[_FrameMatchKey, _FrameMatchValue] = {}
+        self._bytes = 0
+
+    @contextmanager
+    def use(self) -> Iterator[None]:
+        token = _FRAME_TEMPLATE_MEASUREMENTS.set(self)
+        try:
+            yield
+        finally:
+            _FRAME_TEMPLATE_MEASUREMENTS.reset(token)
+
+    def lookup(self, key: _FrameMatchKey) -> _FrameMatchValue | None:
+        return self._results.get(key)
+
+    def store(self, key: _FrameMatchKey, result: _FrameMatchValue) -> None:
+        size = len(key[-2]) + len(key[-1])
+        if len(self._results) < 512 and self._bytes + size <= 48 * 1024 * 1024:
+            self._results[key] = result
+            self._bytes += size
+
+
+_FRAME_TEMPLATE_MEASUREMENTS: ContextVar[FrameTemplateMeasurements | None] = ContextVar(
+    "frame_template_measurements", default=None,
+)
 # Optional test-only source-input resolver. Production and the ordinary
 # matcher continue to use the original prepared-input cache.
 _SourceMatchResolver = Callable[
@@ -698,17 +731,30 @@ def best_match(
     0/255 插值回灰阶，掩膜就糊了。
     """
     _note_match_entry("best_match")
+    frame_cache = _FRAME_TEMPLATE_MEASUREMENTS.get()
+    frame_key: _FrameMatchKey | None = None
+    if frame_cache is not None and search.nbytes + template.nbytes <= 4 * 1024 * 1024:
+        # The dictionary verifies full byte equality, not only a digest.
+        frame_key = (
+            mode, search.dtype.str, search.shape, template.dtype.str, template.shape,
+            search.tobytes(), template.tobytes(),
+        )
+        measured = frame_cache.lookup(frame_key)
+        if measured is not None:
+            return measured
     if mode != MATCH_MODE_RAW:
         search = _prepare_search(search, mode)
         template = _prepare(template, mode)
     key: bytes | None = None
-    if MATCH_CACHE_ENABLED:
+    if MATCH_CACHE_ENABLED and frame_cache is None:
         key = _source_key if _source_key is not None else _match_key(search, template)
         cached = _MATCH_CACHE.get(key)
         if cached is not None:
             _MATCH_CACHE.move_to_end(key)
             return cached
     value = _compute_best_match(search, template, mode)
+    if frame_cache is not None and frame_key is not None:
+        frame_cache.store(frame_key, value)
     if key is not None:
         _MATCH_CACHE[key] = value
         if len(_MATCH_CACHE) > MATCH_CACHE_SIZE:
@@ -879,6 +925,15 @@ _StrictScanResolver = Callable[
 _STRICT_SCAN_RESOLVER: ContextVar[_StrictScanResolver | None] = ContextVar(
     "strict_scan_resolver", default=None,
 )
+
+
+def matching_extensions_active() -> bool:
+    """Do not share experimental observers, policies or caches between workers."""
+    return any(scope.get() is not None for scope in (
+        _MATCH_ENTRIES, _MATCH_OBSERVER, _DIRECT_MATCH_OBSERVER, _MATCH_POLICY,
+        _SOURCE_MATCH_RESOLVER, _STRICT_SCAN_RESOLVER, _LADDER_FACTORY,
+        _LADDER_PREPARE_SEARCH, _LADDER_RESIZE, _FRAME_TEMPLATE_MEASUREMENTS,
+    ))
 
 
 def _strict_image_pair_valid(screen: np.ndarray, template: np.ndarray) -> bool:

@@ -7,7 +7,7 @@ from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import valid_game_frame, valid_game_frame_content
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.failure_history import operation_basis
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
@@ -183,9 +183,9 @@ class LobbySpectatorWake:
     最多两次；调用方重新识别大厅才算成功，不以点击发出作为成功。
     """
 
-    # 安全区：真机观赏模式帧上这点落在角色立绘中央、没有任何按钮；与远征唤醒
-    # (1000, 600) 同一坐标。观赏模式下点任意处都会退出展示、恢复完整 UI。
-    CENTER = (1000, 600)
+    # 安全区：1920×1080 原图内容坐标下落在角色立绘中央、没有任何按钮；
+    # 与远征唤醒的实际落点一致，旧归档只在发送前转换。
+    CENTER = (1000, 548)
     MAX_ATTEMPTS = 2  # 与远征 wake-campfire-ui 一致
 
     def __init__(
@@ -250,10 +250,13 @@ class LobbySpectatorWake:
             self.runtime.save_diagnostic(
                 f"lobby_spectator_before_click_{self._attempts}", screen
             )
-        self.runtime.click(self.CENTER, "唤醒大厅观赏模式")
+        point = self.CENTER if content else frame_geometry.to_legacy_point(self.CENTER)
+        if point is None:
+            raise SceneEvidenceUnconfirmed("观赏模式唤醒点超出游戏内容")
+        self.runtime.click(point, "唤醒大厅观赏模式", **({"content_pixels": True} if content else {}))
         self.runtime.log(
             f"页面=大厅观赏模式 状态=点击中心安全区退出展示 "
-            f"次数={self._attempts}/{self.max_attempts} 坐标={self.CENTER} "
+            f"次数={self._attempts}/{self.max_attempts} 坐标={point} "
             "说明=点完将重新认页面，认出大厅才算成功"
         )
         return SpectatorWakeResult.CLICKED

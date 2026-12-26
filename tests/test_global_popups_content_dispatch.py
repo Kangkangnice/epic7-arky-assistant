@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -70,8 +71,19 @@ def test_actual_dispatch_matches_archived_full_frame(
         pytest.fail("bounded dispatch must not materialize the legacy canvas")
 
     monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_full_frame)
-    assert guard._find_popup(raw, content_render=raw) == baseline
-    assert guard._find_popup(legacy, content_render=raw) == baseline
+    actual = guard._find_popup(raw, content_render=raw)
+    if actual[0] is not None and baseline[0] is not None:
+        # Trimmed edge controls can move the score within 1e-5; center and action stay.
+        assert actual[0].center == baseline[0].center
+        assert abs(actual[0].score - baseline[0].score) < 1e-5
+        assert actual[1:] == baseline[1:]
+    else:
+        assert actual == baseline
+    legacy_actual = guard._find_popup(legacy, content_render=raw)
+    if actual[0] is None:
+        assert legacy_actual == actual
+    else:
+        assert legacy_actual[0].center == actual[0].center
 
 
 def test_bound_dispatch_does_not_inherit_battle_start_permission() -> None:
@@ -134,10 +146,14 @@ def test_original_guard_is_runtime_entrypoint_and_uses_its_own_recaptures(backen
     ).copy()
     captures = iter((first, second, cleared))
     points = []
-    runtime = Runtime(lambda: next(captures), points.append, emit=lambda _: None)
+    runtime = Runtime(
+        lambda: next(captures), points.append, emit=lambda _: None,
+        raw_landscape_capture=True, landscape_input_is_content=True,
+    )
     guard = _guard(backend)
     guard.sleep = lambda _: None
     runtime.set_capture_guard(guard.handle_original)
+    runtime.failure_history = Mock()
 
     def forbidden(*_args, **_kwargs):
         pytest.fail("original-frame popup guard must not generate a full canvas")
@@ -145,10 +161,76 @@ def test_original_guard_is_runtime_entrypoint_and_uses_its_own_recaptures(backen
     monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     with matching_backend(backend), recognition_scope() as trace:
         assert runtime.capture() is cleared
-    assert points == [(1873, 104)]
+    # The original input interface receives the content point once; no legacy projection remains.
+    assert points == [(1873, 52)]
+    ops = runtime.failure_history.record_operation.call_args_list
+    assert [(op.args[2]["point"], op.kwargs["point_coordinate_space"]) for op in ops] == [
+        ((1873, 52), "game_content_px"),
+    ]
     hits = [e for e in trace.events if e["center"] == (1873, 52)]
     assert {e["frame"] for e in hits} == {1, 2}
     assert all(e["coordinate_space"] == "game_content_px" for e in hits)
+
+
+def test_original_guard_clicks_stacked_popups_from_each_own_frame():
+    tutorial = frame_geometry.render_view(_screen("tutorial_skip_pc_live_20261106.png")).copy()
+    rank_up = frame_geometry.render_view(_screen("account_rank_up_pc_live_20261102.png")).copy()
+    cleared = frame_geometry.render_view(
+        _screen("equipment_bag_full_dismissed_emulator_live_20261118.png"),
+    ).copy()
+    captures = iter((tutorial, tutorial.copy(), rank_up, rank_up.copy(), cleared))
+    points = []
+    runtime = Runtime(
+        lambda: next(captures), points.append, emit=lambda _: None,
+        raw_landscape_capture=True, landscape_input_is_content=True,
+    )
+    runtime.failure_history = Mock()
+    guard = _guard("pc")
+    guard.sleep = lambda _: None
+    runtime.set_capture_guard(guard.handle_original)
+    with matching_backend("pc"):
+        assert runtime.capture() is cleared
+    first_center = frame_geometry.to_render_point(
+        guard._find_popup(tutorial, content_render=tutorial)[0].center,
+    )
+    second_center = frame_geometry.to_render_point(
+        guard._find_popup(rank_up, content_render=rank_up)[0].center,
+    )
+    assert first_center is not None and second_center is not None
+    assert first_center != second_center
+    assert points == [first_center, second_center]
+    ops = runtime.failure_history.record_operation.call_args_list
+    assert [(op.args[2]["point"], op.kwargs["point_coordinate_space"]) for op in ops] == [
+        (first_center, "game_content_px"),
+        (second_center, "game_content_px"),
+    ]
+
+
+def test_original_guard_bag_full_clicks_content_point_once():
+    bag_screen = _screen("equipment_bag_full_emulator_live_20261118.png")
+    bag = frame_geometry.render_view(bag_screen).copy()
+    guard = _guard("emulator")
+    guard.sleep = lambda _: None
+    expected = frame_geometry.to_render_point(
+        guard._find_popup(bag, content_render=bag, allow_battle_start=False)[0].center,
+    )
+    assert expected is not None
+    captures = iter((bag, bag.copy()))
+    points = []
+    runtime = Runtime(
+        lambda: next(captures), points.append, emit=lambda _: None,
+        raw_landscape_capture=True, landscape_input_is_content=True,
+    )
+    runtime.failure_history = Mock()
+    runtime.set_capture_guard(guard.handle_original)
+    with matching_backend("emulator"):
+        runtime.capture()
+    assert points == [expected]
+    assert runtime.blocking_popup == "装备背包已满"
+    ops = runtime.failure_history.record_operation.call_args_list
+    assert [(op.args[2]["point"], op.kwargs["point_coordinate_space"]) for op in ops] == [
+        (expected, "game_content_px"),
+    ]
 
 
 @pytest.mark.parametrize("failure", ["legacy_recap", "custom"])
@@ -197,6 +279,12 @@ def test_configured_bounded_guard_parity_on_global_archive(backend, monkeypatch)
                     guard._find_popup(raw, content_render=raw, allow_battle_start=False)
             else:
                 actual = guard._find_popup(raw, content_render=raw, allow_battle_start=False)
-                assert actual == expected, path.name
+                if expected[0] is None:
+                    assert actual == expected, path.name
+                else:
+                    assert actual[0] is not None, path.name
+                    assert actual[0].center == expected[0].center, path.name
+                    assert abs(actual[0].score - expected[0].score) < 1e-5, path.name
+                    assert actual[1:] == expected[1:], path.name
             checked += 1
     assert checked >= 30

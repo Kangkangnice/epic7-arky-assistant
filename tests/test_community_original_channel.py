@@ -200,6 +200,9 @@ def _replay_community_original(monkeypatch, tmp_path, *, raw=True):
         def ensure_input_channel(self):
             pass
 
+        def bind_task_input(self, check_stop):
+            self.check_landscape = check_stop
+
         def capture_content(self):
             return capture("landscape")
 
@@ -210,9 +213,11 @@ def _replay_community_original(monkeypatch, tmp_path, *, raw=True):
             pytest.fail("route used legacy click")
 
         def click_content(self, point):
+            self.check_landscape()
             accept("landscape", "click", point)
 
         def back(self):
+            self.check_landscape()
             accept("landscape", "back")
 
     monkeypatch.setattr(main, "Epic7Window", Window)
@@ -287,8 +292,10 @@ def test_original_community_waits_for_web_entry_and_confirmed_return():
     assert machine.state is cm.CommunityState.WEB_ENTRY
     entry = machine.next_action(portal)
     assert entry is not None and entry.name == "enter_community"
+    assert entry.content_pixels is True
     x, y = entry.point
-    assert 1620 <= x <= 1732 and 245 <= y <= 267
+    assert 1620 <= x <= 1732 and 193 <= y <= 215
+    assert frame_geometry.is_content_point(entry.point)
     assert machine.next_action(unrelated) is None
 
     machine.state = cm.CommunityState.CLOSING
@@ -296,3 +303,63 @@ def test_original_community_waits_for_web_entry_and_confirmed_return():
     assert machine.completed_cycles == 0
     assert machine.next_action(portal) is None
     assert machine.completed_cycles == 1
+
+
+def test_legacy_community_entry_keeps_fallback_point_without_content_claim():
+    templates = main.ROOT / "games" / "epic7" / "templates"
+    machine = cm.build_community_machine(templates, cm.CommunityState.WEB_ENTRY.value)
+    portal = frame_geometry.render_view(_frame("epic7_navigation", "web_activity_list_live_20261006"))
+    entry = machine.next_action(portal)
+    assert entry is not None and entry.name == "enter_community"
+    assert entry.content_pixels is False
+    assert entry.point == cm.WEB_COMMUNITY_ENTRY
+
+
+def test_horizontal_entry_point_is_recomputed_after_orientation_round_trip(channels):
+    runtime, switch, phone, window, portrait_channel, _landscape, _guard, history = channels
+    templates = main.ROOT / "games" / "epic7" / "templates"
+    portal = frame_geometry.render_view(
+        _frame("epic7_navigation", "web_activity_list_live_20261006"),
+    ).copy()
+    machine = cm.build_community_machine(
+        templates, cm.CommunityState.WEB_ENTRY.value, content_pixels=True,
+    )
+    action = machine.next_action(portal)
+    assert action is not None and action.content_pixels is True
+    assert frame_geometry.is_content_point(action.point)
+
+    window.capture_content.return_value = portal
+    assert runtime.capture() is portal
+    runtime.click(action.point, action.name, **cm.coordinate_kwargs(action))
+    window.click_content.assert_called_once_with(action.point)
+    assert history.record_operation.call_args.kwargs["point_coordinate_space"] == "game_content_px"
+
+    phone.is_portrait.return_value = True
+    switch.expect("portrait")
+    assert runtime.capture() is portrait_channel
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        runtime.click(action.point, action.name, content_pixels=True)
+
+    phone.is_portrait.return_value = False
+    switch.expect("landscape")
+    shifted = np.zeros_like(portal)
+    shifted[:, 8:] = portal[:, :-8]
+    window.capture_content.return_value = shifted
+    assert runtime.capture() is shifted
+    machine.state = cm.CommunityState.WEB_ENTRY
+    next_action = machine.next_action(shifted)
+    assert next_action is not None and next_action.content_pixels is True
+    template = cm.load_template(
+        str(main.ROOT / "games" / "epic7" / "templates" / "navigation" / "web_community.png"),
+    )
+    from auto_game_unified.games.epic7.evidence.community_entry import (
+        locate_original_web_community,
+    )
+    expected = locate_original_web_community(shifted, template)
+    assert expected is not None
+    assert next_action.point == expected.center
+    assert next_action.point != action.point
+    window.click_content.reset_mock()
+    runtime.click(next_action.point, next_action.name, **cm.coordinate_kwargs(next_action))
+    window.click_content.assert_called_once_with(next_action.point)
+    assert history.record_operation.call_args.kwargs["point_coordinate_space"] == "game_content_px"

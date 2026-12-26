@@ -510,8 +510,7 @@ class PcWindowSafetyTests(unittest.TestCase):
         game = Epic7PcWindow(sleep_fn=delays.append)
         game._user32 = MagicMock()
         game._user32.GetSystemMetrics.side_effect = lambda metric: {
-            0: 3200,
-            1: 2000,
+            76: 0, 77: 0, 78: 3200, 79: 2000,
         }[metric]
         batches = []
 
@@ -527,7 +526,7 @@ class PcWindowSafetyTests(unittest.TestCase):
 
         self.assertEqual(
             [
-                [pc_window._MOUSEEVENTF_MOVE | pc_window._MOUSEEVENTF_ABSOLUTE],
+                [pc_window._MOUSEEVENTF_MOVE | pc_window._MOUSEEVENTF_ABSOLUTE | pc_window._MOUSEEVENTF_VIRTUALDESK],
                 [pc_window._MOUSEEVENTF_LEFTDOWN],
                 [pc_window._MOUSEEVENTF_LEFTUP],
             ],
@@ -933,8 +932,7 @@ class Epic7PcWindowSwipeTests(unittest.TestCase):
         game = Epic7PcWindow(sleep_fn=delays.append)
         game._user32 = MagicMock()
         game._user32.GetSystemMetrics.side_effect = lambda metric: {
-            0: 3200,
-            1: 2000,
+            76: 0, 77: 0, 78: 3200, 79: 2000,
         }[metric]
         batches = []
 
@@ -954,7 +952,7 @@ class Epic7PcWindowSwipeTests(unittest.TestCase):
         self.assertNotIn(pc_window._MOUSEEVENTF_LEFTUP, flags[1:-1])
         self.assertTrue(
             all(
-                flag == pc_window._MOUSEEVENTF_MOVE | pc_window._MOUSEEVENTF_ABSOLUTE
+                flag == pc_window._MOUSEEVENTF_MOVE | pc_window._MOUSEEVENTF_ABSOLUTE | pc_window._MOUSEEVENTF_VIRTUALDESK
                 for flag in [flags[0], *flags[2:-1]]
             )
         )
@@ -965,7 +963,7 @@ class Epic7PcWindowSwipeTests(unittest.TestCase):
     def test_content_inputs_project_to_screen_once_without_the_old_y_offset(self):
         self.game.set_input_mode(pc_window.PC_INPUT_FOREGROUND)
         self.game._user32 = MagicMock()
-        self.game._user32.GetSystemMetrics.side_effect = {0: 2400, 1: 1600}.__getitem__
+        self.game._user32.GetSystemMetrics.side_effect = {76: 0, 77: 0, 78: 2400, 79: 1600}.__getitem__
         self.game._sleep = lambda delay: None
         sent = []
         with (
@@ -977,7 +975,7 @@ class Epic7PcWindowSwipeTests(unittest.TestCase):
         ):
             self.game.click_content((0, 0))
             self.game.swipe_content((0, 0), (1919, 1079), 32)
-        move = pc_window._MOUSEEVENTF_MOVE | pc_window._MOUSEEVENTF_ABSOLUTE
+        move = pc_window._MOUSEEVENTF_MOVE | pc_window._MOUSEEVENTF_ABSOLUTE | pc_window._MOUSEEVENTF_VIRTUALDESK
         points = [(event.dx, event.dy) for event in sent if event.flags == move]
         top_left = (round(10 * 65535 / 2399), round(20 * 65535 / 1599))
         bottom_right = (round(1929 * 65535 / 2399), round(1099 * 65535 / 1599))
@@ -1003,7 +1001,7 @@ class Epic7PcWindowSwipeTests(unittest.TestCase):
     def test_stopped_native_swipe_releases_once_and_restores_focus(self):
         self.game.set_input_mode(pc_window.PC_INPUT_FOREGROUND)
         self.game._user32 = MagicMock()
-        self.game._user32.GetSystemMetrics.side_effect = {0: 2400, 1: 1600}.__getitem__
+        self.game._user32.GetSystemMetrics.side_effect = {76: 0, 77: 0, 78: 2400, 79: 1600}.__getitem__
         flags = []
 
         def stop_after_down():
@@ -1023,7 +1021,7 @@ class Epic7PcWindowSwipeTests(unittest.TestCase):
         self.assertEqual(
             flags,
             [
-                pc_window._MOUSEEVENTF_MOVE | pc_window._MOUSEEVENTF_ABSOLUTE,
+                pc_window._MOUSEEVENTF_MOVE | pc_window._MOUSEEVENTF_ABSOLUTE | pc_window._MOUSEEVENTF_VIRTUALDESK,
                 pc_window._MOUSEEVENTF_LEFTDOWN,
                 pc_window._MOUSEEVENTF_LEFTUP,
             ],

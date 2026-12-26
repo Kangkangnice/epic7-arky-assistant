@@ -1114,3 +1114,39 @@ def test_bound_input_refuses_target_without_observed_window_session(monkeypatch)
     monkeypatch.setattr(client, "_content_transport", lambda: 11)
     with pytest.raises(RuntimeError, match="内容目标已变化"):
         client.click_content_target(target, (10, 20), after_validation=lambda: None)
+
+
+def test_bound_png_decode_failure_recovers_only_on_same_session(monkeypatch):
+    from auto_game_unified.core.emulator_adb import AdbContentTarget, _CAPTURE_ATTEMPTS
+    from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
+
+    target = AdbContentTarget("emulator-5554", 11, "a" * 64, GAME_PACKAGES[0])
+    client = AdbEmulatorClient(Path("adb.exe"), AdbDeviceSpec(target.serial, 123, target.package))
+    client.boot_identity = target.boot
+    calls = []
+    saved = []
+    image = np.zeros((1080, 1920, 3), np.uint8)
+
+    def captured(t, *args, **kwargs):
+        calls.append(t)
+        return _result(stdout=b"518|a11:4321:u0a10178\ninvalid")
+
+    def file_image(t):
+        assert t.transport_id == 11 and t.physical_display == "518"
+        assert t.window_session == "a11:4321:u0a10178"
+        saved.append(t)
+        client._png_file_target = t
+        return image
+
+    monkeypatch.setattr(client, "_run_content_target", captured)
+    monkeypatch.setattr(client, "_capture_png_file", file_image)
+    monkeypatch.setattr(client, "_sleep", lambda _: None)
+    monkeypatch.setattr("auto_game_unified.core.emulator_adb._retain_failed_capture", lambda _: None)
+    for _ in range(2):
+        frame, actual = client.capture_content_target(target)
+        assert frame is image and actual == saved[0]
+    assert len(calls) == _CAPTURE_ATTEMPTS and calls[1:] == [actual] * (_CAPTURE_ATTEMPTS - 1)
+    assert len(saved) == 2
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        client.capture_content_target(AdbContentTarget(target.serial, 12, target.boot, target.package))
+    assert len(saved) == 2

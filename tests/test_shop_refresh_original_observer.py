@@ -104,13 +104,16 @@ def test_real_original_shop_runner_scroll_reads_actual_frames(sample):
     raw = tuple(frame_geometry.render_view(frame).copy() for frame in old)
     observer = build_shop_refresh_observer(ROOT / "games" / "epic7" / "templates")
     clock, swipes, clicks = _Clock(), [], []
-    runtime = _runtime([raw[1], raw[2], raw[2]], clock=clock, clicks=clicks, swipes=swipes, logs=[])
-    runtime.raw_landscape_capture = True
+    runtime = _runtime(
+        [raw[0], raw[1], raw[2], raw[2]], clock=clock, clicks=clicks, swipes=swipes, logs=[],
+        raw_landscape_capture=True, landscape_input_is_content=True,
+    )
+    assert runtime.capture() is raw[0]  # 绑定当前原图帧，滑动前需已有同空间画面
     runner = ShopRefreshRunner(ShopRefreshStateMachine(1), runtime, observer=observer, sleep=clock.sleep)
     runner.machine.complete_top_scan()
     runner._scroll_to_bottom(raw[0], runner._observe(raw[0]))
     assert runner.machine.phase is ShopPhase.SCAN_BOTTOM
-    assert swipes == [((1300, 850), (1300, 220), 500)]
+    assert swipes == [((1380, 798), (1380, 168), 500)]
     assert clicks == []
 
 

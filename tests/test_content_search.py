@@ -109,3 +109,63 @@ def test_native_ocr_center_must_stay_inside_the_observed_region_after_rounding(m
         assert trace["result"] == "not_accepted"
         assert trace["center"] is None
         assert trace["details"]["lines"][0]["center"] is None
+
+
+def test_content_roi_only_exposes_visible_pixels():
+    raw = np.zeros((1080, 1920, 3), np.uint8)
+    raw[-1, -1] = (1, 2, 3)
+    edge = frame_geometry.ContentSearchRegion((1919, 1079, 1, 1))
+    roi = frame_geometry.read_content_roi(raw, edge)
+    assert roi.origin == (1919, 1079)
+    assert np.shares_memory(raw, roi.pixels) and not roi.pixels.flags.writeable
+    assert raw.flags.writeable and roi.pixels.tolist() == [[[1, 2, 3]]]
+    assert roi.content_point((0, 0)) == (1919, 1079)
+    for p in ((0, 1), (-1, 0), (1, 0), (0, -1), (0.0, 0)):
+        with pytest.raises(ValueError):
+            roi.content_point(p)
+    for rect in ((-1, 0, 1, 1), (0, 0, 0, 1), (1919, 0, 2, 2), (0, 1079, 1, 2)):
+        with pytest.raises(ValueError):
+            frame_geometry.ContentSearchRegion(rect)
+    with pytest.raises(TypeError):
+        frame_geometry.read_content_roi(raw, edge.rect)
+    for bad in (legacy_frame_archive.embed_render_frame(raw), raw.transpose(1, 0, 2), raw.astype(float)):
+        with pytest.raises(ValueError):
+            frame_geometry.read_content_roi(bad, edge)
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_content_match_dispatch_and_diagnostic_share_a_single_origin(monkeypatch, tmp_path, backend):
+    import json
+    from zipfile import ZipFile
+
+    from auto_game_unified.core.failure_history import operation_basis
+    from auto_game_unified.games.epic7.route_action import RouteAction
+    from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
+    from auto_game_unified.tests.test_default_raw_cutover_gate import _runtime
+
+    raw = np.zeros((1080, 1920, 3), np.uint8)
+    tile = np.random.default_rng(171).integers(0, 256, (11, 11, 3), dtype=np.uint8)
+    raw[235:246, 525:536] = tile
+    incident = tmp_path / "coordinates.zip"
+    monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
+    runtime, window = _runtime(monkeypatch, tmp_path, backend, raw)
+    frame = runtime.capture()
+    region = frame_geometry.ContentSearchRegion((500, 200, 80, 80))
+    roi = frame_geometry.read_content_roi(frame, region)
+    local = matcher.scan_unique_template(roi.pixels, tile, 0.95)
+    assert local.best.center == (30, 40)
+    point = roi.content_point(local.best.center)
+    direct = matcher.scan_unique_content_template(frame, tile, 0.95, region)
+    assert direct.best.center == point == (530, 240)
+    with operation_basis(runtime, frame):
+        ModeRunnerBase(None, runtime)._perform_action(RouteAction("sample", point, content_pixels=True))
+    window.click_content.assert_called_once_with((530, 240))
+    runtime.record_failure(RuntimeError("diagnostic probe"))
+    with ZipFile(incident) as archive:
+        [op] = json.loads(archive.read("incident.json"))["operations"]
+        assert op["image_coordinate_space"] == op["point_coordinate_space"] == "game_content_px"
+        x, y = op["parameters"]["point"]
+        assert (x, y) == point
+        image = cv2.imdecode(np.frombuffer(archive.read(op["image"]), np.uint8), cv2.IMREAD_COLOR)
+        assert image.shape == raw.shape
+        np.testing.assert_array_equal(image[y, x, ::-1], tile[5, 5])

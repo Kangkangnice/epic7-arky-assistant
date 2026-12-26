@@ -12,6 +12,7 @@
 """
 
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -19,7 +20,7 @@ from PIL import Image
 
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.recovery import RecoveryGate
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7.unknown_screen import (
     LobbySpectatorWake,
     SpectatorWakeResult,
@@ -182,7 +183,10 @@ def test_wait_for_lobby_clicks_center_then_proceeds_on_recovery(original):
         build_navigation_templates,
     )
 
-    runtime = Runtime(capture, click, emit=logs.append, raw_landscape_capture=original)
+    runtime = Runtime(
+        capture, click, emit=logs.append,
+        raw_landscape_capture=original, landscape_input_is_content=original,
+    )
     nav = Epic7Navigator(
         build_navigation_templates(ROOT / "games" / "epic7" / "templates"),
         runtime,
@@ -192,9 +196,48 @@ def test_wait_for_lobby_clicks_center_then_proceeds_on_recovery(original):
 
     result = nav._wait_for_page("lobby")
 
-    assert clicks == [(1000, 600)]
+    assert clicks == [(1000, 548) if original else (1000, 600)]
     assert np.array_equal(result, lobby)
     assert any("观赏模式" in line for line in logs), logs
+
+
+def test_original_spectator_wake_sends_explicit_content_point():
+    base = frame_geometry.render_view(spectator_frame()).copy()
+    moved = base.copy()
+    moved[200:900, 300:1500] = np.roll(base[200:900, 300:1500], 8, axis=1)
+    clicks: list[tuple[int, int]] = []
+    runtime = Runtime(
+        lambda: moved, clicks.append, emit=lambda _: None,
+        raw_landscape_capture=True, landscape_input_is_content=True,
+    )
+    runtime.failure_history = Mock()
+    runtime.capture()
+    wake = LobbySpectatorWake(runtime)
+    assert wake.handle(base, context="等大厅") is SpectatorWakeResult.WAITING
+    assert wake.handle(moved, context="等大厅") is SpectatorWakeResult.CLICKED
+    assert clicks == [frame_geometry.to_render_point((1000, 600))]
+    assert frame_geometry.is_content_point(LobbySpectatorWake.CENTER)
+    ops = runtime.failure_history.record_operation.call_args_list
+    assert [(op.args[2]["point"], op.kwargs["point_coordinate_space"]) for op in ops] == [
+        (LobbySpectatorWake.CENTER, "game_content_px"),
+    ]
+
+
+def test_original_spectator_wake_requires_content_input_permission():
+    base = frame_geometry.render_view(spectator_frame()).copy()
+    moved = base.copy()
+    moved[200:900, 300:1500] = np.roll(base[200:900, 300:1500], 8, axis=1)
+    clicks: list[tuple[int, int]] = []
+    runtime = Runtime(
+        lambda: moved, clicks.append, emit=lambda _: None,
+        raw_landscape_capture=True,
+    )
+    runtime.capture()
+    wake = LobbySpectatorWake(runtime)
+    assert wake.handle(base, context="等大厅") is SpectatorWakeResult.WAITING
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        wake.handle(moved, context="等大厅")
+    assert clicks == []
 
 
 def test_original_lobby_recovery_vetoes_dark_manual_battle():
@@ -202,7 +245,10 @@ def test_original_lobby_recovery_vetoes_dark_manual_battle():
     moved = physical.copy()
     moved[200:780, 300:1300] = np.roll(physical[200:780, 300:1300], 8, axis=1)
     clicks = []
-    wake = LobbySpectatorWake(Runtime(lambda: moved, clicks.append, raw_landscape_capture=True))
+    wake = LobbySpectatorWake(
+        Runtime(lambda: moved, clicks.append, raw_landscape_capture=True,
+                landscape_input_is_content=True),
+    )
     assert wake.handle(physical, context="等大厅") is SpectatorWakeResult.SKIPPED
     assert wake.handle(moved, context="等大厅") is SpectatorWakeResult.SKIPPED
     assert not clicks
@@ -254,9 +300,11 @@ def test_transition_from_lobby_wakes_spectator_then_retries(original):
             return frame
         return shop
 
+    expected_wake = (1000, 548) if original else (1000, 600)
+
     def click(point):
         clicks.append(point)
-        if point == LobbySpectatorWake.CENTER:
+        if point == expected_wake:
             state["stage"] = "lobby"
         else:
             state["shop_clicks"] += 1
@@ -264,7 +312,7 @@ def test_transition_from_lobby_wakes_spectator_then_retries(original):
 
     runtime = Runtime(
         capture, click, monotonic=clock, emit=logs.append,
-        raw_landscape_capture=original,
+        raw_landscape_capture=original, landscape_input_is_content=original,
     )
     with matching_backend("emulator"):
         nav = Epic7Navigator(
@@ -277,7 +325,7 @@ def test_transition_from_lobby_wakes_spectator_then_retries(original):
         )
 
     assert np.array_equal(result, shop)
-    assert LobbySpectatorWake.CENTER in clicks
+    assert expected_wake in clicks
     assert state["shop_clicks"] == 2
     assert any("观赏模式" in line for line in logs)
 

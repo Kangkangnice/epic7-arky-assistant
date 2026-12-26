@@ -43,7 +43,14 @@ def test_web_and_login_identify_only_their_archived_foreground(profile, name, ex
         ):
             reference = find(screen, templates)
             candidate = find(raw, templates, content_render=raw)
-            assert candidate == reference
+            if reference is None:
+                assert candidate is None
+            else:
+                # The web-error close now uses its visible content intersection,
+                # so the score shifts slightly while the action point is equal.
+                assert candidate is not None
+                assert candidate.center == reference.center
+                assert abs(candidate.score - reference.score) < 1e-5
             if kind == expected:
                 assert candidate is not None
                 assert frame_geometry.to_render_point(candidate.center) is not None

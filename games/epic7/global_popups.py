@@ -13,7 +13,11 @@ from auto_game_unified.core.matcher import (
     find_template, load_template, locate_with_fallback, overseas_text_enabled, scan_unique_template,
 )
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
-from auto_game_unified.core.recognition_trace import require_reference_window_source, trace_reference_window
+from auto_game_unified.core.recognition_trace import (
+    require_reference_window_source,
+    trace_content_search,
+    trace_reference_window,
+)
 from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
 from .shared_text import ExactTextTraceSource, confirm_text_template, find_exact_text
 
@@ -461,6 +465,8 @@ _PET_GIFT_THRESHOLD = 0.80
 # 正常网页长条0.2161、X0.9739，227张横屏负例长条最高0.4908。
 _WEB_NETWORK_MESSAGE_REGION = (560, 500, 860, 190)
 _WEB_ERROR_CLOSE_REGION = (1790, 20, 192, 140)
+# 原图按可见交集重定；不再用右侧 62px、顶部 32px 的空白带参与匹配。
+_WEB_ERROR_CLOSE_CONTENT_REGION = frame_geometry.ContentSearchRegion((1790, 0, 130, 108))
 # 门槛取 0.80，比别的弹窗那两档（0.82 / 0.88）都宽，是**故意的** —— 代价不对称：
 #   漏掉长条 ⇒ 网页加载不完整、整条社区路线进不去（就是今天的形状，代价最大）；
 #   误命中   ⇒ 在正常网页上点一下 X，把网页关掉，导航重试一次即可恢复。
@@ -762,36 +768,68 @@ class _PopupRegionReader:
     Explicit content readers do not need a full reference frame. Production
     literal OCR reads fully contained game pixels without changing scaling or
     recognition trace coordinates; other legacy cases retain their source.
+    A legacy region supplied with ``content_render`` must lie entirely inside
+    the original game content; cross-edge controls use an explicit
+    ``ContentSearchRegion`` instead of synthesized padding.
     """
 
     def __init__(self, screen: np.ndarray, content_render: np.ndarray | None) -> None:
         self.screen = screen
         self.content_render = content_render
+        if content_render is not None:
+            require_reference_window_source(screen, content_render)
+
+    @staticmethod
+    def _content_region(
+        region: tuple[int, int, int, int] | frame_geometry.ContentSearchRegion,
+    ) -> frame_geometry.ContentSearchRegion:
+        if isinstance(region, frame_geometry.ContentSearchRegion):
+            return region
+        rect = frame_geometry.clip_legacy_region_to_render(region)
+        if rect is None or rect[2:] != region[2:]:
+            raise ValueError("popup search region must lie entirely within original game content")
+        return frame_geometry.ContentSearchRegion(rect)
 
     def _window(
         self,
-        region: tuple[int, int, int, int],
+        region: tuple[int, int, int, int] | frame_geometry.ContentSearchRegion,
         read: Callable[[np.ndarray, tuple[int, int, int, int], tuple[int, int]], Match | None],
     ) -> Match | None:
         if self.content_render is None:
+            if isinstance(region, frame_geometry.ContentSearchRegion):
+                raise ValueError("content search region requires an original frame")
             return read(self.screen, region, _REFERENCE_SIZE)
-        with trace_reference_window(self.screen, self.content_render, region) as pixels:
-            height, width = pixels.shape[:2]
+        native = self._content_region(region)
+        left, top, width, height = native.rect
+        if self.screen is self.content_render:
+            window = trace_content_search(self.content_render, native)
+        else:
+            window = trace_reference_window(
+                self.screen, self.content_render,
+                (left, top + frame_geometry.LEGACY_TOP, width, height),
+            )
+        with window as pixels:
             match = read(pixels, (0, 0, width, height), (width, height))
         if match is None:
             return None
-        x, y = region[:2]
-        return Match((x + match.center[0], y + match.center[1]), match.score, match.scale)
+        center = frame_geometry.to_legacy_point(
+            (left + int(match.center[0]), top + int(match.center[1])),
+        )
+        if center is None:
+            raise ValueError("popup match is outside original game content")
+        return Match(center, match.score, match.scale)
 
     def locate(
-        self, template: np.ndarray, threshold: float, region: tuple[int, int, int, int],
+        self, template: np.ndarray, threshold: float,
+        region: tuple[int, int, int, int] | frame_geometry.ContentSearchRegion,
     ) -> Match | None:
         return self._window(region, lambda view, box, size: _locate_text(
             view, template, threshold, region=box, reference_size=size,
         ))
 
     def template(
-        self, template: np.ndarray, threshold: float, region: tuple[int, int, int, int],
+        self, template: np.ndarray, threshold: float,
+        region: tuple[int, int, int, int] | frame_geometry.ContentSearchRegion,
         *, mode: str = MATCH_MODE_RAW,
     ) -> Match | None:
         options = {"mode": mode} if mode != MATCH_MODE_RAW else {}
@@ -800,8 +838,9 @@ class _PopupRegionReader:
         ))
 
     def confirm(
-        self, template: np.ndarray, region: tuple[int, int, int, int], literal: str,
-        *, threshold: float | None = None, white_text: bool = False,
+        self, template: np.ndarray,
+        region: tuple[int, int, int, int] | frame_geometry.ContentSearchRegion,
+        literal: str, *, threshold: float | None = None, white_text: bool = False,
     ) -> Match | None:
         options = {} if threshold is None else {"threshold": threshold}
         if white_text:
@@ -1049,6 +1088,8 @@ def find_gift_claim_close(
 # 素材标定来源为 PC 帧；不据此宣称双端实机验收。
 _ACCOUNT_RANK_UP_TITLE_REGION = (600, 920, 800, 120)
 _ACCOUNT_RANK_UP_CLOSE_REGION = (760, 1000, 460, 140)
+# 原图止于第 1080 行：底部 8px 不在游戏内容内，按实际可见 132 行声明。
+_ACCOUNT_RANK_UP_CLOSE_CONTENT_REGION = frame_geometry.ContentSearchRegion((760, 948, 460, 132))
 _ACCOUNT_RANK_UP_THRESHOLD = 0.85
 
 
@@ -1081,12 +1122,11 @@ def _read_account_rank_up(
     title = reader.locate(templates.title, _ACCOUNT_RANK_UP_THRESHOLD, _ACCOUNT_RANK_UP_TITLE_REGION)
     if title is None:
         return False, None
-    close_region = _ACCOUNT_RANK_UP_CLOSE_REGION
-    if content_render is not None:
-        x, y, w, h = close_region
-        # The legacy array slice already stops at row 1132; do not
-        # synthesize the 8 extra rows from the nominal rectangle.
-        close_region = (x, y, w, min(h, _REFERENCE_SIZE[1] - y))
+    close_region = (
+        _ACCOUNT_RANK_UP_CLOSE_REGION
+        if content_render is None
+        else _ACCOUNT_RANK_UP_CLOSE_CONTENT_REGION
+    )
     close = reader.locate(templates.close, _ACCOUNT_RANK_UP_THRESHOLD, close_region)
     if close is None:
         return True, None
@@ -1717,7 +1757,12 @@ def find_web_network_error_close(
     message = reader.template(templates.message, _WEB_NETWORK_THRESHOLD, _WEB_NETWORK_MESSAGE_REGION)
     if message is None:
         return None
-    close = reader.template(templates.close, _WEB_ERROR_CLOSE_THRESHOLD, _WEB_ERROR_CLOSE_REGION)
+    close_region = (
+        _WEB_ERROR_CLOSE_REGION
+        if content_render is None
+        else _WEB_ERROR_CLOSE_CONTENT_REGION
+    )
+    close = reader.template(templates.close, _WEB_ERROR_CLOSE_THRESHOLD, close_region)
     if close is None:
         # 长条在、X 却定位不到 ⇒ **不动手**（返回 None 让上层照旧失败并留诊断），
         # 而不是退回一个猜的坐标：这一点旁边就是屏幕右边缘，点偏了没有第二次机会。
@@ -2570,13 +2615,19 @@ class Epic7GlobalPopupGuard:
                 if active_popup is not None:
                     retry_recovered(runtime, f"弹窗处理 {active_popup}")
                 return screen, handled
-            if original_pixels and frame_geometry.to_render_point(match.center) is None:
-                raise SceneEvidenceUnconfirmed("弹窗关闭点落在原图之外，未发出输入")
+            if original_pixels:
+                input_point = frame_geometry.to_render_point(match.center)
+                if input_point is None:
+                    raise SceneEvidenceUnconfirmed("弹窗关闭点落在原图之外，未发出输入")
+                input_options: dict[str, bool] = {"content_pixels": True}
+            else:
+                input_point = match.center
+                input_options = {}
             handled = True
             if popup == "equipment_bag_full":
                 # 点掉这一层就**立刻收工**：背包满了，点掉也做不出下一件。
                 # 只点一次、不进点击预算循环 —— 再点也不会有新结果。
-                runtime.click(match.center, action)
+                runtime.click(input_point, action, **input_options)
                 runtime.note_blocking_popup("装备背包已满")
                 runtime.log(
                     "模式=全局弹窗 弹出=装备背包已满 动作=关掉弹窗后按资源耗尽收工"
@@ -2628,7 +2679,7 @@ class Epic7GlobalPopupGuard:
                     )
                 ):
                     freeze_before_retry(runtime, f"弹窗处理 {popup}")
-                    runtime.click(match.center, action)
+                    runtime.click(input_point, action, **input_options)
                     if action == "claim-weekly-rank-select":
                         rank_claim_at = self.now()
                         runtime.weekly_rank_claim_at = rank_claim_at
@@ -2676,6 +2727,8 @@ _UNCONTROLLABLE_CLOSE_REGION = (820, 1040, 400, 80)
 # 跳过教学(1605,50,315,100)，高亮图标(1050,975,160,140)。
 _TUTORIAL_TITLE_REGION = (850, 780, 620, 230)
 _TUTORIAL_SKIP_REGION = (1580, 30, 400, 150)
+# 原图按可见交集重定；不再补右侧 60px、顶部 30px 的空白带。
+_TUTORIAL_SKIP_CONTENT_REGION = frame_geometry.ContentSearchRegion((1580, 0, 340, 128))
 _TUTORIAL_HIGHLIGHT_REGION = (1020, 950, 240, 182)
 # 高亮框有呼吸动画：4 张正例 0.7894~1.0000，全库反例最高 0.6148。
 # 它**只定位点击点、不参与判据**，所以给 0.70；判据仍是 title 的 0.82。
@@ -2810,6 +2863,12 @@ def load_tutorial_skip_templates(template_dir: Path) -> TutorialSkipTemplates:
     )
 
 
+def _tutorial_skip_region(
+    content_render: np.ndarray | None,
+) -> tuple[int, int, int, int] | frame_geometry.ContentSearchRegion:
+    return _TUTORIAL_SKIP_REGION if content_render is None else _TUTORIAL_SKIP_CONTENT_REGION
+
+
 def _read_tutorial_skip_controls(
     screen: np.ndarray,
     templates: TutorialSkipTemplates,
@@ -2819,15 +2878,16 @@ def _read_tutorial_skip_controls(
     if templates.button is None or templates.confirm is None:
         return None, None
     reader = _PopupRegionReader(screen, content_render)
-    button = reader.template(templates.button, _GAME_NOTICE_CLOSE_THRESHOLD, _TUTORIAL_SKIP_REGION)
+    region = _tutorial_skip_region(content_render)
+    button = reader.template(templates.button, _GAME_NOTICE_CLOSE_THRESHOLD, region)
     if button is None:
         button = reader.confirm(
-            templates.button, _TUTORIAL_SKIP_REGION, "跳过教学",
+            templates.button, region, "跳过教学",
             threshold=_GAME_NOTICE_CLOSE_THRESHOLD, white_text=True,
         )
     if button is None:
         return None, None
-    confirm = reader.template(templates.confirm, _GAME_NOTICE_CLOSE_THRESHOLD, _TUTORIAL_SKIP_REGION)
+    confirm = reader.template(templates.confirm, _GAME_NOTICE_CLOSE_THRESHOLD, region)
     return button, confirm
 
 
@@ -2859,6 +2919,7 @@ def find_tutorial_unlock_skip(
     if templates.title is None:
         return None
     reader = _PopupRegionReader(screen, content_render)
+    region = _tutorial_skip_region(content_render)
     title = reader.locate(
         templates.title,
         _GAME_NOTICE_TITLE_THRESHOLD,
@@ -2870,7 +2931,7 @@ def find_tutorial_unlock_skip(
         skip = reader.template(
             templates.skip,
             _GAME_NOTICE_CLOSE_THRESHOLD,
-            _TUTORIAL_SKIP_REGION,
+            region,
         )
         if skip is not None:
             # 优先定位 ✕，文字区域只会展开/收起说明；缺失时回落中心。
@@ -2878,7 +2939,7 @@ def find_tutorial_unlock_skip(
                 confirm = reader.template(
                     templates.confirm,
                     _GAME_NOTICE_CLOSE_THRESHOLD,
-                    _TUTORIAL_SKIP_REGION,
+                    region,
                 )
                 if confirm is not None:
                     return Match(

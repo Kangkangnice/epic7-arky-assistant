@@ -10,10 +10,10 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.run_events import report_confirmed_units
 from auto_game_unified.core.capture_timing import CapturePart, CaptureTiming
-from auto_game_unified.core.recognition_trace import record_observation
-from auto_game_unified.core.runtime import ManualStop, Runtime
+from auto_game_unified.core.runtime import ManualStop, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.supervisor import (
     DEFAULT_ACTION_RETRY_SECONDS,
@@ -27,14 +27,12 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     PURCHASE_PRICES,
     ROW_FINGERPRINT_CHANGED_ROWS,
     ROW_FINGERPRINT_TOTAL_BITS,
-    SHOP_LIST_CONTENT_REGION,
     ShopItemKind,
     ShopObservation,
     ShopPage,
     ShopRefreshObserver,
     ShopRowObservation,
     changed_shop_rows,
-    raw_list_fingerprint,
     raw_shop_scroll_difference,
     shop_fingerprint_distance,
 )
@@ -446,12 +444,15 @@ class _ShopTiming:
 
     def swipe(
         self, runtime: Runtime, start: tuple[int, int], end: tuple[int, int],
-        duration_ms: int, action: str,
+        duration_ms: int, action: str, *, content_pixels: bool = False,
     ) -> None:
         started = perf_counter_ns()
         self.dispatch_attempts += 1
         try:
-            runtime.swipe(start, end, duration_ms, action)
+            if content_pixels:
+                runtime.swipe(start, end, duration_ms, action, content_pixels=True)
+            else:
+                runtime.swipe(start, end, duration_ms, action)
         finally:
             self.dispatch_ns += perf_counter_ns() - started
 
@@ -525,8 +526,12 @@ class _ShopTiming:
 
 
 class ShopRefreshRunner:
-    _SCROLL_START = (1300, 850)
-    _SCROLL_END = (1300, 220)
+    # 原图内容坐标（1920×1080）声明；原图通道通过 Runtime.swipe(..., content_pixels=True)
+    # 显式发送，业务层不再依赖旧参考画布的 52px 偏移。
+    # x=1380 是双端归档验证过的货架安全列（x=1300 会被真实 PC 长商品名截断），
+    # 发送前确认前景是可读的顶部货架，原图路径直接使用归档验证过的端点。
+    _SCROLL_START = (1380, 798)
+    _SCROLL_END = (1380, 168)
     _SCROLL_DURATION_MS = 500
 
     def __init__(
@@ -1009,125 +1014,164 @@ class ShopRefreshRunner:
             evidence=purchase_evidence,
         )
 
-    def _scroll_frame_cannot_confirm(self, screen: np.ndarray, source: ShopObservation) -> bool:
-        # A failed cheap check never proves where the list is. The timeout
-        # path still observes the final guarded frame before allowing a retry.
-        if (
-            not self._uses_original_capture() or type(self.observer) is not ShopRefreshObserver
-            or not source.list_fingerprint
-        ):
-            return False
-        fingerprint = raw_list_fingerprint(screen, SHOP_LIST_CONTENT_REGION)
-        distance = shop_fingerprint_distance(fingerprint, source.list_fingerprint)
-        if distance >= LIST_FINGERPRINT_CHANGE_BITS:
-            return False
-        record_observation(
-            "shop_scroll_reject", "fingerprint", "insufficient_change",
-            frame=screen, details={"distance": distance, "required": LIST_FINGERPRINT_CHANGE_BITS},
+    def _strict_scroll_evidence(self) -> bool:
+        """原图 + 精确观察器：只保留页面/顶部版面/安全列校验，不做位移与逐像素走廊计算。"""
+        return (
+            self._uses_original_capture()
+            and type(self.observer) is ShopRefreshObserver
         )
-        return True
 
     def _scroll_to_bottom(
         self,
         source_screen: np.ndarray,
         source: ShopObservation,
     ) -> tuple[np.ndarray, ShopObservation]:
+        """一次下滑从顶部到底部；位置只看货架版面，不看商品按钮。
+
+        安全依据：商店身份、当前顶部版面、可读与稳定帧、五秒内的同帧授权、
+        已验证的货架安全列 (1380, 798)→(1380, 168)、底部版面与货架指纹变化、
+        连续两帧稳定；异常页面、不可读或到底后回顶立即停止。货架指纹与版面只证明
+        画面内容确已变化且未回弹，不能证明两张画面一定属于同一批次，错批仍由
+        购买和刷新回执守门。
+        """
         timing = self._start_timing()
         observe = (lambda screen: timing.observe(self._observe, screen)) if timing else self._observe
+        strict = self._strict_scroll_evidence()
+        if strict:
+            admitted = (
+                source.page is ShopPage.SHOP
+                and source.layout == "top"
+                and bool(source.list_fingerprint)
+                and self._shelf_readable(source_screen, source)
+                and frame_geometry.is_content_point(self._SCROLL_START)
+                and frame_geometry.is_content_point(self._SCROLL_END)
+            )
+            if not admitted:
+                raise self._failure(
+                    "滚动通道未通过当前帧安全校验",
+                    source_screen,
+                    evidence={"scroll_source": source_screen},
+                )
+        self.runtime.log("模式=刷书签 动作候选=scroll_bottom 尝试=1/1")
+        content_swipe = self._uses_original_capture()
+        start, end = self._SCROLL_START, self._SCROLL_END
+        if not content_swipe:
+            # Only the archive adapter accepts reference coordinates.
+            first, last = frame_geometry.to_legacy_point(start), frame_geometry.to_legacy_point(end)
+            if first is None or last is None:
+                raise SceneEvidenceUnconfirmed("商店滑动端点超出游戏内容")
+            start, end = first, last
+        swipe_kwargs = {"content_pixels": True} if content_swipe else {}
+        with operation_basis(self.runtime, source_screen):
+            if timing is None:
+                self.runtime.swipe(
+                    start, end, self._SCROLL_DURATION_MS,
+                    "shop-scroll-bottom", **swipe_kwargs,
+                )
+            else:
+                timing.swipe(
+                    self.runtime, start, end,
+                    self._SCROLL_DURATION_MS, "shop-scroll-bottom", **swipe_kwargs,
+                )
+        deadline = self.now() + self.transaction_timeout
+        motion_seen = False
         peak_screen = source_screen
         peak_difference = 0.0
-        input_screen = source_screen
-        for attempt in range(1, 3):
-            self.runtime.log(
-                f"模式=刷书签 动作候选=scroll_bottom 尝试={attempt}/2"
-            )
-            with operation_basis(self.runtime, input_screen):
-                if timing is None:
-                    self.runtime.swipe(
-                        self._SCROLL_START, self._SCROLL_END, self._SCROLL_DURATION_MS, "shop-scroll-bottom",
+        unknown_frames = 0
+        bottom_seen = False
+        last_screen = source_screen
+        final: ShopObservation | None = None
+        while self.now() < deadline:
+            screen = timing.capture(self.runtime) if timing else self.runtime.capture()
+            last_screen = screen
+            difference_from_source = self._frame_difference(source_screen, screen)
+            if difference_from_source > peak_difference:
+                peak_difference = difference_from_source
+                peak_screen = screen
+            if difference_from_source >= 2.0:
+                motion_seen = True
+            if not motion_seen:
+                if strict and not self._frame_readable(screen):
+                    raise self._failure(
+                        "滚动期间货架不可读",
+                        screen,
+                        evidence={"scroll_source": source_screen, "scroll_last": screen},
                     )
-                else:
-                    timing.swipe(
-                        self.runtime, self._SCROLL_START, self._SCROLL_END,
-                        self._SCROLL_DURATION_MS, "shop-scroll-bottom",
-                    )
-            deadline = self.now() + self.transaction_timeout
-            motion_seen = False
-            last_screen = source_screen
-            final: ShopObservation | None = None
-            while self.now() < deadline:
-                screen = timing.capture(self.runtime) if timing else self.runtime.capture()
-                last_screen = screen
-                difference_from_source = self._frame_difference(
-                    source_screen, screen
-                )
-                if difference_from_source > peak_difference:
-                    peak_difference = difference_from_source
-                    peak_screen = screen
-                if difference_from_source >= 2.0:
-                    motion_seen = True
-                if not motion_seen or self._scroll_frame_cannot_confirm(screen, source):
-                    # This poll cannot contribute to stability. Preserve the exact
-                    # last frame for the timeout/retry decision, if needed.
-                    if timing:
-                        timing.frame_costs[-1] += "/0/" + ("变化不足" if motion_seen else "未动")
-                    final = None
+                if timing:
+                    timing.frame_costs[-1] += "/0/未动"
+                final = None
+                self._wait_after_frame(timing, screen)
+                continue
+            observation = observe(screen)
+            final = observation
+            if strict:
+                if observation.page is not ShopPage.SHOP:
+                    unknown_frames += 1
+                    if observation.page is not ShopPage.UNKNOWN or unknown_frames >= 2:
+                        raise self._failure(
+                            f"滚动期间出现异常页面 页面={observation.page.value}",
+                            screen,
+                            evidence={"scroll_source": source_screen, "scroll_last": screen},
+                        )
                     self._wait_after_frame(timing, screen)
                     continue
-                final = observation = observe(screen)
-                different_list = bool(
-                    observation.page is ShopPage.SHOP
-                    and observation.complete_layout == "bottom"
-                    and observation.list_fingerprint
-                    and shop_fingerprint_distance(
-                        observation.list_fingerprint,
-                        source.list_fingerprint,
+                unknown_frames = 0
+                if not self._shelf_readable(screen, observation):
+                    raise self._failure(
+                        "滚动期间货架不可读",
+                        screen,
+                        evidence={"scroll_source": source_screen, "scroll_last": screen},
                     )
-                    >= LIST_FINGERPRINT_CHANGE_BITS
+                if bottom_seen and observation.layout == "top":
+                    raise self._failure(
+                        "滚动期间出现回弹或反向位移",
+                        screen,
+                        evidence={"scroll_source": source_screen, "scroll_last": screen},
+                    )
+                if observation.layout == "bottom":
+                    bottom_seen = True
+            different_list = bool(
+                observation.page is ShopPage.SHOP
+                and observation.complete_layout == "bottom"
+                and observation.list_fingerprint
+                and shop_fingerprint_distance(
+                    observation.list_fingerprint,
+                    source.list_fingerprint,
                 )
-                if different_list:
-                    if timing is not None:
-                        timing.note_candidate()
-                    self.machine.complete_scroll()
-                    self.runtime.log(
-                        "模式=刷书签 转场确认 动作=scroll_bottom "
-                        f"目标=商店底部 画面差={difference_from_source:.3f}"
-                    )
-                    if timing:
-                        timing.report(self.runtime, "scroll_bottom", "已确认")
-                    return screen, observation
-                self._wait_after_frame(timing, screen)
-            if final is None:
-                final = observe(last_screen)
-            if attempt == 1:
-                if (
-                    final.page is ShopPage.SHOP
-                    and shop_fingerprint_distance(
-                        final.list_fingerprint,
-                        source.list_fingerprint,
-                    )
-                    < LIST_FINGERPRINT_CHANGE_BITS
-                ):
-                    input_screen = last_screen
-                    continue
-            final_fingerprint = (
-                final.list_fingerprint
-                if final.page is ShopPage.SHOP
-                else final.page.value
+                >= LIST_FINGERPRINT_CHANGE_BITS
             )
-            if timing:
-                timing.report(self.runtime, "scroll_bottom", "超时")
-            raise self._failure(
-                "滚动到底部结果不明确 "
-                f"来源指纹={source.list_fingerprint} "
-                f"最终={final_fingerprint} "
-                f"峰值画面差={peak_difference:.3f}",
-                last_screen,
-                evidence={
-                    "scroll_source": source_screen,
-                    "scroll_peak": peak_screen,
-                },
-            )
+            if different_list:
+                if timing is not None:
+                    timing.note_candidate()
+                self.machine.complete_scroll()
+                self.runtime.log(
+                    "模式=刷书签 转场确认 动作=scroll_bottom "
+                    f"目标=商店底部 画面差={difference_from_source:.3f}"
+                )
+                if timing:
+                    timing.report(self.runtime, "scroll_bottom", "已确认")
+                return screen, observation
+            self._wait_after_frame(timing, screen)
+        if final is None:
+            final = observe(last_screen)
+        final_fingerprint = (
+            final.list_fingerprint
+            if final.page is ShopPage.SHOP
+            else final.page.value
+        )
+        if timing:
+            timing.report(self.runtime, "scroll_bottom", "超时")
+        raise self._failure(
+            "滚动到底部结果不明确 "
+            f"来源指纹={source.list_fingerprint} "
+            f"最终={final_fingerprint} "
+            f"峰值画面差={peak_difference:.3f}",
+            last_screen,
+            evidence={
+                "scroll_source": source_screen,
+                "scroll_peak": peak_screen,
+            },
+        )
 
     def _refresh_transaction(
         self,

@@ -41,7 +41,11 @@ def test_tutorial_dispatch_projects_evidence_not_action(native: bool) -> None:
     with matching_backend("pc"), recognition_scope() as trace:
         note_frame(screen)
         result = guard._find_popup(screen, content_render=render)
-    assert result == baseline
+    # The tutorial-skip control now searches its visible content intersection,
+    # so the OCR fallback score moves within 1e-5 while center and decision stay.
+    assert result[0].center == baseline[0].center
+    assert abs(result[0].score - baseline[0].score) < 1e-5
+    assert result[1:] == baseline[1:]
     assert result[1] == "tutorial_skip"
     assert result[0].center == (1873, 104)
     hits = [event for event in trace.events if event["center"] == (1873, 52 if native else 104)]
@@ -53,9 +57,10 @@ def test_tutorial_dispatch_projects_evidence_not_action(native: bool) -> None:
         assert event["region"] == (1580, 0, 340, 128)
     else:
         assert "coordinate_space" not in event
-        assert event["region"] == (1580, 30, 400, 150)
+        assert event["region"] == (1580, 52, 340, 128)
     baseline_hit = next(event for event in baseline_trace.events if event["center"] == (1873, 104))
-    assert (event["score"], event["threshold"]) == (baseline_hit["score"], baseline_hit["threshold"])
+    assert event["threshold"] == baseline_hit["threshold"]
+    assert abs(event["score"] - baseline_hit["score"]) < 1e-5
 
 
 def test_trace_projection_is_scoped_and_refuses_alternate_pixels() -> None:

@@ -1310,9 +1310,11 @@ def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_return
     entry = () if start != "lobby" else (
         Stage("lobby", lobby, (_click("进入秘密商店", (35, 290, 135, 630)),)),
     )
+    # Both callbacks are compared in the archive's reference space.
+    scroll_swipe = ((1380, 850), (1380, 220))
     scroll = () if start == "bottom" else (
         Stage("top", top, (
-            InputEvent("swipe", "shop-scroll-bottom", start=(1300, 850), end=(1300, 220), duration_ms=500),
+            InputEvent("swipe", "shop-scroll-bottom", start=scroll_swipe[0], end=scroll_swipe[1], duration_ms=500),
         )),
         Stage("moving", peak, wait_captures=1),
     )

@@ -200,8 +200,8 @@ def _replay_community_original(monkeypatch, tmp_path, *, raw=True):
         def ensure_input_channel(self):
             pass
 
-        def bind_task_input(self, check_stop):
-            self.check_landscape = check_stop
+        def bind_task_input(self, _check_stop):
+            pytest.fail("community must use its own dual-channel input")
 
         def capture_content(self):
             return capture("landscape")
@@ -213,11 +213,9 @@ def _replay_community_original(monkeypatch, tmp_path, *, raw=True):
             pytest.fail("route used legacy click")
 
         def click_content(self, point):
-            self.check_landscape()
             accept("landscape", "click", point)
 
         def back(self):
-            self.check_landscape()
             accept("landscape", "back")
 
     monkeypatch.setattr(main, "Epic7Window", Window)

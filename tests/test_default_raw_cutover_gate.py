@@ -293,9 +293,9 @@ def test_raw_battle_controls_cannot_enter_old_resize(monkeypatch):
     assert not battle_controls.battle_scene_visible(raw)
 
 
-@pytest.mark.parametrize("reader", ["story_skip", "battle_scene"])
+@pytest.mark.parametrize("reader", ["story_skip", "artwork_wake_veto"])
 def test_top_edge_readers_use_only_game_pixels(monkeypatch, reader):
-    from auto_game_unified.games.epic7 import story
+    from auto_game_unified.games.epic7 import story, unknown_screen
 
     raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
     old_read = frame_geometry.render_roi_for_legacy_region
@@ -315,10 +315,13 @@ def test_top_edge_readers_use_only_game_pixels(monkeypatch, reader):
     else:
         raw[68:848, :140] = 255
         band = raw[:113, 1780:].reshape(-1, 3)
-        for count, expected in [(1343, False), (1344, True), (14280, True), (14281, False)]:
+        # Only 113 × 140 visible pixels contribute to the 8%–85% wake veto.
+        # Bright artwork alone cannot confirm battle controls.
+        for count, expected in [(1265, False), (1266, True), (13447, True), (13448, False)]:
             band[:count] = 255
             raw[:113, 1780:] = band.reshape(113, 140, 3)
-            assert battle_controls.battle_scene_visible_content(raw) is expected
+            assert unknown_screen._artwork_wake_veto(raw) is expected
+            assert not battle_controls.battle_scene_visible_content(raw)
 
 
 def test_default_raw_runtime_rejects_undeclared_reference_point(monkeypatch, tmp_path, backend):

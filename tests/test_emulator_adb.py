@@ -1038,7 +1038,7 @@ def test_shop_wrapper_identity_failure_prevents_generic_return_home():
         Epic7Window._shop_target_operation(stopped)
 
 
-def test_shop_viewport_profile_does_not_change_public_bound_capture_policy(monkeypatch):
+def test_all_profiles_share_landscape_viewport_guard(monkeypatch):
     from auto_game_unified.core.emulator_adb import AdbContentTarget
 
     boot = "a" * 64
@@ -1057,9 +1057,11 @@ def test_shop_viewport_profile_does_not_change_public_bound_capture_policy(monke
     client._run_content_target(target, "true", read=True)
     client._run_content_target(target, "true", read=True, shop_trial=True)
     client._run_content_target(target, "true", read=True, fixed_point=True)
-    public, shop, fixed = commands
-    assert 'orientation=0, logicalFrame=' in public
-    assert 'sort -u' not in public
+    client._run_content_target(target, "true", read=True, png_recovery=True)
+    client._run_content_target(target, "true", read=False)
+    public, shop, fixed, recovery, public_input = commands
+    assert 'for o in 0 1 3' in public
+    assert 'sort -u' in public
     assert '[ "$physical" = "8" ]' not in public
     assert 'for o in 0 1 3' in shop
     assert 'sort -u' in shop
@@ -1068,6 +1070,16 @@ def test_shop_viewport_profile_does_not_change_public_bound_capture_policy(monke
     assert '[ "$physical" = "8" ]' in fixed
     assert 'wm density' in fixed and '280' in fixed
     assert 'wm density' not in public and 'wm density' not in shop
+    # Preview/capture, PNG recovery, RAW shop and input use an identical viewport guard.
+    # Each operation still obtains the input dump only once.
+    def viewport_guard(command):
+        assert command.count("dumpsys input") == 1
+        return command[command.index("viewports=$(dumpsys input"):command.index('case "$viewports" in *"uniqueId=local:')]
+
+    assert len({viewport_guard(command) for command in commands}) == 1
+    assert '[ "$physical" = "8" ]' in recovery
+    assert '[ "$physical" = "8" ]' in public_input
+    assert 'wm density' not in recovery and 'wm density' not in public_input
 
 
 def test_fixed_point_requires_positive_adb_dispatch_receipt(monkeypatch):

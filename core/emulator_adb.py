@@ -1066,7 +1066,7 @@ class AdbEmulatorClient:
         timeout: float | None = None, shop_trial: bool = False, fixed_point: bool = False,
         png_recovery: bool = False,
     ) -> subprocess.CompletedProcess:
-        """公共同会话契约；商店与固定点工具仅显式选用横屏视口兼容，其他调用不变。"""
+        """公共同会话契约；各绑定调用共用横屏视口校验。"""
         if (
             (target.serial, target.package)
             != (self.device.serial, self.device.game_package)
@@ -1087,7 +1087,7 @@ class AdbEmulatorClient:
             f'[ "${{sum%% *}}" = "{target.boot}" ] || guard_fail 42; '
         )
         # Task input requires one unscaled landscape default display.
-        # Refuse absent or multiple display/focus records rather than guessing
+        # Refuse absent or conflicting display/focus records rather than guessing
         # which display was captured or allowing Android to choose the tap target.
         guard += (
             'window_dump=$(dumpsys window) || guard_fail 44; '
@@ -1124,27 +1124,17 @@ class AdbEmulatorClient:
         )
         if target.window_session:
             guard += f'[ "$session" = "{target.window_session}" ] || guard_fail 46; '
-        if shop_trial or fixed_point or png_recovery:
-            # 显式选用的横屏视口兼容：归一化前导空格和重复记录，校验实际画布及方向；
-            # 不区分模拟器品牌，普通绑定内容调用保持公共判据。
-            guard += (
-                'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=" | sed "s/^ *//") || guard_fail 45; '
-                'viewports=$(printf "%s\\n" "$viewports" | sort -u) || guard_fail 45; '
-                '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || guard_fail 45; '
-                'vp_ok=0; for o in 0 1 3; do '
-                'case "$viewports" in *"Viewport INTERNAL: displayId=0, "*'
-                '"orientation=$o, logicalFrame=[0, 0, 1920, 1080], "'
-                '"physicalFrame=[0, 0, 1920, 1080], "*) vp_ok=1;; esac; '
-                'done; [ "$vp_ok" = 1 ] || guard_fail 45; '
-            )
-        else:
-            guard += (
-                'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=") || guard_fail 45; '
-                '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || guard_fail 45; '
-                'case "$viewports" in *"Viewport INTERNAL: displayId=0, "*'
-                '"orientation=0, logicalFrame=[0, 0, 1920, 1080], "'
-                '"physicalFrame=[0, 0, 1920, 1080], "*) ;; *) guard_fail 45;; esac; '
-            )
+        # 同一显示器可重复出现，原生竖屏设备可旋转成横屏；实际画布和唯一视口仍须严格一致。
+        guard += (
+            'viewports=$(dumpsys input | grep -E "^ *Viewport [A-Z]+: displayId=" | sed "s/^ *//") || guard_fail 45; '
+            'viewports=$(printf "%s\\n" "$viewports" | sort -u) || guard_fail 45; '
+            '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || guard_fail 45; '
+            'vp_ok=0; for o in 0 1 3; do '
+            'case "$viewports" in *"Viewport INTERNAL: displayId=0, "*'
+            '"orientation=$o, logicalFrame=[0, 0, 1920, 1080], "'
+            '"physicalFrame=[0, 0, 1920, 1080], "*) vp_ok=1;; esac; '
+            'done; [ "$vp_ok" = 1 ] || guard_fail 45; '
+        )
         guard += (
             'case "$viewports" in *"uniqueId=local:"*) ;; *) guard_fail 45;; esac; '
             'physical=${viewports#*uniqueId=local:}; physical=${physical%%,*}; '

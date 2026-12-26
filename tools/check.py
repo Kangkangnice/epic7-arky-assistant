@@ -53,7 +53,7 @@ PACKAGE = PACKAGE_DIR.name
 VISUAL_EVIDENCE_TESTS = (
     "visual_evidence", "core_dependencies", "evidence_diagnostics", "hero_evidence",
     "arena_evidence", "expedition_evidence", "story_evidence", "tower_evidence",
-    "world_boss_evidence", "shop_refresh_evidence", "survivor_evidence",
+    "world_boss_evidence", "shop_refresh_evidence",
 )
 HERO_ROSTER_PREFIX = "games/epic7/templates/arena/heroes_pokedex/"
 HERO_ROSTER_TESTS = ("hero_catalog", "hero_roster_check", "arena_hero_lists", "add_hero")
@@ -61,15 +61,6 @@ HERO_ROSTER_TESTS = ("hero_catalog", "hero_roster_check", "arena_hero_lists", "a
 
 # 已用历史故障验过的独立行为。提交与 PR 使用同一组必需文件，缺项时 PR 转全量。
 def bounded_behavior_tests(path: str) -> set[str]:
-    folder, _, name = path.rpartition("/")
-    if path in {"games/epic7/story_star_cards.py", "tests/test_story_star.py"} or (
-        folder == "tests/fixtures/epic7_story_star_pc" and name.endswith(".png")
-    ):
-        return {
-            "test_story_star.py", "test_modes.py", "test_desktop_preflight.py",
-            "test_resume_contracts.py", "test_transition_contracts.py", "test_safety_fail_closed.py",
-            "test_check_gate.py",
-        }
     return set()
 
 
@@ -87,7 +78,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
         "runner", "resume", "manual_stop_propagation", "battle_safety_invariants",
         "transition_contracts", "conclusion_gate", "story", "repeat", "side_story",
         "moonlight_theater", "sanctuary", "shop_refresh", "tower", "world_boss",
-        "knights_donation", "labyrinth_stone", "survivor", "community", "hero",
+        "knights_donation", "labyrinth_stone", "community", "hero",
     ),
     # 事务型主循环基类（arena / expedition）。
     "games/epic7/transactional_runner_base.py": (
@@ -108,7 +99,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/battle_controls.py": (
         "battle_controls", "battle_supervisor", "battle_safety_invariants",
         "story", "arena", "expedition", "repeat", "tower", "world_boss",
-        "moonlight_theater", "survivor",
+        "moonlight_theater",
     ),
     "games/epic7/pre_battle.py": (
         "pre_battle", "quick_battle", "story", "arena", "expedition", "repeat",
@@ -116,7 +107,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/global_popups.py": (
         "global_popups", "story", "repeat", "arena", "expedition", "side_story",
         "moonlight_theater", "tower", "world_boss", "knights_donation",
-        "labyrinth_stone", "sanctuary", "community", "hero", "survivor",
+        "labyrinth_stone", "sanctuary", "community", "hero",
     ),
     "games/epic7/stamina.py": (
         "ticket_exhaustion", "story", "repeat", "arena", "world_boss", "tower",
@@ -138,6 +129,8 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tools/refresh_hero_meta.py": ("refresh_hero_meta", "hero_catalog", "hero_roster_check"),
     "tools/check_hero_roster.py": ("hero_roster_check",),
     "tools/check_route_acceptance.py": ("route_acceptance",),
+    "tools/vision_calibration_probe.py": ("vision_calibration",),
+    "tools/report_rework.py": ("report_rework",),
     # 图片路径接口：这几个文件承载「帧/诊断图落盘」与「模板读回」，换过实现后必须
     # 连非 ASCII 路径回归一起跑（``tests/test_unicode_paths.py``）。
     "core/image_io.py": ("unicode_paths", "matcher"),
@@ -219,7 +212,6 @@ ROUTE_KEYWORDS = {
     "hero": "hero",
     "hero_synthesis": "hero",
     "shop_refresh": "shop_refresh",
-    "survivor": "survivor",
     # 漏登记会失去路线定向。CI 全量仍保留，布局测试守住路线注册映射。
     # 护栏：`test_project_layout.py::test_every_route_is_known_to_the_local_check_gate`。
     "world_boss": "world_boss",
@@ -230,8 +222,6 @@ ROUTE_KEYWORDS = {
     "sanctuary": "sanctuary",
     # 成就路线及证据、共享素材和同名测试使用同一关键词。
     "achievement": "achievement",
-    # 主线补星主模块、证据及同名测试。
-    "story_star": "story_star",
     # 宠物领养主模块、证据、素材及测试。
     "pet_adoption": "pet_adoption",
     # 企鹅购买主模块、证据、素材及测试。
@@ -411,6 +401,8 @@ def asset_test_keywords(path: str) -> set[str]:
         return set()
 
     fixture = path.removeprefix("tests/fixtures/epic7_").partition("/")[0]
+    if fixture == "battle_hud_pc":
+        return {"vision_calibration"}
     if fixture == "pet_adoption":
         return {"pet_adoption"}
     if fixture in {"global", "navigation"}:

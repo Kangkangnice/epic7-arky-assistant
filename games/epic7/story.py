@@ -40,7 +40,6 @@ from auto_game_unified.games.epic7.battle_controls import (
     battle_scene_visible_content,
     observe_battle_controls,
     observe_battle_controls_content,
-    resolve_auto_state,
 )
 from auto_game_unified.games.epic7.pre_battle import (
     PreBattleMode,
@@ -633,7 +632,7 @@ class StoryStateMachine:
         # 主线专属：点完跳过确认之后、战斗出现之前的那段纯演出没有任何可点锚点，
         # 认不出就停在 WAIT_SKIP_CONFIRM 干等到超时。开启后由 next_action 兜底拨到
         # STORY_CUTSCENE，交给主循环的状态超时表接管。默认 False ⇒ 其余复用主线的
-        # 路线（补星 / 活动 / 支线）行为逐字节不变。
+        # 路线（活动 / 支线）行为逐字节不变。
         self.story_cutscene = story_cutscene
         self._vision_profile = templates.evidence or build_story_evidence(
             Path(__file__).with_name("templates") / "story"
@@ -1094,14 +1093,8 @@ class StoryStateMachine:
         controls = self.observe_battle_controls(screen)
         auto_match = self._locate(screen, "auto_off")
         auto_score = "无" if auto_match is None else f"{auto_match.score:.4f}"
-        resolved = (
-            controls if self._content_pixels else resolve_auto_state(controls, auto_match is not None)
-        )
-        auto_state = _AUTO_STATE_BY_CONTROLS[resolved]
+        auto_state = _AUTO_STATE_BY_CONTROLS[controls]
         auto_evidence = f"布局={controls.value} 自动关图标={auto_score}"
-        # 布局是强证据，图标只在布局未知时补证；两端采用同一优先级。
-        if resolved is not controls:
-            auto_evidence += " 来源=右上角自动关闭图标"
         stamina_popup = (
             self._locate(screen, "stamina_popup")
             if self.templates.stamina_popup is not None

@@ -10,9 +10,9 @@ def _commit(day: str, subject: str, *files: str) -> dict[str, object]:
 
 
 def test_story_star_is_not_counted_as_story() -> None:
-    assert rr.route_hits("games/epic7/story_star.py") == ["story_star"]
+    assert rr.route_hits("games/epic7/story_star.py") == []
     assert rr.route_hits("games/epic7/story.py") == ["story"]
-    assert rr.route_hits("tests/test_story_star.py") == ["story_star"]
+    assert rr.route_hits("tests/test_story_star.py") == []
 
 
 def test_shared_layer_is_not_a_route() -> None:

@@ -1085,7 +1085,11 @@ class HeroSynthStateMachine(HeroVisionMixin):
             complete_imprint_page
         ):
             slots_full = filled_slots >= len(self._IMPRINT_SLOT_ZONES)
-            if up is not None and not slots_full:
+            preview_sss = (
+                filled_slots > 0 and not slots_full and up is not None
+                and self._imprint_preview_is_sss(screen)
+            )
+            if up is not None and not slots_full and not preview_sss:
                 self._imprint_empty_observations = 0
                 self.state = HeroSynthState.IMPRINT_ADD
                 x, y, tag = up
@@ -1150,6 +1154,8 @@ class HeroSynthStateMachine(HeroVisionMixin):
                     reason=(
                         f"槽位已满，已填槽位={filled_slots}，连续确认=2"
                         if slots_full else
+                        f"目标预览已达SSS，已填槽位={filled_slots}，费用非零，连续确认=2"
+                        if preview_sss else
                         f"Up材料已清空，已填槽位={filled_slots}，费用非零，连续确认=2"
                     ),
                     in_page_evidence=self._material_observation(

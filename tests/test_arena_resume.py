@@ -64,9 +64,11 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates"
 RANK_PROMOTION_FIXTURES = ("rank_confirm", "rank_promotion_master")
 
 # 局内实时帧：识别方式与是否可辨识各不相同，但都不该被当成「对战那几步」。
-WATCH_BATTLE_FIXTURES = (
+UNCONFIRMED_BATTLE_FIXTURES = (
     "battle_auto_off_enemy_turn_live_20260826",
     "battle_skill_animation_live_20260825",
+)
+WATCH_BATTLE_FIXTURES = (
     "battle_auto_dead_one_live_20260814",
     "battle_auto_dead_three_live_20260814",
     "battle_manual_stuck_live_20260814",
@@ -140,7 +142,7 @@ class ArenaResumeDetectionTests(unittest.TestCase):
         self.assertIsNone(self.detect("friendship_ticket_offer_live_20260826"))
 
     def test_watch_battle_frames_are_never_mistaken_for_the_pre_battle_steps(self):
-        for name in WATCH_BATTLE_FIXTURES:
+        for name in (*WATCH_BATTLE_FIXTURES, *UNCONFIRMED_BATTLE_FIXTURES):
             with self.subTest(fixture=name):
                 self.assertIsNone(self.detect(name))
 
@@ -253,6 +255,12 @@ class ArenaResumePointTests(unittest.TestCase):
 
                 self.assertEqual("战斗中", point.page)
                 self.assertIs(ArenaState.BATTLE, point.state)
+
+    def test_unconfirmed_battle_frames_do_not_claim_entry(self):
+        for name in UNCONFIRMED_BATTLE_FIXTURES:
+            with self.subTest(fixture=name):
+                self.machine = new_machine()
+                self.assertIsNone(self.detect(ARENA_FIXTURES, name))
 
     def test_result_page_resumes_the_state_machine(self):
         """结算页 2026-09-16 起可接力：补了竞技场专有锚点，不怕认成远征结算页。
@@ -414,7 +422,6 @@ class ArenaResumeProbeTests(unittest.TestCase):
         for name in (
             "repeat",
             "hero_synthesis",
-            "survivor",
         ):
             with self.subTest(mode=name):
                 self.assertIsNone(get_mode(name).resume_probe)
@@ -480,6 +487,10 @@ class ArenaResumeEntryTests(unittest.TestCase):
         def fake_return_home(*, stop_probe=None):
             """照 ``return_home`` 的语义：每帧问一次，命中就停。"""
             for screen in screens:
+                if observer.observe(screen).name == "lobby":
+                    if stop_probe is not None:
+                        stop_probe.mark_lobby_confirmed()
+                    return screen
                 if stop_probe is not None and stop_probe(screen):
                     return screen
             return screens[-1]
@@ -523,9 +534,9 @@ class ArenaResumeEntryTests(unittest.TestCase):
         self.assertIs(ArenaState.TEAM, machine.state)
 
     def test_watch_battle_frame_resumes_instead_of_retreating_home(self):
-        """老流程在局内会一直卡在「未知画面等待唤醒」直到返回大厅预算耗尽，退出码 1。"""
+        """明确战斗 UI 允许直接接力，无需等待其他场景。"""
         _result, navigator, machine, _runtime = self.run_arena(
-            [arena_fixture("battle_skill_animation_live_20260825")]
+            [arena_fixture("battle_auto_dead_one_live_20260814")]
         )
 
         navigator.navigate.assert_not_called()

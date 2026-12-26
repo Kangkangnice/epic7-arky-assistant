@@ -408,6 +408,28 @@ class TowerResumedBattleTests(unittest.TestCase):
         self.assertIs(TowerState.CARD, machine.state)
 
 
+    def test_resumed_battle_with_hidden_ui_hands_off_without_recovery(self):
+        clock = _Clock()
+        clicks: list[tuple[int, int]] = []
+        machine = new_machine(TowerState.BATTLE)
+        machine.resume_from(TowerState.BATTLE)
+        supervisor = mock.MagicMock()
+
+        def finish(_observe, *, cycle):
+            machine.completed_cycles = cycle
+            return BattleOutcome.RESULT_REACHED
+
+        supervisor.run.side_effect = finish
+        runtime = Runtime(lambda: np.zeros((1132, 1982, 3), np.uint8), clicks.append)
+        runner = TowerRunner(
+            machine, runtime, sleep=clock.sleep, now=clock.now, battle_supervisor=supervisor,
+        )
+        self.assertEqual(1, runner.run(max_cycles=1))
+        supervisor.run.assert_called_once()
+        self.assertEqual([], clicks)
+        self.assertIs(TowerState.CARD, machine.state)
+
+
 class TowerResumeEntryTests(unittest.TestCase):
     """开局入口：接力命中就跳过「回大厅 → 战斗菜单 → 赛季菜单 → 月塔主页」若干级。"""
 
@@ -419,6 +441,10 @@ class TowerResumeEntryTests(unittest.TestCase):
         def fake_return_home(*, stop_probe=None):
             """照 `Epic7Navigator.return_home` 的语义：每帧问一次，命中就停。"""
             for screen in screens:
+                if observer.observe(screen).name == "lobby":
+                    if stop_probe is not None:
+                        stop_probe.mark_lobby_confirmed()
+                    return screen
                 if stop_probe is not None and stop_probe(screen):
                     return screen
             return screens[-1]

@@ -50,9 +50,9 @@ def hud_transfer() -> list[dict]:
     chat = glyph((1753, 72, 58, 57), (1715, 55, 104, 100))
     pause = glyph((1841, 72, 45, 58), (1819, 55, 90, 100))
     cases = {
-        "battle_after_skip": "epic7_story_star_pc/battle_after_skip.png",
-        "battle_scaled_ui": "epic7_story_star_pc/battle_scaled_ui.png",
-        "battle_dark_effect": "epic7_story_star_pc/battle_dark_effect.png",
+        "battle_after_skip": "epic7_battle_hud_pc/battle_after_skip.png",
+        "battle_scaled_ui": "epic7_battle_hud_pc/battle_scaled_ui.png",
+        "battle_dark_effect": "epic7_battle_hud_pc/battle_dark_effect.png",
         "non_battle": "epic7_achievement_pc/lobby_pc_live_20261108.png",
     }
     rows = []

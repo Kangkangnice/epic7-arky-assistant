@@ -434,15 +434,17 @@ def test_emulator_preflight_template_root_stays_plain_path():
     assert template_root_for_backend(TEMPLATE_ROOT, "emulator") == TEMPLATE_ROOT
 
 
-def test_emulator_start_validation_only_checks_routes_that_will_run(tmp_path):
+def test_emulator_start_validation_only_checks_routes_that_will_run(tmp_path, monkeypatch):
     """模板复检与 controller.start() 使用同一份可执行计划。"""
     from auto_game_unified.desktop.controller import DesktopController
     from auto_game_unified.desktop.preflight import validate_start_plan
     from auto_game_unified.desktop.worker import WorkerController
 
     controller = DesktopController(worker=WorkerController(repo_parent=tmp_path))
-    # 直接设置含暂缓补星任务的计划，验证复检只检查可执行路线。
-    controller.selection = ["story_star", "arena"]
+    # 模拟一条暂停路线，复检只检查可执行路线。
+    from auto_game_unified.desktop import catalog
+    monkeypatch.setattr(catalog, "PAUSED_ROUTES", frozenset({"story"}))
+    controller.selection = ["story", "arena"]
 
     runnable, skipped = validate_start_plan(controller, TEMPLATE_ROOT)
 
@@ -450,9 +452,9 @@ def test_emulator_start_validation_only_checks_routes_that_will_run(tmp_path):
     assert skipped == ()
 
 
-def test_unfiltered_story_star_template_check_would_block_emulator():
-    """直接验证补星路线的模拟器模板会因缺失素材而失败。"""
-    with pytest.raises(FileNotFoundError):
+def test_unfiltered_retired_route_is_no_longer_registered():
+    """直接验证已删除路线无法查找模板和构造运行器。"""
+    with pytest.raises(KeyError):
         validate_route_templates("story_star", TEMPLATE_ROOT)
 
 

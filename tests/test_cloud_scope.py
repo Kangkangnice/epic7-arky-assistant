@@ -234,6 +234,87 @@ def test_unregistered_edit_mixed_with_known_symbol_and_deleted_test_block():
     assert scope.select(["tests/test_nonexistent_case.py"]).unknown
 
 
+def test_retired_route_deletion_requires_old_offline_registry_and_owned_paths():
+    modes = "games/epic7/modes.py"
+    mapping = "tools/regression_scope.py"
+    catalog = "desktop/catalog.py"
+    module = "games/epic7/old_event.py"
+    fixture = "tests/fixtures/epic7_old_event/frame.png"
+    test = "tests/test_old_event_runner.py"
+    files = [modes, mapping, catalog, module, fixture, test]
+    versions = {
+        modes: ("MODE_SPECS = {'old_event': 1}\nOFFLINE_ROUTES = frozenset({'old_event'})",
+                "MODE_SPECS = {}\nOFFLINE_ROUTES = frozenset()\nPC_ONLY_ROUTES = frozenset()"),
+        mapping: ("ROUTES = {'old_event': 'old_event_runner'}", "ROUTES = {}"),
+        catalog: ("PAUSED_ROUTES = frozenset({'old_event'})",
+                  "PAUSED_ROUTES = frozenset()\nPC_READY_ROUTES = frozenset()"),
+    }
+    deleted = {module, fixture, test}
+    result = scope.select(files, lambda path: versions[path], deleted_files=deleted)
+    assert not result.unknown
+    assert result.full and ci.decision(result, "submit") == "full"
+    assert {"desktop_session", "project_layout", "arky_packaging"} <= result.tests
+    # A shared test may not ride on the retirement exception.
+    assert scope.select([*files, "tests/test_unknown_shared.py"], lambda path: versions[path],
+                        deleted_files=deleted | {"tests/test_unknown_shared.py"}).unknown
+    # Being active, keeping registration, or merely omitting files is not retirement.
+    assert not scope._retired_route_deletions(files, lambda path: (
+        versions[path][0].replace("frozenset({'old_event'})", "frozenset()"),
+        versions[path][1]), deleted)
+    assert not scope._retired_route_deletions(files, lambda path: (
+        versions[path][0], versions[path][0]), deleted)
+    assert not scope._retired_route_deletions(files, versions.__getitem__, {test})
+    assert not scope._retired_route_deletions(files, lambda path: (
+        versions[path][0], "MODE_SPECS = build_registry()" if path == modes else versions[path][1]), deleted)
+
+
+def test_retirement_cannot_exempt_shared_tests_or_stale_route_membership():
+    modes = "games/epic7/modes.py"
+    mapping = "tools/regression_scope.py"
+    catalog = "desktop/catalog.py"
+    module = "games/epic7/old_event.py"
+    test = "tests/test_old_event_runner.py"
+    direct_test = "tests/test_old_event_drag.py"
+    shared_test = "tests/test_old_event_shared.py"
+    files = [modes, mapping, catalog, module, test, direct_test, shared_test]
+    versions = {
+        modes: ("MODE_SPECS = {'old_event': 1, 'story': 1}\nOFFLINE_ROUTES = frozenset({'old_event'})",
+                "MODE_SPECS = {'story': 1}\nOFFLINE_ROUTES = frozenset()\nPC_ONLY_ROUTES = frozenset()"),
+        mapping: ("ROUTES = {'old_event': 'old_event_runner old_event_shared',"
+                  " 'story': 'story_runner old_event_shared'}",
+                  "ROUTES = {'story': 'story_runner old_event_shared'}"),
+        catalog: ("PAUSED_ROUTES = frozenset({'old_event'})",
+                  "PAUSED_ROUTES = frozenset()\nPC_READY_ROUTES = frozenset()"),
+        direct_test: ("from auto_game_unified.games.epic7.old_event import Runner", ""),
+    }
+    deleted = {module, test, direct_test, shared_test}
+    assert scope._retired_route_deletions(files, versions.__getitem__, deleted) == {
+        module, test, direct_test,
+    }
+    # Removing a shared test from the live route mapping cannot exempt its deletion.
+    remapped = dict(versions)
+    remapped[mapping] = (versions[mapping][0], "ROUTES = {'story': 'story_runner'}")
+    assert scope._retired_route_deletions(files, remapped.__getitem__, deleted) == {
+        module, test, direct_test,
+    }
+    # A route-named test of shared behavior cannot be deleted by prefix alone.
+    mixed = dict(versions)
+    mixed[direct_test] = (versions[direct_test][0] + "\nfrom auto_game_unified.games.epic7.story import Runner", "")
+    assert scope._retired_route_deletions(files, mixed.__getitem__, deleted) == {module, test}
+    for path, symbol in ((modes, "OFFLINE_ROUTES"), (modes, "PC_ONLY_ROUTES"),
+                         (catalog, "PAUSED_ROUTES"), (catalog, "PC_READY_ROUTES")):
+        invalid = dict(versions)
+        old, new = invalid[path]
+        invalid[path] = (old, new.replace(f"{symbol} = frozenset()", f"{symbol} = frozenset({{'old_event'}})"))
+        assert not scope._retired_route_deletions(files, invalid.__getitem__, deleted)
+
+
+def test_timing_seed_change_selects_shard_validation():
+    result = scope.select(["tools/test_timing/per_file_seconds.json"])
+    assert {"check_gate", "full_regression_shards"} <= result.tests
+    assert not result.unknown
+
+
 def test_matcher_geometry_import_keeps_formal_gate_without_blocking_draft():
     old = "def _template_search(screen, region): return screen[region]"
     new = ("from auto_game_unified.core import frame_geometry\n"

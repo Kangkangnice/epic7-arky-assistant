@@ -29,7 +29,7 @@ def test_whitelist_names_are_all_in_the_ledger():
     anchors = ledger.build_anchors()
     names = {anchor.name for anchor in anchors}
     whitelist = set(matcher.SMOOTH_FALLBACK_ANCHORS) | set(matcher.SCALE_FALLBACK_ANCHORS)
-    assert len(whitelist) == 26
+    assert len(whitelist) == 28
     assert whitelist <= names
 
 

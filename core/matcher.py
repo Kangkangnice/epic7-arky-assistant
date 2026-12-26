@@ -189,6 +189,9 @@ SMOOTH_FALLBACK_ANCHORS: frozenset[str] = frozenset(
         "challenge",     # 已选中对手（阈 0.90，PC 原样 0.877）
         "battle_start",  # 队伍选择页的「开始战斗」（阈 0.90，PC 原样 0.711）
         "confirm",       # 结算页「确认」（阈 0.90，PC 原样 0.864/0.871，σ=2.0 → 0.97+）
+        # 月塔「入场」共用字形：导航与路线各有名称，两端原样约0.811，低通约0.942。
+        "tower_home",
+        "home_enter",
     }
 )
 

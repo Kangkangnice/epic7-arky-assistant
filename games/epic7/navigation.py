@@ -47,7 +47,10 @@ from auto_game_unified.games.epic7.activity_column import (
     ACTIVITY_SCROLL_TAIL_START_Y,
     ACTIVITY_SCROLL_X,
 )
-from auto_game_unified.games.epic7.evidence.arena import THRESHOLDS as ARENA_THRESHOLDS
+from auto_game_unified.games.epic7.evidence.arena import (
+    THRESHOLDS as ARENA_THRESHOLDS,
+    WEEKLY_REWARD_TITLE_REGION,
+)
 from auto_game_unified.games.epic7.evidence.pet_adoption import HOUSE_ADOPT_BUTTON, HOUSE_TITLE
 from auto_game_unified.games.epic7.evidence.pet_house_content import observe_pet_house_anchors_content
 from auto_game_unified.games.epic7.evidence.story import THRESHOLDS as STORY_THRESHOLDS
@@ -200,7 +203,7 @@ EXTRA_WHITE_CANDIDATES = {
 # 赛季/一般页签及战斗标题不能直接加入：低通会使部分队伍页误判为赛季。
 # 扩展登记须有现场帧、正反回归及点击位置验收。
 NAV_TEXT_ANCHORS: frozenset[str] = frozenset({
-    "expedition_entry", "expedition_home",
+    "expedition_entry", "expedition_home", "arena_hub_title",
 })
 # ⚠️ lobby_battle / exit_* 不在列：lobby_battle 是带状态角标的图标（去掉角标后
 # 低通仍能过阈 ⇒ 测试明确要求 None）；exit_* 会在「跳过剧情确认」上假命中，
@@ -821,7 +824,7 @@ class Epic7Navigator:
         "exit_cancel_updated": (550, 620, 500, 260),
         "arena_mode_title": (0, 35, 350, 180),
         # 竞技场枢纽左侧栏「每周对战奖励」标题；与 evidence/arena.py 同名锚点同区同阈。
-        "arena_hub_title": (10, 670, 220, 60),
+        "arena_hub_title": WEEKLY_REWARD_TITLE_REGION,
         "novice_arena": (400, 780, 650, 352),
         "story_back": (0, 40, 120, 120),
         "story_watch": (1450, 930, 470, 202),

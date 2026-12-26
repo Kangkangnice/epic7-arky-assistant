@@ -190,6 +190,21 @@ def test_one_matcher_anchor_uses_its_consumers():
     assert not result.full and not result.unknown
 
 
+@pytest.mark.parametrize("anchor", ["tower_home", "home_enter"])
+def test_tower_text_anchor_selects_actual_consumers(anchor):
+    old = 'SMOOTH_FALLBACK_ANCHORS = frozenset({"lobby_story"})'
+    result = source("core/matcher.py", old, old.replace('})', f', "{anchor}"}})'))
+    assert {"matcher", "navigation", "epic7_tower", "tower_evidence"} <= result.tests
+    assert "epic7_arena" not in result.tests
+    assert not result.full and not result.unknown
+
+
+def test_anchor_ledger_tool_selects_its_validation():
+    result = scope.select(["tools/report_anchor_ledger.py"])
+    assert "anchor_ledger" in result.tests
+    assert not result.full and not result.unknown
+
+
 def test_route_does_not_collect_unrelated_safety_replays():
     result = source("core/matcher.py", "def scan_competing_templates(): pass",
                     "def scan_competing_templates(): return 1")

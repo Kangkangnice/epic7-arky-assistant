@@ -62,7 +62,8 @@ CONTROLS = {
 CONTROLS.update({
     key: routes for routes, keys in (
         ("arena", "lobby_arena arena_ready list_ready challenge"),
-        ("tower", "team_battle_start prepare_title card_hint card_decide battle_failed conquer_title season_tower_title"),
+        ("tower", "team_battle_start prepare_title card_hint card_decide battle_failed conquer_title "
+                  "season_tower_title tower_home home_enter"),
         ("story side_story activity_story story_star", "next_stage lobby_story"),
         (STAMINA, "stamina_material"),
         ("labyrinth_stone", "battle_turn_bar lobby_episode_menu"),
@@ -79,6 +80,7 @@ MATCH = "matcher matcher_nonfinite scaled_template_matching vision_session visio
 SAFETY = "manual_stop_propagation execution_safety safety_fail_closed transition_contracts"
 FILES = {
     "tools/gen_status.py": "status_doc docs_index",
+    "tools/report_anchor_ledger.py": "anchor_ledger",
     "tools/_audit_icon_vs_text.py": "vision_category_probe vision_baseline visual_control_catalog",
     "desktop_qt/autoclicker.py": "autoclicker v65_desktop_window ui_c1_rendering",
     "desktop_qt/assets/mascot/animation.json": "desktop_v65_assets desktop_qt_arky v65_run_strip",

@@ -251,3 +251,28 @@ def test_overseas_named_notice_reuses_pc_title_and_close(fixture, loader, reader
             assert result[backend] is not None
             assert observe(negative, loaded, content_render=negative) is None
     assert result["emulator"] == result["pc"]
+
+
+@pytest.mark.parametrize(("name", "threshold"), [("tower_home", 0.82), ("home_enter", 0.88)])
+@pytest.mark.parametrize(("backend", "overseas", "expected"), [
+    ("pc", False, True), ("emulator", True, True), ("emulator", False, False),
+])
+def test_tower_home_text_aliases_share_existing_smooth_policy(monkeypatch, name, threshold, backend, overseas, expected):
+    """实际两端入场原样约 0.811，原尺寸低通约 0.942；国服保持原样。"""
+    calls = []
+
+    def locate(*args, mode=matcher.MATCH_MODE_RAW, template_scale=1.0, **kwargs):
+        calls.append((mode, template_scale))
+        score = 0.811 if mode == matcher.MATCH_MODE_RAW else 0.942
+        return matcher.Match((20, 20), score, template_scale)
+
+    monkeypatch.setattr(matcher, "find_best_template", locate)
+    frame = np.zeros((80, 90, 3), np.uint8)
+    template = np.zeros((10, 12, 3), np.uint8)
+    with matcher.matching_backend(backend), matcher.overseas_text_scope():
+        matcher.configure_overseas_text(overseas)
+        result = matcher.locate_with_fallback(name, frame, template, threshold)
+    assert (result is not None) is expected
+    assert calls == [(matcher.MATCH_MODE_RAW, 1.0)] + (
+        [(matcher.MATCH_MODE_SMOOTH, 1.0)] if expected else []
+    )

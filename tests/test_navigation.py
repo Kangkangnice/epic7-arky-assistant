@@ -11,6 +11,7 @@ from auto_game_unified.core import matcher
 from auto_game_unified.core.matcher import find_best_template, find_template
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.arena import build_arena_evidence
+from auto_game_unified.games.epic7.evidence.tower import build_tower_evidence
 from auto_game_unified.games.epic7 import story as story_module
 from auto_game_unified.games.epic7.global_popups import SharedNoticeCloseUnconfirmed
 from auto_game_unified.games.epic7.activity_column import ACTIVITY_SCROLL_STEP
@@ -305,7 +306,11 @@ class NavigationTests(unittest.TestCase):
                 _ArenaTabRecoveryAttempts(),
             )
         )
-        for name in ("list", "npc_list", "selected", "team", "weekly_rank_start_popup"):
+        for name in (
+            "list", "npc_list", "selected", "team", "weekly_rank_start_popup",
+            "gold_refresh_confirm_pc_live_20261206",
+            "quick_wait_early_live_20261209", "quick_wait_live_20261209",
+        ):
             with self.subTest(page=name):
                 attempts = _ArenaTabRecoveryAttempts()
                 self.assertFalse(
@@ -2469,6 +2474,8 @@ class NavigationTests(unittest.TestCase):
                     "challenge",
                     "battle_start",
                     "confirm",
+                    "tower_home",
+                    "home_enter",
                 }
             ),
             matcher.SMOOTH_FALLBACK_ANCHORS,
@@ -2476,13 +2483,12 @@ class NavigationTests(unittest.TestCase):
         for anchor in matcher.SMOOTH_FALLBACK_ANCHORS:
             if anchor in Epic7Navigator._REGIONS:
                 continue
-            # 其余名字属于路线层的判据（与导航共用同一张图、同一套名单），
-            # 必须能在竞技场证据里找得到，否则就是写错了名字。
-            self.assertIn(
-                anchor,
-                build_arena_evidence(TEMPLATES).atoms,
-                f"名单里的 {anchor} 在导航与竞技场证据里都不存在",
+            # 其余名称归属于路线证据画像，不另建平台逻辑。
+            route_atoms = (
+                set(build_arena_evidence(TEMPLATES).atoms)
+                | set(build_tower_evidence(TEMPLATES / "tower").atoms)
             )
+            self.assertIn(anchor, route_atoms)
 
     def test_the_smooth_fallback_never_rescues_a_page_where_the_button_is_absent(self):
         """兜底是「换把尺子」，不是「放宽判定」：按钮不在的页面照样认不出来。"""
@@ -4224,6 +4230,23 @@ def test_original_arena_label_rejects_other_modes_and_preserves_old_labels(backe
             assert nav.observe(screen).name != "arena_mode"
             assert nav._locate(screen, "novice_arena") is None
     assert not clicks
+
+
+@pytest.mark.parametrize(("backend", "overseas"), [("pc", False), ("emulator", True), ("emulator", False)])
+def test_weekly_reward_short_label_keeps_wrong_tab_guard(backend, overseas):
+    from auto_game_unified.games.epic7.navigation import _ArenaTabRecoveryAttempts
+
+    with matcher.matching_backend(backend), matcher.overseas_text_scope():
+        matcher.configure_overseas_text(overseas)
+        nav = NavigationTests().navigator([])
+        unknown = type("Obs", (), {"name": "unknown", "confidence": 0.0})()
+        assert nav._locate(arena_fixture("arena_other_tab_live_20261124"), "arena_hub_title", 0.9)
+        for name in ("gold_refresh_confirm_pc_live_20261206", "quick_wait_early_live_20261209",
+                     "quick_wait_live_20261209"):
+            screen = arena_fixture(name)
+            assert not nav._recover_arena_wrong_tab(
+                screen, unknown, ("arena_ready",), _ArenaTabRecoveryAttempts()
+            )
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])

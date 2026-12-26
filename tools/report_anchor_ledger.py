@@ -153,6 +153,7 @@ CODE_MODULES = (
 # STORY_THRESHOLDS / _locate 的默认值；白膜名单里的走白膜口径。
 NAV_ALIASES = {
     "arena_ready": "list_ready.png",  # navigation.py：arena_ready 加载共享根的 list_ready.png
+    "tower_home": "tower/home_enter.png",  # 导航与月塔路线共用入场模板
 }
 # 弹窗族共用同一档阈值（global_popups.py 里声明的常量名）。
 CODE_ALIASES = {
@@ -386,7 +387,7 @@ def _lookup_constant(stem: str, kind: str, constants):
 
 
 def build_anchors() -> list[Anchor]:
-    """149 张 pc/ 覆盖图 + 两个白名单的 26 个锚点名 ⇒ 登记点（无遗漏、无重复）。"""
+    """兼容素材与两个白名单中的锚点名 ⇒ 登记点（无遗漏、无重复）。"""
     return list(_build_anchors_cached())
 
 
@@ -450,7 +451,7 @@ def _build_anchors_cached() -> tuple[Anchor, ...]:
                         threshold, mode, purpose, source, note)
         anchors.setdefault(anchor.dedup_key, anchor)
 
-    # 白名单：26 个锚点名逐个必须出现在台账里；已被覆盖图行覆盖的不再重复登记。
+    # 白名单：锚点名逐个必须出现在台账里；已被覆盖图行覆盖的不再重复登记。
     covered = {anchor.name for anchor in anchors.values()}
     whitelist = sorted(set(matcher.SMOOTH_FALLBACK_ANCHORS) | set(matcher.SCALE_FALLBACK_ANCHORS))
     for name in whitelist:

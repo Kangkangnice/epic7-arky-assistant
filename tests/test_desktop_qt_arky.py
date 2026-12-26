@@ -141,3 +141,114 @@ def test_normal_end_renders_without_a_warning_and_failure_still_stands_out(qt_ap
         window.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         qt_app.processEvents()
+
+
+@pytest.mark.parametrize(
+    "choice", ["accept", "decline", "close", "escape", "previous", "stale", "update_decline", "write_fail"]
+)
+def test_startup_consent_before_main_window(qt_app, tmp_path, monkeypatch, choice):
+    """Exercise the desktop entry and actual consent dialog, without starting a game."""
+    from PySide6.QtCore import QCoreApplication, QEvent, QTimer, Qt
+    from PySide6.QtTest import QTest
+
+    from auto_game_unified.desktop import onboarding
+    from auto_game_unified.desktop_qt import app as desktop
+    from auto_game_unified.desktop_qt.onboarding import ConsentDialog
+
+    if choice == "previous":
+        assert onboarding.record_consent(tmp_path)
+    elif choice == "stale":
+        import json
+
+        assert onboarding.record_consent(tmp_path)
+        record = tmp_path / onboarding.CONSENT_FILENAME
+        payload = json.loads(record.read_text(encoding="utf-8"))
+        payload["version"] -= 1
+        record.write_text(json.dumps(payload), encoding="utf-8")
+
+    monkeypatch.setattr(desktop, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(desktop, "REPO_PARENT", tmp_path)
+    monkeypatch.setattr(desktop, "configure_qt", lambda: None)
+    from PySide6.QtWidgets import QApplication
+
+    class ExistingApplication:
+        def __new__(cls, _argv):
+            return qt_app
+
+        primaryScreen = staticmethod(QApplication.primaryScreen)
+
+    monkeypatch.setattr(desktop, "QApplication", ExistingApplication)
+    monkeypatch.setattr(desktop, "apply_theme", lambda _app: None)
+    monkeypatch.setattr(desktop.WindowSession, "open_desktop", lambda _root: None)
+    monkeypatch.setattr(desktop.QtDesktopWindow, "_start_update_check", lambda self: None)
+    monkeypatch.delenv("ARKY_UPDATE_READY", raising=False)
+    ready = tmp_path / ".arky-update-test" / "ready-test"
+    if choice == "update_decline":
+        ready.parent.mkdir()
+        monkeypatch.setenv("ARKY_UPDATE_READY", str(ready))
+    if choice == "write_fail":
+        monkeypatch.setattr(desktop, "record_consent", lambda _root: False)
+    windows, displayed, entered, dialogs = [], [], [], []
+    window_class = desktop.QtDesktopWindow
+    prompt = desktop.prompt_consent
+
+    def create_window(**kwargs):
+        window = window_class(**kwargs)
+        windows.append(window)
+        original_show = window.show
+
+        def show():
+            displayed.append(window.consented)
+            original_show()
+
+        monkeypatch.setattr(window, "show", show)
+        return window
+
+    def choose(parent):
+        assert parent is None
+        assert choice != "previous"
+        assert not windows[0].isVisible()
+        if choice == "update_decline":
+            assert ready.read_text(encoding="utf-8") == "ready"
+
+        def act():
+            dialog = next(
+                widget for widget in qt_app.topLevelWidgets()
+                if isinstance(widget, ConsentDialog) and widget.isVisible()
+            )
+            dialogs.append(dialog)
+            if choice in ("accept", "write_fail"):
+                dialog.accept_button.click()
+            elif choice in ("decline", "stale", "update_decline"):
+                dialog.decline_button.click()
+            elif choice == "close":
+                dialog.close()
+            else:
+                QTest.keyClick(dialog, Qt.Key.Key_Escape)
+
+        QTimer.singleShot(0, act)
+        return prompt(parent)
+
+    def enter():
+        entered.append(True)
+        return 23
+
+    monkeypatch.setattr(desktop, "QtDesktopWindow", create_window)
+    monkeypatch.setattr(desktop, "prompt_consent", choose)
+    monkeypatch.setattr(qt_app, "exec", enter)
+    try:
+        accepted = choice in ("accept", "previous", "write_fail")
+        assert desktop.main() == (23 if accepted else 0)
+        assert displayed == ([True] if accepted else [])
+        assert entered == ([True] if accepted else [])
+        assert len(dialogs) == (0 if choice == "previous" else 1)
+        assert onboarding.has_consent(tmp_path) is (choice in ("accept", "previous"))
+        assert windows[0].isVisible() is accepted
+    finally:
+        for window in windows:
+            window._poll_timer.stop()
+            if window.isVisible():
+                window.close()
+            window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        qt_app.processEvents()

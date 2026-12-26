@@ -2695,12 +2695,11 @@ _LEGACY_RESULT_CASE_GAPS = frozenset({
     "shop_refresh",
     "side_story",
     "story",
-    "story_star",
     "survivor",
     "tower",
     "world_boss",
 })
-_LEGACY_RESULT_CASE_GAPS_SHA256 = "d4516c2d50c25edce2c6957f614c395dc491a91c687cb66d73be8ebe63f6bb5b"
+_LEGACY_RESULT_CASE_GAPS_SHA256 = "112ce7fcab35c485b1eb3851ffd5f6ac999f478c05f162117b834c40f7ef04fd"
 
 
 def _player_result_cases():
@@ -2766,6 +2765,13 @@ def test_player_result_cases_cover_new_routes_and_actual_outputs():
             details = rows[0].reason if outcome.status in {"failed", "awaiting_confirmation"} else rows[0].text
             assert expected in details
             assert expected in report.result_lines()[1]
+
+
+@pytest.mark.parametrize("mode", ["story_star"])
+def test_restored_route_cannot_inherit_legacy_result_exemption(mode):
+    assert mode not in _LEGACY_RESULT_CASE_GAPS
+    with pytest.raises(AssertionError, match="完成结果"):
+        _assert_required_player_result_cases({mode: object()}, {})
 
 
 def test_new_route_player_result_gate_rejects_missing_and_generic_cases():

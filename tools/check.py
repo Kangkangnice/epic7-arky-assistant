@@ -156,6 +156,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tools/content_click_replay.py": ("content_click_replay",),
     "tools/frame_geometry_check.py": ("frame_geometry_check", "unicode_path_guard"),
     "tools/full_regression.py": ("full_regression",),
+    "tools/architecture_audit.py": ("architecture_audit",),
     "tools/doc_review.py": ("doc_review", "governance_selfcheck"),
     # 导航复用宠物屋标题素材。领养流程和自己的回放帧只由路线消费。
     "games/epic7/pet_adoption.py": ("pet_adoption", "modes", "safety_fail_closed"),

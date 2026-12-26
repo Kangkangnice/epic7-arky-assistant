@@ -161,6 +161,8 @@ class ShopObservation:
     shelf_readability_verified: bool = False
     # 商店版面相位：top/bottom 为已标定的两种排列；None 表示无法确认排列。
     layout: str | None = None
+    # 四个顶部/五个底部固定槽位都有可买或售罄按钮；供转场回执使用。
+    complete_layout: str | None = None
 
 
 # 同行购买按钮采用白掩膜与独立阈值，不复用原样模板阈值 0.86。
@@ -184,14 +186,13 @@ SHELF_ROW_PITCH = 217
 SHELF_TOP_PHASE = 274 % SHELF_ROW_PITCH
 SHELF_BOTTOM_PHASE = 166 % SHELF_ROW_PITCH
 SHELF_PHASE_TOLERANCE = 22
+SHELF_SLOTS = {
+    "top": (274, 490, 708, 926),
+    "bottom": (166, 382, 600, 818, 1036),
+}
 
 
-def shelf_layout(screen: np.ndarray, *, content_pixels: bool = False) -> str | None:
-    """返回与秘密商店顶/底版面一致的按钮排列相位，不是绝对滚动坐标。
-
-    无法匹配相位、遮挡或按钮不足时返回 None。中段可能重现端点相位；
-    此判据须结合正常流程的位移/回执，接力适用已停稳的顶/底位置。
-    """
+def _shelf_button_bands(screen: np.ndarray, *, content_pixels: bool) -> tuple[np.ndarray | None, list[int]]:
     if content_pixels:
         require_render_frame(screen)
         content = screen
@@ -201,7 +202,7 @@ def shelf_layout(screen: np.ndarray, *, content_pixels: bool = False) -> str | N
         try:
             content = render_view(screen)
         except ValueError:
-            return None
+            return None, []
     roi = content[0:RENDER_SIZE[1], 1500:RENDER_SIZE[0]]
     r = roi[:, :, 0].astype(np.int16)
     g = roi[:, :, 1].astype(np.int16)
@@ -219,6 +220,10 @@ def shelf_layout(screen: np.ndarray, *, content_pixels: bool = False) -> str | N
             start = None
     if start is not None and len(counts) - start >= 15:
         centers.append((start + len(counts) - 1) // 2)
+    return content, centers
+
+
+def _shelf_phase(centers: list[int]) -> str | None:
     if len(centers) < 2 or any(
         b - a < SHELF_ROW_PITCH // 2
         for a, b in zip(centers, centers[1:], strict=False)
@@ -237,6 +242,40 @@ def shelf_layout(screen: np.ndarray, *, content_pixels: bool = False) -> str | N
         return "top"
     if abs(phase - SHELF_BOTTOM_PHASE) <= SHELF_PHASE_TOLERANCE:
         return "bottom"
+    return None
+
+
+def shelf_layout(screen: np.ndarray, *, content_pixels: bool = False) -> str | None:
+    """已标定的绿色按钮相位；允许缺行，不能独立证明端点。"""
+    _, centers = _shelf_button_bands(screen, content_pixels=content_pixels)
+    return _shelf_phase(centers)
+
+
+def _complete_shelf_layout(
+    content: np.ndarray, centers: list[int], sold_template_mask: np.ndarray,
+) -> str | None:
+    """每个固定位置均有绿色购买按钮或原有黄色 0/1 售罄证据。"""
+    for layout, slots in SHELF_SLOTS.items():
+        # 正常绿色按钮必须全部落在该版面固定槽位；拒绝额外/中段按钮。
+        if any(not any(abs(center - slot) <= SHELF_PHASE_TOLERANCE for slot in slots)
+               for center in centers):
+            continue
+        complete = True
+        for slot in slots:
+            if any(abs(center - slot) <= SHELF_PHASE_TOLERANCE for center in centers):
+                continue
+            # 售罄 0/1 在绿条中心上方；沿用现有掩膜及阈值，仅在固定槽位匹配。
+            # 1920x1080 原图：库存框 x≈1662；模板为 125×80。
+            patch = yellow_mask(content[slot - 90:slot + 35, 1575:1755])
+            height, width = patch.shape
+            match = find_best_template(
+                patch, sold_template_mask, (0, 0, width, height), (width, height),
+            )
+            if match is None or match.score < SOLD_OUT_THRESHOLD:
+                complete = False
+                break
+        if complete:
+            return layout
     return None
 
 
@@ -848,6 +887,15 @@ class ShopRefreshObserver:
             return ShopItemKind.UNKNOWN
         return classify_item_scores(covenant.score, mystic.score, friendship.score)
 
+    def _shelf_layout_evidence(
+        self, screen: np.ndarray, *, content_pixels: bool,
+    ) -> tuple[str | None, str | None]:
+        content, centers = _shelf_button_bands(screen, content_pixels=content_pixels)
+        if content is None:
+            return None, None
+        complete = _complete_shelf_layout(content, centers, self._sold_template_mask)
+        return complete or _shelf_phase(centers), complete
+
     def _observe_shared_shop(
         self, screen: np.ndarray, priced_refresh: Match | None, *, content_pixels: bool,
     ) -> ShopObservation:
@@ -859,7 +907,8 @@ class ShopRefreshObserver:
             screen, self.templates["buy_button"], REGIONS["buy_button"],
             REFERENCE_SIZE, mode=MATCH_MODE_WHITE_MASK, content_pixels=content_pixels,
         )
-        if buy is None or buy.score < ROW_BUY_WHITE_THRESHOLD:
+        layout, complete_layout = self._shelf_layout_evidence(screen, content_pixels=content_pixels)
+        if (buy is None or buy.score < ROW_BUY_WHITE_THRESHOLD) and complete_layout is None:
             return ShopObservation(page=ShopPage.UNKNOWN)
         # PC shared-only has no template title; white-mask OCR avoids running
         # the detector over busy animated background in both label regions.
@@ -888,11 +937,12 @@ class ShopRefreshObserver:
             list_fingerprint=self._fingerprint(screen, content_pixels=content_pixels),
             row_fingerprints=shop_row_fingerprints(screen, content_pixels=content_pixels),
             shelf_readability_verified=True,
-            layout=shelf_layout(screen, content_pixels=content_pixels),
+            layout=layout,
+            complete_layout=complete_layout,
             scores={
                 "shop_title": title.score,
                 "refresh_button_3": refresh.score,
-                "buy_button": buy.score,
+                "buy_button": buy.score if buy is not None else -1.0,
             },
         )
 
@@ -967,7 +1017,10 @@ class ShopRefreshObserver:
         # A visible modal title without its complete controls is not a shelf.
         if seen("purchase_title") or refresh_prompt:
             return ShopObservation(page=ShopPage.UNKNOWN, scores=scores)
-        if seen("shop_title") and seen("refresh_button_3") and seen("buy_button"):
+        if seen("shop_title") and seen("refresh_button_3"):
+            layout, complete_layout = self._shelf_layout_evidence(screen, content_pixels=content_pixels)
+            if not seen("buy_button") and complete_layout is None:
+                return self._observe_shared_shop(screen, locate("refresh_button_3"), content_pixels=content_pixels)
             if not self.frame_readable(screen, content_pixels=content_pixels):
                 # The shared fallback requires this same readability check.
                 # Preserve its UNKNOWN result without running the check twice.
@@ -980,7 +1033,8 @@ class ShopRefreshObserver:
                 list_fingerprint=self._fingerprint(screen, content_pixels=content_pixels),
                 row_fingerprints=shop_row_fingerprints(screen, content_pixels=content_pixels),
                 shelf_readability_verified=True,
-                layout=shelf_layout(screen, content_pixels=content_pixels),
+                layout=layout,
+                complete_layout=complete_layout,
                 scores=scores,
             )
         # Both clients use the same semantic fallback after the native page and

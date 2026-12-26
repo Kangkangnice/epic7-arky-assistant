@@ -163,9 +163,10 @@ def test_selection_keeps_the_given_order():
 
 
 def test_any_known_route_can_be_selected():
-    """能勾的不再限于默认清单那五条 —— 除了「活动」，其余九条都能串。"""
+    """显式选择保留已登记路线，拒绝未知或退役路线。"""
     assert normalize_selection(["story", "arena"]) == ("story", "arena")
-    assert normalize_selection(["survivor"]) == ("survivor",)
+    with pytest.raises(ValueError, match="未知路线"):
+        normalize_selection(["survivor"])
 
 
 def test_duplicate_selection_keeps_the_first_position():
@@ -795,7 +796,6 @@ NOTE_RUNNERS = {
     "achievement": "AchievementRunner",
     "labyrinth_stone": "LabyrinthStoneRunner",
     "moonlight_theater": "MoonlightRunner",
-    "story_star": "StoryStarRunner",
     "world_boss": "WorldBossRunner",
     "knights_donation": "KnightsDonationRunner",
     "sanctuary": "SanctuaryRunner",
@@ -868,17 +868,6 @@ def test_moonlight_note_reports_acts():
 def test_moonlight_note_when_no_new_act():
     runner = _note_runner("moonlight_theater", completed_cycles=0)
     assert runner.route_note() == "本轮未记入观览处理进度"
-
-
-def test_story_star_note_never_claims_star_counts():
-    """只报告已结算的战斗场次，不将其当作补星数量或扫描完成证明。"""
-    runner = _note_runner("story_star", completed_cycles=1)
-    runner._stages_fought = 3
-    text = runner.route_note()
-    assert text == "未满星小节战斗已结算 3 场"
-    assert "颗星" not in text
-    runner._stages_fought = 0
-    assert runner.route_note() == "本轮未记录未满星小节战斗结算"
 
 
 def test_world_boss_note_reports_battles_not_cycles():
@@ -2163,7 +2152,7 @@ def test_summary_has_no_account_block_when_the_inspect_never_answered():
 # 证据边界（写清楚，免得把替身当成实跑回执）：
 # - 「段间回大厅」「探针复用」「失败保留」「巡检汇报」验的是**编排**本身，
 #   用的是本文件现有的 FakeNavigator / _LobbyProbe / FakeResult 替身；
-# - 「补星 / 社区签到 / 过期活动」的**界面筛选**住在 desktop.catalog 与
+# - 「社区签到 / 过期活动」的**界面筛选**住在 desktop.catalog 与
 #   controller.resolve_plan（另见 test_desktop_controller.py），编排层只接收
 #   筛后的列表；这里验证的是「筛掉之后余下的组合确实能跑完」，不是重跑界面判据；
 # - 本文件没有假时钟夹具，耗时只验「有记录」（既有用例已覆盖），不伪造精确秒数。
@@ -2314,22 +2303,29 @@ def test_offline_combo_reports_the_countdown_once_after_all_routes():
     assert all("支线刷新" not in line for line in report.result_lines()[1:-1])
 
 
-def test_offline_combo_filters_paused_expired_and_cn_only_routes():
-    """补星（暂缓）/ 过期活动（已结束）/ 社区签到（仅国服模拟器）按 catalog
+def test_offline_combo_filters_paused_expired_and_cn_only_routes(monkeypatch):
+    """暂停的示例路线 / 过期活动（已结束）/ 社区签到（仅国服模拟器）按 catalog
     判据筛掉后，余下的可运行任务在编排里照常按勾选顺序跑完。
 
     筛选本身归 ``desktop.catalog`` / ``controller.resolve_plan``（另有专测），
     编排层接收的是筛后的列表；这里只证明「筛掉不影响可运行那几条」。
     """
+    from auto_game_unified.desktop import catalog
     from auto_game_unified.desktop.catalog import route_by_name
 
-    picked = ["story_star", "community", "survivor", "arena", "sanctuary"]
+    from dataclasses import replace
+    monkeypatch.setattr(catalog, "PAUSED_ROUTES", frozenset({"story"}))
+    monkeypatch.setattr(catalog, "ROUTES", tuple(
+        replace(route, expired=True) if route.mode == "activity_story" else route
+        for route in catalog.ROUTES
+    ))
+    picked = ["story", "community", "activity_story", "arena", "sanctuary"]
     backend = "pc"
     runnable = [
         mode for mode in picked
         if route_by_name(mode).selectable and route_by_name(mode).visible_on(backend)
     ]
-    # 补星暂停、活动过期、社区签到仅国服模拟器 ⇒ 三种都被界面筛掉。
+    # 模拟暂停、活动过期、社区签到仅国服模拟器，均被界面筛掉。
     assert runnable == ["arena", "sanctuary"]
 
     calls = []
@@ -2347,9 +2343,11 @@ def test_offline_combo_filters_paused_expired_and_cn_only_routes():
     assert report.aborted_reason is None
 
 
-def test_offline_combo_marks_story_star_unsupported_without_stopping_the_rest():
-    """编排层自己的素材筛选：补星只有 PC 模板，模拟器上记 not_supported 后
-    继续跑下一条，而不是把整批任务打断。"""
+def test_offline_combo_marks_pc_only_route_unsupported_without_stopping_the_rest(monkeypatch):
+    """模拟某条路线受 PC 平台限制：不能把整批任务打断。"""
+    from auto_game_unified.games.epic7 import daily_tasks
+
+    monkeypatch.setattr(daily_tasks, "PC_ONLY_ROUTES", frozenset({"story"}))
     calls = []
 
     def run_mode(**kwargs):
@@ -2357,7 +2355,7 @@ def test_offline_combo_marks_story_star_unsupported_without_stopping_the_rest():
         return FakeResult()
 
     report = run_daily_tasks(
-        selected=("story_star", "arena"),
+        selected=("story", "arena"),
         dry_run=True,
         window_backend="emulator",
         run_mode=run_mode,
@@ -2443,7 +2441,6 @@ def test_player_results_show_route_specific_units_and_hide_internal_cycles():
         DailyOutcome("side_story", "支线", "completed", cycles=3, target_cycles=3),
         DailyOutcome("repeat", "重复挑战", "completed", cycles=2),
         DailyOutcome("activity_story", "活动剧情", "completed", cycles=1),
-        DailyOutcome("survivor", "幸存者", "completed", cycles=4),
         DailyOutcome("hero_synthesis", "英雄合成", "completed", cycles=1),
         DailyOutcome("community", "社区签到", "completed", cycles=1, note="已确认签到"),
         DailyOutcome("blacksmith", "铁匠之路", "resource", cycles=0, target_cycles=1,
@@ -2451,7 +2448,7 @@ def test_player_results_show_route_specific_units_and_hide_internal_cycles():
     ]
     rows, _, _ = parse_result_details(DailyReport(outcomes).result_lines())
     assert [row.meta for row in rows] == [
-        "3 关", "1 场", "3 关", "2 场", "1 段", "4 局", "", "", "1分00秒",
+        "3 关", "1 场", "3 关", "2 场", "1 段", "", "", "1分00秒",
     ]
     assert not rows[-3].text
     assert rows[-2].text == "已确认签到"
@@ -2599,25 +2596,20 @@ def test_all_registered_routes_use_declared_player_result_unit():
         assert row.meta == expected
 
 
-def test_player_results_translate_recorded_story_and_survivor_stop_reasons():
+def test_player_results_translate_recorded_story_stop_reason():
     from auto_game_unified.desktop.run_progress import parse_result_details
 
     story_reason = "本期活动剧情已看完：连续2 次点完后画面没有往前走（变化像素=0，阈值=2000）"
-    survivor_detail = "RuntimeError: 等待页面超时：survivor.weapon_card（30s）"
     outcomes = [
         DailyOutcome("activity_story", "活动剧情", "resource", cycles=1, resource_reason=story_reason),
-        DailyOutcome("survivor", "活动", "failed", detail=survivor_detail),
     ]
     report = DailyReport(outcomes)
     rows, _, _ = parse_result_details(report.result_lines())
     assert [(row.status, row.reason) for row in rows] == [
         ("未完成", "连续 2 次操作后，未确认剧情推进"),
-        ("失败", "等待选卡画面超时（30s）"),
     ]
     assert "连续 2 次操作后，未确认剧情推进" in report.result_lines()[1]
-    assert "等待选卡画面超时（30s）" in report.result_lines()[2]
     assert "变化像素=0，阈值=2000" in report.summary_line()
-    assert "survivor.weapon_card" in report.summary_line()
 
 
 def test_player_results_keep_world_boss_facts_without_chest_scan_diagnostics():
@@ -2665,26 +2657,27 @@ def test_failed_route_keeps_only_opted_in_confirmed_progress():
     from auto_game_unified.games.epic7.daily_tasks import capture_interrupted_player_cycles
 
     def run_mode(**kwargs):
-        error = RuntimeError("等待页面超时：survivor.weapon_card（30s）")
+        error = RuntimeError("等待动作[challenge]目标画面超时")
         capture_interrupted_player_cycles(
             error, kwargs["spec"].name, SimpleNamespace(confirmed_interruption_cycles=lambda: 1)
         )
         raise error
 
     report = run_daily_tasks(
-        selected=["survivor"], cycles_override={"survivor": 2}, dry_run=False, run_mode=run_mode,
+        selected=["arena"], cycles_override={"arena": 2}, dry_run=False, run_mode=run_mode,
     )
     assert report.outcomes[0].status == "failed"
     assert report.outcomes[0].cycles == 1
     row = report.result_lines()[1]
-    assert "失败" in row and "1/2 局" in row and "等待选卡画面超时" in row
-    assert "survivor.weapon_card" not in row
-    assert "survivor.weapon_card" in report.summary_line()
+    assert "失败" in row and "1/2 轮" in row and "操作后未确认进入预期页面" in row
+    assert "challenge" not in row
+    assert "等待动作[challenge]目标画面超时" in report.summary_line()
 
 
 # Frozen #157 rollout baseline at 78619626: these routes still lack an explicitly
 # paired route-specific result fixture in this gate. Not a claim about gameplay
-# verification. Do not add a new route to this exemption.
+# verification. This exemption can only shrink; a restored route must satisfy
+# the same result-evidence gate as any newly registered route.
 _LEGACY_RESULT_CASE_GAPS = frozenset({
     "achievement",
     "activity_story",
@@ -2703,12 +2696,10 @@ _LEGACY_RESULT_CASE_GAPS = frozenset({
     "shop_refresh",
     "side_story",
     "story",
-    "story_star",
-    "survivor",
     "tower",
     "world_boss",
 })
-_LEGACY_RESULT_CASE_GAPS_SHA256 = "d4516c2d50c25edce2c6957f614c395dc491a91c687cb66d73be8ebe63f6bb5b"
+_LEGACY_RESULT_CASE_GAPS_SHA256 = "6ce752306d2f808972615b41e4b28f110cfec0c01d1734bfbf80ab3a34108675"
 
 
 def _player_result_cases():
@@ -2774,6 +2765,13 @@ def test_player_result_cases_cover_new_routes_and_actual_outputs():
             details = rows[0].reason if outcome.status in {"failed", "awaiting_confirmation"} else rows[0].text
             assert expected in details
             assert expected in report.result_lines()[1]
+
+
+@pytest.mark.parametrize("mode", ["story_star", "survivor"])
+def test_restored_route_cannot_inherit_legacy_result_exemption(mode):
+    assert mode not in _LEGACY_RESULT_CASE_GAPS
+    with pytest.raises(AssertionError, match="完成结果"):
+        _assert_required_player_result_cases({mode: object()}, {})
 
 
 def test_new_route_player_result_gate_rejects_missing_and_generic_cases():

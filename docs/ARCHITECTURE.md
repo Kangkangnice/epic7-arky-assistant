@@ -212,7 +212,7 @@ auto_game_unified/
   不能一帧就宣布整条路线结束（规矩见 [页面转场契约](TRANSITION_CONTRACTS.md)「结论门槛（全局强制）」）。
 - 未知页面不能盲点业务按钮。
 
-英雄合成动作已经携带来源页面、允许目标页面、原因和转场类型；重复刷图继承共享字段，但来源与出口声明尚未填充（见 `modes.TRANSITION_EXEMPT`），活动小游戏也登记有动作级转场欠债；其余路线按各自声明和契约执行，不能据此推定每个动作都已实机验证。后续统一时以 [页面转场契约](TRANSITION_CONTRACTS.md) 为准，具体问题见 [GitHub Issues](https://github.com/Kangkangnice/epic7-arky-assistant/issues)，不能把当前部分实现写成所有路线已经完整具备。
+英雄合成动作已经携带来源页面、允许目标页面、原因和转场类型；重复刷图继承共享字段，但来源与出口声明尚未填充（见 `modes.TRANSITION_EXEMPT`）；其余路线按各自声明和契约执行，不能据此推定每个动作都已实机验证。后续统一时以 [页面转场契约](TRANSITION_CONTRACTS.md) 为准，具体问题见 [GitHub Issues](https://github.com/Kangkangnice/epic7-arky-assistant/issues)，不能把当前部分实现写成所有路线已经完整具备。
 
 加载和战斗使用画面变化作为进展信号。战斗每 30 秒输出心跳；HUD 被技能动画临时遮挡时，只要画面仍是有效游戏帧且战斗区域持续变化，就继续监控。
 
@@ -236,7 +236,7 @@ auto_game_unified/
 
 `runner_base.py` 的 `ModeRunnerBase` 统一实现**同构线**的公共主循环，覆盖主线 `story` 与它的两个子类
 （支线故事 / 活动剧情）、重复刷图、英雄合成、骑士团捐赠、圣域收菜、迷宫强化石、月光剧场、世界首领战、
-成就领取、社区签到，以及后续新增的宠物领养、企鹅购买、装备制作与主线补星。
+成就领取、社区签到、宠物领养、企鹅购买和装备制作。
 逐条归类以 `modes.MODE_SPECS` 和类定义为准，本页不记条数。
 
 - 空跑短路、两帧稳定确认、同名动作默认 45 秒重试间隔、4 次点击上限。页内滚动等可重复动作可由路线显式登记到 `_REPEATABLE_ACTIONS` 豁免该点击上限，默认名单为空。
@@ -250,8 +250,8 @@ auto_game_unified/
 ⚠️ 竞技场虽然继承它，但**保留自己的 `run()`**（循环策略与远征有 10 处实质差异），
 竞技场仍复用该基类的转场执行；冻结闸门由路线配置启用，不由是否重写主循环决定。
 
-**完全自带主循环**的是两条：刷书签 `ShopRefreshRunner` 与活动小游戏 `SurvivorRunner`。
-它们各自用 `_wait_stable` / `_observe_stable(page, timeout)` 验收，不经过两类 Runner 基类。事务执行器与刷书签购买/刷新确认共用 `core/supervisor.py::SourceRetryGate` 管理来源稳定、退出与尝试预算。独立执行器、全局弹窗、导航和战斗监督也受[公共动作重试契约](TRANSITION_CONTRACTS.md#点击后的观测决策)约束；已登记的现行差异不能视为新的公共规则。 刷书签高频循环的专用取图、OCR、弹窗与轮询例外见[路线专项边界](maintenance/shop_refresh.md#专用开关调用边界与验收入口)；公共 WGC、PNG、重试与 OCR 默认为其他路线原行为。共享计时钩子只在指定诊断采集上下文记录耗时，不参与业务判断。
+**完全自带主循环**的是刷书签 `ShopRefreshRunner`。
+刷书签自行管理验收：`_wait_stable` 确认可读页面，`_open_and_wait` 等待购买或刷新确认页，不经过两类 Runner 基类。事务执行器与刷书签购买/刷新确认共用 `core/supervisor.py::SourceRetryGate` 管理来源稳定、退出与尝试预算。独立执行器、全局弹窗、导航和战斗监督也受[公共动作重试契约](TRANSITION_CONTRACTS.md#点击后的观测决策)约束；已登记的现行差异不能视为新的公共规则。 刷书签高频循环的专用取图、OCR、弹窗与轮询例外见[路线专项边界](maintenance/shop_refresh.md#专用开关调用边界与验收入口)；公共 WGC、PNG、重试与 OCR 默认为其他路线原行为。共享计时钩子只在指定诊断采集上下文记录耗时，不参与业务判断。
 
 ## 全局弹窗守卫
 
@@ -374,7 +374,7 @@ auto_game_unified/
 英雄合成使用 `templates/hero/` 的页面与控件判据。批量维护时用 `tools.check --plan` 从实际文件选定回归，
 执行顺序见[游戏更新手册](howto/game_update.md)。
 
-维护频繁、可用离线反例验证的独立行为，可按实际调用关系设立定向合并边界。首个实例是补星的篇章选卡；状态机消费候选结果并执行转场。边界的登记、升级全量与发布条件见[测试与回归规范](decisions/0020-cloud-regression.md)。
+维护频繁、可用离线反例验证的独立行为，可按实际调用关系设立定向合并边界。状态机消费候选结果并执行转场。边界的登记、升级全量与发布条件见[测试与回归规范](decisions/0020-cloud-regression.md)。
 
 ## 视觉证据诊断
 

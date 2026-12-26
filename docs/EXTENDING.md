@@ -237,7 +237,7 @@ path = account_file(
 钉住「分派链不许长回来」，**新增路线不需要动 ``navigation.py``**。
 
 ⚠️ **中文名只在 `ModeSpec.label` 里写一次**。CLI 输出、QQ 通知、导航日志、桌面助手全都从它派生（2026-09-27 收敛）。以前这些地方各有一份，实测漂移过
-（同一路线在界面叫「活动」、在通知里叫「幸存者」）—— **别在别处再抄一份名字表**，
+—— **别在别处再抄一份名字表**，
 `games/epic7/route_metadata.py` 会在 import 阶段比对，抄漏了直接报错。
 
 ⚠️ **默认次数同理**：只在 `ModeSpec.default_cycles` 定义一次，`main.py` / `desktop/**`
@@ -264,7 +264,7 @@ path = account_file(
 `ModeRunnerBase.run()` 里）。另外两类 Runner 的开关**没人读**，打开是**摆设**，
 必须进豁免名单并在理由里写清「用自己的哪套机制验收」：
 
-- 自带独立主循环的裸定义（`class XxxRunner:`，`super()` 0 次）：`shop_refresh` / `survivor`；
+- 自带独立主循环的裸定义（`class XxxRunner:`，`super()` 0 次）：`shop_refresh`；
 - 继承**事务型**主循环基类 `TransactionalRunnerBase`（它**不是** `ModeRunnerBase` 的子类）的：
   `arena` / `expedition` / `tower`（`expedition` 2026-09-26 从裸定义搬过去，`arena` 同日迁完，
   `tower` 2026-10-08 起同族）。

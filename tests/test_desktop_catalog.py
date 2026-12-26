@@ -51,7 +51,6 @@ def test_catalog_lists_every_route_in_menu_order():
         "community",
         "moonlight_theater",
         "achievement",
-            "story_star",
             "pet_adoption",
             "penguin_purchase",
             "craft_equipment",
@@ -330,9 +329,11 @@ def test_group_membership_is_what_the_user_asked_for():
     for group, modes in expected.items():
         assert [route.mode for route in catalog.routes_in_group(group)] == modes
     # 已下线路线不再出现在任务中心分组里，但实现与手册保留。
-    for mode in ("survivor", "story_star"):
+    for mode in ("survivor",):
         assert route_by_name(mode).hidden is True
         assert all(mode not in modes for modes in expected.values())
+    with pytest.raises(ValueError, match="未知路线"):
+        route_by_name("story_star")
 
 
 def test_grouped_routes_returns_display_order_and_skips_empty_groups():

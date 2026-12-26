@@ -13,7 +13,6 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates"
 FIXTURES = ROOT / "tests" / "fixtures"
 
 # 只放「有统一页面观察接口、且能从正常入口装配」的路线。
-# story_star 暂停中（模板已随 PC 素材清理删除），不在这里。
 PARITY_ROUTES = (
     "achievement",
     "craft_equipment",

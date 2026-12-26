@@ -9,7 +9,7 @@ import unittest
 import numpy as np
 from PIL import Image
 
-from auto_game_unified.games.epic7 import activity_story, side_story, story_star
+from auto_game_unified.games.epic7 import activity_story, side_story
 from auto_game_unified.games.epic7.story import (
     StoryRunner,
     StoryState,
@@ -87,10 +87,9 @@ class StoryCutsceneTests(unittest.TestCase):
         }
         self.assertEqual(StoryRunner._TIMEOUT_SECONDS, expected)
 
-    def test_all_four_timeout_tables_include_cutscene(self):
+    def test_all_three_timeout_tables_include_cutscene(self):
         tables = (
             StoryRunner._TIMEOUT_SECONDS,
-            story_star.StoryStarRunner._TIMEOUT_SECONDS,
             activity_story.ActivityStoryRunner._TIMEOUT_SECONDS,
             side_story.SideStoryRunner._TIMEOUT_SECONDS,
         )

@@ -6,7 +6,7 @@ key 为执行参数名，缺字段按 default 清洗。固定业务规则或资�
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any, Mapping
 
 
@@ -192,8 +192,6 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
     ),
     # 主线向后推进，重复同一副本由 repeat 路线负责。
     "story": _STAMINA_OPTIONS,
-    # 已下线路线保留原配置范围，不随在线任务提高上限。
-    "story_star": (_STAMINA_OPTIONS[0], replace(_STAMINA_OPTIONS[1], maximum=99)),
     "repeat": _STAMINA_OPTIONS,
     "world_boss": _STAMINA_OPTIONS,
     "side_story": _STAMINA_OPTIONS,

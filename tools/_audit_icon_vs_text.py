@@ -58,9 +58,6 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     build_shop_refresh_evidence,
 )
 from auto_game_unified.games.epic7.evidence.story import build_story_evidence
-from auto_game_unified.games.epic7.evidence.story_star import (
-    build_story_star_evidence,
-)
 from auto_game_unified.games.epic7.evidence.survivor import build_survivor_evidence
 from auto_game_unified.games.epic7.evidence.tower import build_tower_evidence
 from auto_game_unified.games.epic7.evidence.world_boss import (
@@ -86,7 +83,6 @@ BUILDERS = {
     "sanctuary": (build_sanctuary_evidence, ("sanctuary",)),
     "shop_refresh": (build_shop_refresh_evidence, ("",)),
     "story": (build_story_evidence, ("story",)),
-    "story_star": (build_story_star_evidence, ("story_star", "story_star/pc")),
     "survivor": (build_survivor_evidence, ("", "survivor")),
     "tower": (build_tower_evidence, ("tower",)),
     "world_boss": (build_world_boss_evidence, ("world_boss",)),

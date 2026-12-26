@@ -633,7 +633,7 @@ class StoryStateMachine:
         # 主线专属：点完跳过确认之后、战斗出现之前的那段纯演出没有任何可点锚点，
         # 认不出就停在 WAIT_SKIP_CONFIRM 干等到超时。开启后由 next_action 兜底拨到
         # STORY_CUTSCENE，交给主循环的状态超时表接管。默认 False ⇒ 其余复用主线的
-        # 路线（补星 / 活动 / 支线）行为逐字节不变。
+        # 路线（活动 / 支线）行为逐字节不变。
         self.story_cutscene = story_cutscene
         self._vision_profile = templates.evidence or build_story_evidence(
             Path(__file__).with_name("templates") / "story"

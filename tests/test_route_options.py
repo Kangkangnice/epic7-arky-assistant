@@ -45,7 +45,6 @@ class OptionDeclarationTests(unittest.TestCase):
             (
                 "arena",
                 "story",
-                "story_star",
                 "repeat",
                 "world_boss",
                 "side_story",
@@ -92,7 +91,7 @@ class OptionDeclarationTests(unittest.TestCase):
                     continue
                 with self.subTest(mode=mode, key=option.key):
                     exceptions = {"hours": 99, "max_gold_refreshes": 30, "max_skystone_purchases": 10}
-                    if option.key in exceptions or mode == "story_star":
+                    if option.key in exceptions:
                         self.assertEqual(exceptions.get(option.key, 99), option.maximum)
                         continue
                     self.assertEqual(9999, option.maximum)
@@ -209,7 +208,7 @@ class OptionRoutingTests(unittest.TestCase):
 
         from auto_game_unified.games.epic7.modes import get_mode
 
-        for mode in ("story", "story_star", "repeat", "world_boss", "side_story", "tower"):
+        for mode in ("story", "repeat", "world_boss", "side_story", "tower"):
             spec = get_mode(mode)
             self.assertIsNotNone(spec.runner_options, f"{mode} 缺少选项翻译")
             options = spec.runner_options(
@@ -276,9 +275,6 @@ class OptionRoutingTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         templates = root / "games" / "epic7" / "templates"
         for mode in ROUTE_OPTIONS:
-            if mode in ("story_star",):
-                # 2026-12-01：模板随 PC 素材清理删除，路线停在 PAUSED_ROUTES。
-                continue
             spec = MODE_SPECS[mode]
             with self.subTest(mode=mode):
                 template_root = (

@@ -27,7 +27,6 @@
 - [月光剧场](../maintenance/moonlight_theater.md#一游戏逻辑)
 - [企鹅购买](../maintenance/penguin_purchase.md#一游戏逻辑)
 - [装备制作](../maintenance/craft_equipment.md#一游戏逻辑)
-- [主线补星（暂缓）](../maintenance/story_star.md#一游戏逻辑)
 
 ## 赛季
 

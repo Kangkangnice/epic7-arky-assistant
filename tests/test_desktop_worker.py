@@ -21,9 +21,9 @@ from auto_game_unified.desktop.worker import (
 
 def test_notice_is_streamed_to_the_ui_without_a_child_process(tmp_path):
     worker = WorkerController(repo_parent=tmp_path)
-    worker.notice("已跳过 1 条当前后端不可用的路线：主线补星")
+    worker.notice("已跳过 1 条当前后端不可用的路线：示例路线")
     assert worker.drain_events() == [
-        WorkerEvent("log", "已跳过 1 条当前后端不可用的路线：主线补星")
+        WorkerEvent("log", "已跳过 1 条当前后端不可用的路线：示例路线")
     ]
 
 

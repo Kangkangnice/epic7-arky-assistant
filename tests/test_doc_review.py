@@ -322,7 +322,6 @@ def test_notification_changes_review_notification_guide():
         ("games/epic7/route_options.py", "docs/SAFETY_MATRIX.md"),
         ("games/epic7/route_options.py", "docs/maintenance/arena.md"),
         ("games/epic7/route_options.py", "docs/maintenance/story.md"),
-        ("games/epic7/route_options.py", "docs/maintenance/story_star.md"),
         ("games/epic7/route_options.py", "docs/maintenance/repeat.md"),
         ("games/epic7/route_options.py", "docs/maintenance/world_boss.md"),
         ("games/epic7/route_options.py", "docs/maintenance/side_story.md"),

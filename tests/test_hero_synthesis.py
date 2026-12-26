@@ -237,6 +237,18 @@ class CardSwitchMotionObserverTests(unittest.TestCase):
 
         self.assertIsNot(observer.phase, MotionPhase.SETTLED)
 
+    def test_portrait_edge_outside_card_body_does_not_enter_motion_evidence(self):
+        base = fixture("list_reddot")
+        animated = base.copy()
+        # The prior entire-list window also contained this animated portrait edge.
+        # The card-body crop must not observe changes outside its fixed bounds.
+        animated[327:965, 1450:1615] = 255 - animated[327:965, 1450:1615]
+        observer = CardSwitchMotionObserver(base)
+        for _ in range(6):
+            self.assertFalse(observer.update(animated))
+        self.assertIs(observer.phase, MotionPhase.WAITING_DEPARTURE)
+        self.assertEqual(0.0, observer.samples[-1].baseline_difference)
+
     def test_central_portrait_animation_is_outside_motion_roi(self):
         base = fixture("list_reddot")
         animated = base.copy()

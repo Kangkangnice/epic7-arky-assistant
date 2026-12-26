@@ -109,8 +109,8 @@ def preflight_failure_hint(
 ) -> str:
     """Use source error codes when available; preserve legacy message fallback."""
     hints = {
-        "ENV-ADB-001": "未找到模拟器连接工具。可启动模拟器后重试，或在模拟器连接助手中选择品牌、安装目录。",
-        "ENV-ADB-002": "ADB 执行或版本验证失败，请检查高级连接设置中的 ADB 路径。",
+        "ENV-ADB-001": "未找到模拟器连接工具。确认模拟器已安装并启动后重新检测；仍失败时导出环境诊断包。",
+        "ENV-ADB-002": "模拟器连接工具执行或验证失败。重启模拟器后重新检测；仍失败时导出环境诊断包。",
         "ENV-ADB-INIT": "模拟器连接初始化失败。请确认模拟器已启动，打开游戏后重新检测。仍失败请到日志页导出诊断包。",
         "ENV-PC-INIT": "PC 窗口检测初始化失败。确认游戏已启动并进入大厅后重新检测。仍失败可在日志页导出诊断包。",
         "ENV-PC-001": "未找到 PC 游戏窗口。请启动独立版或 Steam 版游戏，等游戏窗口出现后重新检测。",
@@ -121,17 +121,17 @@ def preflight_failure_hint(
         "ENV-ADB-004": "设备处于离线状态，请重启对应模拟器后重新检测。",
         "ENV-ADB-005": "设备等待授权。请查看模拟器内的「允许 USB 调试」弹窗，仅在确认是自己信任的电脑时点「允许」，再重新检测。",
         "ENV-ADB-006": "ADB 查询超时，请确认模拟器响应正常，重新检测。",
-        "ENV-ADB-007": "发现过多本机监听端口，请关闭无关模拟器或使用高级连接设置。",
+        "ENV-ADB-007": "发现过多本机监听端口，请关闭不用的模拟器后重新检测；仍失败时导出环境诊断包。",
         "ENV-GAME-001": "ADB 已连接，但未确认游戏正在运行。请打开游戏并进入大厅后重试。",
-        "ENV-GAME-002": "检测到的游戏与指定连接不一致，请核对高级连接设置并重新检测。",
+        "ENV-GAME-002": "检测到的游戏与此前确认的连接不一致，请重新检测环境。",
         "ENV-PC-002": "发现相关 PC 窗口，但未满足已验证的客户端身份。请导出环境诊断包反馈客户端版本。",
     }
     if error_code == "ENV-DPI-002" and detail.startswith(_DENSITY_FACTS_PREFIX):
         return detail
     if error_code == "ENV-ADB-003" and detail.startswith("未确认指定设备连接"):
-        return "指定设备未连接，请核对高级连接设置中的设备地址并重新检测。"
+        return "指定设备未连接，请重新检测环境；仍失败时导出环境诊断包。"
     if error_code == "ENV-ADB-003":
-        step = _ADB_STEPS.get(brand, "请先启动游戏，再打开「模拟器连接助手」选择品牌或安装目录。")
+        step = _ADB_STEPS.get(brand, "确认模拟器已启动、游戏已打开，并检查 ADB 本地连接是否开启。")
         return f"未连上模拟器。{step}之后点击「检测环境」。"
     if error_code in hints:
         return hints[error_code]

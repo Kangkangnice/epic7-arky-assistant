@@ -613,11 +613,11 @@ def test_environment_bar_is_one_line_and_preserves_failure_hint(desktop_window, 
                 window.check_button, window.hint_label)
     rects = [QRect(w.mapTo(panel, QPoint()), w.size()) for w in controls]
     assert panel.height() == 44
-    for button in (window.adb_settings_button, window.hint_label):
-        assert not button.icon().isNull()
-        assert button.width() >= 32
-        assert button.iconSize().width() >= 18
-        assert button.accessibleName()
+    assert not hasattr(window, "adb_settings_button")
+    assert not window.hint_label.icon().isNull()
+    assert window.hint_label.width() >= 32
+    assert window.hint_label.iconSize().width() >= 18
+    assert window.hint_label.accessibleName()
     assert not window.status_label.wordWrap()
     assert window.status_label.toolTip() == "完整失败原因"
     assert all(panel.rect().contains(rect) for rect in rects)
@@ -1306,65 +1306,16 @@ def test_reminder_line_highlights_an_ended_countdown(desktop_window, monkeypatch
     assert "font-weight: 600" in window.reminder_label.styleSheet()
 
 
-def test_guided_adb_dialog_switches_modes_and_clears_old_values(desktop_window, tmp_path):
+def test_environment_check_keeps_automatic_connection_after_session_restore(desktop_window):
     from auto_game_unified.core.adb_connection import AdbConnection
-    from auto_game_unified.desktop_qt.adb_dialog import AdbConnectionDialog
-
-    manual = AdbConnection.manual(str(tmp_path / "adb.exe"), "127.0.0.1:5555", 5038)
-    dialog = AdbConnectionDialog(desktop_window, manual)
-    try:
-        assert dialog.advanced_toggle.isChecked()
-        assert dialog.guided_panel.isHidden()
-        dialog.advanced_toggle.click()
-        assert dialog.advanced_panel.isHidden()
-        dialog.brand_combo.setCurrentIndex(dialog.brand_combo.findData("mumu"))
-        dialog.directory_edit.setText(str(tmp_path / "中文安装"))
-        dialog._save()
-        assert dialog.connection == AdbConnection.guided("mumu", str(tmp_path / "中文安装"))
-        dialog._automatic()
-        dialog._save()
-        assert dialog.connection == AdbConnection()
-    finally:
-        dialog.close()
-        dialog.deleteLater()
-
-
-def test_connection_assistant_applies_settings_and_starts_one_preflight(desktop_window, monkeypatch, tmp_path):
-    from auto_game_unified.core.adb_connection import AdbConnection
-    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
-    from auto_game_unified.desktop_qt import app as qt_app
-    from types import SimpleNamespace
+    from auto_game_unified.desktop import session
 
     window = desktop_window
     window.controller.select_backend("emulator")
-    window.controller.apply_preflight(PreflightReport(PreflightStatus.PASS, "通过"))
-    config = AdbConnection.guided("ldplayer", str(tmp_path))
-    monkeypatch.setattr(qt_app, "AdbConnectionDialog",
-                        lambda *_: SimpleNamespace(exec=lambda: 1, connection=config))
-    checked = []
-    monkeypatch.setattr(window, "_on_check_clicked", lambda: checked.append(window.controller.adb_connection))
-    window._on_adb_settings_clicked()
-    assert checked == [config]
-    assert window.controller.preflight_report is None
-
-
-def test_adb_dialog_error_label_only_occupies_space_on_error(desktop_window):
-    from auto_game_unified.core.adb_connection import AdbConnection
-    from auto_game_unified.desktop_qt.adb_dialog import AdbConnectionDialog
-
-    dialog = AdbConnectionDialog(desktop_window, AdbConnection())
-    try:
-        assert dialog.error.isHidden()
-        dialog.advanced_toggle.click()
-        dialog.serial_edit.setText("192.168.1.10:5555")
-        dialog._save()
-        assert not dialog.error.isHidden()
-        assert dialog.error.text()
-        dialog._automatic()
-        assert dialog.error.isHidden()
-    finally:
-        dialog.close()
-        dialog.deleteLater()
+    window.controller.apply_session(session.SessionState(backend="emulator"))
+    assert window.controller.adb_connection == AdbConnection()
+    assert window.check_button.isEnabled()
+    assert not hasattr(window, "_on_adb_settings_clicked")
 
 
 def test_first_run_and_invalid_geometry_are_centered(desktop_window, monkeypatch):

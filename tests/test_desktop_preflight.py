@@ -456,8 +456,8 @@ def test_preflight_error_code_comes_from_source():
 
 
 def test_selected_device_hint_names_the_explicit_address():
-    hint = preflight_module.preflight_failure_hint("未确认指定设备连接，请核对高级连接设置。", error_code="ENV-ADB-003")
-    assert "指定设备未连接" in hint and "设备地址" in hint
+    hint = preflight_module.preflight_failure_hint("未确认指定设备连接。", error_code="ENV-ADB-003")
+    assert "指定设备未连接" in hint and "重新检测环境" in hint
 
 
 def test_pc_calibration_evidence_identifies_post_restore_reference():
@@ -493,12 +493,19 @@ def test_auto_detection_only_switches_when_target_missing(backend, code, expecte
 
 @pytest.mark.parametrize(("brand", "step"), [
     ("bluestacks", "Android Debug Bridge"), ("ldplayer", "开启本地连接"),
-    ("androws", "应用宝"), ("mumu", "设置中心"), ("", "模拟器连接助手"),
+    ("androws", "应用宝"), ("mumu", "设置中心"), ("", "ADB 本地连接"),
 ])
 def test_adb_help_identifies_brand_without_assuming_switch_is_off(brand, step):
     hint = preflight_module.preflight_failure_hint("", error_code="ENV-ADB-003", brand=brand)
     assert step in hint
     assert "需开启" not in hint
+
+
+@pytest.mark.parametrize("code", ["ENV-ADB-001", "ENV-ADB-002", "ENV-ADB-003", "ENV-ADB-007", "ENV-GAME-002"])
+def test_connection_failure_hints_offer_available_actions(code):
+    hint = preflight_module.preflight_failure_hint("", error_code=code)
+    assert "重新检测" in hint or "检测环境" in hint
+    assert "模拟器连接助手" not in hint and "高级连接设置" not in hint
 
 
 def test_adb_help_distinguishes_authorization_from_connection():

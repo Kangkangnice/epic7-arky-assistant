@@ -16,12 +16,10 @@ def capture(output: Path) -> None:
     from PySide6.QtGui import QFont, QFontDatabase, QFontMetrics
     from PySide6.QtWidgets import QApplication, QWidget
 
-    from auto_game_unified.core.adb_connection import AdbConnection
     from auto_game_unified.desktop.catalog import PRODUCT_VERSION
     from auto_game_unified.desktop.controller import DesktopController
     from auto_game_unified.desktop.worker import WorkerController
     from auto_game_unified.desktop_qt import brand
-    from auto_game_unified.desktop_qt.adb_dialog import AdbConnectionDialog
     from auto_game_unified.desktop_qt.app import QtDesktopWindow, apply_theme, configure_qt
 
     print('[preview] Qt and application imports complete', flush=True)
@@ -101,14 +99,6 @@ def capture(output: Path) -> None:
                     raise RuntimeError("任务预览选择不一致")
                 window._show_usage_detail()
                 save(window, "app-preview.png")
-
-                dialog = AdbConnectionDialog(window, AdbConnection.guided("mumu"))
-                dialog.show()
-                save(dialog, "emulator-connection.png")
-                dialog.close()
-                dialog.deleteLater()
-                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-                del dialog
 
                 window.stackedWidget.setCurrentWidget(window.log_page)
                 window.navigationInterface.setCurrentItem("logView")

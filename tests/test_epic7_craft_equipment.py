@@ -15,7 +15,9 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.frame_geometry import render_view
-from auto_game_unified.core.matcher import matching_backend
+from auto_game_unified.core.matcher import (
+    configure_overseas_text, matching_backend, overseas_text_scope,
+)
 from auto_game_unified.games.epic7.craft_equipment import (
     CraftEquipmentStateMachine,
     CraftPage,
@@ -92,6 +94,24 @@ class CraftEquipmentMachineTest(unittest.TestCase):
                 self.assertEqual(machine.observe_original(render_view(old).copy()), machine.observation(old))
         self.assertEqual(machine.completed_cycles, 0)
         self.assertIs(machine.state, CraftPage.HOME)
+
+    def test_short_confirmation_atom_distinguishes_recorded_pages(self) -> None:
+        machine = self.machine()
+        confirmed = {"confirm", "confirm_from_result", "confirm_from_tidy"}
+        anchor = machine.templates.evidence.atom("confirm_hint")
+        self.assertEqual(anchor.threshold, 0.90)
+        self.assertEqual(anchor.region, (690, 420, 130, 60))
+        self.assertEqual(machine.templates.confirm_hint.shape[:2], (35, 61))
+        for backend, overseas in (("pc", False), ("emulator", False), ("emulator", True)):
+            with matching_backend(backend), overseas_text_scope():
+                configure_overseas_text(overseas)
+                for path in sorted(FIXTURES.glob("*.png")):
+                    with self.subTest(backend=backend, overseas=overseas, fixture=path.stem):
+                        original = render_view(frame(path.stem)).copy()
+                        body = machine._locate(original, "confirm_hint", content_pixels=True)
+                        button = machine._locate(original, "confirm_craft_button", content_pixels=True)
+                        self.assertEqual(body is not None, path.stem in confirmed)
+                        self.assertEqual(body is not None and button is not None, path.stem in confirmed)
 
     def test_original_anchor_keeps_craft_and_tidy_reference_points(self) -> None:
         samples = {

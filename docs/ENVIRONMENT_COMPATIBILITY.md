@@ -14,19 +14,19 @@
 
 | 环境 | 发现依据 | 验收边界 |
 | --- | --- | --- |
-| 雷电 3/4/9/14 | dnplayer、VBox 进程、相对 ADB 路径；list2 运行实例 | 不按版本声称实机通过；原雷电环境回归必验 |
+| 雷电 3/4/9/14 | dnplayer、相对 ADB 路径；list2 七/十字段运行实例、VBox PID 与当前本机监听核对 | 不按版本声称实机通过；原雷电环境回归必验 |
 | MuMu 6/X/12 | 旧版进程、adb_server.exe、.nemu 转发；邻近 MuMuManager | 按具体版本留证 |
-| MuMu NX | NxDevice 与 nx_main 路径、MuMuManager JSON | 真实动态端口待验 |
+| MuMu NX | NxDevice 与 nx_main 路径、MuMuManager JSON；按实例补齐缺失端口并核对安装目录内监听 | 真实动态端口待验 |
 | 蓝叠 4/5 国内及国际版/Hyper-V | HD-Adb.exe、进程及注册表 UserDefinedDir、bluestacks.conf | 旧版与 Hyper-V 真实差异待验 |
-| 夜神 32/64 位 | nox_adb.exe、.vbox 转发 | 待验 |
-| 逍遥 | adb.exe、.memu 转发 | 待验 |
+| 夜神 32/64 位 | nox_adb.exe、活动 .vbox NAT 转发 | 待验 |
+| 逍遥 | adb.exe、活动 .memu NAT 转发 | 待验 |
 | 腾讯应用宝电脑版（Androws） | 注册表 InstallPath/Version、版本化 ADB 路径、本机监听 | 待验 |
 | Android Studio AVD | QEMU 进程及 Platform Tools 路径、已有 ADB 设备 | 待验 |
 | ModAVD、Google Play 游戏开发者版 | 手动指定本机服务端口、ADB 路径及设备地址 | 不自动声称支持；真实独立服务待验 |
 | GameLoop 与其他环境 | 通用 PATH、安装根、已有设备或维护排障连接 | 无可靠专属规则，不盲连 |
 | WSA / Google Play 游戏玩家版 | 不做专项发现 | 不承诺支持 |
 
-自动连接只尝试已知进程实际拥有的本机监听端口，有界且复查游戏身份；有配置证据的端口优先；仅查询本轮存在合格本机监听端口的厂商配置，不减少合格端口的验证范围。应用宝仅采用注册表安装根内进程拥有的文档端口 5555。未授权、离线、连接异常按实际证据报告；默认不主动重启共享服务。桌面采用自动连接，不持久化手动连接参数。维护排障可通过底层显式连接契约指定品牌、安装目录或 ADB 程序和本机设备地址；品牌与目录不是设备身份依据，所有候选仍走同一游戏唯一性与画面验证。未绑定的显式地址只接受本机回环地址或 emulator 编号，并要求同时指定 ADB 程序。已绑定连接保留实际发现的设备编号，仍须重新验证游戏身份；配置字段本身不代表已验证。显式服务端口不等同于设备端口。指定设备未连接、离线或未授权时按该设备状态报告，不改选其他游戏实例。
+已找到唯一运行游戏时直接沿用现有连接，不查询厂商工具或额外枚举监听。未找到游戏才从运行中的前端定位厂商管理工具和活动配置，根据当前本机回环监听与进程身份确认候选：雷电 list2 的 VBox PID 与监听归属直接核对，不依赖后台文件名称；MuMu 缺失字段按实例补齐，管理器报告端口仅在所属安装目录内的当前进程监听时扩大候选；其他配置只用于已知厂商进程实际拥有的监听。候选须通过进程创建时间复核，确切 PID 归属冲突不降级为已知进程兜底；同品牌的错误安装目录报告不能替另一安装提供证据，但不否定独立确认的正确归属。仅尝试真实本机回环监听，保留最多 16 个候选、已有已知进程兜底及连接后重新枚举和游戏身份验证；厂商命令共享 6 秒预算、自动候选连接每次最多 3 秒且共享 10 秒预算，连接预算不足且未尝试全部候选时报告超时，不从部分结果选择游戏。应用宝仅采用注册表安装根内进程拥有的文档端口 5555。未授权、离线、连接异常按实际证据报告；默认不主动重启共享服务。桌面采用自动连接，不持久化手动连接参数。维护排障可通过底层显式连接契约指定品牌、安装目录或 ADB 程序和本机设备地址；品牌与目录不是设备身份依据，所有候选仍走同一游戏唯一性与画面验证。未绑定的显式地址只接受本机回环地址或 emulator 编号，并要求同时指定 ADB 程序。已绑定连接保留实际发现的设备编号，仍须重新验证游戏身份；配置字段本身不代表已验证。显式服务端口不等同于设备端口。指定设备未连接、离线或未授权时按该设备状态报告，不改选其他游戏实例。
 
 启动复检使用已确认连接，Worker 重新验证设备号、包名和已取得的安卓启动身份；仅游戏包名、PID 和有效非空启动 UUID 同时一致时合并设备别名，并优先保留已选别名；无法验证身份时不合并候选。已确认启动身份变化或无法再次读取时阻止，要求重新检测。首次无法读取时明确记录缺证，保留设备号与包名验证。普通通道恢复目标时复核已确认启动身份与游戏 PID。绑定内容的抓图与输入复用同一 shell 中已有的窗口转储：先确认主显示器前台为原游戏包，再从该窗口的 WindowManager Session 记录读取并绑定会话；之后复核同一窗口会话，不再要求包名只有一个 PID，也不另行执行 pidof。游戏窗口可正常变化，但会话身份不可自动换绑；缺证据或身份变化时停止。守卫失败时记录对应校验阶段，不把没有身份回执误报为 PNG 格式异常。启动身份摘要只在当前连接参数中传递，不写入诊断或用户会话；证据仅记录可读取、是否匹配。它不是永久物理设备身份证明，服务端版本冲突的实际副作用仍须实机核对。
 
@@ -59,6 +59,8 @@
 ## 来源与持续维护
 
 - [MaaFramework Windows 发现](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/MaaToolkit/AdbDevice/AdbDeviceWin32Finder.cpp)
+- [MaaFramework 厂商管理器及有界候选](https://github.com/MaaXYZ/MaaFramework/blob/4b93acfc7fe277dc61da834fafe17986bd6e7e21/source/MaaToolkit/AdbDevice/AdbDeviceFinder.cpp)、[活动 NAT 配置](https://github.com/MaaXYZ/MaaFramework/blob/4b93acfc7fe277dc61da834fafe17986bd6e7e21/source/MaaToolkit/AdbDevice/VBoxConfig.h)
+- [雷电官方 list2、运行实例与端口规则](https://help.ldmnq.com/docs/LDPlayer-ming-ling-hang-kai-fa-zhe-shi-yong-shuo-ming)
 - [ALAS 模拟器发现](https://github.com/LmeSzinc/AzurLaneAutoScript/blob/4c00b7dbd68a9be8c88679e5f6c2e370b4bb27b5/module/device/platform/emulator_windows.py)
 - [MAA Windows 兼容清单](https://docs.maa.plus/zh-cn/manual/device/windows.html)
 - [M9A 连接说明](https://github.com/MAA1999/M9A/blob/3aabaf91d76f12daa24a2b0fcedece2c71057d82/docs/zh_cn/manual/connection.md)

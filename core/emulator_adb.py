@@ -16,6 +16,7 @@ import shlex
 import shutil
 import subprocess
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -84,6 +85,8 @@ _ADB_SCAN_DIRECTORIES = 512
 _ADB_MAX_CANDIDATES = 8
 _ADB_VERSION_TIMEOUT = 3.0
 _MAX_LOCAL_CONNECTS = 16
+_LOCAL_CONNECT_TIMEOUT = 3.0
+_LOCAL_CONNECT_BUDGET = 10.0
 
 #: adb 取图/指令超时（秒）。screencap 实测约 1.1s，留足余量。
 _ADB_TIMEOUT = 20.0
@@ -548,75 +551,157 @@ def _repair_adb(
     adb: Path,
     runner: Callable[[Path, list[str]], subprocess.CompletedProcess],
     commands: tuple[list[str], ...],
+    *, local_connect: bool = False,
 ) -> None:
     """有界修复 ADB 连接；修没修好由随后那次``devices``复查判定，不在这里猜。"""
-    for command in commands:
+    deadline = perf_counter() + _LOCAL_CONNECT_BUDGET if local_connect else None
+    for index, command in enumerate(commands):
+        timeout = None
+        if deadline is not None:
+            remaining = deadline - perf_counter()
+            if remaining <= 0:
+                note("adb_local_connect_budget_exhausted", attempted=index, total=len(commands))
+                raise EmulatorNotFound("本机候选连接超时，无法确认唯一设备。请重新检测。", "ENV-ADB-006")
+            timeout = min(_LOCAL_CONNECT_TIMEOUT, remaining)
         note("adb_repair_started", command=_command_kind(command))
         try:
-            result = runner(adb, command)
+            # Production runners (including an explicitly selected server) support
+            # a timeout; two-argument offline runners keep their existing contract.
+            if timeout is not None and runner is _run:
+                result = _run(adb, command, timeout=timeout)
+            elif timeout is not None and isinstance(runner, partial) and runner.func is _run:
+                result = runner(adb, command, timeout=timeout)
+            else:
+                result = runner(adb, command)
             note("adb_repair_result", command=_command_kind(command), returncode=result.returncode)
         except (OSError, subprocess.SubprocessError, RuntimeError) as error:
             note("adb_repair_exception", command=_command_kind(command), exception_type=type(error).__name__)
 
 
 def _local_emulator_ports(adb: Path | None = None) -> list[int]:
-    """Find live local listeners; prefer corroborated per-family endpoints."""
+    """Resolve current vendor endpoints against live local listener ownership."""
     emulator_names = listener_process_names()
     owners: dict[int, str] = {}
     processes: dict[str, set[Path]] = {}
+    snapshot: dict[int, tuple[Path | None, float | None]] = {}
     androws_roots = androws_install_roots()
     try:
-        for process in psutil.process_iter(["name", "exe"]):
+        for process in psutil.process_iter(["name", "exe", "create_time"]):
             name = (process.info.get("name") or "").casefold()
+            exe = process.info.get("exe")
+            path = Path(exe) if exe else None
+            snapshot[process.pid] = (path, process.info.get("create_time"))
             rule = rule_for_process(name)
             if rule is not None:
                 executables = processes.setdefault(rule.key, set())
-                exe = process.info.get("exe")
-                if exe:
-                    executables.add(Path(exe))
+                if path is not None:
+                    executables.add(path)
             if name in emulator_names and rule is not None:
                 owners[process.pid] = rule.key
                 continue
             # Tencent can use versioned executable names. Only a process within
             # its registry-confirmed installation may own its documented port.
-            exe = process.info.get("exe")
-            if exe and any(Path(exe).is_relative_to(root) for root in androws_roots):
+            if path is not None and any(path.is_relative_to(root) for root in androws_roots):
                 owners[process.pid] = "androws"
     except (OSError, psutil.Error) as error:
         note("adb_port_owner_discovery_error", exception_type=type(error).__name__)
         return []
     note("emulator_processes", families=sorted(set(processes) | set(owners.values())))
-    if not owners:
+    if not processes and not owners:
         return []
+
+    # Query running frontend installations regardless of backend process names.
+    # An official manager may identify a live owner outside its own installation.
+    evidence = reported_ports(processes) if processes and adb is not None and adb.is_file() else {}
     try:
         listeners = psutil.net_connections(kind="tcp4")
     except (OSError, psutil.Error) as error:
         note("adb_port_discovery_error", exception_type=type(error).__name__)
         return []
-    live_ports: list[tuple[str, int]] = []
+    live_ports: dict[int, set[int]] = {}
     for connection in listeners:
-        family = owners.get(connection.pid)
-        if (family is None or connection.status != psutil.CONN_LISTEN
-                or connection.laddr.ip != "127.0.0.1"):
-            continue
-        live_ports.append((family, connection.laddr.port))
-    # Vendor evidence only orders eligible listeners; a family without one
-    # cannot contribute a connection candidate in this snapshot.
-    eligible_families = {family for family, _ in live_ports if family != "androws"}
-    relevant = {family: paths for family, paths in processes.items() if family in eligible_families}
-    evidence = reported_ports(relevant) if relevant and adb is not None and adb.is_file() else {}
+        if (connection.pid is not None and connection.pid > 0 and connection.status == psutil.CONN_LISTEN
+                and connection.laddr.ip == "127.0.0.1"):
+            live_ports.setdefault(connection.laddr.port, set()).add(connection.pid)
+
+    checked: dict[int, bool] = {}
+
+    def current_owner(pid: int) -> bool:
+        # PID creation time must survive the manager query and listener read.
+        if pid not in checked:
+            _, created = snapshot.get(pid, (None, None))
+            try:
+                checked[pid] = created is not None and created > 0 and psutil.Process(pid).create_time() == created
+            except (OSError, psutil.Error):
+                checked[pid] = False
+        return checked[pid]
+
     preferred: set[int] = set()
     fallback: set[int] = set()
-    for family, port in live_ports:
-        if family == "androws":
+    disputed: set[int] = set()
+    root_mismatch: set[int] = set()
+    for family, endpoints in evidence.items():
+        accepted: set[int] = set()
+        no_listener: set[int] = set()
+        ownership_mismatch: set[int] = set()
+        for endpoint in endpoints:
+            if endpoint.rejected:
+                ownership_mismatch.add(endpoint.port)
+                disputed.add(endpoint.port)
+                continue
+            pids = live_ports.get(endpoint.port, set())
+            if not pids:
+                no_listener.add(endpoint.port)
+                continue
+            if len(pids) != 1:
+                ownership_mismatch.add(endpoint.port)
+                disputed.add(endpoint.port)
+                continue
+            pid = next(iter(pids))
+            owner_path, _ = snapshot.get(pid, (None, None))
+            if endpoint.owner_pid is not None:
+                matched = (pid == endpoint.owner_pid and owners.get(pid) in (None, family)
+                           and current_owner(pid))
+            elif endpoint.install_root is not None:
+                matched = (owner_path is not None and owner_path.is_relative_to(endpoint.install_root)
+                           and owners.get(pid) in (None, family) and current_owner(pid))
+            else:
+                matched = owners.get(pid) == family and current_owner(pid)
+            if matched:
+                accepted.add(endpoint.port)
+            else:
+                ownership_mismatch.add(endpoint.port)
+                if endpoint.owner_pid is not None:
+                    # A contradictory exact PID cannot be downgraded.
+                    disputed.add(endpoint.port)
+                elif endpoint.install_root is not None:
+                    # Another installation's stale report cannot confirm this
+                    # listener, but independent correct manager evidence may.
+                    root_mismatch.add(endpoint.port)
+        preferred.update(accepted)
+        note("adb_vendor_endpoint_evidence", family=family,
+             reported=sorted({endpoint.port for endpoint in endpoints})[:32],
+             matched=sorted(accepted)[:32], no_listener=sorted(no_listener)[:32],
+             ownership_mismatch=sorted(ownership_mismatch)[:32])
+
+    preferred.difference_update(disputed)
+    # Preserve bounded legacy discovery only where no manager evidence disputes
+    # ownership. Exact conflict and PID reuse cannot be overridden by old names.
+    for port, pids in live_ports.items():
+        if len(pids) != 1 or port in disputed or port in root_mismatch:
+            continue
+        pid = next(iter(pids))
+        owner_family = owners.get(pid)
+        if owner_family is None or not current_owner(pid):
+            continue
+        if owner_family == "androws":
             if port == 5555:
                 preferred.add(port)
-        elif port in evidence.get(family, set()):
-            preferred.add(port)
         else:
             fallback.add(port)
+
     note("adb_port_evidence", confirmed=sorted(preferred)[:32],
-         fallback_count=len(fallback), reported_families=sorted(evidence))
+         fallback_count=len(fallback - preferred), reported_families=sorted(evidence))
     return sorted(preferred) + sorted(fallback - preferred)
 
 
@@ -636,7 +721,7 @@ def discover_game_device(
     游戏 PID 相同时再比对安卓启动标识，避免把不同实例误当成同一个。
 
     默认不执行影响共享 ADB 服务的全局重连或重建；仅经明确授权的调用方可启用。
-    未识别到游戏时，有限尝试已知模拟器进程拥有的本机回环端口。只支持单开。
+    未识别到游戏时，有限尝试厂商证据或已知模拟器进程确认拥有的本机回环端口。只支持单开。
     """
     note("adb_probe_started", executable=adb.name, registered_packages=list(game_packages))
     game_devices, offline, output, online = _probe_devices(adb, game_packages, runner, selected_serial)
@@ -667,7 +752,7 @@ def discover_game_device(
         if not allow_global_repair and (offline or any(marker in output.lower() for marker in _DAEMON_START_MARKERS)):
             note("adb_global_repair_skipped", reason="not_authorized")
         # An unrelated online device must not prevent discovery of an unconnected
-        # emulator. Only use existing, process-owned loopback listeners.
+        # emulator. Only use verified live loopback listener ownership.
         unauthorized = {fields[0] for line in output.splitlines()
                         if len(fields := line.split()) >= 2 and fields[1] == "unauthorized"}
         known = set(online) | unauthorized
@@ -680,7 +765,7 @@ def discover_game_device(
                                    "ENV-ADB-007")
         commands = tuple(["connect", f"127.0.0.1:{port}"] for port in ports)
         if commands:
-            _repair_adb(adb, runner, commands)
+            _repair_adb(adb, runner, commands, local_connect=True)
             repairs += 1
             game_devices, offline, output, online = _probe_devices(adb, game_packages, runner, selected_serial)
 

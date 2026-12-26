@@ -151,6 +151,8 @@ FILES = {
     "tools/analyze_shop_timing.py": "analyze_shop_timing",
     "core/emulator_adb.py": "emulator_adb emulator_discovery desktop_preflight content_target default_input_guards "
                             "home_bound_adb fixed_point_targets autoclicker shop_refresh_runner benchmark_shop_adb_capture",
+    "core/emulator_discovery.py": "emulator_discovery emulator_adb desktop_preflight",
+    "core/emulator_rules.py": "emulator_discovery emulator_adb adb_connection desktop_preflight desktop_diagnostics",
     "core/pc_client_rules.py": "pc_client_rules desktop_preflight",
     "desktop/controller.py": "desktop_controller desktop_session desktop_worker desktop_preflight desktop_qt_arky",
     "desktop/worker.py": "desktop_worker desktop_controller desktop_qt_arky pc_window_fit",

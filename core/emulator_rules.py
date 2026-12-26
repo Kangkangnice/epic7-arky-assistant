@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-RULESET_VERSION = 3
+RULESET_VERSION = 4
 
 
 @dataclass(frozen=True)

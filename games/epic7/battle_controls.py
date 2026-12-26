@@ -231,6 +231,7 @@ def probe_partial_battle_ui(screen: np.ndarray, content_pixels: bool) -> BattleU
     pre-battle and business observations all miss. A match is an observation
     of visible UI, not battle identity, permission to click or progress.
     """
+    render: np.ndarray | None
     if content_pixels:
         try:
             frame_geometry.require_render_frame(screen)

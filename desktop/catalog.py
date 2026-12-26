@@ -122,7 +122,7 @@ PC_READY_ROUTES: frozenset[str] = frozenset(
 )
 
 # 两端均暂停的路线：执行计划跳过，界面是否展示另见 OFFLINE_ROUTES。
-PAUSED_ROUTES: frozenset[str] = frozenset({"story_star"})
+PAUSED_ROUTES: frozenset[str] = frozenset()
 
 
 def visible_backends(environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
@@ -437,14 +437,6 @@ ROUTES = (
         # 成就路线具有大厅经快捷菜单进入成就页的导航计划。
         "自动领取各分类下已完成的成就奖励，并完成可进行的持续效果升级。",
         group=GROUP_DAILY,
-    ),
-    RouteInfo(
-        "story_star",
-        "自动查找并挑战主线中未达到三星的关卡，帮助补齐主线星数。\n"
-        "· 覆盖第六时代及 Episode 1～5\n"
-        "· 自动跳过已达三星的关卡\n"
-        "· 体力不足时默认使用生命之叶，可在设置中关闭或限制数量",
-        group=GROUP_ONDEMAND,
     ),
     RouteInfo(
         "pet_adoption",

@@ -166,14 +166,6 @@ from auto_game_unified.games.epic7.moonlight_theater import (
     MoonlightState,
     MoonlightStateMachine,
 )
-from auto_game_unified.games.epic7.story_star import (
-    STORY_STAR_ENTRY_PAGE,
-    StoryStarRunner,
-    StoryStarState,
-    StoryStarStateMachine,
-    build_story_star_templates,
-    detect_story_star_resume_point,
-)
 from auto_game_unified.games.epic7.world_boss import (
     WORLD_BOSS_ENTRY_PAGE,
     WorldBossRunner,
@@ -568,15 +560,6 @@ def _build_craft_equipment(
     # 状态机每帧重判页面，default_state 只用于加载期校验，不拨状态。
     return CraftEquipmentStateMachine(
         build_craft_equipment_templates(template_root), content_pixels=content_pixels,
-    )
-
-
-def _build_story_star(template_root: Path, state: str) -> StoryStarStateMachine:
-    # 与成就同一种口径：工厂吃**总根**，由 ``build_story_star_templates`` 自己拼
-    # ``story_star/`` 与 ``story/``（战斗链路复用主线那套模板）。
-    return StoryStarStateMachine(
-        build_story_star_templates(template_root),
-        initial_state=StoryStarState(state),
     )
 
 
@@ -1795,51 +1778,6 @@ MODE_SPECS = {
             action_evidence="transition_contract",
         ),
     ),
-    # 主线补星当前暂缓；平台范围与恢复条件见 STATUS/TODO。
-    "story_star": ModeSpec(
-        player_result_unit=None,
-        player_result_evidence="当前只能说明处理或巡检，不把轮次解释为获得的星数。",
-        name="story_star",
-        label="主线补星",
-        default_state=StoryStarState.EPISODE.value,
-        # 终态 DONE 不是一页画面（是「6 个 Episode 都扫完了」的记号），不给当起始状态。
-        states=frozenset(
-            state.value
-            for state in StoryStarState
-            if state is not StoryStarState.DONE
-        ),
-        build_machine=_build_story_star,
-        runner_type=StoryStarRunner,
-        # 一次运行 = 把 6 个 Episode 扫一遍，不是「打 N 关」⇒ 不给次数。
-        cycles_editable=False,
-        # 开局接力：只接篇章面板 / 小节列表两页（判据与运行期同源）。
-        # 准备 / 结算页刻意不接：认不出属于哪个 Episode，接着打会越过补星范围。
-        resume_probe=_resume_probe(detect_story_star_resume_point),
-        # 导航链与主线**同一条**：两条路线进的是同一个关卡列表页。
-        navigation_plan=NavigationPlan(
-            mode="story_star",
-            steps=(
-                NavigationStep(
-                    "lobby", (STORY_STAR_ENTRY_PAGE,), "lobby_story", "进入主线"
-                ),
-            ),
-            resume_entries=frozenset({STORY_STAR_ENTRY_PAGE}),
-            resume_log_mode="主线补星",
-            resume_action="跳过回大厅与进入主线",
-            resume_state_done="已在关卡列表",
-            ready_note="关卡列表已就绪",
-        ),
-        # 六章扫完时停在篇章面板（episode）；DONE 是收工记号，不是页面。
-        # 体力弹窗走共用的 stamina 两段式判据，不属全局守卫类别。
-        contract=RouteContract(
-            mode="story_star",
-            terminal="episode",
-            finish_at_home=True,
-            overlays=frozenset(),
-            empty_states=(),
-            action_evidence="transition_contract",
-        ),
-    ),
     "community": ModeSpec(
         player_result_unit=None,
         player_result_evidence="只报已观察签到和页面完成状态，不推断本次兑换数量。",
@@ -1918,11 +1856,10 @@ MODE_SPECS = {
     ),
 }
 
-# 六条消耗体力的路线：把「是否使用生命之叶 / 用几片」挂到执行层。
+# 五条消耗体力的路线：把「是否使用生命之叶 / 用几片」挂到执行层。
 # 统一在这里补挂，避免在 MODE_SPECS 里逐条抄同一段翻译函数。
 for _stamina_mode in (
     "story",
-    "story_star",
     "repeat",
     "world_boss",
     "side_story",
@@ -2210,11 +2147,11 @@ def _assert_route_contract_declared() -> None:
 
 # PC_ONLY_ROUTES 表示模拟器侧缺少该路线资源，供编排和界面选择阶段使用。
 # 当前路线的开放与实际验收另以 catalog、STATUS 和 TODO 为准。
-PC_ONLY_ROUTES: frozenset[str] = frozenset({"story_star"})
+PC_ONLY_ROUTES: frozenset[str] = frozenset()
 
 # OFFLINE_ROUTES：已下线路线。任务中心、命令行模式选项与现状页不再展示，也不进入打包模板自检；
 # 实现、回归与维护手册保留，恢复上线时从此集合移除并重新验收入口与业务闭环。
-OFFLINE_ROUTES: frozenset[str] = frozenset({"survivor", "story_star"})
+OFFLINE_ROUTES: frozenset[str] = frozenset({"survivor"})
 
 
 def _assert_player_results_declared() -> None:

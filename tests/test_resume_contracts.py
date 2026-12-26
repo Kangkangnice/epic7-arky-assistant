@@ -262,10 +262,6 @@ RESUME_WITNESSES = {
         ('story.png', 'active', '剧情播放'),
         ('story_watch_next_ep4.png', 'stage', '剧情关卡入口'),
     ),
-    'story_star': (
-        ('03_timeline_open.png', None, '篇章面板'),
-        ('04_chapter3_stage_list.png', None, '小节列表'),
-    ),
     'tower': (
         ('battle_failed.png', 'card', '战斗失败'),
         ('battle_guide.png', 'team', '准备战斗'),

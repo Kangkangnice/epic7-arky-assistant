@@ -92,6 +92,19 @@ def test_run_report_filename_cannot_point_to_another_directory() -> None:
     assert session.run_report_name("epic7-arena-diagnostics.zip") is None
 
 
+def test_retired_story_star_is_removed_from_saved_selection_cycles_and_params(tmp_path: Path):
+    path = _write(tmp_path / "session.json", {
+        "selection": ["story_star", "story", "arena"],
+        "cycles": {"story_star": 1, "arena": 3},
+        "params": {"story_star": {"stamina_enabled": True}, "story": {"stamina_enabled": False}},
+    })
+    loaded = session.load(path)
+    assert loaded is not None
+    assert loaded.selection == ("story", "arena")
+    assert loaded.cycles == {"arena": 3}
+    assert loaded.params == {"story": {"stamina_enabled": False}}
+
+
 def test_unknown_route_dropped_and_duplicates_collapsed(tmp_path: Path) -> None:
     path = _write(
         tmp_path / "session.json",

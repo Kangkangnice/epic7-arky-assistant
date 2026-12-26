@@ -36,8 +36,6 @@ from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
-# 2026-12-01：``templates/**/pc/**`` 已整体删除，原来「只有 PC 素材」的
-# story_star 现在一张模板都没有，留在 ``PAUSED_ROUTES`` 里由下面两个用例跳过。
 PC_ONLY_ROUTES: frozenset[str] = frozenset()
 PC_ROOT = TemplateDir(ROOT / "games" / "epic7" / "templates", "pc")
 
@@ -54,7 +52,6 @@ RESOURCE_ROUTES = (
     # 体力
     "expedition",
     "story",
-    "story_star",
     "repeat",
     "tower",
     # 领奖励本身不可逆（领了就没了）

@@ -25,7 +25,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 
-#: 路线名到中文名。归属按最长匹配，避免 story 吃掉 story_star。
+#: 路线名到中文名。归属按最长匹配，避免短名吞掉长名。
 ROUTE_LABELS = {
     "arena": "竞技场", "story": "主线", "expedition": "远征", "tower": "月塔",
     "repeat": "重复刷图", "side_story": "支线故事", "moonlight_theater": "月光剧场",
@@ -34,7 +34,7 @@ ROUTE_LABELS = {
     "knights_donation": "骑士团捐赠", "labyrinth_stone": "迷宫强化石",
     "sanctuary": "圣域收菜", "achievement": "成就领取",
     "pet_adoption": "宠物领养", "penguin_purchase": "企鹅购买",
-    "craft_equipment": "装备制作", "story_star": "主线补星", "community": "社区签到",
+    "craft_equipment": "装备制作", "community": "社区签到",
 }
 
 #: 路线模板目录名与注册名不一致的，写在这里。
@@ -57,6 +57,9 @@ FIRST_PASS_WINDOW = 7
 def route_hits(path: str) -> list[str]:
     """一个文件路径归属到哪些路线。前缀包含时只留最长的那个。"""
     p = path.replace("\\", "/")
+    # Git 历史中的已下线路线不应算作仍在使用的主线。
+    if "story_star" in p:
+        return []
     hits = []
     for name in ROUTE_LABELS:
         template = TEMPLATE_ALIASES.get(name, name)

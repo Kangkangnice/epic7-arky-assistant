@@ -40,7 +40,6 @@ FAIL_RESULT = re.compile(r"\b[1-9]\d* failed\b|\bFAILED\b|\bSKIPPED\b|\bERROR\b"
 ROUTE_LABELS = {
     "craft_equipment": "装备制作",
     "shop_refresh": "刷书签",
-    "story_star": "主线补星",
     "pet_adoption": "宠物领养",
     "penguin_purchase": "企鹅购买",
     "side_story": "支线故事",
@@ -70,7 +69,7 @@ _COLLECTION_CACHE: dict[Path, set[str]] = {}
 
 
 def _route_present(text: str, route: str) -> bool:
-    """只认完整模式字段，story 不等于 story_star，主线不等于主线补星。"""
+    """只认完整模式字段，不按模式名前缀匹配。"""
     names = [route]
     label = ROUTE_LABELS.get(route)
     if label:

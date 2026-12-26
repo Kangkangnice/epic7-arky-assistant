@@ -77,6 +77,7 @@ PACK = "arky_packaging packaging_build_gate packaging_entry packaging_self_check
 MATCH = "matcher matcher_nonfinite scaled_template_matching vision_session vision_backend_scope"
 SAFETY = "manual_stop_propagation execution_safety safety_fail_closed transition_contracts"
 FILES = {
+    ".gitignore": "check_gate governance_selfcheck telemetry_poc",
     "tools/gen_status.py": "status_doc docs_index",
     "tools/vision_calibration_probe.py": "vision_calibration",
     "tools/report_rework.py": "report_rework",

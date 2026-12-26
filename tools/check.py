@@ -65,6 +65,7 @@ def bounded_behavior_tests(path: str) -> set[str]:
 
 
 TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
+    ".gitignore": ("check_gate", "governance_selfcheck", "telemetry_poc"),
     # 串跑编排层：主模块 + 桌面入口 + 圣域（它直接调用 daily_tasks 的编排）。
     "games/epic7/daily_tasks.py": (
         "daily_tasks", "desktop_worker", "sanctuary", "shared_pc_daily_combo",

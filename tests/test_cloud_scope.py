@@ -40,6 +40,17 @@ def test_emulator_discovery_catalog_selects_actual_consumers(path, expected):
     assert not warnings
 
 
+def test_gitignore_selects_repository_and_private_telemetry_queue_tests():
+    result = source(".gitignore", "runtime_logs/", "runtime_logs/\ntelemetry-test/")
+    expected = {"check_gate", "governance_selfcheck", "telemetry_poc"}
+    assert expected <= result.tests
+    assert not result.unknown and not result.full
+    assert ci.decision(result, "develop") == "targeted"
+    picked, _, warnings = scope.check.plan_tests([".gitignore"], scope._suite())
+    assert {f"test_{name}.py" for name in expected} <= set(picked)
+    assert not warnings
+
+
 def test_removed_adb_dialog_selects_desktop_connection_consumers():
     result = source("desktop_qt/adb_dialog.py", "class AdbConnectionDialog: pass", "")
     assert {"desktop_qt_arky", "desktop_preflight", "desktop_controller", "desktop_session",

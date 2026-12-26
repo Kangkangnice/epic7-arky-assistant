@@ -37,6 +37,20 @@ class TelemetryTest(unittest.TestCase):
         self.rows.extend(json.loads(body)["__logs__"])
         return True
 
+    def test_private_queue_files_are_ignored_by_git(self):
+        repo = Path(__file__).resolve().parents[1]
+        artifacts = [
+            "telemetry-test/proof.sqlite", "telemetry-test/proof.sqlite-wal",
+            "telemetry-test/proof.sqlite-shm", "telemetry-test/proof.sqlite-journal",
+        ]
+        checked = subprocess.run(["git", "check-ignore", "--no-index", *artifacts],
+                                 cwd=repo, capture_output=True, text=True, encoding="utf-8",
+                                 check=True, timeout=10)
+        self.assertEqual(set(checked.stdout.splitlines()), set(artifacts))
+        tracked = subprocess.run(["git", "check-ignore", "--no-index", "core/telemetry_poc.py"],
+                                 cwd=repo, capture_output=True, check=False, timeout=10)
+        self.assertEqual(tracked.returncode, 1)
+
     def test_off_and_invalid_config_do_not_create_storage_or_request(self):
         with patch.dict(os.environ, {}, clear=True), patch.object(t, "_post", self.receive):
             t.app_started(self.root, "0.1.7")

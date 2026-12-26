@@ -30,7 +30,6 @@ from auto_game_unified.games.epic7.battle_controls import (
     battle_scene_visible_content,
     observe_battle_controls,
     observe_battle_controls_content,
-    resolve_auto_state,
 )
 from auto_game_unified.games.epic7.pre_battle import (
     PreBattleMode,
@@ -803,18 +802,14 @@ class ExpeditionStateMachine:
         pre_battle = self._observe_pre_battle(screen, battle_start)
         auto = self._locate(screen, "auto_off")
         auto_score = "无" if auto is None else f"{auto.score:.4f}"
-        # 布局（强证据）与图标（弱证据）的合并规则见 `resolve_auto_state` 的 docstring。
-        # Only the original-pixel layout can authorize an automatic toggle.
-        # An isolated icon on an unrelated or dim frame is not enough.
-        resolved = controls if self._content_pixels else resolve_auto_state(controls, auto is not None)
+        # 自动开关要求明确布局；单独命中的图标不构成战斗控制证据。
+        resolved = controls
         auto_state = {
             BattleControls.AUTO_CONTROLS: AutoBattleState.AUTO,
             BattleControls.MANUAL_CONTROLS: AutoBattleState.MANUAL,
             BattleControls.TRANSITION: AutoBattleState.UNKNOWN,
         }[resolved]
         auto_evidence = f"布局={controls.value} 自动关图标={auto_score}"
-        if resolved is not controls:
-            auto_evidence += " 来源=右上角自动关闭图标"
         result = self._locate(screen, "result_confirm")
         if self._content_pixels:
             valid = valid_game_frame_content(screen)

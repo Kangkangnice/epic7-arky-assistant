@@ -52,7 +52,6 @@ from auto_game_unified.games.epic7.battle_controls import (
     battle_scene_visible_content,
     observe_battle_controls_content,
     observe_battle_controls,
-    resolve_auto_state,
 )
 from auto_game_unified.games.epic7.arena_points import read_opponent_points
 from auto_game_unified.games.epic7.hero_match import (
@@ -1982,15 +1981,13 @@ class ArenaStateMachine:
         auto_match = self._locate(screen, "auto_off")
         quick_count_popup = self._quick_count_popup_visible(screen)
         auto_score = "无" if auto_match is None else f"{auto_match.score:.4f}"
-        resolved = resolve_auto_state(controls, auto_match is not None)
+        resolved = controls
         auto_state = {
             BattleControls.AUTO_CONTROLS: AutoBattleState.AUTO,
             BattleControls.MANUAL_CONTROLS: AutoBattleState.MANUAL,
             BattleControls.TRANSITION: AutoBattleState.UNKNOWN,
         }[resolved]
         auto_evidence = f"布局={controls.value} 自动关图标={auto_score}"
-        if resolved is not controls:
-            auto_evidence += " 来源=右上角自动关闭图标"
         overlay = self._has_overlay(screen)
         result_visible = self._result_match(screen, ArenaState.RESULT) is not None
         frame_valid = valid_game_frame_content(screen)
@@ -2017,10 +2014,8 @@ class ArenaStateMachine:
             auto_state=auto_state,
             content_pixels=True,
             auto_point=(
-                self._capture_point(auto_match.center)
-                if auto_match is not None
-                else self._capture_point(self._AUTO_CLICK_POINT)
-                if auto_state is AutoBattleState.MANUAL
+                self._capture_point(auto_match.center if auto_match is not None else self._AUTO_CLICK_POINT)
+                if auto_state is AutoBattleState.MANUAL and not overlay
                 else None
             ),
             business_progress=progressing,
@@ -2072,16 +2067,14 @@ class ArenaStateMachine:
         # 次数用尽购买弹窗若压在前景：监督只观察、不代点任何东西（底下可能是队伍页）。
         quick_count_popup = self._quick_count_popup_visible(screen)
         auto_score = "无" if auto_match is None else f"{auto_match.score:.4f}"
-        # 共享 resolve_auto_state 合并布局强证据与图标弱证据。
-        resolved = resolve_auto_state(controls, auto_match is not None)
+        # 只有明确控件布局才可判定当前自动/手动状态。
+        resolved = controls
         auto_state = {
             BattleControls.AUTO_CONTROLS: AutoBattleState.AUTO,
             BattleControls.MANUAL_CONTROLS: AutoBattleState.MANUAL,
             BattleControls.TRANSITION: AutoBattleState.UNKNOWN,
         }[resolved]
         auto_evidence = f"布局={controls.value} 自动关图标={auto_score}"
-        if resolved is not controls:
-            auto_evidence += " 来源=右上角自动关闭图标"
         result = self._locate(screen, "confirm")
         # VS 段位确认页（PC 独有）：点完「战斗开始」后、真正进战斗前的一道拦截页。
         # 与购买弹窗同类，都是"战前拦截"，交给监督点掉即可；模拟器无此模板 → 整段跳过。
@@ -2106,21 +2099,13 @@ class ArenaStateMachine:
             frame_valid=valid_game_frame(screen),
             auto_state=auto_state,
             auto_point=(
-                auto_match.center
-                if auto_match is not None
-                else (
-                    round(
-                        self._AUTO_CLICK_POINT[0]
-                        * screen.shape[1]
-                        / self._REFERENCE_SIZE[0]
-                    ),
-                    round(
-                        self._AUTO_CLICK_POINT[1]
-                        * screen.shape[0]
-                        / self._REFERENCE_SIZE[1]
-                    ),
+                (
+                    auto_match.center if auto_match is not None else (
+                        round(self._AUTO_CLICK_POINT[0] * screen.shape[1] / self._REFERENCE_SIZE[0]),
+                        round(self._AUTO_CLICK_POINT[1] * screen.shape[0] / self._REFERENCE_SIZE[1]),
+                    )
                 )
-                if auto_state is AutoBattleState.MANUAL
+                if auto_state is AutoBattleState.MANUAL and not ticket_popup_visible and not quick_count_popup
                 else None
             ),
             business_progress=progressing,

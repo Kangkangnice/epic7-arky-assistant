@@ -92,16 +92,15 @@ class SideStoryResumePointTests(unittest.TestCase):
     def test_the_scene_page_is_not_mistaken_for_a_battle(self):
         """⚠️ 这条就是当年「支线不能接力」的全部理由，别改成先判局内。
 
-        前提还在：场景页 `battle_scene_visible` 仍然是 `True`（白色结构撞判据）。
-        但 `replay` 排在它前面 ⇒ 落点是场景页 / STAGE；排反了就会被当成
-        「已承诺战斗」交给战斗监督，停在场景页启动会一路磨到绝对超时。
+        场景页的白色结构不再构成 battle_scene_visible 的证据。
+        场景锚点仍有优先权，落点必须是场景页 / STAGE。
         """
 
         for name in ("scene", "scene_without_arrow"):
             with self.subTest(page=name):
                 screen = frame(name)
 
-                self.assertTrue(battle_scene_visible(screen))
+                self.assertFalse(battle_scene_visible(screen))
 
                 point = detect_resume_point(machine(), screen)
 

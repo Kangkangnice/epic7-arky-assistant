@@ -335,15 +335,16 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         self.assertEqual(AutoBattleState.MANUAL, observation.auto_state)
         self.assertEqual(machine._AUTO_CLICK_POINT, observation.auto_point)
 
-    def test_enemy_turn_auto_off_icon_is_manual_source_before_skills_are_available(self):
+    def test_enemy_turn_auto_off_icon_alone_does_not_authorize_auto_toggle(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         screen = load_fixture("battle_auto_off_enemy_turn_live_20260826")
 
         observation = machine.observe_battle(screen, None)
 
         self.assertEqual(BattleControls.TRANSITION, observe_battle_controls(screen))
-        self.assertEqual(AutoBattleState.MANUAL, observation.auto_state)
-        self.assertEqual((1693, 93), observation.auto_point)
+        self.assertFalse(observation.battle_visible)
+        self.assertEqual(AutoBattleState.UNKNOWN, observation.auto_state)
+        self.assertIsNone(observation.auto_point)
 
     def test_ticket_popup_is_returned_as_pre_battle_business(self):
         machine = ArenaStateMachine(

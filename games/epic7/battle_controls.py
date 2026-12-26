@@ -26,8 +26,6 @@ class BattleControls(Enum):
 
 _REFERENCE_SIZE = frame_geometry.REFERENCE_SIZE
 _CONTROL_ROI = frame_geometry.ContentSearchRegion((1400, 888, 520, 192))
-_PAUSE_ROI = frame_geometry.ContentSearchRegion((1780, 0, 140, 113))
-_TURN_ORDER_ROI = frame_geometry.ContentSearchRegion((0, 68, 140, 780))
 _AUTO_CONTROL_CENTERS = (1505, 1623, 1740, 1858)
 _MANUAL_CONTROL_CENTERS = (1534, 1683, 1834)
 
@@ -202,39 +200,20 @@ def resolve_auto_state(
 
 
 def battle_scene_visible(screen: np.ndarray) -> bool:
-    """共享战斗画面判据：布局优先，结构仅作弱证据。
+    """Recognize present battle-control UI; missing UI is inconclusive.
 
-    四格底座或三连技能按钮布局成立即认在战斗；结构弱证据不得否决。
-    全库 176 张夹具与 187 张诊断图标定中，固定槽位圆环 >=3 仅出现在战斗。
-    布局未知时检查左侧行动条及右上控制区，按当前组合门槛排除非战斗页。
-    True 包含无法排除战斗的情形，适合看护，不单独证明转场或业务成功。
+    Auto bases or manual skill controls provide positive layout evidence.
+    Scene artwork and skill effects do not prove that a battle has started.
     """
     if screen.shape == (frame_geometry.RENDER_SIZE[1], frame_geometry.RENDER_SIZE[0], 3):
         return battle_scene_visible_content(screen)
-    frame = _reference_frame(screen)
-    controls = observe_battle_controls(screen)
-    return _battle_scene_visible(controls, frame_geometry.render_view(frame))
+    return observe_battle_controls(screen) is not BattleControls.TRANSITION
 
 
 def battle_scene_visible_content(render: np.ndarray) -> bool:
-    """Read battle evidence from raw game RGB without the legacy padding waiver.
+    """Recognize battle-control UI on raw game RGB.
 
-    A false result is not a non-battle permission: dark manual controls may
-    be inconclusive on the raw path even when legacy classified them as manual.
+    Missing controls are not evidence that a battle ended or that navigation
+    input is safe. Route-specific HUD and settlement evidence remains separate.
     """
-    return _battle_scene_visible(observe_battle_controls_content(render), render)
-
-
-def _battle_scene_visible(controls: BattleControls, render: np.ndarray) -> bool:
-    if controls in (BattleControls.AUTO_CONTROLS, BattleControls.MANUAL_CONTROLS):
-        return True
-    # Keep the calibrated white pixel counts. The excluded area above the
-    # pause controls had no game pixels and never contributed white evidence.
-    pause = _white_count(frame_geometry.read_content_roi(render, _PAUSE_ROI).pixels)
-    turn_order = _white_count(frame_geometry.read_content_roi(render, _TURN_ORDER_ROI).pixels)
-    return 1344 <= pause <= 14280 and turn_order >= 13104
-
-
-def _white_count(patch: np.ndarray) -> int:
-    hsv = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
-    return int(np.count_nonzero((hsv[:, :, 1] <= 60) & (hsv[:, :, 2] >= 160)))
+    return observe_battle_controls_content(render) is not BattleControls.TRANSITION

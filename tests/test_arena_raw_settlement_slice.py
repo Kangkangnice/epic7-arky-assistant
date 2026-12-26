@@ -552,6 +552,11 @@ def test_content_arena_manual_battle_reports_auto_toggle_point(backend):
         assert content.content_pixels
         assert content.auto_point == frame_geometry.to_render_point(anchor.center) == (1693, 41)
         assert content_machine._locate(raw, "auto_off").score >= 0.99
+        # 同一图标出现在敌方回合，但没有手动控件布局，不能提供点击落点。
+        unknown = content_machine.observe_battle(frame_geometry.render_view(enemy_turn), None)
+        assert not unknown.battle_visible
+        assert unknown.auto_state is AutoBattleState.UNKNOWN
+        assert unknown.auto_point is None
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

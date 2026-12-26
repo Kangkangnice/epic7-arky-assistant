@@ -23,6 +23,7 @@ from auto_game_unified.games.epic7.evidence.tower import build_tower_evidence
 from auto_game_unified.games.epic7.navigation import REFERENCE_SIZE
 from auto_game_unified.games.epic7.stamina import StaminaBudget
 from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
+from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 from auto_game_unified.games.epic7.tower import (
     FloorTooHard,
     FloorsConquered,
@@ -837,23 +838,19 @@ class TowerStateMachineTests(unittest.TestCase):
         self.assertTrue(observation.business_progress)
         self.assertEqual(AutoBattleState.UNKNOWN, observation.auto_state)
 
-    def test_auto_off_is_clicked_exactly_once(self):
-        """自动战斗关着 → 点一次开自动；再问就不许重复点。
-
-        ⚠️ `auto_off` 是**共享模板**（story 那边搬过来的），所以这里用真图贴进
-        合成画面 —— 它的 region 落在右上角，贴的位置必须配上。
-        """
+    def test_auto_off_icon_without_layout_does_not_authorize_click(self):
         machine = self.machine(TowerState.BATTLE)
         auto_off = machine.templates.auto_off
         region = TowerStateMachine._REGIONS["auto_off"]
-        # 贴到 region 左上角，保证一定在搜索范围内。
         screen = screen_with((auto_off, (region[0], region[1])))
 
-        action = machine.next_action(screen)
-
-        self.assertEqual("enable-auto-battle", action.name)
-        self.assertTrue(machine.auto_click_attempted)
-        self.assertIsNone(machine.next_action(screen))
+        with self.assertRaises(UnrecognizedScreen):
+            machine.next_action(screen)
+        observation = machine.observe_battle(screen, None)
+        self.assertFalse(observation.battle_visible)
+        self.assertEqual(AutoBattleState.UNKNOWN, observation.auto_state)
+        self.assertIsNone(observation.auto_point)
+        self.assertFalse(machine.auto_click_attempted)
 
     def test_auto_click_flag_resets_when_a_new_battle_starts(self):
         machine = self.machine(TowerState.TEAM)

@@ -686,8 +686,9 @@ class NavigationTests(unittest.TestCase):
             stop_probe=lambda image: bool(probed.append(image)) or False
         )
 
-        # 每一页都要再问一次（至少两帧：出发页 + 大厅），最后落在大厅。
-        self.assertGreaterEqual(len(probed), 2)
+        # 其他稳定页面按原规则接力；确认大厅时立即返回，不再执行探针。
+        self.assertGreaterEqual(len(probed), 1)
+        self.assertTrue(all(not np.array_equal(fixture("lobby"), image) for image in probed))
         self.assertTrue(np.array_equal(fixture("lobby"), screen))
 
     def navigator(self, screens, clicks=None, backs=None, logs=None):

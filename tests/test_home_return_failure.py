@@ -432,8 +432,8 @@ class RealWiringTests(unittest.TestCase):
         self.assertIs(LOBBY_FRAME, result)
         self.assertEqual([], navigator.runtime.clicks)
 
-    def test_lobby_start_still_asks_the_resume_probe(self):
-        """开局在大厅时，正常返回前仍须调用已提供的接力探针。"""
+    def test_lobby_start_never_asks_the_resume_probe(self):
+        """开局确认大厅后，不允许路线探针覆盖其身份。"""
         navigator = _real_navigator(LOBBY_FRAME)
         home_return = main_module.HomeReturn(
             navigator, navigator.runtime, mode="arena"
@@ -446,7 +446,7 @@ class RealWiringTests(unittest.TestCase):
 
         home_return(stop_probe=probe)
 
-        self.assertEqual(1, len(asked), "到家那一步必须问过探针")
+        self.assertEqual([], asked, "确认大厅不应执行路线探针")
 
     def test_another_route_uses_the_same_single_flow(self):
         """换用狗粮路线时仍须满足同一普通故障收尾契约。"""
@@ -884,3 +884,126 @@ def test_bounded_home_return_readers_equal_canonical_legacy_archives(backend, mo
                 assert original[0]["giveup_dialog_finish"] is not None
             if path.endswith(("shop_clipped_bottom_row_live_20261019.png", "ticket_purchase_popup_pc_live_20261101.png")):
                 assert original[-1] is None
+
+@pytest.mark.parametrize("raw", [False, True])
+@pytest.mark.parametrize("destination", ["lobby", "battle", "unknown"])
+def test_opening_resume_unknown_clicks_once_and_then_only_observes(raw, destination, monkeypatch):
+    """开局无 UI 时探测一次，之后只读取截图直到大厅、接力点或现有时间上限。"""
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.games.epic7.unknown_screen import LobbySpectatorWake
+
+    def read(name):
+        frame = np.asarray(Image.open(ROOT / "tests" / "fixtures" / name).convert("RGB"))[:1132, :1982]
+        return frame_geometry.render_view(frame).copy() if raw else frame
+
+    unknown = read("epic7_world_boss/battle_skill_anim.png")
+    if destination == "lobby":
+        target = read("epic7_navigation/lobby.png")
+    elif destination == "battle":
+        target = read("epic7_arena/battle.png")
+    else:
+        target = unknown
+    frames = iter([unknown] * 4 + [target] * 2)
+    clock = _FakeClock()
+    clicks, backs, guarded, dismissed, probed = [], [], [], [], []
+    runtime = Runtime(
+        lambda: next(frames, target),
+        clicks.append,
+        back=lambda: backs.append(True),
+        monotonic=clock,
+        raw_landscape_capture=raw,
+        landscape_input_is_content=raw,
+        emit=lambda _: None,
+    )
+
+    def capture_guard(_runtime, screen):
+        guarded.append(screen)
+        return screen, False
+
+    runtime.set_capture_guard(capture_guard)
+    machine = mock.Mock()
+    navigator = mock.Mock()
+
+    def probe(_machine, screen, _navigator):
+        probed.append(screen)
+        if destination != "battle" or screen is not target:
+            return None
+        return main_module.ResumePoint("战斗中")
+
+    watch = main_module._ResumeWatch(probe, machine, navigator)
+    templates = home_return_module.build_home_return_templates(
+        TEMPLATES, build_navigation_templates(TEMPLATES)
+    )
+    # 单独隔离导航控件的识别，确保本用例测试的是探测权限及接力状态边界。
+    for reader in ("_locate", "_activity_close_point", "_notice_close_point", "_visible_quick_menu_button"):
+        monkeypatch.setattr(home_return_module, reader, lambda *_a, **_k: None)
+    monkeypatch.setattr(home_return_module, "_OBSERVATION_SECONDS", 6)
+    args = dict(
+        templates=templates,
+        runtime=runtime,
+        observe=lambda frame: "lobby" if destination == "lobby" and frame is target else "unknown",
+        dismiss=lambda frame: bool(dismissed.append(frame)),
+        stop_probe=watch,
+        sleep=clock.advance,
+        poll_seconds=0.5,
+    )
+
+    if destination == "unknown":
+        with pytest.raises(SceneEvidenceUnconfirmed, match="开局接力待确认"):
+            home_return_module.return_home_v2(**args)
+    else:
+        assert home_return_module.return_home_v2(**args) is target
+    center = LobbySpectatorWake.CENTER
+    assert clicks == [center if raw else frame_geometry.to_legacy_point(center)]
+    assert backs == []
+    # 中心点击发出前只用到两次普通取图及一次路障判断；
+    # 此后禁止全局守卫发送动作，也禁止路径恢复。
+    assert len(guarded) == 2
+    assert len(dismissed) == 1
+    assert not runtime.battle_entry_committed
+    assert watch.lobby_confirmed is (destination == "lobby")
+    assert (watch.point is not None) is (destination == "battle")
+    if destination == "lobby":
+        assert all(frame is not target for frame in probed)
+
+
+@pytest.mark.parametrize("allow_resume", [False, True])
+def test_enter_mode_confirmed_lobby_always_navigates_without_probe(allow_resume):
+    """走实际 HomeReturn 接线，首任务和后续任务在大厅均从路线入口开始。"""
+    navigator = _real_navigator(LOBBY_FRAME)
+    runtime = navigator.runtime
+    home_return = main_module.HomeReturn(navigator, runtime, mode="arena")
+    probe = mock.Mock(side_effect=AssertionError("已确认大厅不得执行探针"))
+    spec = mock.Mock(name="arena")
+    spec.name = "arena"
+    spec.resume_probe = probe
+    with mock.patch.object(main_module, "_prepare_navigation_ocr"), mock.patch.object(navigator, "navigate") as navigate:
+        main_module._enter_mode(spec, mock.Mock(), navigator, runtime, home_return, allow_resume=allow_resume)
+    probe.assert_not_called()
+    navigate.assert_called_once_with("arena", lobby_screen=LOBBY_FRAME)
+    assert runtime.clicks == []
+
+
+def test_no_resume_authorization_keeps_normal_return_action(monkeypatch):
+    """无接力授权时 unknown 仍走普通回大厅流程，不发送新中心点击。"""
+    unknown = np.asarray(
+        Image.open(ROOT / "tests" / "fixtures" / "epic7_world_boss" / "battle_skill_anim.png").convert("RGB")
+    )[:1132, :1982]
+    clicks, backs = [], []
+    runtime, sleep = _sequence_runtime(
+        [unknown, unknown, LOBBY_FRAME, LOBBY_FRAME], clicks=clicks, backs=backs
+    )
+    templates = home_return_module.build_home_return_templates(
+        TEMPLATES, build_navigation_templates(TEMPLATES)
+    )
+    for reader in ("_locate", "_activity_close_point", "_notice_close_point", "_visible_quick_menu_button"):
+        monkeypatch.setattr(home_return_module, reader, lambda *_a, **_k: None)
+    result = home_return_module.return_home_v2(
+        templates=templates,
+        runtime=runtime,
+        observe=lambda frame: "lobby" if frame is LOBBY_FRAME else "unknown",
+        sleep=sleep,
+    )
+    assert result is LOBBY_FRAME
+    assert clicks == []
+    assert backs == [1]

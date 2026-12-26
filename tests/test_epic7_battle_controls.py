@@ -50,7 +50,7 @@ class SharedBattleControlsTests(unittest.TestCase):
         self.assertEqual(BattleControls.AUTO_CONTROLS, observe_battle_controls(screen))
         self.assertTrue(battle_controls_module.battle_scene_visible(screen))
 
-    def test_live_arena_skill_animation_keeps_battle_scene_visible(self):
+    def test_live_arena_skill_animation_without_skill_controls_is_inconclusive(self):
         screen = load_fixture(
             "epic7_arena", "battle_skill_animation_live_20260825"
         )
@@ -59,7 +59,7 @@ class SharedBattleControlsTests(unittest.TestCase):
             BattleControls.TRANSITION,
             observe_battle_controls(screen),
         )
-        self.assertTrue(battle_controls_module.battle_scene_visible(screen))
+        self.assertFalse(battle_controls_module.battle_scene_visible(screen))
 
     def test_each_mode_stable_battle_has_shared_scene_evidence(self):
         for group, name in (
@@ -316,9 +316,9 @@ def test_battle_crops_keep_existing_states_and_visible_dimensions(monkeypatch):
             BattleControls.AUTO_CONTROLS, BattleControls.MANUAL_CONTROLS, BattleControls.TRANSITION,
         ]
         assert [battle_controls_module.battle_scene_visible(frame) for frame in frames] == [
-            True, True, True, False,
+            True, True, False, False,
         ]
-    assert (192, 520) in sizes and (113, 140) in sizes
+    assert sizes == [(192, 520)] * 7
 
 
 class RawBattleControlsTests(unittest.TestCase):
@@ -371,7 +371,7 @@ class RawBattleControlsTests(unittest.TestCase):
                 )
                 self.assertFalse(battle_scene_visible_content(render))
 
-    def test_raw_structure_excludes_padding_without_admitting_result_pages(self):
+    def test_raw_control_probe_reads_only_control_roi(self):
         def inspect_fixture(legacy, visible):
             render = frame_geometry.render_view(legacy)
             self.assertFalse(legacy[:52].any() or legacy[:, 1920:].any())
@@ -396,10 +396,10 @@ class RawBattleControlsTests(unittest.TestCase):
             ):
                 self.assertEqual(visible, battle_scene_visible_content(render))
 
-            self.assertEqual([(192, 520), (113, 140), (780, 140)], sizes)
+            self.assertEqual([(192, 520)], sizes)
 
         for name, visible in (
-            ("battle_skill_animation_live_20260825", True),
+            ("battle_skill_animation_live_20260825", False),
             ("result_victory_pc_live_20261101", False),
         ):
             with self.subTest(fixture=name):
@@ -432,3 +432,40 @@ class RawBattleControlsTests(unittest.TestCase):
                 self.assertEqual(expected, observe_battle_controls_content(render))
                 if expected is BattleControls.AUTO_CONTROLS:
                     self.assertEqual(BattleControls.AUTO_CONTROLS, observe_battle_controls(legacy))
+
+
+def test_hudless_and_non_battle_artwork_cannot_confirm_battle():
+    cases = (
+        ("epic7_story", "skill_animation_live_20260813"),
+        ("epic7_world_boss", "battle_skill_anim"),
+        ("epic7_arena", "battle_auto_off_enemy_turn_live_20260826"),
+        ("epic7_blacksmith", "emu_09_skill_panel_01"),
+        ("epic7_blacksmith", "emu_10_skill_upgraded_01"),
+        ("epic7_blacksmith", "emu_11_skills_no_arrow_01"),
+        ("epic7_blacksmith", "emu_reward_one_14"),
+        ("epic7_blacksmith", "pc_reward_two_20261214"),
+        ("epic7_blacksmith", "pc_skill_panel_20261213"),
+        ("epic7_blacksmith", "pc_skills_1123"),
+        ("epic7_community", "item_detail_live_20261006"),
+        ("epic7_community", "post_detail_live_20261006"),
+        ("epic7_community", "post_detail_shifted_live_20261126"),
+        ("epic7_community", "stranger_account_page_live_20261018"),
+        ("epic7_community", "tasks_fresh_live_20261006"),
+        ("epic7_navigation", "activity_web_promo_blue_selected_live_20261123"),
+        ("epic7_navigation", "arena_entry_spring_label_20261221"),
+        ("epic7_navigation", "lobby_spectator_live_20261122"),
+        ("epic7_penguin_purchase", "forest_pc_live_20261204"),
+        ("epic7_repeat", "main_story_replay"),
+        ("epic7_repeat", "replay"),
+        ("epic7_side_story", "episode_countdown_ended_live_20261126"),
+        ("epic7_side_story", "episode_countdown_live_20261112"),
+        ("epic7_side_story", "scene"),
+        ("epic7_side_story", "scene_without_arrow"),
+    )
+    for group, name in cases:
+        legacy = load_fixture(group, name)
+        assert not battle_controls_module.battle_scene_visible(legacy), (group, name)
+        if legacy.shape == (1132, 1982, 3):
+            assert not battle_scene_visible_content(frame_geometry.render_view(legacy)), (group, name)
+        elif legacy.shape == (1080, 1920, 3):
+            assert not battle_scene_visible_content(legacy), (group, name)

@@ -1,6 +1,7 @@
 from enum import Enum
 from typing import Callable
 
+import cv2
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
@@ -23,9 +24,36 @@ _RENDER_TOP = frame_geometry.LEGACY_TOP
 _RENDER_RIGHT = frame_geometry.RENDER_SIZE[0]
 
 
-# 大厅观赏模式没有固定英雄背景；画面判据为有效帧、相邻帧变化、非战斗。
+# 大厅观赏模式没有固定英雄背景；恢复条件为有效帧、相邻帧变化、无恢复否决。
 # 实拍相邻帧平均差14~15。仅调用方在等大厅且页面未知时启用。
 # 还需符合画布、非干跑及恢复权限约束，点击后由调用方验收大厅身份。
+
+
+def _artwork_wake_veto(screen: np.ndarray) -> bool:
+    """Keep the ordinary navigation wake's existing exclusion boundary.
+
+    Bright edge artwork can occur on many pages. This veto limits recovery
+    input only; it is neither a battle identity nor a skill-animation signal.
+    """
+    content = screen.shape == (frame_geometry.RENDER_SIZE[1], frame_geometry.RENDER_SIZE[0], 3)
+    if not content and screen.shape[:2] != frame_geometry.REFERENCE_SIZE[::-1]:
+        screen = cv2.resize(screen, frame_geometry.REFERENCE_SIZE, interpolation=cv2.INTER_AREA)
+
+    def bright_ratio(region: tuple[int, int, int, int]) -> float:
+        if content:
+            roi = frame_geometry.render_roi_for_legacy_region(screen, region)
+            if roi is None:
+                raise ValueError("wake veto region has no game content")
+            patch = roi.pixels
+        else:
+            patch = frame_geometry.crop_at_legacy_region(screen, region)
+        hsv = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
+        bright = (hsv[:, :, 1] <= 60) & (hsv[:, :, 2] >= 160)
+        return float(np.mean(bright))
+
+    upper = bright_ratio((1780, 45, 140, 120))
+    left = bright_ratio((0, 120, 140, 780))
+    return left >= 0.12 and 0.08 <= upper <= 0.85
 
 
 def is_lobby_spectator(
@@ -38,7 +66,7 @@ def is_lobby_spectator(
     """
     if not valid_game_frame(screen):
         return False
-    if battle_scene_visible(screen):
+    if battle_scene_visible(screen) or _artwork_wake_veto(screen):
         return False
     return meaningful_change(previous, screen)
 
@@ -237,6 +265,7 @@ class LobbySpectatorWake:
                     screen, dark_manual_corroboration=lambda: True,
                 ) is not BattleControls.TRANSITION
                 or battle_scene_visible_content(screen)
+                or _artwork_wake_veto(screen)
             ):
                 self._previous = None
                 return SpectatorWakeResult.SKIPPED

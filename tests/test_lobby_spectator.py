@@ -356,3 +356,23 @@ def test_transition_from_other_page_never_wakes_spectator():
                 source_screen=fixture("arena_mode"),
             )
     assert LobbySpectatorWake.CENTER not in clicks
+
+
+@pytest.mark.parametrize("original", [False, True])
+def test_existing_navigation_wake_keeps_artwork_exclusion(original):
+    """Removing a weak battle identity does not expand navigation wake input."""
+    source = fixture("skill_animation_live_20260813", "epic7_story")
+    moved = source.copy()
+    moved[252:752, 300:1300] = np.roll(source[252:752, 300:1300], 320, axis=1)
+    if original:
+        source = frame_geometry.render_view(source)
+        moved = frame_geometry.render_view(moved)
+    clicks = []
+    wake = LobbySpectatorWake(
+        Runtime(lambda: moved, clicks.append, raw_landscape_capture=original,
+                landscape_input_is_content=original),
+    )
+    expected = SpectatorWakeResult.SKIPPED if original else SpectatorWakeResult.WAITING
+    assert wake.handle(source, context="等大厅") is expected
+    wake.handle(moved, context="等大厅")
+    assert not clicks

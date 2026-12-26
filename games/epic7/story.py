@@ -41,7 +41,6 @@ from auto_game_unified.games.epic7.battle_controls import (
     battle_scene_visible_content,
     observe_battle_controls,
     observe_battle_controls_content,
-    resolve_auto_state,
 )
 from auto_game_unified.games.epic7.pre_battle import (
     PreBattleMode,
@@ -1110,14 +1109,8 @@ class StoryStateMachine:
         controls = self.observe_battle_controls(screen)
         auto_match = self._locate(screen, "auto_off")
         auto_score = "无" if auto_match is None else f"{auto_match.score:.4f}"
-        resolved = (
-            controls if self._content_pixels else resolve_auto_state(controls, auto_match is not None)
-        )
-        auto_state = _AUTO_STATE_BY_CONTROLS[resolved]
+        auto_state = _AUTO_STATE_BY_CONTROLS[controls]
         auto_evidence = f"布局={controls.value} 自动关图标={auto_score}"
-        # 布局是强证据，图标只在布局未知时补证；两端采用同一优先级。
-        if resolved is not controls:
-            auto_evidence += " 来源=右上角自动关闭图标"
         stamina_popup = (
             self._locate(screen, "stamina_popup")
             if self.templates.stamina_popup is not None

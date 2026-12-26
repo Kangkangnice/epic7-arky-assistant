@@ -67,7 +67,7 @@ def rig(monkeypatch, tmp_path, request):
         assert "mCurrentFocus" in script and "mTopFocusedDisplayId=0" in script
         assert "mSession=Session{" in script
         assert "for o in 0 1 3" in script and "sort -u" in script
-    assert "orientation=$o, logicalFrame=[0, 0, 1920, 1080]" in script
+        assert "orientation=$o, logicalFrame=[0, 0, 1920, 1080]" in script
         assert "physicalFrame=[0, 0, 1920, 1080]" in script
         if args[2] == "exec-out":
             state.reads.append(state.display.shape)

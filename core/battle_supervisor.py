@@ -268,7 +268,12 @@ class BattleSupervisor:
                 )
 
                 # 只有战斗 HUD 可确认进入战斗；剧情切帧或缺少战前控件不构成证据。
-                entered = observation.battle_visible and not result_pending
+                entered = (
+                    observation.battle_visible
+                    and observation.frame_valid
+                    and not result_pending
+                    and not business_visible
+                )
                 if (
                     battle_stable.update("battle" if entered else "other")
                     and entered
@@ -344,14 +349,14 @@ class BattleSupervisor:
                     invalid_since = None
                     motion_unrecognized_since = None
 
-                # A result candidate freezes actions immediately, even though
-                # committing the result still requires two consecutive frames.
-                # Resume only with fresh HUD evidence if the candidate disappears.
-                if result_pending:
+                # Missing HUD prevents auto input, even if an isolated icon
+                # appeared. Result and business overlays also freeze auto input.
+                # Resume with fresh, consecutive HUD evidence.
+                if not entered:
                     auto_stable.reset()
                     auto_point_missing_since = None
                     auto_point_missing_logged = False
-                stable_auto = not result_pending and auto_stable.update(observation.auto_state.value)
+                stable_auto = entered and auto_stable.update(observation.auto_state.value)
                 allowed_signature = (
                     "none"
                     if effective_allowed_action is None

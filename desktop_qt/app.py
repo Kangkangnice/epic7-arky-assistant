@@ -65,6 +65,7 @@ from auto_game_unified.desktop_qt.typography import (
     TitleLabel,
 )
 
+from auto_game_unified.core import telemetry_poc
 from auto_game_unified.core.autoclicker import AutoClicker
 from auto_game_unified.core.countdown import compact_reminder
 from auto_game_unified.core.data_paths import data_root
@@ -1981,6 +1982,10 @@ class QtDesktopWindow(FluentWindow):
 
     def _show_preflight_result(self, result: PreflightReport, *, recheck: bool = False) -> None:
         self.controller.apply_preflight(result)
+        telemetry_poc.environment_result(
+            self.data_root, PRODUCT_VERSION, self.controller.selected_backend,
+            passed=result.can_start, error_code=result.error_code, brand=result.brand, recheck=recheck,
+        )
         stage = "运行环境复检" if recheck else "环境检测"
         self._log_preflight(f"{stage}{result.status.value}：{result.message}")
         if result.detection_id:
@@ -2984,6 +2989,7 @@ def main() -> int:
                 window._append_log(f"上次游戏窗口未恢复：{error}")
     window._sync_from_controller()
     window.show()
+    telemetry_poc.app_started(DATA_ROOT, PRODUCT_VERSION)
     QTimer.singleShot(400, window._start_update_check)
     if os.environ.get("ARKY_UPDATE_READY"):
         window.setEnabled(False)
@@ -2996,6 +3002,7 @@ def main() -> int:
     try:
         return app.exec()
     finally:
+        telemetry_poc.close()
         if ownership is not None:
             # Abnormal process termination leaves the verified recovery record for the next start.
             configure_desktop_session(None)

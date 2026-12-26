@@ -10,7 +10,7 @@ from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
 
-from auto_game_unified.core import frame_geometry
+from auto_game_unified.core import frame_geometry, telemetry_poc
 from auto_game_unified.core.account import set_current
 from auto_game_unified.core.countdown import (
     recent_reading_note,
@@ -40,6 +40,7 @@ from auto_game_unified.core.pc_window import (
     PC_INPUT_MODES,
     Epic7PcWindow,
 )
+from auto_game_unified.desktop.catalog import PRODUCT_VERSION
 from auto_game_unified.games.epic7.account_profile import read_account, read_account_content
 from auto_game_unified.games.epic7.shared_text import prepare_literal_ocr
 from auto_game_unified.games.epic7.daily_tasks import (
@@ -1400,7 +1401,19 @@ def _run_daily_scoped(
     if args.countdown_reminder == "off":
         print("支线倒计时提醒已关闭，本次不执行收尾巡检。", flush=True)
 
+    telemetry = telemetry_poc.route_session(DATA_ROOT, PRODUCT_VERSION, args.window_backend, args.live)
+
+    def report_start(mode: str) -> None:
+        if telemetry is not None:
+            telemetry.start(mode)
+        if args.stop_file:
+            print(progress_line(mode, STARTED), flush=True)
+
     def report_outcome(outcome: DailyOutcome) -> None:
+        if telemetry is not None:
+            telemetry.finish(outcome)
+        if not args.stop_file:
+            return
         # A preflight or constructor can fail before a Runtime has captured anything.
         if outcome.status == "failed" and os.environ.get(FAILURE_WINDOW_ENV):
             try:
@@ -1449,8 +1462,8 @@ def _run_daily_scoped(
             if args.countdown_reminder == "on"
             else None
         ),
-        on_outcome=report_outcome if args.stop_file else None,
-        on_start=(lambda mode: print(progress_line(mode, STARTED), flush=True)) if args.stop_file else None,
+        on_outcome=report_outcome if args.stop_file or telemetry is not None else None,
+        on_start=report_start if args.stop_file or telemetry is not None else None,
     )
     elapsed = _elapsed_seconds(started_at)
     if report.elapsed_seconds <= 0:
@@ -1576,6 +1589,13 @@ def _guard_live_entry(args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    finally:
+        telemetry_poc.close()
+
+
+def _main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     # 输入通道是进程级设置：写进环境供 ``_build_runtime`` 读取（桌面端的子进程
     # 也走同一条路，见 desktop/worker.py）。放在这里统一落，避免两条入口各写一遍。
@@ -1603,6 +1623,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as error:
         raise SystemExit(str(error)) from error
     started_at = time.monotonic()
+    telemetry = telemetry_poc.route_session(DATA_ROOT, PRODUCT_VERSION, args.window_backend, args.live)
 
     def report_outcome(
         status: str, elapsed: int, detail: str = "", result: RunResult | None = None,
@@ -1623,6 +1644,8 @@ def main(argv: list[str] | None = None) -> int:
             natural_end=getattr(result, "natural_end", False),
             resource_reason=getattr(result, "resource_reason", None),
         )
+        if telemetry is not None:
+            telemetry.finish(outcome)
         report = DailyReport(outcomes=[outcome], elapsed_seconds=elapsed)
         if notify:
             _notify_live(live=args.live, report=report)
@@ -1630,6 +1653,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.stop_file:
         print(progress_line(args.mode, STARTED), flush=True)
+    if telemetry is not None:
+        telemetry.start(args.mode)
     try:
         result = run_mode(
             spec=spec,

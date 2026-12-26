@@ -415,22 +415,31 @@ class CardSwitchMotionObserverTests(unittest.TestCase):
         self.assertIs(observer.phase, MotionPhase.WAITING_DEPARTURE)
 
 
-@pytest.mark.parametrize("backend", ["simulator", "pc"])
+@pytest.mark.parametrize("backend", ["simulator", "pc", "pc_same_name"])
 def test_card_switch_content_replays_same_observer_and_identity(backend):
     if backend == "pc":
         pc_fixtures = FIXTURES.parent / "epic7_hero_pc"
         base = load_template(str(pc_fixtures / "list_reddot_pc_live_20261108.png"))
         changed = load_template(str(pc_fixtures / "list_reddot_pc_switch_20261108.png"))
+    elif backend == "pc_same_name":
+        base = load_template(str(PC_HERO_FIXTURES / "list_sss_pc_live_20261201.png"))
+        changed = load_template(str(PC_HERO_FIXTURES / "list_same_name_non_sss_pc_live_20261201.png"))
     else:
         base = fixture("list_reddot")
         changed = fixture("list_no_reddot")
 
     hero = machine()
+    if backend == "pc_same_name":
+        assert hero._hero_identity_fingerprint(base) == hero._hero_identity_fingerprint(changed)
+        assert hero._is_max_rating(base) and not hero._is_max_rating(changed)
     for next_frame in (changed, base):
         expected = CardSwitchMotionObserver(base)
         native = CardSwitchMotionObserver(render_view(base), content_pixels=True)
-        for frame in [next_frame] * 5:
+        # 两次观察完整落点的回放；不是两次独立现场采样。
+        for index, frame in enumerate([next_frame] * 5):
             assert native.update(render_view(frame)) == expected.update(frame)
+            if next_frame is changed and index == 1:
+                assert native.phase is MotionPhase.SETTLED
         assert native.samples == expected.samples
         assert native.phase is expected.phase
         if next_frame is base:
@@ -3977,42 +3986,57 @@ class RunnerFlowTests(unittest.TestCase):
         self.assertIn("连续性=1", output)
 
     def test_multi_card_sequence_completes_one_simulator_cycle(self):
-        def replay():
-            yield from repeat(fixture("list_reddot"), 2)
-            yield from repeat(fixture("filter_open"), 2)
-            yield from repeat(fixture("list_unfiltered"), 2)
-            yield from repeat(fixture("filter_open_star3_grade_sort"), 2)
-            for name, count in (("list_grey_3s", 4), ("list_no_reddot", 2)):
-                card = fixture(name)
-                yield from repeat(card, count)
-                yield shifted_list(card, -8)
-                yield from repeat(shifted_list(card, -16), 4)
-            del card
-            yield from repeat(fixture("list_reddot"), 2)
-            yield from repeat(fixture("imprint_up_cards_no_sss"), 2)
-            yield from repeat(imprint_one_remaining_after_add(), 2)
-            yield from repeat(fixture("imprint_added"), 4)
-            yield from repeat(fixture("synth_confirm"), 2)
-            yield from repeat(fixture("imprint_result_popup"), 2)
-            yield from repeat(fixture("imprint_after_synth"), 2)
-            yield from repeat(fixture("list_end_of_cards"), 4)
-
-        screens = replay()
-        clicks: list[tuple[int, int]] = []
+        # 后一页仅在前一页正确点击后出现，不让固定帧数决定业务进度。
+        # 翻卡落点使用完整实拍英雄列表，而不是停在整体偏移的旧详情帧。
+        stages = [
+            ("open_filter", fixture("list_reddot")),
+            ("select_grade_sort", fixture("filter_open")),
+            ("open_filter", fixture("list_unfiltered")),
+            ("close_filter", fixture("filter_open_star3_grade_sort")),
+            ("next_card_", fixture("list_grey_3s")),
+            ("next_card_", fixture("list_no_reddot")),
+            ("open_imprint", fixture("list_reddot")),
+            ("add_material_0_2", fixture("imprint_up_cards_no_sss")),
+            ("add_material_1_1", imprint_one_remaining_after_add()),
+            ("start_synthesis", fixture("imprint_added")),
+            ("confirm_synthesis", fixture("synth_confirm")),
+            ("close_imprint_result", fixture("imprint_result_popup")),
+            ("back_to_list", fixture("imprint_after_synth")),
+            ("", fixture("list_end_of_cards")),
+        ]
+        cursor = 0
         logs: list[str] = []
         clock = FakeClock()
+
+        def capture():
+            return stages[cursor][1]
+
+        def click(point):
+            nonlocal cursor
+            expected = stages[cursor][0]
+            actual = next(
+                line.split("动作=")[1].split()[0]
+                for line in reversed(logs)
+                if "发起点击" in line and "动作=" in line
+            )
+            self.assertTrue(expected, (actual, point))
+            if expected == "next_card_":
+                self.assertTrue(actual.startswith(expected), (actual, point))
+            else:
+                self.assertEqual(expected, actual)
+            cursor += 1
+
         runner = HeroSynthRunner(
             HeroSynthStateMachine(build_hero_templates(TEMPLATES)),
-            Runtime(
-                lambda: next(screens),
-                clicks.append,
-                emit=logs.append,
-                monotonic=clock,
-            ),
+            Runtime(capture, click, emit=logs.append, monotonic=clock),
             sleep=clock.sleep,
         )
 
         completed = runner.run(max_cycles=1)
+        self.assertEqual(len(stages) - 1, cursor)
+        motion_lines = [line for line in logs if "动态证据=候选" in line]
+        self.assertEqual(2, len(motion_lines))
+        self.assertTrue(all("帧数=2 " in line for line in motion_lines))
         names = [
             line.split("动作=")[1].split()[0]
             for line in logs

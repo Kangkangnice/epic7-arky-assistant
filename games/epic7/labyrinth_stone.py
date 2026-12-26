@@ -65,7 +65,7 @@ from auto_game_unified.games.epic7.evidence.labyrinth_stone import (
     map_button_blue_blob,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
-from auto_game_unified.games.epic7.route_action import RouteAction
+from auto_game_unified.games.epic7.route_action import RouteAction, coordinate_kwargs
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.evidence.shop_purchase import (
     ShopRowLayout,
@@ -836,6 +836,15 @@ class LabyrinthStoneStateMachine:
         """
         self._confirmed_page = page
 
+    def _capture_point(self, name: str, point: tuple[int, int]) -> tuple[int, int]:
+        """把参考坐标动作点收口到当前坐标域；原图模式越界即拒绝下发。"""
+        if not self._content_pixels or name == "open-map":
+            return point
+        physical = frame_geometry.to_render_point(point)
+        if physical is None:
+            raise UnrecognizedScreen("迷宫商店动作点落在游戏内容之外")
+        return physical
+
     def _action(
         self,
         name: str,
@@ -849,8 +858,8 @@ class LabyrinthStoneStateMachine:
     ) -> LabyrinthStoneAction:
         return LabyrinthStoneAction(
             name=name,
-            point=point,
-            content_pixels=self._content_pixels and name == "open-map",
+            point=self._capture_point(name, point),
+            content_pixels=self._content_pixels,
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
@@ -1762,12 +1771,20 @@ class LabyrinthStoneRunner(ModeRunnerBase):
                 return f"pan-map:adjust:{direction}"
         return super()._stable_action_signature(preview_action, outcome)
 
+    def _gesture_kwargs(self) -> dict[str, bool]:
+        return {"content_pixels": True} if self.machine._content_pixels else {}
+
+    def _gesture_point(self, point: tuple[int, int]) -> tuple[int, int]:
+        return self.machine._capture_point("gesture", point)
+
     def _perform_action(self, action: LabyrinthStoneAction) -> None:
         """滚动、地图拖动只发手势；select-region-1 按双击发。"""
+        options = self._gesture_kwargs()
         if action.name == "pan-map":
             if self.machine.map_drags >= MAX_MAP_DRAGS:
                 raise RuntimeError("地图拖动已达尝试上限")
-            start, end = MAP_PAN_START, MAP_PAN_END
+            start = self._gesture_point(MAP_PAN_START)
+            end = self._gesture_point(MAP_PAN_END)
             if action.map_pan_delta is not None:
                 start = action.point
                 dx, dy = action.map_pan_delta
@@ -1777,6 +1794,7 @@ class LabyrinthStoneRunner(ModeRunnerBase):
                 end,
                 MAP_PAN_DURATION_MS,
                 "labyrinth-map-pan",
+                **options,
             )
             if not self.runtime.dry_run:
                 self.machine.map_drags += 1
@@ -1787,15 +1805,17 @@ class LabyrinthStoneRunner(ModeRunnerBase):
             return
         if action.name == "scroll-shop":
             self.runtime.swipe(
-                SHOP_SCROLL_START,
-                SHOP_SCROLL_END,
+                self._gesture_point(SHOP_SCROLL_START),
+                self._gesture_point(SHOP_SCROLL_END),
                 SHOP_SCROLL_DURATION_MS,
                 "labyrinth-shop-scroll",
+                **options,
             )
             return
         if action.name == "scroll-labyrinth-list":
             # 第一次手指下拖，随后反向拖动，次数仅在执行后推进。
-            start, end = LIST_SCROLL_START, LIST_SCROLL_END
+            start = self._gesture_point(LIST_SCROLL_START)
+            end = self._gesture_point(LIST_SCROLL_END)
             if self.machine.list_scrolls:
                 start, end = end, start
             self.runtime.swipe(
@@ -1803,21 +1823,23 @@ class LabyrinthStoneRunner(ModeRunnerBase):
                 end,
                 LIST_SCROLL_DURATION_MS,
                 "labyrinth-list-scroll",
+                **options,
             )
             return
         if action.name == "scroll-regions":
             # 手指向下拖 = 区域列表回顶部；拖的过程中固定选中槽逐行套过去。
             self.runtime.swipe(
-                REGION_SCROLL_START,
-                REGION_SCROLL_END,
+                self._gesture_point(REGION_SCROLL_START),
+                self._gesture_point(REGION_SCROLL_END),
                 REGION_SCROLL_DURATION_MS,
                 "labyrinth-region-scroll",
+                **options,
             )
             return
         if action.name == "select-region-1":
-            self.runtime.click(action.point, action.name)
+            self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
             self.sleep(_REGION_DOUBLE_TAP_GAP_SECONDS)
-            self.runtime.click(action.point, f"{action.name}_2")
+            self.runtime.click(action.point, f"{action.name}_2", **coordinate_kwargs(action))
             return
         super()._perform_action(action)
 

@@ -92,6 +92,7 @@ FILES = {
     "tools/doc_review.py": "doc_review governance_selfcheck",
     "tools/check_evidence.py": "evidence_diagnostics",
     "tools/regression_scope.py": GATE,
+    "tools/test_timing/per_file_seconds.json": "check_gate full_regression_shards",
     "tools/content_click_replay.py": "content_click_replay frame_geometry_check",
     "tools/vision_policy_replay.py": "vision_policy vision_class_transfer",
     # The old explicit path can appear as a deletion while migrating the gate.

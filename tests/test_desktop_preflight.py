@@ -455,6 +455,24 @@ def test_preflight_error_code_comes_from_source():
     assert report.error_code == "ENV-ADB-001"
 
 
+@pytest.mark.parametrize(("code", "message", "expected"), [
+    ("ENV-ADB-001", "未在指定模拟器线索中找到连接工具；可选择实际安装目录或使用高级连接设置。",
+     "未在指定模拟器线索中找到连接工具。"),
+    ("ENV-ADB-003", "未确认指定设备连接，请核对高级连接设置。",
+     "未确认指定设备连接。"),
+])
+def test_desktop_reports_connection_fact_without_removed_settings(code, message, expected):
+    from auto_game_unified.core.environment_trace import ProbeError
+
+    def missing():
+        raise ProbeError(message, code)
+
+    report = run_preflight(window_factory=missing, platform_name="Windows")
+    assert not report.can_start
+    assert report.error_code == code
+    assert report.message == expected
+
+
 def test_selected_device_hint_names_the_explicit_address():
     hint = preflight_module.preflight_failure_hint("未确认指定设备连接。", error_code="ENV-ADB-003")
     assert "指定设备未连接" in hint and "重新检测环境" in hint

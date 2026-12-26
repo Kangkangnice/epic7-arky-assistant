@@ -213,6 +213,11 @@ def validate_start_plan(
 def _blocked(message: str, code: str, error: Exception | None = None) -> PreflightReport:
     if isinstance(error, ProbeError):
         code = error.code
+    # Display factual connection failures without referring to removed desktop settings.
+    if code == "ENV-ADB-001" and message == "未在指定模拟器线索中找到连接工具；可选择实际安装目录或使用高级连接设置。":
+        message = "未在指定模拟器线索中找到连接工具。"
+    elif code == "ENV-ADB-003" and message == "未确认指定设备连接，请核对高级连接设置。":
+        message = "未确认指定设备连接。"
     source = None
     if error is not None and error.__traceback__:
         frame = error.__traceback__

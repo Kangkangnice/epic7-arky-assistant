@@ -373,7 +373,7 @@ def find_adb(*, brand: str = "", directory: str = "") -> Path:
     if seen:
         raise EmulatorNotFound("发现 ADB 文件，但没有通过版本验证的候选。", "ENV-ADB-002")
     if brand or directory:
-        raise EmulatorNotFound("未在指定模拟器线索中找到连接工具。", "ENV-ADB-001")
+        raise EmulatorNotFound("未在指定模拟器线索中找到连接工具；可选择实际安装目录或使用高级连接设置。", "ENV-ADB-001")
     raise EmulatorNotFound(
         "未找到 adb.exe 或已知模拟器的 ADB 程序，请检查模拟器安装及系统 PATH。",
         "ENV-ADB-001",
@@ -696,7 +696,7 @@ def discover_game_device(
             raise EmulatorNotFound("指定设备离线，请检查模拟器连接。", "ENV-ADB-004")
         if any(len(parts := line.split()) >= 2 and parts[0] == selected_serial and parts[1] == "unauthorized" for line in output.splitlines()):
             raise EmulatorNotFound("指定设备尚未授权 ADB 调试。", "ENV-ADB-005")
-        raise EmulatorNotFound("未确认指定设备连接。", "ENV-ADB-003")
+        raise EmulatorNotFound("未确认指定设备连接，请核对高级连接设置。", "ENV-ADB-003")
     if not game_devices:
         if online:
             raise EmulatorNotFound(

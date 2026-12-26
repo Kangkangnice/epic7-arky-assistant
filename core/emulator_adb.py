@@ -691,10 +691,10 @@ def _local_emulator_ports(adb: Path | None = None) -> list[int]:
         if len(pids) != 1 or port in disputed or port in root_mismatch:
             continue
         pid = next(iter(pids))
-        family = owners.get(pid)
-        if family is None or not current_owner(pid):
+        owner_family = owners.get(pid)
+        if owner_family is None or not current_owner(pid):
             continue
-        if family == "androws":
+        if owner_family == "androws":
             if port == 5555:
                 preferred.add(port)
         else:

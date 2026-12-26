@@ -19,6 +19,9 @@ from auto_game_unified.core.image_io import imread
 _IMREAD = imread
 _OPEN = Image.open
 
+# Control area on archived battle frames, independent of the production reader.
+ARCHIVED_BATTLE_CONTROLS = (1400, 940, 520, 192)
+
 
 def png_fixtures_of_size(root: Path, size: tuple[int, int]) -> Iterator[Path]:
     """Select PNGs by their capture dimensions without decoding their pixels."""

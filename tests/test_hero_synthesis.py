@@ -4304,3 +4304,12 @@ def test_domestic_transmit_receipt_keeps_raw_matching(content_pixels):
         assert m._transmit_reward_present(screen)
         assert m._locate(pc, "transmit_reward_title") is None
         assert m._locate(pc, "transmit_reward_close") is None
+
+
+@pytest.mark.parametrize("name", ["_MATERIAL_CARD_ZONE", "_CARD_BELOW_ZONE", "_LIST_FP_ZONE"])
+def test_hero_list_reads_only_visible_pixels(name):
+    original = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    zone = getattr(HeroSynthStateMachine, name)
+    patch = HeroSynthStateMachine._reference_crop(original, zone)
+    assert np.shares_memory(patch, original)
+    assert patch.shape[1] == original.shape[1] - zone[0]

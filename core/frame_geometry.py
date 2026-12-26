@@ -146,11 +146,7 @@ def render_roi_for_legacy_region(
     render: np.ndarray, region: tuple[int, int, int, int], *,
     clip_reference: bool = False,
 ) -> ContentROI | None:
-    """Read a reference rectangle from raw game pixels without embedding a full canvas.
-
-    Keep the local legacy padding. When matching a declared search box that
-    overhangs the reference, optionally mimic slicing at the old frame edge.
-    """
+    """Expose only captured pixels, including for searches crossing an edge."""
     require_render_frame(render)
     if clip_reference:
         x, y, w, h = region
@@ -159,39 +155,42 @@ def render_roi_for_legacy_region(
     clipped = clip_legacy_region_to_render(region)
     if clipped is None:
         return None
-    x, y, w, h = region
-    left, top, clipped_w, clipped_h = clipped
-    origin = (x, y - LEGACY_TOP)
-    dx, dy = left - origin[0], top - origin[1]
-    visible = render[top:top + clipped_h, left:left + clipped_w]
-    if (clipped_w, clipped_h) == (w, h):
-        patch = visible.view()
-    else:
-        patch = np.zeros((h, w, 3), dtype=np.uint8)
-        patch[dy:dy + clipped_h, dx:dx + clipped_w] = visible
+    x, y, w, h = clipped
+    patch = render[y:y + h, x:x + w]
     patch.setflags(write=False)
-    return ContentROI(patch, origin)
+    return ContentROI(patch, (x, y))
+
+
+def visible_reference_region(
+    region: tuple[int, int, int, int],
+) -> tuple[int, int, int, int]:
+    """Bound an older route's search and local hit origin to the same visible pixels."""
+    x, y, w, h = region
+    top = max(y, LEGACY_TOP)
+    width = min(x + w, RENDER_SIZE[0]) - x
+    height = min(y + h, LEGACY_TOP + RENDER_SIZE[1]) - top
+    if min(x, y) < 0 or min(width, height) <= 0:
+        raise ValueError("reference window is outside the original game content")
+    return x, top, width, height
 
 
 def compatible_render_roi(
     legacy: np.ndarray, region: tuple[int, int, int, int],
 ) -> ContentROI | None:
-    """Return a content window only if it exactly represents this legacy crop.
-
-    Historical or noncanonical padding is not assumed black. Rectangles outside
-    the supported canvas or without any game pixels have no eligible view.
-    """
+    """Read the exact archived slice only when its historical margins are blank."""
     try:
-        content = render_view(legacy)
+        render_view(legacy)
     except ValueError:
         return None
-    window = render_roi_for_legacy_region(content, region)
-    if window is None:
+    if clip_legacy_region_to_render(region) is None:
         return None
     x, y, w, h = region
-    if not np.array_equal(window.pixels, legacy[y:y + h, x:x + w]):
+    patch = legacy[y:y + h, x:x + w]
+    if ((y < LEGACY_TOP and patch[:LEGACY_TOP - y].any())
+            or (x + w > RENDER_SIZE[0] and patch[:, RENDER_SIZE[0] - x:].any())):
         return None
-    return window
+    patch.setflags(write=False)
+    return ContentROI(patch, (x, y - LEGACY_TOP))
 
 
 @dataclass(frozen=True, slots=True)

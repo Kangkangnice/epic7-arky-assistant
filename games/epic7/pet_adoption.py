@@ -290,7 +290,8 @@ class PetAdoptionStateMachine:
 
     @staticmethod
     def _reference_match(match: Match, box: tuple[int, int, int, int]) -> Match:
-        return replace(match, center=(match.center[0] + box[0], match.center[1] + box[1]))
+        x, y, _, _ = frame_geometry.visible_reference_region(box)
+        return replace(match, center=(match.center[0] + x, match.center[1] + y))
 
     def _buy_button_highlight(self, screen: np.ndarray, point: tuple[int, int]) -> bool:
         if not self._content_pixels:

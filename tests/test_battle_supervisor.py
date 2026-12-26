@@ -56,6 +56,11 @@ def test_content_validity_keeps_legacy_physical_edges_without_building_canvas(mo
         valid_game_frame_content(legacy)
 
 
+def test_uniform_game_frame_cannot_gain_contrast_from_a_virtual_black_border():
+    render = np.full((1080, 1920, 3), 200, dtype=np.uint8)
+    assert not valid_game_frame_content(render)
+
+
 def _raw_battle_runtime(clicks):
     base = np.zeros((1080, 1920, 3), dtype=np.uint8)
     base[::40, ::40] = 200

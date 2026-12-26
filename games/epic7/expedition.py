@@ -24,6 +24,7 @@ from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed, StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
+    visible_auto_glyph,
     BattleControls,
     battle_scene_visible,
     battle_scene_visible_content,
@@ -308,7 +309,7 @@ class ExpeditionStateMachine:
     def _measure_match(self, screen, region, read):
         if not self._content_pixels:
             return read(screen, region, self._REFERENCE_SIZE)
-        x, y, w, h = region
+        x, y, w, h = frame_geometry.visible_reference_region(region)
         with trace_reference_window(screen, screen, region) as pixels:
             match = read(pixels, (0, 0, w, h), (w, h))
         if match is None:
@@ -373,6 +374,8 @@ class ExpeditionStateMachine:
         if atom is not None and (atom.strict_native or self._vision_profile.strict_native):
             if not self._content_pixels:
                 return read_profile_atom(screen, atom, template).candidate
+            if name == "auto_off":
+                template = visible_auto_glyph(template)
             return self._measure_match(
                 screen, atom.region,
                 lambda pixels, region, size: read_profile_atom(

@@ -449,7 +449,7 @@ def read_text_backed_atom_content(
         size = (region.shape[1], region.shape[0])
         local_atom = replace(atom, region=(0, 0, *size), reference_size=size, prefer_content_view=False)
         reading = read_text_backed_atom(region, local_atom, template)
-    dx, dy = atom.region[:2]
+    dx, dy, _, _ = frame_geometry.visible_reference_region(atom.region)
 
     def reference(match: Match | None) -> Match | None:
         if match is None:

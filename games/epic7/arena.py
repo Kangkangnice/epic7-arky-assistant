@@ -46,6 +46,7 @@ from auto_game_unified.core.supervisor import (
     meaningful_change_content,
 )
 from auto_game_unified.games.epic7.battle_controls import (
+    visible_auto_glyph,
     BattleControls,
     battle_scene_visible,
     battle_scene_visible_content,
@@ -936,17 +937,19 @@ class ArenaStateMachine:
             return self._locate_window(screen, template_name, region, self._REFERENCE_SIZE)
         if self._REFERENCE_SIZE != frame_geometry.REFERENCE_SIZE:
             raise ValueError("original Arena anchors require the declared reference geometry")
-        x, y, w, h = region
-        size = min(w, self._REFERENCE_SIZE[0] - x), min(h, self._REFERENCE_SIZE[1] - y)
+        x, y, w, h = frame_geometry.visible_reference_region(region)
+        size = w, h
         with trace_reference_window(screen, screen, (x, y, *size)) as pixels:
-            match = self._locate_window(pixels, template_name, (0, 0, *size), size)
+            match = self._locate_window(pixels, template_name, (0, 0, *size), size, content_pixels=True)
         if match is None:
             return None
         return replace(match, center=(x + match.center[0], y + match.center[1]))
 
-    def _locate_window(self, screen, template_name, region, reference_size) -> Match | None:
+    def _locate_window(self, screen, template_name, region, reference_size, *, content_pixels=False) -> Match | None:
         threshold = self._THRESHOLDS.get(template_name, self.templates.threshold)
         template = getattr(self.templates, template_name)
+        if content_pixels and template_name == "auto_off":
+            template = visible_auto_glyph(template)
         match = locate_with_fallback(
             template_name, screen, template, threshold, region=region, reference_size=reference_size,
             text=template_name == "weekly_reward_title",

@@ -298,7 +298,8 @@ class MoonlightStateMachine:
         with self._recognition_region(screen, region, ref_size) as (pixels, box, size):
             match = read(pixels, box, size)
         if match is not None and self._content_pixels:
-            center = (region[0] + match.center[0], region[1] + match.center[1])
+            x, y, _, _ = frame_geometry.visible_reference_region(region)
+            center = (x + match.center[0], y + match.center[1])
             if frame_geometry.to_render_point(center) is None:
                 return None
             return replace(match, center=center)

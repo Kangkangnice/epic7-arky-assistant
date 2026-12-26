@@ -23,7 +23,8 @@ from typing import Callable, Iterator, Optional
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.recognition_trace import trace_reference_window
+from auto_game_unified.core.recognition_trace import trace_content_search
+from auto_game_unified.games.epic7.lobby_text_evidence import LOBBY_CONTENT_REGIONS
 from auto_game_unified.core.battle_supervisor import valid_game_frame, valid_game_frame_content
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
@@ -220,6 +221,7 @@ def return_home_v2(
     stable = StableObservation(required=2)
     verifier = _ActionVerifier(runtime, observe, sleep, poll_seconds)
     content_pixels = getattr(runtime, "raw_landscape_capture", False) is True
+    click_options = {"content_pixels": True} if content_pixels else {}
     valid_frame = valid_game_frame_content if content_pixels else valid_game_frame
     if content_pixels and observe is None:
         raise SceneEvidenceUnconfirmed("原图回大厅未接入页面识别，未发送返回操作")
@@ -328,7 +330,7 @@ def return_home_v2(
             )
             verifier.act(
                 "点酒馆",
-                lambda: runtime.click(tavern.center, "go-tavern"),  # noqa: B023
+                lambda: runtime.click(tavern.center, "go-tavern", **click_options),  # noqa: B023
                 screen,
             )
             stable.reset()
@@ -369,7 +371,7 @@ def return_home_v2(
             )
             verifier.act(
                 "放弃战斗",
-                lambda: runtime.click(give_up.center, "give-up"),  # noqa: B023
+                lambda: runtime.click(give_up.center, "give-up", **click_options),  # noqa: B023
                 screen,
             )
             stable.reset()
@@ -389,7 +391,7 @@ def return_home_v2(
             )
             verifier.act(
                 "结束（放弃战斗）",
-                lambda: runtime.click(finish.center, "confirm-give-up"),  # noqa: B023
+                lambda: runtime.click(finish.center, "confirm-give-up", **click_options),  # noqa: B023
                 screen,
             )
             stable.reset()
@@ -406,7 +408,7 @@ def return_home_v2(
             verifier.act(
                 "关闭骑士团活动",
                 lambda center=activity_close.center: runtime.click(
-                    center, "close-knights-activity"
+                    center, "close-knights-activity", **click_options
                 ),
                 screen,
             )
@@ -426,7 +428,7 @@ def return_home_v2(
             )
             verifier.act(
                 "关闭整屏提示",
-                lambda center=notice.center: runtime.click(center, "close-notice"),
+                lambda center=notice.center: runtime.click(center, "close-notice", **click_options),
                 screen,
             )
             stable.reset()
@@ -447,7 +449,7 @@ def return_home_v2(
                 )
                 verifier.act(
                     "打开快捷菜单",
-                    lambda center=blue_grid.center: runtime.click(center, "open-quick-menu"),
+                    lambda center=blue_grid.center: runtime.click(center, "open-quick-menu", **click_options),
                     screen,
                 )
                 stable.reset()
@@ -761,18 +763,31 @@ def _notice_close_point(
     )
 
 
+_CONTENT_REGIONS = {
+    **LOBBY_CONTENT_REGIONS,
+    "quick_menu_button": frame_geometry.ContentSearchRegion((1790, 0, 130, 103)),
+    "quick_menu_tavern": frame_geometry.ContentSearchRegion((1590, 808, 230, 200)),
+    "pause_icon": frame_geometry.ContentSearchRegion((1780, 0, 140, 98)),
+    "pause_title": frame_geometry.ContentSearchRegion((850, 218, 240, 130)),
+    "giveup_button": frame_geometry.ContentSearchRegion((700, 348, 500, 140)),
+    "giveup_dialog_finish": frame_geometry.ContentSearchRegion((940, 608, 360, 140)),
+    "knights_activity_title": frame_geometry.ContentSearchRegion((60, 68, 340, 110)),
+    "knights_activity_close": frame_geometry.ContentSearchRegion((820, 988, 400, 80)),
+    "notice_close": frame_geometry.ContentSearchRegion((820, 648, 270, 140)),
+}
+
+
 @contextmanager
 def _home_window(
-    screen: np.ndarray, region: tuple[int, int, int, int], *, content_pixels: bool,
+    screen: np.ndarray, name: str, region: tuple[int, int, int, int], *, content_pixels: bool,
 ) -> Iterator[tuple[np.ndarray, tuple[int, int, int, int], tuple[int, int], tuple[int, int]]]:
-    """Preserve the exact bounded reference search, including local blank margins."""
-    render = screen if content_pixels else frame_geometry.canonical_render_view(screen)
-    if render is None:
+    if not content_pixels:
         yield screen, region, REFERENCE_SIZE, (0, 0)
         return
-    with trace_reference_window(screen, render, region) as patch:
-        size = (patch.shape[1], patch.shape[0])
-        yield patch, (0, 0, *size), size, region[:2]
+    search = _CONTENT_REGIONS[name]
+    with trace_content_search(screen, search) as patch:
+        size = search.rect[2:]
+        yield patch, (0, 0, *size), size, search.rect[:2]
 
 
 def _visible_quick_menu_button(
@@ -790,19 +805,10 @@ def _visible_quick_menu_button(
     height = round(template.shape[0] * match.scale * screen_height / REFERENCE_SIZE[1])
     x, y = match.center
     region = (x - width // 2, y - height // 2, width, height)
-    render = screen if content_pixels else frame_geometry.canonical_render_view(screen)
-    if render is None or frame_geometry.clip_legacy_region_to_render(region) is None:
-        if content_pixels:
-            return None
-        bright_blue = hsv_fraction(
-            screen, region, (screen_width, screen_height), lower=(90, 75, 175), upper=(125, 255, 255),
-        )
-    else:
-        with trace_reference_window(screen, render, region) as patch:
-            bright_blue = hsv_fraction(
-                patch, (0, 0, width, height), (width, height),
-                lower=(90, 75, 175), upper=(125, 255, 255),
-            )
+    size = frame_geometry.RENDER_SIZE if content_pixels else (screen_width, screen_height)
+    bright_blue = hsv_fraction(
+        screen, region, size, lower=(90, 75, 175), upper=(125, 255, 255),
+    )
     # 实拍的正常按钮约 31%～36% 为亮蓝，商店和购旗遮罩下为 0%。
     return match if bright_blue is not None and bright_blue >= 0.15 else None
 
@@ -811,7 +817,7 @@ def _home_match(
     screen: np.ndarray, template: np.ndarray, name: str, region: tuple[int, int, int, int],
     threshold: float, *, content_pixels: bool,
 ) -> Match | None:
-    with _home_window(screen, region, content_pixels=content_pixels) as (pixels, box, size, origin):
+    with _home_window(screen, name, region, content_pixels=content_pixels) as (pixels, box, size, origin):
         match = locate_with_fallback(
             name, pixels, template, threshold, region=box, reference_size=size,
             mode=MATCH_MODE_WHITE_MASK if name == "lobby_story_tight_white" else MATCH_MODE_RAW,
@@ -828,7 +834,7 @@ def _home_match(
 def _locate(
     screen: np.ndarray, template: np.ndarray, name: str, *, content_pixels: bool = False,
 ) -> Match | None:
-    # 内容窗口与旧搜索窗口共用同一模板、原样优先和共享兜底；落点仍是路线参考坐标。
+    # 内容窗口与旧搜索窗口共用同一模板、原样优先和共享兜底；原图直接返回物理落点。
     return _home_match(screen, template, name, _REGIONS[name], _THRESHOLDS[name],
                        content_pixels=content_pixels)
 

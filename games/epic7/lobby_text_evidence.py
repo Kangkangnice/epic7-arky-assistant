@@ -38,6 +38,15 @@ LOBBY_TEXT_ANCHORS: frozenset[str] = frozenset(
 _ARENA_REGION = (1600, 520, 330, 220)
 _BATTLE_REGION = (1650, 430, 332, 220)
 BATTLE_CONTENT_REGION = frame_geometry.ContentSearchRegion((1650, 378, 270, 220))
+STORY_CONTENT_REGION = frame_geometry.ContentSearchRegion((1450, 168, 470, 200))
+ARENA_CONTENT_REGION = frame_geometry.ContentSearchRegion((1600, 468, 320, 220))
+LOBBY_CONTENT_REGIONS = {
+    "lobby_story": STORY_CONTENT_REGION,
+    "lobby_story_tight_white": STORY_CONTENT_REGION,
+    "lobby_battle": BATTLE_CONTENT_REGION,
+    "lobby_arena": ARENA_CONTENT_REGION,
+    "lobby_side_story": frame_geometry.ContentSearchRegion((1600, 298, 320, 220)),
+}
 _SIDE_STORY_REGION = (1600, 350, 400, 220)
 
 _ARENA_GLYPH_PAD = 4
@@ -96,7 +105,13 @@ def locate_lobby_text_anchor(
         return None
 
     offset_x = offset_y = 0
-    if content_render is not None:
+    if content_render is screen:
+        roi = frame_geometry.read_content_roi(screen, LOBBY_CONTENT_REGIONS[anchor])
+        offset_x, offset_y = roi.origin
+        screen = roi.pixels
+        reference_size = screen.shape[1], screen.shape[0]
+        region = (0, 0, *reference_size)
+    elif content_render is not None:
         roi = frame_geometry.render_roi_for_legacy_region(content_render, region, clip_reference=True)
         if roi is None:
             raise ValueError("lobby OCR search region is outside game content")

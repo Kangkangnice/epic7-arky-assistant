@@ -109,7 +109,7 @@ from auto_game_unified.games.epic7.evidence.tower import (
 )
 from auto_game_unified.games.epic7.modes import MODE_LABELS, MODE_SPECS
 from auto_game_unified.games.epic7.lobby_text_evidence import (
-    BATTLE_CONTENT_REGION,
+    LOBBY_CONTENT_REGIONS,
     LOBBY_TEXT_ANCHORS,
     locate_battle_in_unpadded_render,
     locate_battle_on_content,
@@ -1051,16 +1051,18 @@ class Epic7Navigator:
             if content_render is None:
                 yield screen, region, REFERENCE_SIZE, (0, 0)
                 return
-            if raw_capture and name == "lobby_battle":
-                physical = (
-                    BATTLE_CONTENT_REGION
-                    if region == self._REGIONS[name]
-                    else frame_geometry.ContentSearchRegion.from_legacy(region)
-                )
+            if raw_capture:
+                physical = LOBBY_CONTENT_REGIONS.get(name) if region == self._REGIONS[name] else None
+                if physical is None:
+                    x, y, w, h = region
+                    visible = frame_geometry.clip_legacy_region_to_render(
+                        (x, y, min(w, REFERENCE_SIZE[0] - x), min(h, REFERENCE_SIZE[1] - y))
+                    )
+                    if visible is None:
+                        raise ValueError("导航识别区在游戏内容之外")
+                    physical = frame_geometry.ContentSearchRegion(visible)
                 x, y, w, h = physical.rect
                 with trace_content_search(content_render, physical) as pixels:
-                    # Native Battle candidates are already content coordinates;
-                    # do not convert them back to the legacy reference space.
                     yield pixels, (0, 0, w, h), (w, h), (x, y)
                 return
             if name in _STRICT_CONTENT_SHADOW_ANCHORS:
@@ -1074,10 +1076,6 @@ class Epic7Navigator:
             ref_w, ref_h = REFERENCE_SIZE
             size = (min(w, ref_w - x), min(h, ref_h - y))
             clipped = (x, y, *size)
-            if raw_capture:
-                with trace_reference_window(screen, content_render, clipped) as pixels:
-                    yield pixels, (0, 0, *size), size, (x, y)
-                return
             roi = frame_geometry.render_roi_for_legacy_region(content_render, clipped)
             if roi is None:
                 raise ValueError("navigation search region is outside game content")
@@ -1210,9 +1208,7 @@ class Epic7Navigator:
                 hits.append(match)
         if len(hits) != 1:
             return None
-        match = hits[0]
-        point = frame_geometry.to_legacy_point(match.center)
-        return Match(point, match.score, match.scale) if point is not None else None
+        return hits[0]
 
     def _locate_lobby_text(self, screen: np.ndarray, anchor: str) -> Match | None:
         if self._battle_content_pilot and anchor == "lobby_battle":
@@ -1420,7 +1416,7 @@ class Epic7Navigator:
         self, rgb: np.ndarray, title: Match, *, content: bool,
     ) -> tuple[np.ndarray, Match, bool] | None:
         """Use physical pixels when a normal title leaves the whole tab group inside them."""
-        center = frame_geometry.to_render_point(title.center)
+        center = title.center if content else frame_geometry.to_render_point(title.center)
         if not content:
             if center is None:
                 return rgb, title, False
@@ -1678,7 +1674,7 @@ class Epic7Navigator:
                     region, SELECT_TEAM_TEXT, REFERENCE_SIZE,
                 )
             else:
-                with trace_reference_window(reference_source, reference_render, region) as window:
+                with trace_content_search(reference_render, frame_geometry.ContentSearchRegion((1450, 938, 470, 130))) as window:
                     size = (window.shape[1], window.shape[0])
                     select_team = confirm_text_template(
                         window, self.templates.lobby_worldboss_select_team[0],
@@ -1701,7 +1697,7 @@ class Epic7Navigator:
                 screen, SANCTUARY_FOREST_ROW, self.templates.sanctuary_forest_row,
             ).candidate
         else:
-            with trace_reference_window(reference_source, reference_render, SANCTUARY_FOREST_ROW.region) as window:
+            with trace_content_search(reference_render, frame_geometry.ContentSearchRegion((1650, 228, 270, 70))) as window:
                 size = (window.shape[1], window.shape[0])
                 forest_row = replace(
                     SANCTUARY_FOREST_ROW, region=(0, 0, *size),
@@ -1938,7 +1934,7 @@ class Epic7Navigator:
             f"尝试={attempts.clicks}/4 置信度={match.score:.3f}"
         )
         with operation_basis(self.runtime, screen):
-            self.runtime.click(match.center, action)
+            self.runtime.click(match.center, action, **({"content_pixels": True} if content else {}))
         return True
 
     def return_home(
@@ -1995,7 +1991,7 @@ class Epic7Navigator:
             if cancel is None:
                 raise RuntimeError("退出确认框缺少取消按钮锚点")
             with operation_basis(self.runtime, screen):
-                self.runtime.click(cancel.center, "取消退出游戏")
+                self.runtime.click(cancel.center, "取消退出游戏", **({"content_pixels": True} if self._raw_navigation_capture(screen) else {}))
             return True
         return False
 
@@ -2131,7 +2127,7 @@ class Epic7Navigator:
             )
         if state.state != "unselected" or state.target is None:
             return None
-        if not content:
+        if not content or self._raw_navigation_capture(screen):
             return state.target
         point = frame_geometry.to_legacy_point(state.target.center)
         return Match(point, state.target.score, state.target.scale) if point is not None else None
@@ -2283,8 +2279,7 @@ class Epic7Navigator:
             )
             with operation_basis(self.runtime, source_screen):
                 content_click = (
-                    anchor == "lobby_battle"
-                    and fixed_point is None
+                    fixed_point is None
                     and self._raw_navigation_capture(source_screen)
                 )
                 self.runtime.click(

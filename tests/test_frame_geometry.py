@@ -106,7 +106,7 @@ def test_compatible_window_preserves_exact_rgb_and_origin(area, origin, zero_edg
     assert not roi.pixels.flags.writeable and canvas.flags.writeable
     x, y, w, h = area
     np.testing.assert_array_equal(roi.pixels, canvas[y:y + h, x:x + w])
-    assert np.shares_memory(roi.pixels, canvas) == (zero_edge is None)
+    assert np.shares_memory(roi.pixels, canvas)
     if zero_edge in ("top", "both"):
         assert not np.any(roi.pixels[:7])
     if zero_edge in ("right", "both"):
@@ -154,37 +154,41 @@ def test_anchored_region_keeps_exact_legacy_pixels_at_content_and_padding_edges(
     assert not new_crop.size or np.shares_memory(new_crop, canvas)
 
 
-@pytest.mark.parametrize("region", [(20, 80, 12, 7), (1914, 45, 15, 13), (1920, 52, 12, 7)])
-def test_raw_roi_matches_reference_without_allocating_full_canvas(region, monkeypatch):
-    source = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    source[:50] = (71, 29, 182)
+@pytest.mark.parametrize(("region", "visible"), [
+    ((20, 80, 12, 7), (20, 28, 12, 7)),
+    ((1914, 45, 15, 13), (1914, 0, 6, 6)),
+    ((1920, 52, 12, 7), None),
+    ((1919, 51, 2, 2), (1919, 0, 1, 1)),
+    ((0, 0, 1982, 1132), (0, 0, 1920, 1080)),
+])
+def test_raw_roi_only_exposes_pixels_from_capture(region, visible, monkeypatch):
+    source = np.full((1080, 1920, 3), (71, 29, 182), dtype=np.uint8)
     canvas = legacy_frame_archive.embed_render_frame(source)
 
     def forbid_embed(*_args):
         pytest.fail("a raw region must not allocate a full legacy canvas")
 
     monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_embed)
-    expected = frame_geometry.compatible_render_roi(canvas, region)
     raw = frame_geometry.render_roi_for_legacy_region(source, region)
-    if expected is None:
+    if visible is None:
         assert raw is None
     else:
-        assert raw is not None and raw.origin == expected.origin
+        x, y, w, h = visible
+        assert raw is not None and raw.origin == (x, y)
         assert not raw.pixels.flags.writeable and source.flags.writeable
-        np.testing.assert_array_equal(raw.pixels, expected.pixels)
+        assert np.shares_memory(raw.pixels, source)
+        np.testing.assert_array_equal(raw.pixels, source[y:y + h, x:x + w])
+        assert raw.content_point((w - 1, h - 1)) == (x + w - 1, y + h - 1)
     with pytest.raises(ValueError, match="raw game RGB frame"):
         frame_geometry.render_roi_for_legacy_region(canvas, region)
 
 
-
-def test_raw_matcher_can_explicitly_match_legacy_clipping_of_overhanging_search_box():
+def test_raw_matcher_clips_an_overhanging_search_box_to_the_real_right_edge():
     source = np.full((1080, 1920, 3), (21, 49, 211), dtype=np.uint8)
-    # The declared lobby side-story box goes 18 pixels beyond the old right edge.
     region = (1600, 350, 400, 220)
     assert frame_geometry.render_roi_for_legacy_region(source, region) is None
     roi = frame_geometry.render_roi_for_legacy_region(source, region, clip_reference=True)
     assert roi is not None and roi.origin == (1600, 298)
-    assert roi.pixels.shape == (220, 382, 3)
-    np.testing.assert_array_equal(
-        roi.pixels, legacy_frame_archive.embed_render_frame(source)[350:570, 1600:2000],
-    )
+    assert roi.pixels.shape == (220, 320, 3)
+    assert np.shares_memory(source, roi.pixels)
+    np.testing.assert_array_equal(roi.pixels, source[298:518, 1600:])

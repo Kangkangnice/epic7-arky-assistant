@@ -44,7 +44,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import ContentSearchRegion, REFERENCE_SIZE, to_legacy_point
+from auto_game_unified.core.frame_geometry import ContentSearchRegion, REFERENCE_SIZE, to_legacy_point, visible_reference_region
 from auto_game_unified.core.matcher import Match, find_all_templates, load_template, locate_with_fallback
 from auto_game_unified.core.recognition_trace import trace_content_search, trace_reference_window
 from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_foreground_white_text
@@ -402,7 +402,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
             return self._locate_window(screen, name, atom.region, atom.reference_size)
         if atom.reference_size != REFERENCE_SIZE:
             raise ValueError("original craft anchors require the declared reference geometry")
-        x, y, w, h = atom.region
+        x, y, w, h = visible_reference_region(atom.region)
         with trace_reference_window(screen, screen, atom.region) as pixels:
             match = self._locate_window(pixels, name, (0, 0, w, h), (w, h))
         if match is None:

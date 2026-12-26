@@ -39,12 +39,17 @@ def test_story_skip_matches_existing_guard_priority(profile, name, page, monkeyp
             template = load_template(str(TEMPLATES / image))
             reference = find(screen, template)
             candidate = find(raw, template, content_render=raw)
-            assert candidate == reference
             if kind == page:
-                assert candidate is not None
-                assert frame_geometry.to_render_point(candidate.center) is not None
+                assert candidate is not None and reference is not None
+                assert candidate.center == frame_geometry.to_render_point(reference.center)
+                if kind == "playing":
+                    # Symmetric removal of blank template context changes normalization.
+                    assert candidate.score >= 0.90
+                else:
+                    assert candidate.score == pytest.approx(reference.score, abs=1e-5)
+                assert candidate.scale == reference.scale
                 break
-            assert candidate is None
+            assert candidate is None and reference is None
 
 
 @pytest.mark.parametrize("profile", ["pc", "emulator"])

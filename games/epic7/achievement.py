@@ -22,10 +22,12 @@ import numpy as np
 
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import Match, find_template, load_template
-from auto_game_unified.core.recognition_trace import trace_reference_window
+from auto_game_unified.core.recognition_trace import trace_content_search
 from auto_game_unified.games.epic7.evidence.achievement import (
     CLASS_COUNT,
     CLASS_ICON_POINTS,
+    CONTENT_CLASS_POINTS,
+    CONTENT_REGIONS,
     CLAIM_ALL_GREEN_MIN,
     REGIONS,
     SHARED_TEXT_ANCHORS,
@@ -47,7 +49,7 @@ from auto_game_unified.games.epic7.story import (
 from auto_game_unified.games.epic7.template_paths import is_pc
 from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 
-REFERENCE_SIZE = (1982, 1132)
+REFERENCE_SIZE = frame_geometry.REFERENCE_SIZE
 
 
 class AchievementState(Enum):
@@ -154,14 +156,15 @@ class AchievementStateMachine:
         atom = self.templates.evidence.atom(name)
         template = getattr(self.templates, name)
         if self.content_pixels:
-            with trace_reference_window(screen, screen, atom.region) as local:
+            region = frame_geometry.ContentSearchRegion(CONTENT_REGIONS[name])
+            with trace_content_search(screen, region) as local:
                 size = (local.shape[1], local.shape[0])
                 match = self._locate_window(local, name, template, atom.threshold, (0, 0, *size), size)
             if match is None:
                 return None
-            x, y = atom.region[:2]
+            x, y = region.rect[:2]
             point = (x + match.center[0], y + match.center[1])
-            if frame_geometry.to_render_point(point) is None:
+            if not frame_geometry.is_content_point(point):
                 return None
             return Match(point, match.score, match.scale)
         return self._locate_window(screen, name, template, atom.threshold, atom.region, atom.reference_size)
@@ -254,9 +257,7 @@ class AchievementStateMachine:
         下采样 8 倍再算，6.7 MB 的全屏降到 105 KB，几毫秒完成 ——
         它不参与任何判据，只服务于「同一帧重复问决策」这条去重。
         """
-        # Preserve the existing downsampling phase after removing the blank rows.
-        phase = (-frame_geometry.LEGACY_TOP) % 8 if self.content_pixels else 0
-        return hashlib.md5(screen[phase::8, ::8].tobytes()).hexdigest()
+        return hashlib.md5(screen[::8, ::8].tobytes()).hexdigest()
 
     def next_action(self, screen: np.ndarray) -> Optional[RouteAction]:
         key = self._frame_key(screen)
@@ -284,6 +285,7 @@ class AchievementStateMachine:
             return RouteAction(
                 "close-reward-popup",
                 match.center,
+                content_pixels=self.content_pixels,
                 source_page="获得成就奖励",
                 target_pages=("成就页", "效果升级"),
                 reason="关掉成就奖励弹窗",
@@ -296,6 +298,7 @@ class AchievementStateMachine:
             return RouteAction(
                 "close-effect-popup",
                 match.center,
+                content_pixels=self.content_pixels,
                 source_page="效果升级",
                 target_pages=("成就页", "剧情播放"),
                 reason="关掉效果升级弹窗",
@@ -308,6 +311,7 @@ class AchievementStateMachine:
             return RouteAction(
                 "skip-story",
                 match.center,
+                content_pixels=self.content_pixels,
                 source_page="剧情播放",
                 target_pages=("跳过剧情确认", "效果升级"),
                 reason="跳过效果升级的剧情",
@@ -320,6 +324,7 @@ class AchievementStateMachine:
             return RouteAction(
                 "confirm-skip-story",
                 match.center,
+                content_pixels=self.content_pixels,
                 source_page="跳过剧情确认",
                 target_pages=("效果升级", "成就页"),
                 reason="确认跳过剧情",
@@ -355,6 +360,7 @@ class AchievementStateMachine:
                 return RouteAction(
                     "claim-all",
                     match.center,
+                    content_pixels=self.content_pixels,
                     source_page="成就页",
                     target_pages=("获得成就奖励", "成就页"),
                     in_page_evidence=f"全部领取可点（绿色占比 {green:.3f}）",
@@ -368,6 +374,7 @@ class AchievementStateMachine:
             return RouteAction(
                 "claim-effect-upgrade",
                 effect.center,
+                content_pixels=self.content_pixels,
                 source_page="成就页",
                 target_pages=("剧情播放", "效果升级", "成就页"),
                 in_page_evidence=f"持续效果上升可点（{effect.score:.3f}）",
@@ -388,7 +395,8 @@ class AchievementStateMachine:
         index = self._pick_class(dots)
         action = RouteAction(
             "switch-class",
-            CLASS_ICON_POINTS[index],
+            (CONTENT_CLASS_POINTS if self.content_pixels else CLASS_ICON_POINTS)[index],
+            content_pixels=self.content_pixels,
             source_page="成就页",
             in_page_evidence=(
                 f"第 {index + 1} 个分类待进入（角标 {sorted(dots)} / "

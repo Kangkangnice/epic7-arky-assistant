@@ -270,7 +270,8 @@ class HeroVisionMixin:
             match = locate(crop, (0, 0, w, h), (w, h))
         if match is None:
             return None
-        x, y = match.center[0] + region[0], match.center[1] + region[1]
+        left, top, _, _ = frame_geometry.visible_reference_region(region)
+        x, y = match.center[0] + left, match.center[1] + top
         return (
             Match((x, y), match.score, match.scale)
             if frame_geometry.to_render_point((x, y)) is not None else None

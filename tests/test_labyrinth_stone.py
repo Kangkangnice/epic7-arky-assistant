@@ -1781,7 +1781,10 @@ def test_original_maze_map_blob_preserves_reference_result(name):
 
     screen = frame(name)
     raw = frame_geometry.render_view(screen)
-    assert visual.map_button_blue_blob(raw, content_pixels=True) == visual.map_button_blue_blob(screen)
+    ratio, center = visual.map_button_blue_blob(screen)
+    value, point = visual.map_button_blue_blob(raw, content_pixels=True)
+    assert value == ratio
+    assert point == (None if center is None else frame_geometry.to_render_point(center))
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])

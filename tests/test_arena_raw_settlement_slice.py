@@ -527,8 +527,15 @@ def test_content_arena_manual_battle_reports_auto_toggle_point(backend):
         previous = legacy_machine.observe_battle(legacy, None)
         assert content.battle_visible is previous.battle_visible is True
         assert content.auto_state is previous.auto_state is AutoBattleState.MANUAL
-        assert content.auto_point == previous.auto_point
-        assert content.auto_point is not None
+        # The archive fell back to a fixed point. In the visible window the
+        # same glyph as the enemy-turn fixture can be located directly.
+        assert previous.auto_point == (1690, 96)
+        enemy_turn = _frame("epic7_arena", "battle_auto_off_enemy_turn_live_20260826")
+        anchor = legacy_machine._locate(enemy_turn, "auto_off")
+        assert anchor is not None and anchor.center == (1693, 93)
+        assert content.auto_point == anchor.center
+        assert frame_geometry.to_render_point(content.auto_point) == (1693, 41)
+        assert content_machine._locate(raw, "auto_off").score >= 0.99
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

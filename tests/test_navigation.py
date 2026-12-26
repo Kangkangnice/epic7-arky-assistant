@@ -4086,7 +4086,7 @@ def test_original_season_switch_requires_confirmed_unselected_target(backend):
         label = "expedition_season_tab"
         unselected = nav._locate_battle_switch(source, label)
         assert unselected is not None
-        point = frame_geometry.to_render_point(unselected.center)
+        point = unselected.center
         assert point is not None
         x, y = point
         current[y+15:y+30, x-28:x+29] = (40, 72, 100)
@@ -4119,6 +4119,8 @@ def test_battle_tabs_return_home_via_quick_menu_not_escape(raw, backend, source,
 
         monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     route = (((1858, 103), "open-quick-menu"), ((1689, 945), "go-tavern"))
+    if raw:
+        route = tuple((frame_geometry.to_render_point(point), action) for point, action in route)
     attempts = []
     captures = [0, 0, 0]
 
@@ -4128,7 +4130,8 @@ def test_battle_tabs_return_home_via_quick_menu_not_escape(raw, backend, source,
         return frames[stage]
 
     class ReplayRuntime(Runtime):
-        def click(self, point, action):
+        def click(self, point, action, *, content_pixels=False):
+            assert content_pixels is raw
             assert len(attempts) < len(route)
             assert (point, action) == route[len(attempts)]
             attempts.append((point, action))
@@ -4193,17 +4196,16 @@ def test_original_arena_entry_label_completes_both_navigation_hops(backend):
     def capture():
         return (lobby if not clicks else mode if len(clicks) == 1 else ready).copy()
 
-    runtime = Runtime(capture, clicks.append, raw_landscape_capture=True, emit=lambda _: None)
+    runtime = Runtime(capture, clicks.append, raw_landscape_capture=True, landscape_input_is_content=True, emit=lambda _: None)
     templates = resolve_template_dir(TEMPLATES, backend)
     with matcher.matching_backend(backend):
         nav = Epic7Navigator(build_navigation_templates(templates), runtime,
                              template_root=templates, sleep=lambda _: None, transition_frames=8)
-        nav.navigate("arena", lobby_screen=lobby)
+        nav.navigate("arena", lobby_screen=runtime.capture())
         assert nav.observe(ready).name == "arena_ready"
     assert len(clicks) == 2
-    # Runtime's established API takes reference coordinates, 52 px below content Y.
     x, y = clicks[1]
-    assert 685 <= x <= 725 and 1030 <= y <= 1075
+    assert 685 <= x <= 725 and 978 <= y <= 1023
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])

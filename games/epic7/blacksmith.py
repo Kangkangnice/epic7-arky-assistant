@@ -321,7 +321,7 @@ class BlacksmithStateMachine:
         template = getattr(self.templates, key)
         if not self._content_pixels:
             return read_profile_atom(screen, atom, template)
-        x, y, width, height = atom.region
+        x, y, width, height = frame_geometry.visible_reference_region(atom.region)
         with trace_reference_window(screen, screen, atom.region) as roi:
             observed = read_profile_atom(
                 roi, replace(atom, region=(0, 0, width, height),

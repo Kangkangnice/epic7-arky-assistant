@@ -205,7 +205,9 @@ def _match_content_window(
     read: Callable[[np.ndarray, tuple[int, int, int, int], tuple[int, int]], Match | None],
     *, source: np.ndarray | None = None,
 ) -> Match | None:
-    """Keep local edge semantics and project action centers to the route's reference domain."""
+    """Project a local hit from the actual search origin."""
+    if source is None or source is screen:
+        region = frame_geometry.visible_reference_region(region)
     with trace_reference_window(screen if source is None else source, screen, region) as pixels:
         size = (pixels.shape[1], pixels.shape[0])
         match = read(pixels, (0, 0, *size), size)

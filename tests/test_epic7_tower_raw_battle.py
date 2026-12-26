@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from auto_game_unified.tests.fixture_images import ARCHIVED_BATTLE_CONTROLS
 from auto_game_unified.tools import legacy_frame_archive
 from auto_game_unified.core import frame_geometry as geometry
 from auto_game_unified.core.matcher import matching_backend
@@ -65,7 +66,7 @@ def test_result_has_priority_over_both_manual_cues(machine):
     # Synthetic conflict, not a claim about the ordering of real captures.
     frame = read_tower("battle_failed")
     donor = read_tower("battle_manual_auto_icon_dead_zone")
-    for x, y, w, h in (battle_controls._CONTROL_ROI, machine._REGIONS["auto_off"]):
+    for x, y, w, h in (ARCHIVED_BATTLE_CONTROLS, machine._REGIONS["auto_off"]):
         frame[y : y + h, x : x + w] = donor[y : y + h, x : x + w]
     assert machine._locate(frame, "auto_off") is not None
     assert battle_controls.observe_battle_controls(frame) is battle_controls.BattleControls.MANUAL_CONTROLS
@@ -146,7 +147,7 @@ def test_default_supervisor_never_toggles_when_failure_overlaps_dark_manual_hud(
 
     manual = read_tower("battle_manual_auto_icon_dead_zone")
     conflict = read_tower("battle_failed")
-    for x, y, w, h in (battle_controls._CONTROL_ROI, machine._REGIONS["auto_off"]):
+    for x, y, w, h in (ARCHIVED_BATTLE_CONTROLS, machine._REGIONS["auto_off"]):
         conflict[y:y + h, x:x + w] = manual[y:y + h, x:x + w]
     frames = iter((manual, conflict, conflict.copy()))
     clicks = []

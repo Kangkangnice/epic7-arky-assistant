@@ -13,6 +13,7 @@ from auto_game_unified.core.frame_geometry import (
     ContentSearchRegion,
     REFERENCE_SIZE,
     RENDER_SIZE,
+    compatible_render_roi,
     is_content_point,
     render_roi_for_legacy_region,
     render_view,
@@ -128,13 +129,11 @@ def trace_reference_window(
     """
     require_reference_window_source(source, render)
     native = source is render
-    roi = render_roi_for_legacy_region(render, region)
+    roi = render_roi_for_legacy_region(render, region) if native else compatible_render_roi(source, region)
     if roi is None:
-        raise ValueError("reference window is outside the original game content")
-    x, y, w, h = region
-    if not native and (roi.origin[1] < 0 or x + w > RENDER_SIZE[0]):
-        if not np.array_equal(roi.pixels, source[y:y+h, x:x+w]):
+        if not native:
             raise ValueError("reference window crosses noncanonical legacy padding")
+        raise ValueError("reference window is outside the original game content")
     origin = roi.origin if native else region[:2]
     size = RENDER_SIZE if native else REFERENCE_SIZE
     with _trace_window(source, roi.pixels, origin, size, native) as patch:

@@ -304,11 +304,6 @@ def _human_reason(detail: str, limit: int | None = None, *, player_route: bool =
             text,
         )
         text = re.sub(
-            r"^等待页面超时：survivor\.weapon_card(?=（\d+s）$)",
-            "等待选卡画面超时",
-            text,
-        )
-        text = re.sub(
             r"等待动作\[[A-Za-z0-9_.:-]+\]目标画面超时",
             "操作后未确认进入预期页面",
             text,

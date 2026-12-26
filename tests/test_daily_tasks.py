@@ -163,9 +163,10 @@ def test_selection_keeps_the_given_order():
 
 
 def test_any_known_route_can_be_selected():
-    """能勾的不再限于默认清单那五条 —— 除了「活动」，其余九条都能串。"""
+    """显式选择保留已登记路线，拒绝未知或退役路线。"""
     assert normalize_selection(["story", "arena"]) == ("story", "arena")
-    assert normalize_selection(["survivor"]) == ("survivor",)
+    with pytest.raises(ValueError, match="未知路线"):
+        normalize_selection(["survivor"])
 
 
 def test_duplicate_selection_keeps_the_first_position():
@@ -2314,8 +2315,8 @@ def test_offline_combo_reports_the_countdown_once_after_all_routes():
     assert all("支线刷新" not in line for line in report.result_lines()[1:-1])
 
 
-def test_offline_combo_filters_paused_expired_and_cn_only_routes():
-    """补星（暂缓）/ 过期活动（已结束）/ 社区签到（仅国服模拟器）按 catalog
+def test_offline_combo_filters_paused_and_cn_only_routes():
+    """补星（暂缓）/ 社区签到（仅国服模拟器）按 catalog
     判据筛掉后，余下的可运行任务在编排里照常按勾选顺序跑完。
 
     筛选本身归 ``desktop.catalog`` / ``controller.resolve_plan``（另有专测），
@@ -2323,13 +2324,13 @@ def test_offline_combo_filters_paused_expired_and_cn_only_routes():
     """
     from auto_game_unified.desktop.catalog import route_by_name
 
-    picked = ["story_star", "community", "survivor", "arena", "sanctuary"]
+    picked = ["story_star", "community", "arena", "sanctuary"]
     backend = "pc"
     runnable = [
         mode for mode in picked
         if route_by_name(mode).selectable and route_by_name(mode).visible_on(backend)
     ]
-    # 补星暂停、活动过期、社区签到仅国服模拟器 ⇒ 三种都被界面筛掉。
+    # 补星暂停、社区签到仅国服模拟器 ⇒ 两种都被界面筛掉。
     assert runnable == ["arena", "sanctuary"]
 
     calls = []
@@ -2443,7 +2444,6 @@ def test_player_results_show_route_specific_units_and_hide_internal_cycles():
         DailyOutcome("side_story", "支线", "completed", cycles=3, target_cycles=3),
         DailyOutcome("repeat", "重复挑战", "completed", cycles=2),
         DailyOutcome("activity_story", "活动剧情", "completed", cycles=1),
-        DailyOutcome("survivor", "幸存者", "completed", cycles=4),
         DailyOutcome("hero_synthesis", "英雄合成", "completed", cycles=1),
         DailyOutcome("community", "社区签到", "completed", cycles=1, note="已确认签到"),
         DailyOutcome("blacksmith", "铁匠之路", "resource", cycles=0, target_cycles=1,
@@ -2451,7 +2451,7 @@ def test_player_results_show_route_specific_units_and_hide_internal_cycles():
     ]
     rows, _, _ = parse_result_details(DailyReport(outcomes).result_lines())
     assert [row.meta for row in rows] == [
-        "3 关", "1 场", "3 关", "2 场", "1 段", "4 局", "", "", "1分00秒",
+        "3 关", "1 场", "3 关", "2 场", "1 段", "", "", "1分00秒",
     ]
     assert not rows[-3].text
     assert rows[-2].text == "已确认签到"
@@ -2599,25 +2599,20 @@ def test_all_registered_routes_use_declared_player_result_unit():
         assert row.meta == expected
 
 
-def test_player_results_translate_recorded_story_and_survivor_stop_reasons():
+def test_player_results_translate_recorded_story_stop_reason():
     from auto_game_unified.desktop.run_progress import parse_result_details
 
     story_reason = "本期活动剧情已看完：连续2 次点完后画面没有往前走（变化像素=0，阈值=2000）"
-    survivor_detail = "RuntimeError: 等待页面超时：survivor.weapon_card（30s）"
     outcomes = [
         DailyOutcome("activity_story", "活动剧情", "resource", cycles=1, resource_reason=story_reason),
-        DailyOutcome("survivor", "活动", "failed", detail=survivor_detail),
     ]
     report = DailyReport(outcomes)
     rows, _, _ = parse_result_details(report.result_lines())
     assert [(row.status, row.reason) for row in rows] == [
         ("未完成", "连续 2 次操作后，未确认剧情推进"),
-        ("失败", "等待选卡画面超时（30s）"),
     ]
     assert "连续 2 次操作后，未确认剧情推进" in report.result_lines()[1]
-    assert "等待选卡画面超时（30s）" in report.result_lines()[2]
     assert "变化像素=0，阈值=2000" in report.summary_line()
-    assert "survivor.weapon_card" in report.summary_line()
 
 
 def test_player_results_keep_world_boss_facts_without_chest_scan_diagnostics():
@@ -2665,21 +2660,21 @@ def test_failed_route_keeps_only_opted_in_confirmed_progress():
     from auto_game_unified.games.epic7.daily_tasks import capture_interrupted_player_cycles
 
     def run_mode(**kwargs):
-        error = RuntimeError("等待页面超时：survivor.weapon_card（30s）")
+        error = RuntimeError("等待动作[challenge]目标画面超时")
         capture_interrupted_player_cycles(
             error, kwargs["spec"].name, SimpleNamespace(confirmed_interruption_cycles=lambda: 1)
         )
         raise error
 
     report = run_daily_tasks(
-        selected=["survivor"], cycles_override={"survivor": 2}, dry_run=False, run_mode=run_mode,
+        selected=["arena"], cycles_override={"arena": 2}, dry_run=False, run_mode=run_mode,
     )
     assert report.outcomes[0].status == "failed"
     assert report.outcomes[0].cycles == 1
     row = report.result_lines()[1]
-    assert "失败" in row and "1/2 局" in row and "等待选卡画面超时" in row
-    assert "survivor.weapon_card" not in row
-    assert "survivor.weapon_card" in report.summary_line()
+    assert "失败" in row and "1/2 场" in row and "操作后未确认进入预期页面" in row
+    assert "challenge" not in row
+    assert "等待动作[challenge]目标画面超时" in report.summary_line()
 
 
 # Frozen #157 rollout baseline at 78619626: these routes still lack an explicitly

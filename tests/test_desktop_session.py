@@ -102,6 +102,19 @@ def test_unknown_route_dropped_and_duplicates_collapsed(tmp_path: Path) -> None:
     assert loaded.selection == ("arena", "sanctuary")
 
 
+def test_retired_route_is_cleaned_from_old_session(tmp_path: Path) -> None:
+    path = _write(tmp_path / "session.json", {
+        "selection": ["survivor", "arena"],
+        "cycles": {"survivor": 3, "arena": 2},
+        "params": {"survivor": {"old": True}, "arena": {"opponent_source": "npc"}},
+    })
+    loaded = session.load(path)
+    assert loaded is not None
+    assert loaded.selection == ("arena",)
+    assert loaded.cycles == {"arena": 2}
+    assert loaded.params == {"arena": {"opponent_source": "npc"}}
+
+
 def test_cycles_out_of_range_fall_back_to_default(tmp_path: Path) -> None:
     editable = next(spec for spec in MODE_SPECS.values() if spec.cycles_editable)
     fixed = next(spec for spec in MODE_SPECS.values() if not spec.cycles_editable)

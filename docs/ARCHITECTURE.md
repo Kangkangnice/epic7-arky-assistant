@@ -211,7 +211,7 @@ auto_game_unified/
   不能一帧就宣布整条路线结束（规矩见 [页面转场契约](TRANSITION_CONTRACTS.md)「结论门槛（全局强制）」）。
 - 未知页面不能盲点业务按钮。
 
-英雄合成动作已经携带来源页面、允许目标页面、原因和转场类型；重复刷图继承共享字段，但来源与出口声明尚未填充（见 `modes.TRANSITION_EXEMPT`），活动小游戏也登记有动作级转场欠债；其余路线按各自声明和契约执行，不能据此推定每个动作都已实机验证。后续统一时以 [页面转场契约](TRANSITION_CONTRACTS.md) 为准，具体问题见 [GitHub Issues](https://github.com/Kangkangnice/epic7-arky-assistant/issues)，不能把当前部分实现写成所有路线已经完整具备。
+英雄合成动作已经携带来源页面、允许目标页面、原因和转场类型；重复刷图继承共享字段，但来源与出口声明尚未填充（见 `modes.TRANSITION_EXEMPT`）；其余路线按各自声明和契约执行，不能据此推定每个动作都已实机验证。后续统一时以 [页面转场契约](TRANSITION_CONTRACTS.md) 为准，具体问题见 [GitHub Issues](https://github.com/Kangkangnice/epic7-arky-assistant/issues)，不能把当前部分实现写成所有路线已经完整具备。
 
 加载和战斗使用画面变化作为进展信号。战斗每 30 秒输出心跳；HUD 被技能动画临时遮挡时，只要画面仍是有效游戏帧且战斗区域持续变化，就继续监控。
 
@@ -249,7 +249,7 @@ auto_game_unified/
 ⚠️ 竞技场虽然继承它，但**保留自己的 `run()`**（循环策略与远征有 10 处实质差异），
 竞技场仍复用该基类的转场执行；冻结闸门由路线配置启用，不由是否重写主循环决定。
 
-**完全自带主循环**的是两条：刷书签 `ShopRefreshRunner` 与活动小游戏 `SurvivorRunner`。
+**完全自带主循环**的是刷书签 `ShopRefreshRunner`。
 它们各自用 `_wait_stable` / `_observe_stable(page, timeout)` 验收，不经过两类 Runner 基类。事务执行器与刷书签购买/刷新确认共用 `core/supervisor.py::SourceRetryGate` 管理来源稳定、退出与尝试预算。独立执行器、全局弹窗、导航和战斗监督也受[公共动作重试契约](TRANSITION_CONTRACTS.md#点击后的观测决策)约束；已登记的现行差异不能视为新的公共规则。 刷书签高频循环的专用取图、OCR、弹窗与轮询例外见[路线专项边界](maintenance/shop_refresh.md#专用开关调用边界与验收入口)；公共 WGC、PNG、重试与 OCR 默认为其他路线原行为。共享计时钩子只在指定诊断采集上下文记录耗时，不参与业务判断。
 
 ## 全局弹窗守卫

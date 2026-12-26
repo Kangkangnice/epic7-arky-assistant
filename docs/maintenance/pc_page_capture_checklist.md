@@ -122,17 +122,12 @@
 `shop_refresh.shop`（P0）· `shop_refresh.purchase_confirm`（P1）·
 `shop_refresh.refresh_confirm`（P1）。
 
-## 十一、活动小游戏（4 页）
-
-`survivor.weapon_card`（P0，进游戏前选卡页）· `survivor.battle`（P2）·
-`survivor.result`（P2）· `survivor.level_up`（P1）。
-
-## 十二、月塔（7 页）
+## 十一、月塔（7 页）
 
 `tower.home` `tower.floor_list` `tower.team` `tower.season` —— P0；
 `tower.card` `tower.result` —— P2；`tower.conquered` —— P1（打满才出现）。
 
-## 十三、世界首领战（6 页）✅ 2026-11-03 已通
+## 十二、世界首领战（6 页）✅ 2026-11-03 已通
 
 `world_boss.knights_home` ✅ `world_boss.home` ✅ `world_boss.team_select` ✅
 `world_boss.team_config` ✅ —— P0；`world_boss.result` ✅ `world_boss.level_reward` ✅ —— P1/P2。
@@ -157,7 +152,7 @@
 3. 把这一批名字一次性加进 `core/matcher.SMOOTH_FALLBACK_ANCHORS`，跑全量测试；
 4. 之后这条路线在 PC 上不再需要逐颗补图。
 
-## 十四、主线补星（2026-11-09 立项，11-10 跑通闭环）
+## 十三、主线补星（2026-11-09 立项，11-10 跑通闭环）
 
 `story_star.episode`「选取Episode」面板（P0，⚠️ 标题有两套 PC 渲染，见手册）·
 `story_star.stage_list` 小节列表（P0）· `story_star.prepare` 选择辅助 / 队伍（P0，复用主线图）·

@@ -32,7 +32,6 @@ SYMBOLS: dict[str, str] = {
     "moonlight_theater": "☾",
     "hero_synthesis": "✚",
     "shop_refresh": "▣",
-    "survivor": "◉",
     "world_boss": "☠",
     "knights_donation": "⚜",
     "labyrinth_stone": "⛩",

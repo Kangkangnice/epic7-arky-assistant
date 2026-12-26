@@ -234,6 +234,37 @@ def test_unregistered_edit_mixed_with_known_symbol_and_deleted_test_block():
     assert scope.select(["tests/test_nonexistent_case.py"]).unknown
 
 
+def test_retired_route_deletion_requires_old_offline_registry_and_owned_paths():
+    modes = "games/epic7/modes.py"
+    mapping = "tools/regression_scope.py"
+    module = "games/epic7/old_event.py"
+    fixture = "tests/fixtures/epic7_old_event/frame.png"
+    test = "tests/test_old_event_runner.py"
+    files = [modes, mapping, module, fixture, test]
+    versions = {
+        modes: ("MODE_SPECS = {'old_event': 1}\nOFFLINE_ROUTES = frozenset({'old_event'})",
+                "MODE_SPECS = {}\nOFFLINE_ROUTES = frozenset()"),
+        mapping: ("ROUTES = {'old_event': 'old_event_runner'}", "ROUTES = {}"),
+    }
+    deleted = {module, fixture, test}
+    result = scope.select(files, lambda path: versions[path], deleted_files=deleted)
+    assert not result.unknown
+    assert result.full and ci.decision(result, "submit") == "full"
+    assert {"desktop_session", "project_layout", "arky_packaging"} <= result.tests
+    # A shared test may not ride on the retirement exception.
+    assert scope.select([*files, "tests/test_unknown_shared.py"], lambda path: versions[path],
+                        deleted_files=deleted | {"tests/test_unknown_shared.py"}).unknown
+    # Being active, keeping registration, or merely omitting files is not retirement.
+    assert not scope._retired_route_deletions(files, lambda path: (
+        versions[path][0].replace("frozenset({'old_event'})", "frozenset()"),
+        versions[path][1]), deleted)
+    assert not scope._retired_route_deletions(files, lambda path: (
+        versions[path][0], versions[path][0]), deleted)
+    assert not scope._retired_route_deletions(files, versions.__getitem__, {test})
+    assert not scope._retired_route_deletions(files, lambda path: (
+        versions[path][0], "MODE_SPECS = build_registry()" if path == modes else versions[path][1]), deleted)
+
+
 def test_matcher_geometry_import_keeps_formal_gate_without_blocking_draft():
     old = "def _template_search(screen, region): return screen[region]"
     new = ("from auto_game_unified.core import frame_geometry\n"

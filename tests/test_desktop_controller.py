@@ -78,30 +78,21 @@ class DesktopControllerTest(unittest.TestCase):
         c.toggle("story", True)
         self.assertEqual(c.selection, ["story"])
 
-    def test_expired_event_cannot_be_selected(self) -> None:
-        """已结束活动保留说明与实现，但不能从单选或整组勾选进入计划。"""
-        c = self.controller
-        c.toggle("survivor", True)
-        self.assertEqual(c.selection, [])
-
-        # 单独组整组勾选只选择第一条可用路线：重复刷图。
-        c.select_group("单独")
-        self.assertEqual(c.selection, ["repeat"])
-        self.assertNotIn("survivor", c.selection)
-
-    def test_expired_event_is_dropped_from_old_sessions_and_plans(self) -> None:
-        """旧会话残留的已结束活动不许意外启动。"""
+    def test_retired_event_is_absent_and_dropped_from_old_sessions(self) -> None:
+        """曾保存的旧路线只作未知键清洗，不重新注册或阻塞现役路线。"""
         worker = _RecordingWorker()
         c = DesktopController(worker=worker)
-        c.apply_session(SessionState(selection=("survivor", "arena")))
+        with self.assertRaisesRegex(ValueError, "未知路线"):
+            c.toggle("survivor", True)
+        c.apply_session(SessionState(selection=("survivor", "arena"),
+                                     cycles={"survivor": 3, "arena": 2},
+                                     params={"survivor": {}}))
         self.assertEqual(c.selection, ["arena"])
-
-        # 即使绕过界面把已结束活动塞进计划，执行计划也会按路线跳过。
-        c.selection = ["survivor", "arena"]
+        self.assertNotIn("survivor", c.cycles)
+        self.assertNotIn("survivor", c.options)
         c.preflight_report = SimpleNamespace(can_start=True)
         c.start()
         self.assertEqual(worker.requests[0].modes, ("arena",))
-        self.assertTrue(any("已结束" in note for note in worker.notices))
 
     def test_paused_star_is_dropped_from_old_sessions_groups_and_plans(self) -> None:
         """暂缓任务保留卡片，但旧会话、单选、整组和绕过界面的计划都不许启动它。"""

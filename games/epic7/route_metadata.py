@@ -111,13 +111,9 @@ def assert_route_metadata_consistent() -> None:
     # 只要值改了这里就报错。``_MODE_LABEL`` 是唯一真副本（Runner 不能 import
     # ``modes``，会成环）。
     #
-    # - navigation：只服务导航完成的日志，needs_navigation=False 的路线
-    #   （survivor）连导航器都不构建 ⇒ 不要求它。（survivor 那条漂移就是
-    #   因为过去没这条规矩才没人发现；见模块开头。）
-    # - Runner 的 _MODE_LABEL：只有继承基类的路线才有这个类属性；
-    #   shop_refresh / survivor 是裸主循环 ⇒ 只要求「有 _MODE_LABEL 的
-    #   必须与 spec.label 一致」，不要求都有。
-    # - catalog：桌面助手是唯一的路线总览面板 ⇒ 要求全覆盖（含 survivor）。
+    # - navigation：只服务导航完成的日志，不要求无需导航的路线。
+    # - Runner 的 _MODE_LABEL：有该属性才核对；独立主循环不必声明。
+    # - catalog：桌面助手的路线总览面板，必须全覆盖。
     runner_labels = {
         name: label
         for name, spec in mode_specs.items()

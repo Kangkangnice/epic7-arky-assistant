@@ -53,7 +53,7 @@ PACKAGE = PACKAGE_DIR.name
 VISUAL_EVIDENCE_TESTS = (
     "visual_evidence", "core_dependencies", "evidence_diagnostics", "hero_evidence",
     "arena_evidence", "expedition_evidence", "story_evidence", "tower_evidence",
-    "world_boss_evidence", "shop_refresh_evidence", "survivor_evidence",
+    "world_boss_evidence", "shop_refresh_evidence",
 )
 HERO_ROSTER_PREFIX = "games/epic7/templates/arena/heroes_pokedex/"
 HERO_ROSTER_TESTS = ("hero_catalog", "hero_roster_check", "arena_hero_lists", "add_hero")
@@ -87,7 +87,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
         "runner", "resume", "manual_stop_propagation", "battle_safety_invariants",
         "transition_contracts", "conclusion_gate", "story", "repeat", "side_story",
         "moonlight_theater", "sanctuary", "shop_refresh", "tower", "world_boss",
-        "knights_donation", "labyrinth_stone", "survivor", "community", "hero",
+        "knights_donation", "labyrinth_stone", "community", "hero",
     ),
     # 事务型主循环基类（arena / expedition）。
     "games/epic7/transactional_runner_base.py": (
@@ -108,7 +108,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/battle_controls.py": (
         "battle_controls", "battle_supervisor", "battle_safety_invariants",
         "story", "arena", "expedition", "repeat", "tower", "world_boss",
-        "moonlight_theater", "survivor",
+        "moonlight_theater",
     ),
     "games/epic7/pre_battle.py": (
         "pre_battle", "quick_battle", "story", "arena", "expedition", "repeat",
@@ -116,7 +116,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/global_popups.py": (
         "global_popups", "story", "repeat", "arena", "expedition", "side_story",
         "moonlight_theater", "tower", "world_boss", "knights_donation",
-        "labyrinth_stone", "sanctuary", "community", "hero", "survivor",
+        "labyrinth_stone", "sanctuary", "community", "hero",
     ),
     "games/epic7/stamina.py": (
         "ticket_exhaustion", "story", "repeat", "arena", "world_boss", "tower",
@@ -219,7 +219,6 @@ ROUTE_KEYWORDS = {
     "hero": "hero",
     "hero_synthesis": "hero",
     "shop_refresh": "shop_refresh",
-    "survivor": "survivor",
     # 漏登记会失去路线定向。CI 全量仍保留，布局测试守住路线注册映射。
     # 护栏：`test_project_layout.py::test_every_route_is_known_to_the_local_check_gate`。
     "world_boss": "world_boss",

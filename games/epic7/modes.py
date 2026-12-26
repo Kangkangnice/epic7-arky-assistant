@@ -77,17 +77,11 @@ from auto_game_unified.games.epic7.evidence import shop_refresh as _shop_refresh
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     build_shop_refresh_observer,
 )
-from auto_game_unified.games.epic7.evidence.survivor import build_survivor_observer
 from auto_game_unified.games.epic7.shop_refresh import (
     ShopPhase,
     ShopRefreshRunner,
     ShopRefreshStateMachine,
     detect_resume_point as detect_shop_resume_point,
-)
-from auto_game_unified.games.epic7.survivor import (
-    SurvivorRunner,
-    SurvivorState,
-    SurvivorStateMachine,
 )
 from auto_game_unified.games.epic7.tower import (
     TOWER_BATTLE_MENU_PAGE,
@@ -458,16 +452,6 @@ def _resume_probe(
     return probe
 
 
-def _build_survivor(template_root: Path, state: str) -> SurvivorStateMachine:
-    # 整轮循环都在活动小游戏内部，起点固定是用户人工停好的「选第一张卡」页，
-    # 所以只允许这一个起始状态。
-    if state != SurvivorState.CARD.value:
-        raise ValueError(f"幸存者起始状态无效：{state}")
-    return SurvivorStateMachine(
-        observer=build_survivor_observer(template_root),
-    )
-
-
 def _build_world_boss(
     template_root: Path, state: str, *, content_pixels: bool = False,
 ) -> WorldBossStateMachine:
@@ -788,11 +772,6 @@ TRANSITION_EXEMPT = {
     "shop_refresh": (
         "自带独立主循环，验收靠自己的 `_wait_stable` / `_open_with_retry`："
         "每次购买或刷新都「点完等到目标页稳定」才放行，不经过基类的转场账本。"
-    ),
-    "survivor": (
-        "自带独立主循环，用 `_observe_stable(page, timeout)` 验收。"
-        "⚠️ **已知欠债**：出口验收确实缺 —— 点完不回头看，没生效只能靠"
-        "`_BATTLE_TIMEOUT_SECONDS=1800` 兜（那是安全网，不是判据）。"
     ),
     "repeat": (
         "已知欠债：走 ModeRunnerBase，但 RepeatAction 继承的来源与出口字段未填充，"
@@ -1257,34 +1236,6 @@ MODE_SPECS = {
             action_evidence="自有 _wait_stable/_open_with_retry",
         ),
     ),
-    "survivor": ModeSpec(
-        player_result_unit="局",
-        player_result_evidence="按已结算并确认重新开始计局；不把蓝卡点击写成到账。",
-        name="survivor",
-        progress_uses_cycles=True,
-        label="活动",
-        default_state=SurvivorState.CARD.value,
-        states=frozenset({SurvivorState.CARD.value}),
-        build_machine=_build_survivor,
-        runner_type=SurvivorRunner,
-        # 界面默认填 3 轮，但用户可以改（这条路线没有每日上限）。
-        default_cycles=3,
-        # 起点是用户人工推进到的活动小游戏内部页面，不需要从大厅导航过来，
-        # 出问题时也不做任何「回大厅」动作（Back 会退回活动主页那个未知状态）。
-        needs_navigation=False,
-        # 状态集合只登记 card：虽然小游戏内有 battle / level_up / result，
-        # 但那几页归监督循环，不参与路线状态机（见 survivor.py 模块头）。
-        contract=RouteContract(
-            mode="survivor",
-            terminal=SurvivorState.CARD.value,
-            finish_at_home=False,
-            finish_note="起点由用户人工推进到小游戏内部；没有导航器，出错也不做回大厅动作",
-            overlays=frozenset(),
-            empty_states=(),
-            # 已知欠债：_observe_stable 点完不回头看，1800 秒超时是安全网不是判据。
-            action_evidence="无：_observe_stable 点完不回头看（已知欠债）",
-        ),
-    ),
     "activity_story": ModeSpec(
         player_result_unit="段",
         player_result_evidence="按回到剧情入口确认已处理段数。",
@@ -1303,7 +1254,7 @@ MODE_SPECS = {
         default_cycles=99,
         cycles_editable=False,
         # 起点是用户人工停在「观看故事」页再启动：活动入口每期都会变，写死一条
-        # 导航链反而是负担（与活动小游戏同一种用法）⇒ 只能单独跑，跑完也不回家。
+        # 导航链反而是负担 ⇒ 只能单独跑，跑完也不回家。
         needs_navigation=False,
         # 每帧现判「观看故事」页；全部看完抛 ActivityStoryCleared，停在 stage。
         contract=RouteContract(
@@ -2060,10 +2011,6 @@ CONCLUSION_GATE_DECLARATION = {
         "不是「每帧下一结论」的形态：全程靠 ``_wait_stable`` / ``_observe_stable`` "
         "先等画面稳定再判定，认不出也只有**超时之后**才失败，不存在单帧收工。"
     ),
-    "survivor": (
-        "同上：靠 ``_observe_stable(page, timeout)`` 验收，``_failure`` 全部发生在"
-        "「页面已稳定确认」或「超时」之后，不存在单帧收工。"
-    ),
 }
 
 
@@ -2212,9 +2159,9 @@ def _assert_route_contract_declared() -> None:
 # 当前路线的开放与实际验收另以 catalog、STATUS 和 TODO 为准。
 PC_ONLY_ROUTES: frozenset[str] = frozenset({"story_star"})
 
-# OFFLINE_ROUTES：已下线路线。任务中心、命令行模式选项与现状页不再展示，也不进入打包模板自检；
-# 实现、回归与维护手册保留，恢复上线时从此集合移除并重新验收入口与业务闭环。
-OFFLINE_ROUTES: frozenset[str] = frozenset({"survivor", "story_star"})
+# OFFLINE_ROUTES：暂时停用的路线。任务中心、命令行模式选项与现状页不再展示，也不进入打包模板自检；
+# 实现、回归与维护手册保留；正式退役则从路线注册及专属文件移除。
+OFFLINE_ROUTES: frozenset[str] = frozenset({"story_star"})
 
 
 def _assert_player_results_declared() -> None:

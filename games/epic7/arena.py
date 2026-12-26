@@ -1820,6 +1820,15 @@ class ArenaStateMachine:
                 return target
         return None
 
+    def _capture_point(self, point: tuple[int, int]) -> tuple[int, int]:
+        """把参考坐标动作点收口到当前坐标域；原图模式越界即拒绝下发。"""
+        if not self._content_pixels:
+            return point
+        physical = frame_geometry.to_render_point(point)
+        if physical is None:
+            raise ValueError("竞技场动作点落在游戏内容之外")
+        return physical
+
     def _opponent_point(
         self,
         screen: np.ndarray,
@@ -1885,7 +1894,8 @@ class ArenaStateMachine:
                 # 已经选定了行（重试 / 转场未确认）：原样返回，不再读一次积分。
                 return Action(
                     name="select-opponent",
-                    point=self._opponent_point(screen, self._selected_opponent),
+                    point=self._capture_point(self._opponent_point(screen, self._selected_opponent)),
+                    content_pixels=self._content_pixels,
                     source_state=ArenaState.LIST,
                     target_states=(ArenaState.SELECTED,),
                     reason="已选定对手行，等待对手详情页",
@@ -1912,7 +1922,8 @@ class ArenaStateMachine:
             self.battle_kinds.add("npc" if self._on_npc_page(screen) else "player")
             return Action(
                 name="select-opponent",
-                point=self._opponent_point(screen, self._selected_opponent),
+                point=self._capture_point(self._opponent_point(screen, self._selected_opponent)),
+                content_pixels=self._content_pixels,
                 source_state=ArenaState.LIST,
                 target_states=(ArenaState.SELECTED,),
                 reason=f"{why}；安全对手行已确认，等待对手详情页",
@@ -1923,7 +1934,8 @@ class ArenaStateMachine:
             self._reset_points()
             return Action(
                 name="refresh-opponents",
-                point=self._refresh_point(screen),
+                point=self._capture_point(self._refresh_point(screen)),
+                content_pixels=self._content_pixels,
                 source_state=ArenaState.LIST,
                 target_states=(ArenaState.LIST,),
                 reason="三名对手均不可挑战，等待刷新后的安全列表",
@@ -1936,7 +1948,8 @@ class ArenaStateMachine:
             self._reset_points()
             return Action(
                 name="refresh-opponents",
-                point=self._refresh_point(screen),
+                point=self._capture_point(self._refresh_point(screen)),
+                content_pixels=self._content_pixels,
                 source_state=ArenaState.LIST,
                 target_states=(ArenaState.LIST,),
                 reason="可挑战的对手均被避战名单否掉，等待刷新出新一批",
@@ -2358,7 +2371,8 @@ class ArenaStateMachine:
             if weekly_reward is not None:
                 return Action(
                     name="claim-weekly-reward",
-                    point=weekly_reward,
+                    point=self._capture_point(weekly_reward),
+                    content_pixels=self._content_pixels,
                     source_state=ArenaState.LIST,
                     target_states=(ArenaState.LIST,),
                     reason="每周对战奖励红点仍在，先领取再选对手",
@@ -3969,7 +3983,7 @@ class ArenaRunner(TransactionalRunnerBase):
                 point = self.machine._refresh_point(screen, content_pixels=True)
                 if frame_geometry.to_render_point(point) is None:
                     return False
-                action = replace(action, point=point)
+                action = replace(action, point=self.machine._capture_point(point))
             else:
                 source_list = screen.copy() if self.refresh_mode == "gold" else None
             self.runtime.log(

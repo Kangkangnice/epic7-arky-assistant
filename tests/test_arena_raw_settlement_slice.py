@@ -227,12 +227,10 @@ def test_content_arena_list_preferences_match_legacy(setting, value):
         def outcome(machine, screen):
             try:
                 action = machine.next_action(screen)
-                # 已迁原图的固定页签点统一到物理像素后对照；锚点+偏移仍同域比较。
+                # 统一到 1920×1080 物理像素后对照，旧画布动作点须经同一边界换算。
                 point = (
-                    frame_geometry.to_render_point(action.point)
-                    if action.name.startswith("switch-to-")
-                    and screen.shape != (*frame_geometry.RENDER_SIZE[::-1], 3)
-                    else action.point
+                    action.point if screen.shape == (*frame_geometry.RENDER_SIZE[::-1], 3)
+                    else frame_geometry.to_render_point(action.point)
                 )
                 return (action.name, point, tuple(state.value for state in action.target_states))
             except Exception as error:  # noqa: BLE001

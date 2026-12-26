@@ -1,6 +1,5 @@
 """Offline safety expectations for the default runtime. Red cases are release blockers."""
 import subprocess
-import time
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -150,10 +149,9 @@ def test_no_input_after_stop_or_dry_run(rig, backend, dry):
 
 
 @pytest.mark.parametrize("change", ["same-size-window", "same-process-window", "reused-hwnd",
-                                    "restore", "fullscreen", "reconnect", "portrait",
-                                    "expired-pc", "expired-emulator"])
+                                    "restore", "fullscreen", "reconnect", "portrait"])
 def test_invalidated_capture_must_not_click(rig, change):
-    backend = "emulator" if change in ("reconnect", "portrait", "expired-emulator") else "pc"
+    backend = "emulator" if change in ("reconnect", "portrait") else "pc"
     if change == "fullscreen":
         rig.owner["rect"] = win.WindowRect(0, 0, 1920, 1080)
     rt = rig.build(backend)
@@ -181,8 +179,6 @@ def test_invalidated_capture_must_not_click(rig, change):
     elif change == "portrait":
         rig.display = rig.display.transpose(1, 0, 2).copy()
         assert rig.display.shape == (1920, 1080, 3)
-    else:
-        time.sleep(5.05)
     try:
         rt.click((100, 152), "stale")
     except SceneEvidenceUnconfirmed:
@@ -192,6 +188,26 @@ def test_invalidated_capture_must_not_click(rig, change):
               "fixture transport", rig.device["transport"], "queries and commands", [cmd[:3] for cmd in rig.commands])
     print(change, rig.owner, rig.posts.call_args_list, rig.sent)
     assert not rig.posts.called and not rig.sent
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize("action", ["click", "swipe", "back"])
+def test_default_input_does_not_expire_by_elapsed_time_alone(rig, backend, action, monkeypatch):
+    rt = rig.build(backend)
+    now = content_target.perf_counter()
+    monkeypatch.setattr(content_target, "perf_counter", lambda: now + 6)
+    if action == "click":
+        rt.click((100, 152), "entry")
+    elif action == "swipe":
+        rt.swipe((100, 152), (130, 180), 80, "scroll")
+    else:
+        rt.back()
+    if backend == "pc":
+        assert rig.posts.called and not rig.sent
+        assert rig.pc._test_capture.call_count == 1
+    else:
+        assert len(rig.sent) == 1 and not rig.posts.called
+        assert len(rig.reads) == 1
 
 
 @pytest.mark.parametrize("change", ["stop", "reuse", "pid", "stable"])
@@ -297,8 +313,12 @@ def test_double_tap_rechecks_without_refreshing_the_frame(rig, backend, monkeypa
     now += 0.15
     rt.click((100, 100), "node_2", content_pixels=True)
     now += 4.90
-    with pytest.raises(SceneEvidenceUnconfirmed, match="过期"):
-        rt.click((100, 152), "expired")
+    if backend == "pc":
+        rig.owner["started"] += 1
+    else:
+        rig.device["transport"] += 1
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        rt.click((100, 152), "changed-target")
     if backend == "pc":
         assert rig.posts.call_count == 6 and rig.pc._test_capture.call_count == 1
     else:
@@ -308,7 +328,7 @@ def test_double_tap_rechecks_without_refreshing_the_frame(rig, backend, monkeypa
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 @pytest.mark.parametrize("delay", ["constructor", "recognition"])
-def test_default_lobby_hop_preserves_frame_freshness(
+def test_default_lobby_hop_tolerates_valid_slow_recognition(
     rig, backend, delay, actual_lobby_render, monkeypatch,
 ):
     # Advance the bound backends' clock deterministically; retain real OCR,
@@ -369,11 +389,6 @@ def test_default_lobby_hop_preserves_frame_freshness(
         return screen
 
     try:
-        if delay == "recognition":
-            with pytest.raises(SceneEvidenceUnconfirmed, match="过期"):
-                main._enter_mode(spec, None, navigator, rt, home)
-            assert not rig.posts.called and not rig.sent
-            return
         main._enter_mode(spec, None, navigator, rt, home)
         packed = (486 << 16) | 1818
         if backend == "pc":

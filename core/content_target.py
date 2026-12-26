@@ -1,4 +1,4 @@
-"""Fresh, one-use content snapshots; backend identity is checked again at dispatch."""
+"""Bind task input to its decision frame; explicit reviews use one-use timed snapshots."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -115,7 +115,7 @@ class ContentFrameSlot(Generic[_Target]):
 
     @contextmanager
     def task_action(self) -> Iterator[tuple[_Target, Callable[[], None]] | None]:
-        """Each action rechecks the source. A double tap shares only identity and age."""
+        """Recheck decision source and identity; elapsed time alone is not a task rejection."""
         source = self._source
         frame_ref = self._frame_ref
         expected = self._expected_frame
@@ -128,14 +128,13 @@ class ContentFrameSlot(Generic[_Target]):
             raise SceneEvidenceUnconfirmed("没有可用的任务截图，请重新判页")
         if expected is not None and (frame_ref is None or expected() is None or expected() is not frame_ref()):
             raise SceneEvidenceUnconfirmed("动作依据不是当前授权截图，请重新判页")
-        target, started = source
+        target, _started = source
         generation = self._generation
 
         def check() -> None:
             stop()
             if generation != self._generation:
                 raise SceneEvidenceUnconfirmed("输入期间已有其他取图或输入操作")
-            self.check_age(started)
 
         check()
         yield target, check

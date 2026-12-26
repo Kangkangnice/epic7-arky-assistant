@@ -115,6 +115,42 @@ def test_unknown_route_dropped_and_duplicates_collapsed(tmp_path: Path) -> None:
     assert loaded.selection == ("arena", "sanctuary")
 
 
+def test_retired_route_is_cleaned_from_old_session(tmp_path: Path) -> None:
+    path = _write(tmp_path / "session.json", {
+        "selection": ["survivor", "arena"],
+        "cycles": {"survivor": 3, "arena": 2},
+        "params": {"survivor": {"old": True}, "arena": {"opponent_source": "npc"}},
+    })
+    loaded = session.load(path)
+    assert loaded is not None
+    assert loaded.selection == ("arena",)
+    assert loaded.cycles == {"arena": 2}
+    assert loaded.params == {"arena": {"opponent_source": "npc"}}
+
+
+def test_both_retired_routes_removed_without_disturbing_current_tasks(tmp_path: Path):
+    path = _write(tmp_path / "session.json", {
+        "selection": ["survivor", "arena", "story_star", "story", "arena"],
+        "cycles": {"survivor": 3, "story_star": 1, "arena": 2},
+        "params": {
+            "survivor": {"old": True},
+            "story_star": {"stamina_enabled": True},
+            "arena": {"opponent_source": "npc"},
+            "story": {"stamina_enabled": False},
+        },
+        "last_run": {"at": "2026-12-01", "summary": "历史任务已完成", "exit_code": 0},
+    })
+    loaded = session.load(path)
+    assert loaded is not None
+    assert loaded.selection == ("arena", "story")
+    assert loaded.cycles == {"arena": 2}
+    assert loaded.params == {
+        "arena": {"opponent_source": "npc"},
+        "story": {"stamina_enabled": False},
+    }
+    assert loaded.last_run is not None and loaded.last_run.summary == "历史任务已完成"
+
+
 def test_cycles_out_of_range_fall_back_to_default(tmp_path: Path) -> None:
     editable = next(spec for spec in MODE_SPECS.values() if spec.cycles_editable)
     fixed = next(spec for spec in MODE_SPECS.values() if not spec.cycles_editable)

@@ -308,7 +308,7 @@ class TransitionStanceTests(unittest.TestCase):
         """打开开关的路线，必须真的**走得到**那段校验。
 
         这个开关只在 ``ModeRunnerBase.run()`` 里被读。``arena`` / ``expedition`` /
-        ``shop_refresh`` / ``survivor`` 是自带独立主循环的裸定义（``super()`` 0 次），
+        ``shop_refresh`` 是自带独立主循环的裸定义（``super()`` 0 次），
         给它们设这个属性**没人读** —— 既不拦也不报错，是个摆设。
 
         ⚠️ 2026-09-24 实测踩过：我一度把「动作没有 ``target_pages``」直接推成

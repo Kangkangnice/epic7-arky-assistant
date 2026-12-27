@@ -18,7 +18,7 @@ def state(*, style=0x16CF0000, outer=_DISPLAY, client=_CLIENT, monitor=_DISPLAY)
      Rect(-1920, 120, 1920, 1080), True),
     (Rect(-1920, 120, 1920, 1080), Rect(-1911, 158, 1902, 1033),
      Rect(-2560, 0, 2560, 1440), False),
-    (Rect(0, 0, 1280, 720), Rect(9, 38, 1262, 673), Rect(0, 0, 1920, 1080), False),
+    (Rect(0, 0, 1280, 720), Rect(9, 38, 1262, 673), Rect(0, 0, 1920, 1080), True),
     (Rect(0, 0, 1920, 1080), Rect(0, 0, 1920, 1080), Rect(0, 0, 1920, 1080), False),
     (Rect(0, 0, 1920, 1080), Rect(0, 0, 1920, 1033), Rect(0, 0, 1920, 1079), False),
     # Width-only limit (normal/125% equivalent physical frame sizes).
@@ -31,13 +31,30 @@ def state(*, style=0x16CF0000, outer=_DISPLAY, client=_CLIENT, monitor=_DISPLAY)
      Rect(0, 0, 2560, 1080), True),
     (Rect(0, 0, 1938, 1127), Rect(9, 38, 1920, 1080),
      Rect(0, 0, 2560, 1440), False),
-    # A short or displaced window is not evidence that the display clamps its frame.
+    # A physical decorated-frame limit remains when the game clamps the other axis.
     (Rect(0, 0, 1920, 1100), Rect(9, 38, 1902, 1053),
+     Rect(0, 0, 1920, 1200), True),
+    (Rect(0, 0, 1920, 1080), Rect(9, 38, 1902, 1033),
+     Rect(0, 0, 1920, 1200), True),
+    # A work-area or application limit can keep both axes below the monitor size.
+    (Rect(0, 0, 1900, 1080), Rect(9, 38, 1882, 1033),
+     Rect(0, 0, 1920, 1200), True),
+    (Rect(0, 0, 1920, 1080), Rect(9, 38, 1902, 1033),
+     Rect(0, 0, 2000, 1080), True),
+    (Rect(0, 0, 1900, 1040), Rect(9, 38, 1882, 993),
+     Rect(0, 0, 2000, 1080), True),
+    # If the monitor can hold the native decorated client, a game clamp is not a reason to convert.
+    (Rect(0, 0, 1900, 1040), Rect(9, 38, 1882, 993),
+     Rect(0, 0, 2560, 1440), False),
+    (Rect(0, 0, 1900, 1040), Rect(9, 38, 1882, 993),
+     Rect(0, 0, 1919, 1080), False),
+    # Oversized client or displaced window cannot qualify.
+    (Rect(0, 0, 1920, 1150), Rect(9, 38, 1902, 1103),
      Rect(0, 0, 1920, 1200), False),
     (Rect(-1, 0, 1920, 1127), Rect(8, 38, 1902, 1080),
      Rect(0, 0, 1920, 1200), False),
 ])
-def test_fallback_requires_actual_frame_clamping(outer, client, monitor, expected):
+def test_fallback_requires_physical_decorated_limit(outer, client, monitor, expected):
     assert can_convert_window(state(outer=outer, client=client, monitor=monitor)) is expected
 
 
@@ -466,11 +483,16 @@ def test_worker_preserves_approved_binding_for_an_ordinary_window(managed_window
     game._user32.PostMessageW.assert_not_called()
 
 
-@pytest.mark.parametrize("monitor", [
-    Rect(-1920, 120, 1920, 1200),
-    Rect(-2560, 120, 2560, 1080),
+@pytest.mark.parametrize("monitor,decorated_size_limit", [
+    (Rect(-1920, 120, 1920, 1200), None),
+    (Rect(-2560, 120, 2560, 1080), None),
+    (Rect(0, 0, 1920, 1200), (1920, 1080)),
+    (Rect(0, 0, 2000, 1080), (1920, 1080)),
+    (Rect(0, 0, 2000, 1080), (1900, 1040)),
 ])
-def test_single_axis_fit_preflight_runtime_refresh_and_restoration(managed_window, monkeypatch, monitor):
+def test_single_axis_fit_preflight_runtime_refresh_and_restoration(
+    managed_window, monkeypatch, monitor, decorated_size_limit,
+):
     from dataclasses import replace
 
     from auto_game_unified.desktop.preflight import run_preflight
@@ -479,6 +501,18 @@ def test_single_axis_fit_preflight_runtime_refresh_and_restoration(managed_windo
     binding = replace(game._binding(123), monitor=monitor)
     monkeypatch.setattr(game, "_binding", lambda _: binding)
     target = fitted_rect(monitor)
+    if decorated_size_limit is not None:
+        window.outer = Rect(187, 68, 1216, 721)
+        original_move = game._user32.SetWindowPos.side_effect
+
+        def limit_decorated_size(hwnd, stack, x, y, w, h, flags):
+            if window.style & 0x00C00000:
+                w = min(w, decorated_size_limit[0])
+                h = min(h, decorated_size_limit[1])
+            return original_move(hwnd, stack, x, y, w, h, flags)
+
+        game._user32.SetWindowPos.side_effect = limit_decorated_size
+        assert game._rect(123).size == (1198, 674)
 
     # First calibrate the physical 1920x1080 canvas, then force the existing
     # stale-canvas redraw path before permitting runtime use.

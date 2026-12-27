@@ -1,6 +1,6 @@
 # 亚卡助手使用手册
 
-本手册对应 v0.1.8。面向玩家的新版手册：[PC 端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/RJSywG3M0iL9UVkFf8HcOSiKn0f)　·　[模拟器端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/AqF9wl2LZieKePkaIJBcWClWnSc)。以下保留仓库内的技术说明及既有章节链接。
+本手册对应 v0.1.9。面向玩家的新版手册：[PC 端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/RJSywG3M0iL9UVkFf8HcOSiKn0f)　·　[模拟器端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/AqF9wl2LZieKePkaIJBcWClWnSc)。以下保留仓库内的技术说明及既有章节链接。
 
 ## 一、使用前准备
 
@@ -14,6 +14,8 @@ PC 客户端与安卓模拟器共用 [最新版 Windows x64 免安装版 ZIP](ht
 更新前请停止任务、退出助手，保留旧包和原设置。默认数据目录为 `%LOCALAPPDATA%\ArkyAssistant`，早期用户若仍在使用 `%LOCALAPPDATA%\Epic7AutoAssistant`，请备份实际使用的目录。
 
 已安装带更新功能的 v0.1.6 及以上版本：正式发行后，在「任务中心 → 检查更新」确认安装新版。没有更新入口的旧包需下载新版 ZIP 解压到新目录。
+
+v0.1.9 及以上版本先从 GitHub 确认正式发行版本和原始 SHA-256/大小，优先从 [CNB 国内镜像](https://cnb.cool/Kangkangnice/epic7-arky-assistant/-/releases) 下载同名完整安装包。CNB 下载失败、超时或校验不一致时回退 GitHub；未经同一份 GitHub 元数据校验的包不会替换本机程序。若 GitHub 的版本查询接口不可访问（或尚使用 v0.1.8 及更早版本），可在 CNB 的正式发行页手动选择、核对版本并下载 ZIP，解压到新的文件夹。
 
 升级后先核对任务次数、生命之叶上限和竞技场购旗方式，再重新检测环境。确认设置和连接都正常后再开始任务。若新版启动异常，先退出新版并保留诊断包。可从保留的旧目录启动并复核设置。不要同时运行两份助手。
 

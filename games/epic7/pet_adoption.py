@@ -28,7 +28,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.recognition_trace import trace_reference_window
+from auto_game_unified.core.recognition_trace import trace_content_search
 from auto_game_unified.core.matcher import (
     InvalidVisualMeasurement,
     Match,
@@ -48,7 +48,6 @@ from auto_game_unified.core.runtime import (
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.pet_adoption import (
     COOLDOWN_ROW_COUNT,
-    REFERENCE_SIZE,
     build_pet_adoption_evidence,
     cooldown_rows,
 )
@@ -118,13 +117,13 @@ SUPPLY_ROW = ShopRowLayout(
     price=None,
     currency=(1488, -37),
 )
-SHOP_SCROLL_START = (1400, 900)
-SHOP_SCROLL_END = (1400, 400)
+SHOP_SCROLL_START = (1400, 848)
+SHOP_SCROLL_END = (1400, 348)
 SHOP_SCROLL_DURATION_MS = 600
 MAX_SHOP_SCROLLS = 3
 
 # 商品名中心 -> 该行绿色「购买」按钮的偏移（亮态帧三行标定）：
-# (1115,587)->(1647,627)、(1119,804)->(1647,844)、(1114,1022)->(1647,1062)，
+# (1115,535)->(1647,575)、(1119,752)->(1647,792)、(1114,970)->(1647,1010)，
 # 三行一致的 (531, 40)，纵向抖动 ±1。
 SHOP_BUY_DX = 531
 SHOP_BUY_DY = 40
@@ -211,7 +210,6 @@ class PetAdoptionStateMachine:
     把一次点击记成两次。
     """
 
-    _REFERENCE_SIZE = REFERENCE_SIZE
 
     def __init__(
         self,
@@ -220,9 +218,7 @@ class PetAdoptionStateMachine:
         initial_state: PetAdoptionState = PetAdoptionState.HOUSE,
         buy_food: bool = False,
         buy_toys: bool = False,
-        content_pixels: bool = False,
     ) -> None:
-        self._content_pixels = content_pixels
         self.templates = (
             build_pet_adoption_templates(templates)
             if is_template_root(templates)
@@ -263,7 +259,7 @@ class PetAdoptionStateMachine:
             for relative in atom.alt_template_paths
         ))
         with self._search_window(screen, atom.region) as (pixels, box, size):
-            local = replace(atom, region=box, reference_size=size, prefer_content_view=False) if self._content_pixels else atom
+            local = replace(atom, region=box, reference_size=size, prefer_content_view=False)
             reading = read_profile_group(pixels, local, templates)
             if reading.truth is EvidenceTruth.ABSENT and local.title_literal:
                 match = confirm_text_template(
@@ -272,45 +268,37 @@ class PetAdoptionStateMachine:
                 )
                 if match is not None:
                     reading = replace(reading, truth=EvidenceTruth.PRESENT, candidate=match, selected_index=0)
-        if self._content_pixels and reading.candidate is not None:
-            match = self._reference_match(reading.candidate, atom.region)
-            if frame_geometry.to_render_point(match.center) is None:
+        if reading.candidate is not None:
+            match = self._screen_match(reading.candidate, atom.region)
+            if not frame_geometry.is_content_point(match.center):
                 return NativeGroupReading(EvidenceTruth.UNKNOWN, None, None, "match_outside_content")
             reading = replace(reading, candidate=match)
         return reading
 
     @contextmanager
     def _search_window(self, screen: np.ndarray, region: tuple[int, int, int, int]):
-        if not self._content_pixels:
-            yield screen, region, self._REFERENCE_SIZE
-            return
-        with trace_reference_window(screen, screen, region) as pixels:
+        with trace_content_search(screen, frame_geometry.ContentSearchRegion(region)) as pixels:
             size = (pixels.shape[1], pixels.shape[0])
             yield pixels, (0, 0, *size), size
 
     @staticmethod
-    def _reference_match(match: Match, box: tuple[int, int, int, int]) -> Match:
-        x, y, _, _ = frame_geometry.visible_reference_region(box)
+    def _screen_match(match: Match, box: tuple[int, int, int, int]) -> Match:
+        x, y, _, _ = box
         return replace(match, center=(match.center[0] + x, match.center[1] + y))
 
     def _buy_button_highlight(self, screen: np.ndarray, point: tuple[int, int]) -> bool:
-        if not self._content_pixels:
-            return button_highlight_visible(screen, point, self._REFERENCE_SIZE)
         x, y = point
         region = (x - 42, y, 84, 38)
-        content = frame_geometry.clip_legacy_region_to_render(region)
-        if content is None or content[2:] != region[2:]:
+        if not (0 <= x - 42 and x + 42 <= 1920 and 0 <= y and y + 38 <= 1080):
             raise InvalidVisualMeasurement("宠物商店购买按钮色带不在原图内")
-        with trace_reference_window(screen, screen, region) as pixels:
+        with trace_content_search(screen, frame_geometry.ContentSearchRegion(region)) as pixels:
             return button_highlight_visible(pixels, (42, 0), (84, 38))
 
     def _read_supply_row(self, screen: np.ndarray, row_y: int) -> ShopRow | None:
-        if self._content_pixels:
-            return read_shop_row(screen, row_y, SUPPLY_ROW, content_pixels=True)
         return read_shop_row(screen, row_y, SUPPLY_ROW)
 
     def original_closeout_page(self, screen: np.ndarray) -> str | None:
-        if self._content_pixels and self.completed_cycles and self.observe_page(screen) is PetAdoptionState.SHOP:
+        if self.completed_cycles and self.observe_page(screen) is PetAdoptionState.SHOP:
             return state_label(PetAdoptionState.SHOP)
         return None
 
@@ -346,8 +334,6 @@ class PetAdoptionStateMachine:
             return cooldown_rows(
                 screen,
                 self.templates.shop_cooldown,
-                reference_size=self._REFERENCE_SIZE,
-                **({"content_pixels": True} if self._content_pixels else {}),
             )
         except (InvalidVisualMeasurement, cv2.error):
             return []
@@ -362,14 +348,13 @@ class PetAdoptionStateMachine:
             # 商品名不参与同行证明：行位置、邻行、货币和配额已足够绑定。
             if quote.debited(
                 screen, replace(after, name=quote.name, price=quote.price),
-                content_pixels=self._content_pixels,
             ):
                 return True
         return self._row_bought_out(screen, quote)
 
     def _row_bought_out(self, screen: np.ndarray, quote: ShopRow) -> bool:
         """整行买空：位置没滚动，这一行有冷却文字，或右侧「购买」按钮变灰。"""
-        if not quote.stable_neighbors(screen, content_pixels=self._content_pixels):
+        if not quote.stable_neighbors(screen):
             return False
         if any(
             abs(match.center[1] - quote.y) <= SHOP_ROW_TOLERANCE
@@ -381,13 +366,9 @@ class PetAdoptionStateMachine:
     # ---- 动作构造 ----
 
     def _capture_point(self, point: tuple[int, int]) -> tuple[int, int]:
-        """把参考坐标动作点收口到当前坐标域；原图模式越界即拒绝下发。"""
-        if not self._content_pixels:
-            return point
-        physical = frame_geometry.to_render_point(point)
-        if physical is None:
+        if not frame_geometry.is_content_point(point):
             raise ValueError("宠物领养动作点落在游戏内容之外")
-        return physical
+        return point
 
     def _action(
         self,
@@ -406,7 +387,7 @@ class PetAdoptionStateMachine:
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
             reason=reason,
-            content_pixels=self._content_pixels,
+            content_pixels=True,
         )
 
     # ---- 各页决策 ----
@@ -446,8 +427,8 @@ class PetAdoptionStateMachine:
             hint = self.templates.evidence.atom("free_adopt_hint")
             with self._search_window(screen, hint.region) as (pixels, box, size):
                 free_hint = find_exact_text(pixels, box, "可免费领养1/1！", size)
-            if free_hint is not None and self._content_pixels:
-                free_hint = self._reference_match(free_hint, hint.region)
+            if free_hint is not None:
+                free_hint = self._screen_match(free_hint, hint.region)
 
         if free_text is not None and free_hint is not None:
             self.adopt_checked = True
@@ -523,7 +504,7 @@ class PetAdoptionStateMachine:
             return self._action(
                 "scroll-shop",
                 # 空点：落在商店左下的说明文字上，不压任何「购买」按钮。
-                point=(700, 1030),
+                point=(700, 978),
                 source_page=state_label(PetAdoptionState.SHOP),
                 in_page_evidence="列表整体上移，三件宠物用品进入视口",
                 reason=(
@@ -591,10 +572,9 @@ class PetAdoptionStateMachine:
                     atom, pixels, getattr(self.templates, atom), evidence.threshold,
                     region=box, reference_size=size, min_gap=SHOP_ROW_TOLERANCE,
                     max_matches=expected_rows, text=evidence.text_fallback,
-                    prefer_content_view=not self._content_pixels,
+                    prefer_content_view=False,
                 )
-            if self._content_pixels:
-                scan = replace(scan, matches=tuple(self._reference_match(m, evidence.region) for m in scan.matches))
+            scan = replace(scan, matches=tuple(self._screen_match(m, evidence.region) for m in scan.matches))
             if scan.rejection is not None:
                 raise InvalidVisualMeasurement(f"Pet supply row {key}: {scan.rejection}")
             if len(scan.matches) < expected_rows:
@@ -611,10 +591,7 @@ class PetAdoptionStateMachine:
                     int(name_match.center[0]) + SHOP_BUY_DX,
                     row_y + SHOP_BUY_DY,
                 )
-                if self._content_pixels:
-                    if frame_geometry.to_render_point(point) is None:
-                        continue
-                elif not (0 <= point[0] < width and 0 <= point[1] < height):
+                if not (0 <= point[0] < width and 0 <= point[1] < height):
                     continue
                 if self._row_sold_out(screen, row_y, point, cooldowns):
                     continue
@@ -649,15 +626,14 @@ class PetAdoptionStateMachine:
         key, _row_y = self.pending_buy
         label = "一般饲料" if key == "food" else "宠物玩具"
         quote = self.pending_quote
-        redesigned = buy.center[1] > 860
+        redesigned = buy.center[1] > 808
         # 单价不参与授权：同行商品、货币与授权数量已足以绑定这一单。
         if quote is None or not quote.authorizes(
             screen,
-            name=(955, 495 if redesigned else 550, 300, 52),
+            name=(955, 443 if redesigned else 498, 300, 52),
             price=None,
-            currency=(922, 938) if redesigned else (942, 816),
-            quantity=(894, 658, 134, 85) if redesigned else None,
-            content_pixels=self._content_pixels,
+            currency=(922, 886) if redesigned else (942, 764),
+            quantity=(894, 606, 134, 85) if redesigned else None,
         ):
             raise ShopScanUnconfirmed(f"「{label}」确认框与同行商品、货币或授权数量不一致")
         return self._action(
@@ -880,13 +856,12 @@ class PetAdoptionRunner(ModeRunnerBase):
             if purchase not in self.machine.submitted_rows:
                 self.machine.submitted_rows.append(purchase)
         if action.name == "scroll-shop":
-            raw = self.machine._content_pixels
             self.runtime.swipe(
                 self.machine._capture_point(SHOP_SCROLL_START),
                 self.machine._capture_point(SHOP_SCROLL_END),
                 SHOP_SCROLL_DURATION_MS,
                 "pet-shop-scroll",
-                **({"content_pixels": True} if raw else {}),
+                content_pixels=True,
             )
 
     def _log_cycle_completed(self) -> None:

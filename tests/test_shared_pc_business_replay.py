@@ -606,7 +606,7 @@ def _replay_sanctuary(monkeypatch, tmp_path, backend, *, raw_landscape_capture=F
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_pet_adoption_default_no_purchase_receipt_and_closeout(monkeypatch, tmp_path, backend):
-    _replay_pet_adoption(monkeypatch, tmp_path, backend, raw=False)
+    _replay_pet_adoption(monkeypatch, tmp_path, backend, raw=None)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

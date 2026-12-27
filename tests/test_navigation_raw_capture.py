@@ -149,14 +149,11 @@ def test_original_archive_page_literals_and_story_button_match_legacy(templates,
     ],
 )
 def test_original_pet_house_requires_title_and_button_on_real_archive(templates, name, pet_house):
-    old = read_rgb_fixture(ROOT / "tests" / "fixtures" / "epic7_pet_adoption" / f"{name}.png")
-    new = frame_geometry.render_view(old).copy()
-    legacy, _ = _navigator(templates, lambda: old, raw=False)
-    raw, _ = _navigator(templates, lambda: new, raw=True)
-    expected, actual = legacy.observe(old), raw.observe(new)
-    assert (expected.name == "pet_house") is pet_house
-    assert actual.name == expected.name
-    assert actual.confidence == pytest.approx(expected.confidence, abs=1e-6)
+    frame = read_rgb_fixture(ROOT / "tests" / "fixtures" / "epic7_pet_adoption" / f"{name}.png")
+    raw, click = _navigator(templates, lambda: frame, raw=True)
+    actual = raw.observe(frame)
+    assert (actual.name == "pet_house") is pet_house
+    click.assert_not_called()
 
 
 @pytest.mark.parametrize(

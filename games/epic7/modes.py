@@ -500,13 +500,12 @@ def _build_achievement(
 
 
 def _build_pet_adoption(
-    template_root: Path, state: str, *, content_pixels: bool = False,
+    template_root: Path, state: str,
 ) -> PetAdoptionStateMachine:
     # 与成就同构：模板在 templates/pet_adoption，工厂吃总根由构建器自己拼。
     return PetAdoptionStateMachine(
         build_pet_adoption_templates(template_root),
         initial_state=PetAdoptionState(state),
-        content_pixels=content_pixels,
     )
 
 
@@ -1597,7 +1596,7 @@ MODE_SPECS = {
             if state is not PetAdoptionState.FINISHED
         ),
         build_machine=_build_pet_adoption,
-        build_content_machine=partial(_build_pet_adoption, content_pixels=True),
+        build_content_machine=_build_pet_adoption,
         original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=PetAdoptionRunner,
         # 每天免费领养一次、商店用品按周刷新，跑一遍就够，不给用户选次数。

@@ -20,7 +20,6 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import (
@@ -36,6 +35,7 @@ from auto_game_unified.games.epic7.pet_adoption import (
     PetAdoptionRunner,
     PetAdoptionState,
     PetAdoptionStateMachine,
+    state_label,
     build_pet_adoption_templates,
     detect_resume_point,
 )
@@ -53,7 +53,7 @@ def load(name: str) -> np.ndarray:
 
     data = (FIXTURES / f"{name}.png").read_bytes()
     bgr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)[:1132, :1982]
+    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
 
 @pytest.fixture(scope="module")
@@ -120,7 +120,7 @@ def test_live_house_is_accepted_by_navigation_and_route(templates, backend):
         resume = detect_resume_point(m, screen)
         assert resume is not None and resume.entry == "pet_house"
         action = m.next_action(screen)
-        assert (action.name, action.point) == ("open-adopt", (1341, 1056))
+        assert (action.name, action.point) == ("open-adopt", (1341, 1004))
         inspection = inspect_profile(screen, m.templates.evidence, m.templates.evidence.template_root)
         assert inspection.pages["pet_adoption.house"] is EvidenceState.SAFE
 
@@ -164,10 +164,10 @@ def test_full_round_action_sequence_and_points(templates):
         action = m.next_action(load(name))
         actions.append(None if action is None else (action.name, action.point))
     assert actions == [
-        ("open-adopt", (1341, 1056)),
-        ("close-adopt", (992, 1090)),
-        ("open-shop", (205, 1051)),
-        ("scroll-shop", (700, 1030)),
+        ("open-adopt", (1341, 1004)),
+        ("close-adopt", (992, 1038)),
+        ("open-shop", (205, 999)),
+        ("scroll-shop", (700, 978)),
         None,
     ]
     assert m.completed_cycles == 1
@@ -214,7 +214,7 @@ def test_preview_does_not_advance_progress(templates):
 def test_unknown_adopt_popup_stops_without_any_click(templates):
     """三条证据互相矛盾（只抹掉券图标）：安全停止，绝不点任何领养按钮。"""
     frame = load("adopt_popup_paid").copy()
-    frame[935:1003, 565:627] = 0
+    frame[883:951, 565:627] = 0
     m = machine(templates)
     with pytest.raises(UnrecognizedScreen, match="三条证据对不上"):
         m.next_action(frame)
@@ -228,7 +228,7 @@ def test_mixed_free_evidence_stops_instead_of_guessing(templates):
     猜错就是花券或者白丢。
     """
     frame = load("adopt_popup_free").copy()
-    frame[868:920, 700:866] = 0
+    frame[816:868, 700:866] = 0
     m = machine(templates)
     with pytest.raises(UnrecognizedScreen, match="三条证据对不上"):
         m.next_action(frame)
@@ -237,7 +237,7 @@ def test_mixed_free_evidence_stops_instead_of_guessing(templates):
 def test_black_frame_does_not_produce_a_click(templates):
     m = machine(templates)
     with pytest.raises(UnrecognizedScreen):
-        m.next_action(np.zeros((1132, 1982, 3), dtype=np.uint8))
+        m.next_action(np.zeros((1080, 1920, 3), dtype=np.uint8))
 
 
 def test_paid_state_never_clicks_a_ticket_button(templates):
@@ -245,7 +245,7 @@ def test_paid_state_never_clicks_a_ticket_button(templates):
     m = machine(templates)
     action = m.next_action(load("adopt_popup_paid"))
     assert action.name == "close-adopt"
-    assert action.point == (992, 1090)
+    assert action.point == (992, 1038)
     assert "不执行付费领养；选择底部「点击关闭」" in action.reason
 
 
@@ -255,7 +255,7 @@ def test_free_state_adopts_without_spending_anything(templates):
     action = m.next_action(load("adopt_popup_free"))
     assert action.name == "adopt-free"
     assert action.target_pages == ("领养结果",)
-    assert action.point == (640, 965)
+    assert action.point == (640, 913)
     assert m.adopt_checked is True
 
 
@@ -266,7 +266,7 @@ def test_result_popup_only_closes_never_adopts_again(templates):
     assert action.name == "dismiss-result"
     # 关掉结果弹窗露出的是下面的领养弹窗（2026-11-16 实跑实测），不是小屋。
     assert action.target_pages == ("领养宠物",)
-    assert action.point == (992, 1090)
+    assert action.point == (992, 1038)
     assert "再领养一次" in action.reason
 
 
@@ -276,7 +276,7 @@ def test_bright_row_opens_the_purchase_dialog(templates):
     action = m.next_action(load("shop_bottom_bright"))
     assert action.name == "open-purchase"
     assert action.target_pages == ("购买确认",)
-    assert 0 <= action.point[0] < 1982 and 0 <= action.point[1] < 1132
+    assert 0 <= action.point[0] < 1920 and 0 <= action.point[1] < 1080
     assert "一般饲料" in action.reason
     assert m.pending_buy is not None and m.pending_buy[0] == "food"
 
@@ -288,13 +288,13 @@ def test_purchase_dialog_confirms_on_the_green_button(templates):
     action = m.next_action(load("purchase_modal"))
     assert action.name == "confirm-purchase"
     assert action.target_pages == ("宠物商店",)
-    # 落点必须在绿色「购买」二字里：2026-11-17 真机诊断帧实测中心 (1227, 801)。
+    # 落点必须在绿色「购买」二字里：2026-11-17 真机诊断帧实测中心 (1227, 749)。
     # 旧断言按 y 900..980 写，是自造的坐标，真机按钮根本不在那儿。
-    assert 1180 <= action.point[0] <= 1300 and 760 <= action.point[1] <= 850, action.point
+    assert 1180 <= action.point[0] <= 1300 and 708 <= action.point[1] <= 798, action.point
     # 2026-12-05：点绿「购买」只算提交一次，回店核对配额变化后才计入已买。
     assert m.bought_rows == []
     assert m.receipt_buy is None
-    assert m.pending_buy == ("food", 587)
+    assert m.pending_buy == ("food", 535)
 
 
 def test_redesigned_purchase_dialog_confirms_on_the_moved_button(templates):
@@ -304,7 +304,7 @@ def test_redesigned_purchase_dialog_confirms_on_the_moved_button(templates):
     action = m.next_action(load("purchase_modal_v2"))
     assert action.name == "confirm-purchase"
     assert action.target_pages == ("宠物商店",)
-    assert 1180 <= action.point[0] <= 1300 and 890 <= action.point[1] <= 950, action.point
+    assert 1180 <= action.point[0] <= 1300 and 838 <= action.point[1] <= 898, action.point
 
 
 def test_toy_dialog_confirms_when_single_digit_price_is_unreadable(templates):
@@ -315,7 +315,7 @@ def test_toy_dialog_confirms_when_single_digit_price_is_unreadable(templates):
     action = m.next_action(load("purchase_modal_toy_live_20261210"))
     assert action.name == "confirm-purchase"
     assert action.target_pages == ("宠物商店",)
-    assert 1180 <= action.point[0] <= 1300 and 760 <= action.point[1] <= 850, action.point
+    assert 1180 <= action.point[0] <= 1300 and 708 <= action.point[1] <= 798, action.point
 
 
 def test_other_routes_purchase_dialog_is_not_a_pet_purchase(templates):
@@ -337,7 +337,7 @@ def test_other_routes_purchase_dialog_is_not_a_pet_purchase(templates):
     data = path.read_bytes()
     bgr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     frame = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    assert machine(templates, content_pixels=True).observe_page(frame) is None
+    assert machine(templates).observe_page(frame) is None
 
 
 def test_purchase_dialog_without_a_pending_buy_stops(templates):
@@ -372,18 +372,18 @@ def test_switches_off_means_no_click_on_bright_rows(templates):
 def test_same_row_is_never_bought_twice_in_one_cycle(templates):
     """同一行一轮只买一次：饲料买完仍是 2/3 亮态，不许在同一行回购。"""
     m = machine(templates, buy_food=True)
-    m.bought_rows.append(("food", 587))
+    m.bought_rows.append(("food", 535))
     assert m.next_action(load("shop_bottom_bright")) is None
 
 
 def test_both_toy_rows_get_their_own_purchase(templates):
     """两行宠物玩具是两种商品：买掉第一行之后，第二行照样要买。"""
     m = machine(templates, buy_toys=True)
-    m.bought_rows.append(("toys", 805))
+    m.bought_rows.append(("toys", 753))
     action = m.next_action(load("shop_bottom_bright"))
     assert action.name == "open-purchase"
     # 第二行玩具的按钮在画面更下方（名字 1023 + 40）。
-    assert abs(action.point[1] - 1063) <= 8, action.point
+    assert abs(action.point[1] - 1011) <= 8, action.point
 
 
 def test_toys_buy_the_topmost_bright_row(templates):
@@ -391,8 +391,8 @@ def test_toys_buy_the_topmost_bright_row(templates):
     m = machine(templates, buy_toys=True)
     action = m.next_action(load("shop_bottom_bright"))
     assert action.name == "open-purchase"
-    assert m.pending_buy == ("toys", 805)
-    assert abs(action.point[0] - 1651) <= 6 and abs(action.point[1] - 845) <= 6, action.point
+    assert m.pending_buy == ("toys", 753)
+    assert abs(action.point[0] - 1651) <= 6 and abs(action.point[1] - 793) <= 6, action.point
 
 
 def test_row_still_looks_buyable_after_one_purchase(templates):
@@ -402,7 +402,7 @@ def test_row_still_looks_buyable_after_one_purchase(templates):
     assert m.next_action(load("purchase_done")).name == "open-purchase"
 
 
-def replay_purchase(templates, wait_frames, *, buy_food=True, buy_toys=False, modal=None, raw=False):
+def replay_purchase(templates, wait_frames, *, buy_food=True, buy_toys=False, modal=None):
     bright = load("shop_bottom_bright")
     modal = load("purchase_modal") if modal is None else modal
     captures = iter([bright, bright, modal, modal, *wait_frames])
@@ -417,14 +417,14 @@ def replay_purchase(templates, wait_frames, *, buy_food=True, buy_toys=False, mo
         if isinstance(current, Exception):
             raise current
         last = current
-        return frame_geometry.render_view(current) if raw else current
+        return current
 
     runtime = Runtime(
         capture, lambda point: actions.append(point), monotonic=lambda: elapsed,
-        raw_landscape_capture=raw,
-        landscape_input_is_content=raw,
+        raw_landscape_capture=True,
+        landscape_input_is_content=True,
     )
-    m = machine(templates, content_pixels=raw)
+    m = machine(templates)
     runner = PetAdoptionRunner(
         m, runtime, sleep=lambda _: None, poll_seconds=0.0,
         buy_food=buy_food, buy_toys=buy_toys,
@@ -432,18 +432,17 @@ def replay_purchase(templates, wait_frames, *, buy_food=True, buy_toys=False, mo
     return m, runner, actions
 
 
-@pytest.mark.parametrize("raw", [False, True], ids=["reference", "original"])
-def test_purchase_counts_only_after_the_row_quota_text_changes(templates, raw):
+def test_purchase_counts_only_after_the_row_quota_text_changes(templates):
     bright, modal, done = (load(name) for name in (
         "shop_bottom_bright", "purchase_modal", "purchase_done",
     ))
     m, runner, actions = replay_purchase(templates, [
         modal, bright, done, done, done, done,
-    ], raw=raw)
+    ])
 
     assert runner.run(max_cycles=1) == 1
     assert len(actions) == 2
-    assert m.bought_rows == m.submitted_rows == [("food", 587)]
+    assert m.bought_rows == m.submitted_rows == [("food", 535)]
     assert m.receipt_buy is None
     assert "一般饲料 1 件" in runner.route_note()
 
@@ -453,7 +452,7 @@ def test_greyed_out_row_counts_as_purchased(templates):
     bright = load("shop_bottom_bright")
     cooldown = load("shop_bottom_weekly_cooldown")
     m = machine(templates)
-    quote = read_shop_row(bright, 587, SUPPLY_ROW)
+    quote = read_shop_row(bright, 535, SUPPLY_ROW)
     assert quote is not None and quote.name == "一般饲料"
     m.pending_quote = quote
 
@@ -466,7 +465,7 @@ def test_greyed_out_row_counts_as_purchased_by_gray_button(templates):
     bright = load("shop_bottom_bright")
     grey = load("shop_bottom_weekly_cooldown")
     m = machine(bad)
-    quote = read_shop_row(bright, 587, SUPPLY_ROW)
+    quote = read_shop_row(bright, 535, SUPPLY_ROW)
     assert quote is not None
     m.pending_quote = quote
 
@@ -477,16 +476,15 @@ def test_bright_row_is_not_mistaken_for_greyed_out(templates):
     """同行还亮着（没买到）时不得被当成变灰买成，否则漏买会被记成买过。"""
     bright = load("shop_bottom_bright")
     m = machine(templates)
-    quote = read_shop_row(bright, 587, SUPPLY_ROW)
+    quote = read_shop_row(bright, 535, SUPPLY_ROW)
     assert quote is not None
     m.pending_quote = quote
 
     assert not m._verify_purchase_receipt(bright)
 
 
-@pytest.mark.parametrize("raw", [False, True], ids=["reference", "original"])
 @pytest.mark.parametrize("change", ["unchanged", "left", "neighbor"])
-def test_same_quota_frame_waits_for_receipt_then_times_out(templates, change, raw):
+def test_same_quota_frame_waits_for_receipt_then_times_out(templates, change):
     """确认框已关、同行配额却没扣：不重买、不重发，按「待确认」收尾。
 
     入口/出口标志已表明这一下发出过，但配额读数不支持入账 ⇒ 等回执；
@@ -495,18 +493,18 @@ def test_same_quota_frame_waits_for_receipt_then_times_out(templates, change, ra
     bright = load("shop_bottom_bright")
     changed = bright.copy()
     if change == "left":
-        changed[568:599, 805:905] = 255 - changed[568:599, 805:905]
+        changed[516:547, 805:905] = 255 - changed[516:547, 805:905]
     elif change == "neighbor":
-        changed[824:872, 1480:1564] = load("shop_bottom")[824:872, 1480:1564]
-    m, runner, actions = replay_purchase(templates, [changed], raw=raw)
+        changed[772:820, 1480:1564] = load("shop_bottom")[772:820, 1480:1564]
+    m, runner, actions = replay_purchase(templates, [changed])
 
     with pytest.raises(PurchaseReceiptUnclear, match="请对账实际扣费"):
         runner.run(max_cycles=1)
 
     assert len(actions) == 2
     assert m.bought_rows == []
-    assert m.receipt_buy == ("food", 587)
-    assert m.submitted_rows == [("food", 587)]
+    assert m.receipt_buy == ("food", 535)
+    assert m.submitted_rows == [("food", 535)]
 
 
 def test_still_visible_purchase_modal_is_retried_by_the_public_path(templates):
@@ -521,7 +519,7 @@ def test_still_visible_purchase_modal_is_retried_by_the_public_path(templates):
     assert runner._action_retry_seconds("open-purchase") == 5.0
     assert runner._action_retry_seconds("scroll-shop") == 8.0
     assert m.bought_rows == []
-    assert m.receipt_buy == ("food", 587)
+    assert m.receipt_buy == ("food", 535)
 
 
 def test_runner_cannot_confirm_a_modal_for_another_item(templates):
@@ -627,12 +625,12 @@ def test_purchase_variants_share_production_and_diagnostic_verdict(templates):
 def test_invalid_purchase_variant_never_falls_through_to_shop(templates):
     bad = replace(templates, confirm_title_v2=np.full_like(templates.confirm_title_v2, 255))
     m = machine(bad, buy_food=True)
-    m.pending_buy = ("food", 587)
+    m.pending_buy = ("food", 535)
     screen = load("purchase_modal")
     assert m.observe_page(screen) is None
     with pytest.raises(UnrecognizedScreen):
         m.next_action(screen)
-    assert m.pending_buy == ("food", 587) and not m.bought_rows
+    assert m.pending_buy == ("food", 535) and not m.bought_rows
 
 
 def test_unknown_free_indicator_is_not_exhausted_free_allowance(templates):
@@ -671,7 +669,7 @@ def _blank_currency(screen: np.ndarray, row_y: int) -> np.ndarray:
 
 def test_unreadable_row_is_skipped_and_next_item_still_considered(templates):
     """饲料行读数不完整：只跳过这一行，继续看玩具，不因单行停整条路线。"""
-    screen = _blank_currency(load("shop_bottom_bright"), 587)
+    screen = _blank_currency(load("shop_bottom_bright"), 535)
     m = machine(templates, buy_food=True, buy_toys=True)
     action = m.next_action(screen)
     assert action.name == "open-purchase"
@@ -682,7 +680,7 @@ def test_unreadable_row_is_skipped_and_next_item_still_considered(templates):
 def test_all_unreadable_rows_finish_with_notes_instead_of_stopping(templates):
     """三行都读不出来：不抛异常、不误买，收工结论里逐行报「未购买」。"""
     screen = load("shop_bottom_bright")
-    for row_y in (587, 806, 1024):
+    for row_y in (535, 754, 972):
         screen = _blank_currency(screen, row_y)
     m = machine(templates, buy_food=True, buy_toys=True)
     assert m.next_action(screen) is None
@@ -700,9 +698,10 @@ _FREE_LIVE = PC_DIAGNOSTICS / "20261204_084904_037289_timeout_house.png"
 def _live_frame(path: Path) -> np.ndarray:
     import cv2
 
-    raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    from auto_game_unified.core.image_io import imread
+    raw = imread(str(path), cv2.IMREAD_COLOR)
     assert raw is not None, f"缺现场帧 {path}"
-    return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)[:1132, :1982]
+    return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
 
 
 @pytest.mark.skipif(not _FREE_LIVE.is_file(), reason="本机没有 2026-12-04 的 PC 领养弹窗帧")
@@ -720,14 +719,14 @@ def test_pc_free_popup_is_read_from_title_and_quota_text(templates):
 
     assert action.name == "adopt-free"
     # 落点在左按钮「免费」二字上，不是付费券、也不是十连。
-    assert 580 <= action.point[0] <= 900 and 920 <= action.point[1] <= 1020, action.point
+    assert 580 <= action.point[0] <= 900 and 868 <= action.point[1] <= 968, action.point
 
 
 @pytest.mark.skipif(not _FREE_LIVE.is_file(), reason="本机没有 2026-12-04 的 PC 领养弹窗帧")
 def test_pc_free_popup_stops_when_the_quota_text_disappears(templates):
     """反例：免费额度文案读不到时不点免费，按证据冲突停手。"""
     frame = _live_frame(_FREE_LIVE)
-    frame[850:930, 650:910] = 0
+    frame[798:878, 650:910] = 0
     m = machine(templates)
 
     with pytest.raises(UnrecognizedScreen):
@@ -749,7 +748,6 @@ def test_pc_free_popup_stops_when_the_quota_text_disappears(templates):
 def test_supply_content_view_preserves_route_decision_and_trace(
     templates, monkeypatch, backend, fixture, action_name,
 ):
-    from auto_game_unified.core import frame_geometry
     from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
     from auto_game_unified.games.epic7 import pet_adoption
 
@@ -776,7 +774,7 @@ def test_supply_content_view_preserves_route_decision_and_trace(
 
     monkeypatch.setattr(frame_geometry, "render_view", observe_render)
     actual = decide()
-    assert any(calls)
+    assert not calls
     monkeypatch.setattr(pet_adoption, "scan_repeated_with_fallback", old_scan)
     expected = decide()
     assert actual == expected
@@ -804,14 +802,14 @@ def test_shared_purchase_crop_preserves_real_row_decisions_and_diagnostics(
     from auto_game_unified.tests.test_labyrinth_stone import build_machine, frame
 
     screen = load(fixture) if route == "pet" else frame(fixture)
-    original = shop_purchase.crop_at_legacy_region
+    original = shop_purchase._patch
     uses = []
 
-    def observed(image, box):
+    def observed(image, box, **kwargs):
         uses.append((image is screen, box))
-        return original(image, box)
+        return original(image, box, **kwargs)
 
-    def legacy(image, box):
+    def legacy(image, box, **kwargs):
         x, y, w, h = box
         return image[y:y + h, x:x + w]
 
@@ -829,12 +827,12 @@ def test_shared_purchase_crop_preserves_real_row_decisions_and_diagnostics(
             assert action.name == "confirm-purchase"
         return action, trace.events
 
-    monkeypatch.setattr(shop_purchase, "crop_at_legacy_region", observed)
+    monkeypatch.setattr(shop_purchase, "_patch", observed)
     actual = run()
     # 已售罄的宠物用品可以在报价格之前结束，其他场景确认确实走了共用裁图。
     if fixture != "shop_bottom_weekly_cooldown":
         assert any(from_screen for from_screen, _ in uses)
-    monkeypatch.setattr(shop_purchase, "crop_at_legacy_region", legacy)
+    monkeypatch.setattr(shop_purchase, "_patch", legacy)
     assert actual == run()
 
 
@@ -854,21 +852,15 @@ def test_shared_purchase_crop_preserves_noncanonical_and_invalid_boxes():
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
-@pytest.mark.parametrize(("name", "expected"), [
-    ("adopt_popup_free", "adopt-free"),
-    ("adopt_popup_paid", "close-adopt"),
-    ("adopt_result", "dismiss-result"),
+@pytest.mark.parametrize(("name", "expected", "point", "target"), [
+    ("adopt_popup_free", "adopt-free", (640, 913), PetAdoptionState.ADOPT_RESULT),
+    ("adopt_popup_paid", "close-adopt", (992, 1038), PetAdoptionState.HOUSE),
+    ("adopt_result", "dismiss-result", (992, 1038), PetAdoptionState.ADOPT_POPUP),
 ])
-def test_raw_pet_adoption_keeps_free_and_paid_actions_separate(templates, backend, name, expected, monkeypatch):
-    def forbid(*_args):
-        pytest.fail("pet adoption must not recreate the old canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
-    frame = load(name)
+def test_raw_pet_adoption_keeps_free_and_paid_actions_separate(templates, backend, name, expected, point, target):
     with matching_backend(backend):
-        reference = machine(templates).next_action(frame)
-        original = machine(templates, content_pixels=True).next_action(frame_geometry.render_view(frame))
-    assert original.name == reference.name == expected
-    assert original.content_pixels is True
-    assert original.point == frame_geometry.to_render_point(reference.point)
-    assert original.target_pages == reference.target_pages
+        action = machine(templates).next_action(load(name))
+    assert action.name == expected
+    assert action.content_pixels is True
+    assert action.point == point
+    assert action.target_pages == (state_label(target),)

@@ -5,14 +5,14 @@
       "id": "pet-house",
       "route": "pet_adoption",
       "frame": "epic7_pet_adoption/house_pc_live_20261203.png",
-      "sha256": "a29c2be272e70a8a7e1f90dcaf8bc86636416eb8301a386161ad42d3a1d63d51",
+      "sha256": "e6287a6a584d57b72fcb634014ec90ddcc3b0dc461da504acf42e92d0466272e",
       "source_backend": "pc",
       "atom": "house_title",
       "literal": "宠物小屋",
       "role": "title",
       "expected_bounds": [
         95,
-        68,
+        16,
         165,
         62
       ]
@@ -21,14 +21,14 @@
       "id": "pet-adopt",
       "route": "pet_adoption",
       "frame": "epic7_pet_adoption/house_pc_live_20261203.png",
-      "sha256": "a29c2be272e70a8a7e1f90dcaf8bc86636416eb8301a386161ad42d3a1d63d51",
+      "sha256": "e6287a6a584d57b72fcb634014ec90ddcc3b0dc461da504acf42e92d0466272e",
       "source_backend": "pc",
       "atom": "house_adopt_button",
       "literal": "领养",
       "role": "button",
       "expected_bounds": [
         1305,
-        1015,
+        963,
         145,
         66
       ]
@@ -37,7 +37,7 @@
       "id": "pet-adopt-under-loading",
       "route": "pet_adoption",
       "frame": "epic7_pet_adoption/house_loading_pc_live_20261203.png",
-      "sha256": "95e4923a18a8fea30dc4e82c50cfa0808c0f941728f262d577f7e474f66ead11",
+      "sha256": "1ed27422bc48c0b2a4248c4bada7bf00a9273ed0d8e6464a607c441046b66c9d",
       "source_backend": "pc",
       "atom": "house_adopt_button",
       "literal": "领养",
@@ -48,7 +48,7 @@
       "id": "pet-shop-is-not-house",
       "route": "pet_adoption",
       "frame": "epic7_pet_adoption/shop_top.png",
-      "sha256": "d68a4c3f2353224c6bc9231b7f9ff7c819869aa0a74399f2a5e0a436dea5bd27",
+      "sha256": "2418c328135f73c10e0dd3c6e5ece810380f93b81713de49051f8aa6b3b95921",
       "source_backend": "unknown",
       "atom": "house_title",
       "literal": "宠物小屋",
@@ -59,14 +59,14 @@
       "id": "pet-shop-title",
       "route": "pet_adoption",
       "frame": "epic7_pet_adoption/shop_top.png",
-      "sha256": "d68a4c3f2353224c6bc9231b7f9ff7c819869aa0a74399f2a5e0a436dea5bd27",
+      "sha256": "2418c328135f73c10e0dd3c6e5ece810380f93b81713de49051f8aa6b3b95921",
       "source_backend": "unknown",
       "atom": "shop_title",
       "literal": "宠物商店",
       "role": "title",
       "expected_bounds": [
         95,
-        68,
+        16,
         170,
         63
       ]

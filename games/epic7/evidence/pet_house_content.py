@@ -13,7 +13,7 @@ from auto_game_unified.games.epic7.evidence.pet_adoption import HOUSE_ADOPT_BUTT
 
 
 def _anchor_score(render: np.ndarray, atom: AtomEvidence, template: np.ndarray) -> float | None:
-    region = ContentSearchRegion((60, 0, 240, 93) if atom is HOUSE_TITLE else (1150, 938, 380, 120))
+    region = ContentSearchRegion(atom.region)
     with trace_content_search(render, region) as pixels:
         size = pixels.shape[1], pixels.shape[0]
         local = replace(atom, region=(0, 0, *size), reference_size=size, prefer_content_view=False)

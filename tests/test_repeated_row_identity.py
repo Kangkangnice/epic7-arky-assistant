@@ -279,7 +279,7 @@ def test_pet_stops_when_a_cooldown_row_identity_is_unconfirmed(monkeypatch):
     image = frame_of(PET_FIXTURES, "shop_bottom")
     template = load_template(str(TEMPLATE_ROOT / "pet_adoption" / "shop_cooldown.png"))
     unconfirmed = scan_repeated_templates(
-        image, template, 0.80, region=(720, 200, 320, 920),
+        image, template, 0.80, region=(720, 148, 320, 920),
         reference_size=image.shape[1::-1], min_gap=120,
     ).matches
     monkeypatch.setattr(
@@ -383,7 +383,7 @@ def test_row_family_reads_content_without_changing_identity_or_trace(
     monkeypatch.setattr(frame_geometry, "render_view", read_content)
     actual = observe()
     assert len(actual[1]) >= 2
-    if route == "knights":
+    if route in {"knights", "pet"}:
         frame_geometry.require_render_frame(screen)
         assert not used
     else:

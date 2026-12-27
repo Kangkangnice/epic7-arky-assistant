@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.frame_geometry import (
-    LEGACY_TOP, clip_legacy_region_to_render, crop_at_legacy_region, require_render_frame,
+    LEGACY_TOP, clip_legacy_region_to_render, require_render_frame,
 )
 from auto_game_unified.core.matcher import best_match
 from auto_game_unified.core.recognition_trace import CONTENT_PIXELS, frame_id, record_observation, trace_reference_window
@@ -32,10 +32,14 @@ def _patch(screen: np.ndarray, box: Box, *, content_pixels: bool = False) -> np.
     x, y, w, h = box
     if x < 0 or y < 0 or x + w > screen.shape[1] or y + h > screen.shape[0]:
         return screen[:0, :0]
-    return crop_at_legacy_region(screen, box)
+    return screen[y:y + h, x:x + w]
 
 
 def _record_shop(name, method, result, *, frame, details, content_pixels, region=None, threshold=None):
+    if not content_pixels and frame.shape[:2] == (1080, 1920):
+        record_observation(name, method, result, frame=frame, region=region, threshold=threshold,
+                           details=details, coordinate_space=CONTENT_PIXELS)
+        return
     if not content_pixels:
         record_observation(name, method, result, frame=frame, region=region, threshold=threshold,
                            details=details)

@@ -18,7 +18,8 @@ from pathlib import Path
 
 import numpy as np
 
-from auto_game_unified.core.recognition_trace import trace_reference_window
+from auto_game_unified.core.frame_geometry import ContentSearchRegion
+from auto_game_unified.core.recognition_trace import trace_content_search
 
 from auto_game_unified.core.matcher import (
     MATCH_MODE_SMOOTH,
@@ -34,46 +35,46 @@ from auto_game_unified.games.epic7.evidence.common import (
     EvidenceProfile,
     PageEvidence,
 )
-REFERENCE_SIZE = (1982, 1132)
+REFERENCE_SIZE = (1920, 1080)
 DEFAULT_THRESHOLD = 0.80
 
 REGIONS: dict[str, tuple[int, int, int, int]] = {
     # 宠物小屋左上「宠物小屋」四字。
-    "house_title": (60, 45, 240, 100),
+    "house_title": (60, 0, 240, 93),
     # 宠物小屋底部绿色「领养」按钮（页面判据 + 点击目标）。
-    "house_adopt_button": (1150, 990, 380, 120),
+    "house_adopt_button": (1150, 938, 380, 120),
     # 宠物小屋左下蓝色「宠物商店」按钮（页面判据 + 点击目标）。
-    "house_shop_button": (20, 985, 370, 120),
+    "house_shop_button": (20, 933, 370, 120),
     # 领养弹窗「领养宠物」四字。
-    "adopt_modal_title": (290, 130, 240, 100),
+    "adopt_modal_title": (290, 78, 240, 100),
     # 领养弹窗左按钮上的紫色券图标 = 今日免费已用完的正向证据（只判不点）。
-    "paid_ticket_icon": (545, 910, 110, 110),
+    "paid_ticket_icon": (545, 858, 110, 110),
     # 领养弹窗底部「点击关闭」。
-    "adopt_modal_close": (850, 1040, 300, 80),
+    "adopt_modal_close": (850, 988, 300, 80),
     # 免费文字与额度提示为独立证据；券图标两态都有，不单独判断耗尽。
-    "free_adopt_text": (580, 920, 320, 100),
-    "free_adopt_hint": (650, 850, 260, 80),
+    "free_adopt_text": (580, 868, 320, 100),
+    "free_adopt_hint": (650, 798, 260, 80),
     # 领养结果弹窗顶部紫色横幅「领养结果」。
-    "adopt_result_title": (820, 160, 280, 90),
+    "adopt_result_title": (820, 108, 280, 90),
     # 商店左上「宠物商店」四字。
-    "shop_title": (60, 45, 240, 100),
+    "shop_title": (60, 0, 240, 93),
     # 底部用品区域须覆盖滚动位置变化；窄框偏移帧0.2797，宽框底部/偏移/未滑
     # 标定1.0000/0.9878/0.4242（阈0.80）。
-    "shop_supplies_section": (950, 200, 400, 900),
+    "shop_supplies_section": (950, 148, 400, 900),
     # 灰态冷却文字；三行共用一个宽区域逐行检出。模板只裁两态共有的「后可购买」
     # （日刷新「N小时后」/ 周用尽「N天后」前缀不同，见模块 docstring）。
     # 同理放宽到整列，避免滚动位置变化后漏检某几行。
-    "shop_cooldown": (720, 200, 320, 920),
+    "shop_cooldown": (720, 148, 320, 920),
     # 商品名定位用品行，避开也有购买按钮的领养券行；搜索区域覆盖滚动变化。
-    "supply_food_name": (1020, 500, 210, 620),
-    "supply_toy_name": (1020, 500, 210, 620),
+    "supply_food_name": (1020, 448, 210, 620),
+    "supply_toy_name": (1020, 448, 210, 620),
     # 购买确认须使用本路线正文；与企鹅数量弹窗外观不同。
-# 两种布局标题y242/287、问句337/392、购买按钮921/801，搜索区域同时覆盖。
+# 两种布局标题y190/235、问句285/340、购买按钮869/749，搜索区域同时覆盖。
 # 479帧扫描中共12张购买按钮过阈，均为通用确认控件，靠宠物商店底页排他。
-    "confirm_title": (780, 180, 420, 190),
-    "confirm_buy": (1140, 740, 180, 230),
+    "confirm_title": (780, 128, 420, 190),
+    "confirm_buy": (1140, 688, 180, 230),
     # 「确定要购买该商品吗？」固定提示，与标题一起证伪「相似但不同」的弹窗。
-    "confirm_question": (720, 280, 460, 180),
+    "confirm_question": (720, 228, 460, 180),
 }
 
 THRESHOLDS = {key: DEFAULT_THRESHOLD for key in REGIONS}
@@ -236,9 +237,6 @@ def build_pet_adoption_evidence(template_dir: Path) -> EvidenceProfile:
 def cooldown_rows(
     screen: np.ndarray,
     template: np.ndarray,
-    *,
-    reference_size: tuple[int, int] = REFERENCE_SIZE,
-    content_pixels: bool = False,
 ) -> list[Match]:
     """逐行检出「小时后可购买」，按 y 从小到大返回。
 
@@ -249,13 +247,12 @@ def cooldown_rows(
     ``InvalidVisualMeasurement``，由路线停止并留证，不视为可购买。
     """
     region = REGIONS["shop_cooldown"]
-    if content_pixels:
-        with trace_reference_window(screen, screen, region) as pixels:
-            size = (pixels.shape[1], pixels.shape[0])
-            matches = _scan_cooldowns(pixels, template, (0, 0, *size), size)
-        x, y = region[:2]
-        return [replace(m, center=(m.center[0] + x, m.center[1] + y)) for m in matches]
-    return _scan_cooldowns(screen, template, region, reference_size)
+    with trace_content_search(screen, ContentSearchRegion(region)) as pixels:
+        size = (pixels.shape[1], pixels.shape[0])
+        matches = _scan_cooldowns(pixels, template, (0, 0, *size), size)
+    x, y = region[:2]
+    return [replace(m, center=(m.center[0] + x, m.center[1] + y)) for m in matches]
+
 
 
 def _scan_cooldowns(screen, template, region, reference_size) -> list[Match]:
@@ -268,7 +265,7 @@ def _scan_cooldowns(screen, template, region, reference_size) -> list[Match]:
         region=region,
         reference_size=reference_size,
         min_gap=round(gap / scale_y),
-        max_matches=COOLDOWN_ROW_COUNT, prefer_content_view=True,
+        max_matches=COOLDOWN_ROW_COUNT, prefer_content_view=False,
     )
     if scan.rejection is not None:
         raise InvalidVisualMeasurement(f"Pet cooldown rows: {scan.rejection}")
@@ -277,7 +274,7 @@ def _scan_cooldowns(screen, template, region, reference_size) -> list[Match]:
         reference_size=reference_size, passed=scan.matches,
         probe_threshold=COOLDOWN_CANDIDATE_PROBE, min_gap=round(gap / scale_y),
         accept=COOLDOWN_ROW_LABEL, max_matches=COOLDOWN_ROW_COUNT,
-        prefer_content_view=True,
+        prefer_content_view=False,
     )
     if rows.rejection is not None:
         raise InvalidVisualMeasurement(f"Pet cooldown rows: {rows.rejection}")

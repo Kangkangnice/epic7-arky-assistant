@@ -150,7 +150,28 @@ def recorded_preflight(root: Path, backend: str, purpose: str,
                 brands = [key for key, (_, rules) in EMULATOR_BRANDS.items() if families.intersection(rules)]
                 if len(brands) == 1:
                     brand = brands[0]
-            return replace(report, detection_id=trace.detection_id, error_code=trace.error_code, brand=brand)
+            pc_client = report.pc_client
+            if backend == "pc":
+                clients = {e.get("client") for e in trace.events
+                           if e["event"] == "pc_window_candidate" and e.get("identity_admitted")
+                           and e.get("client") in {"steam", "stove"}}
+                if len(clients) == 1:
+                    pc_client = next(iter(clients))
+            # Match the admitted loopback endpoint with already-recorded vendor proof.
+            # Do not classify by port number or run additional ADB/host probes.
+            if backend == "emulator" and report.adb_connection is not None:
+                serial = report.adb_connection.serial
+                if serial.startswith("127.0.0.1:"):
+                    port = int(serial.rsplit(":", 1)[-1])
+                    families = {e.get("family") for e in trace.events
+                                if e["event"] == "adb_vendor_endpoint_evidence"
+                                and port in e.get("matched", [])}
+                    brands = [key for key, (_, rules) in EMULATOR_BRANDS.items()
+                              if families.intersection(rules)]
+                    if len(brands) == 1:
+                        brand = brands[0]
+            return replace(report, detection_id=trace.detection_id, error_code=trace.error_code,
+                           brand=brand, pc_client=pc_client)
         except Exception as error:
             trace.status = "exception"
             trace.error_code = "ENV-UNKNOWN"

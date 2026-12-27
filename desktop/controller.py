@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Mapping
 
 from auto_game_unified.core.adb_connection import AdbConnection
+from auto_game_unified.core import telemetry_poc
 from auto_game_unified.core.emulator_adb import COMMUNITY_PACKAGES, REGION_CN, REGION_OVERSEAS, REGION_UNKNOWN
 from auto_game_unified.core.pc_window import (
     PC_INPUT_BACKGROUND,
@@ -329,6 +330,7 @@ class DesktopController:
                 ),
                 params={mode: dict(values) for mode, values in self.options.items()},
                 countdown_reminder=self.countdown_reminder,
+                telemetry_context=telemetry_poc.request_context(self.selected_backend, self.preflight_report),
                 qqbot=dict(self.qqbot_env),
                 adb_connection=(getattr(self.preflight_report, "adb_connection", None)
                                 if self.selected_backend == "emulator" else None),

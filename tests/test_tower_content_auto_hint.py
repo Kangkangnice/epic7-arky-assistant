@@ -6,8 +6,6 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from auto_game_unified.tests import legacy_frame_archive
-from auto_game_unified.tests.fixture_images import ARCHIVED_BATTLE_CONTROLS
 from auto_game_unified.core import frame_geometry as geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import battle_controls, global_popups, tower
@@ -21,8 +19,8 @@ def load(group, name):
     with Image.open(ROOT / "tests/fixtures" / group / (name + ".png")) as image:
         frame = np.array(image.convert("RGB"))
     if frame.shape[:2] == (geometry.RENDER_SIZE[1], geometry.RENDER_SIZE[0]):
-        return legacy_frame_archive.embed_render_frame(frame)
-    return frame
+        return frame
+    return geometry.render_view(frame)
 
 
 @pytest.fixture(params=("pc", "emulator"))
@@ -45,16 +43,16 @@ def paste(destination, source, region):
     destination[y : y + height, x : x + width] = source[y : y + height, x : x + width]
 
 
-def test_real_dark_manual_native_anchor_matches_legacy(configured):
+def test_real_dark_manual_native_anchor_matches_production(configured):
     machine, guard = configured
     archive = dark()
-    original = geometry.render_view(archive)
+    original = archive
     old = machine._locate(archive, "auto_off")
     assert old is not None
     hint = machine.inspect_content_auto_hint(original, foreground_guard=guard)
     assert hint == tower.TowerContentAutoHint((1689, 46), pytest.approx(old.score, abs=0.001))
     assert hint.score >= machine._THRESHOLDS["auto_off"]
-    assert hint.content_point == geometry.to_render_point(old.center)
+    assert hint.content_point == old.center
     assert hint.foreground == "unverified"
 
 
@@ -63,9 +61,9 @@ def test_dark_hud_without_the_button_cannot_nominate_point(configured):
     archive = dark()
     x, y, width, height = machine._REGIONS["auto_off"]
     archive[y : y + height, x : x + width] = 0  # synthetic occluded button, not real run
-    assert battle_controls.observe_battle_controls(archive) is battle_controls.BattleControls.MANUAL_CONTROLS
+    assert battle_controls.observe_battle_controls_content(archive) is battle_controls.BattleControls.TRANSITION
     assert machine._locate(archive, "auto_off") is None
-    assert machine.inspect_content_auto_hint(geometry.render_view(archive), foreground_guard=guard) is None
+    assert machine.inspect_content_auto_hint(archive, foreground_guard=guard) is None
 
 
 def test_real_manual_layout_without_auto_off_and_real_auto_layout_cannot_nominate(configured):
@@ -76,7 +74,7 @@ def test_real_manual_layout_without_auto_off_and_real_auto_layout_cannot_nominat
     )
     for group, name, kind in cases:
         archive = load(group, name)
-        render = geometry.render_view(archive)
+        render = archive
         # These captures exercise shared HUD evidence; they are not Tower frames.
         assert machine.observe_battle_content(render) is kind
         assert machine._locate(archive, "auto_off") is None
@@ -88,7 +86,7 @@ def test_unimplemented_foreground_guard_policy_suppresses_candidate(configured):
     guard = global_popups.Epic7GlobalPopupGuard(
         replace(guard.templates, retry_button=machine.templates.auto_off),
     )
-    original = geometry.render_view(dark())
+    original = dark()
     assert guard.inspect_original(original).reason == "whole-frame-retry-template"
     assert machine.inspect_content_auto_hint(original, foreground_guard=guard) is None
 
@@ -97,20 +95,20 @@ def test_unimplemented_foreground_guard_policy_suppresses_candidate(configured):
 def test_foreground_wins_over_synthetic_hud(configured, name):
     machine, guard = configured
     archive = load("epic7_tower", name)
-    for region in (ARCHIVED_BATTLE_CONTROLS, machine._REGIONS["auto_off"]):
+    for region in ((1400, 888, 520, 192), machine._REGIONS["auto_off"]):
         paste(archive, dark(), region)
     assert machine._locate(archive, "auto_off") is not None
     if name == "card":
         assert machine._locate(archive, "card_hint") is not None
         assert machine._locate(archive, "card_decide") is not None
-    assert machine.inspect_content_auto_hint(geometry.render_view(archive), foreground_guard=guard) is None
+    assert machine.inspect_content_auto_hint(archive, foreground_guard=guard) is None
 
 
 def test_existing_network_overlay_vetoes_hint_on_same_frame(configured):
     machine, guard = configured
     archive = load("epic7_global", "network_reconnect")
     paste(archive, dark(), machine._REGIONS["auto_off"])
-    original = geometry.render_view(archive)
+    original = archive
     assert machine._locate(archive, "auto_off") is not None
     assert guard.inspect_original(original).status == "confirmed"
     assert machine.inspect_content_auto_hint(original, foreground_guard=guard) is None
@@ -119,8 +117,7 @@ def test_existing_network_overlay_vetoes_hint_on_same_frame(configured):
 def test_wrong_phase_shape_and_ratio_never_nominate(configured):
     machine, guard = configured
     archive = dark()
-    original = geometry.render_view(archive)
-    assert machine.inspect_content_auto_hint(archive, foreground_guard=guard) is None
+    original = archive
     assert machine.inspect_content_auto_hint(original[:, :-20], foreground_guard=guard) is None
     assert machine.inspect_content_auto_hint(original[::2, ::2], foreground_guard=guard) is None
     machine.state = tower.TowerState.TEAM
@@ -131,13 +128,27 @@ def test_original_tower_runner_handoff_prefers_settlement_and_never_toggles(conf
     machine, _ = configured
     archive = dark()
     terminal = load("epic7_tower", "battle_failed")
-    for region in (ARCHIVED_BATTLE_CONTROLS, machine._REGIONS["auto_off"]):
+    for region in ((1400, 888, 520, 192), machine._REGIONS["auto_off"]):
         paste(terminal, archive, region)
-    frames = iter(geometry.render_view(frame) for frame in (archive, archive, terminal, terminal))
+    frames = iter((archive, terminal, terminal))
     clicks = []
-    runtime = tower.Runtime(lambda: next(frames), clicks.append, raw_landscape_capture=True)
+    runtime = tower.Runtime(lambda: next(frames), clicks.append, raw_landscape_capture=True, landscape_input_is_content=True)
     runner = tower.TowerRunner(machine, runtime, sleep=lambda _: None)
     runner._run_committed_battle(cycle=1)
     assert machine.state is tower.TowerState.CARD
     assert clicks == []
     assert next(frames, None) is None
+
+
+def test_original_tower_runner_rejects_unconfirmed_input_channel(configured):
+    machine, _ = configured
+    archive = dark()
+    terminal = load("epic7_tower", "battle_failed")
+    frames = iter((archive, archive, terminal, terminal))
+    clicks = []
+    runtime = tower.Runtime(lambda: next(frames), clicks.append, raw_landscape_capture=True)
+    runner = tower.TowerRunner(machine, runtime, sleep=lambda _: None)
+    from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
+    with pytest.raises(SceneEvidenceUnconfirmed, match="当前通道不接受横屏原图坐标"):
+        runner._run_committed_battle(cycle=1)
+    assert clicks == []

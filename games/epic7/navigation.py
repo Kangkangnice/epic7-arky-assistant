@@ -897,7 +897,7 @@ class Epic7Navigator:
         # 圣域主页右侧第一行「精灵之森」：**只给 ``observe()`` 判页用**，不是点击目标
         # （点它是 ``sanctuary.py`` 状态机的事）。复用 evidence 那边的区域定义。
         "sanctuary_forest_row": (1650, 280, 270, 70),
-        "tower_home": TOWER_REGIONS["home_enter"],
+        "tower_home": (TOWER_REGIONS["home_enter"][0], TOWER_REGIONS["home_enter"][1] + frame_geometry.LEGACY_TOP, REFERENCE_SIZE[0] - TOWER_REGIONS["home_enter"][0], TOWER_REGIONS["home_enter"][3]),
         # ---- 社区签到路线 ----
         # 活动骨架搜索带 y66~187 同时覆盖两版：380×45 @(0,130)、330×60 @(15,72)。
         # 550 帧标定：两种候选各有 8 / 10 张活动页过阈，反例最高 0.7001（阈 0.90）。

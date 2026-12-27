@@ -743,7 +743,7 @@ def test_tower_default_conquered_terminal(monkeypatch, tmp_path, backend):
     ) + _closeout(Stage("tower_home", _frame("epic7_tower", "home")))
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "tower", stages,
-        backend=backend, max_cycles=None,
+        backend=backend, max_cycles=None, original=None,
     )
     assert result.completed_cycles == 0
     assert result.resource_exhausted is True

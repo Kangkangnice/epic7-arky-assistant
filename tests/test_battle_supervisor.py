@@ -1099,6 +1099,9 @@ def test_default_validity_keeps_nonzero_sampled_margin_and_matches_archives(monk
     monkeypatch.setattr(battle_supervisor, "valid_game_frame_content", note_content)
     for path in files:
         recorded = read_rgb_fixture(root / path, crop_to_reference=False)
+        if recorded.shape == (1080, 1920, 3):
+            assert battle_supervisor.valid_game_frame_content(recorded)
+            continue
         raw = frame_geometry.render_view(recorded)
         for legacy in (recorded, legacy_frame_archive.embed_render_frame(raw)):
             start, stop = round(legacy.shape[0] * 0.05), round(legacy.shape[1] * 0.97)

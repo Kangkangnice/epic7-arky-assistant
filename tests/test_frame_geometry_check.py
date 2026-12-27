@@ -808,18 +808,19 @@ def test_raw_priority_popups_keep_their_real_page_ahead_of_lower_evidence(backen
 
 @pytest.mark.parametrize(("group", "name", "old", "raw", "status"), [
     ("epic7_arena", "battle_auto_dead_one_live_20260814", "auto_controls", "auto_controls", "same_battle_observation"),
-    ("epic7_tower", "battle_manual_auto_icon_dead_zone", "manual_controls", "transition", "native_battle_disagrees"),
+    ("epic7_tower", "battle_manual_auto_icon_dead_zone", None, "transition", "native_only"),
+    ("epic7_story", "battle_manual_skill_variant_live_20260815", "manual_controls", "transition", "native_battle_disagrees"),
 ])
 def test_raw_battle_probe_reports_exact_state_and_never_confers_input(group, name, old, raw, status):
     from auto_game_unified.core.frame_geometry import render_view
 
     archive = _list_frame(group, name)
-    raw_report = check.inspect_native_battle_controls(render_view(archive), backend="pc")
+    raw_report = check.inspect_native_battle_controls(archive if old is None else render_view(archive), backend="pc")
     assert raw_report["status"] == "native_only" and "legacy_controls" not in raw_report
     assert raw_report["native_controls"] == raw
     report = check.inspect_native_battle_controls(archive, backend="pc")
     assert report["status"] == status
-    assert report["legacy_controls"] == old
+    assert report.get("legacy_controls") == old
     assert report["native_controls"] == raw
     assert report["mode"] == "read_only"
     assert "verified_point_in_content" not in report

@@ -399,6 +399,7 @@ def test_shared_pc_navigation_distinguishes_tower_from_theater(monkeypatch):
     from unittest.mock import MagicMock
 
     from auto_game_unified.core.matcher import load_template
+    from auto_game_unified.core import frame_geometry
     from auto_game_unified.games.epic7.navigation import (
         Epic7Navigator,
         build_navigation_templates,
@@ -406,12 +407,16 @@ def test_shared_pc_navigation_distinguishes_tower_from_theater(monkeypatch):
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
     root = resolve_template_dir(TEMPLATES.parent, "pc")
-    navigator = Epic7Navigator(build_navigation_templates(root), MagicMock(), template_root=root)
+    runtime = MagicMock()
+    runtime.raw_landscape_capture = True
+    navigator = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)
     fixtures = ROOT / "tests" / "fixtures"
 
     assert navigator.observe(load_template(str(fixtures / "epic7_tower/home.png"))).name == "tower_home"
     theater_path = next(fixtures.glob("*/theater_home_pc_20261104_073014.png"))
-    assert navigator.observe(load_template(str(theater_path))).name != "tower_home"
+    theater = load_template(str(theater_path))
+    theater = theater if theater.shape == (1080, 1920, 3) else frame_geometry.render_view(theater)
+    assert navigator.observe(theater).name != "tower_home"
 
 
 def test_world_boss_readers_keep_archived_observations_in_content_geometry(monkeypatch):

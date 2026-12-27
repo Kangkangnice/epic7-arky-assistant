@@ -24,8 +24,9 @@ TOWER_FAILED = "epic7_tower/battle_failed"
 def _read_archive(relative):
     with Image.open(ROOT / "tests/fixtures" / f"{relative}.png") as image:
         frame = np.array(image.convert("RGB"))
-    assert not frame[:geometry.LEGACY_TOP].any()
-    assert not frame[:, geometry.RENDER_SIZE[0]:].any()
+    if frame.shape != (1080, 1920, 3):
+        assert not frame[:geometry.LEGACY_TOP].any()
+        assert not frame[:, geometry.RENDER_SIZE[0]:].any()
     return frame
 
 
@@ -33,29 +34,30 @@ def _read_archive(relative):
 def routes():
     return {
         "story": story.StoryStateMachine(story.build_story_templates(TEMPLATES / "story")),
-        "tower": tower.TowerStateMachine(tower.build_tower_templates(TEMPLATES / "tower")),
+        "tower": tower.TowerStateMachine(tower.build_tower_templates(TEMPLATES / "tower"), initial_state=tower.TowerState.BATTLE),
         "arena": arena.ArenaStateMachine(arena.build_templates(TEMPLATES)),
     }
 
 
 def _local_auto_off(machine, frame):
     """Compare visible raw pixels and hit centers to an independent archived decision."""
-    render = geometry.render_view(frame)
-    patch = geometry.render_roi_for_legacy_region(render, AUTO_OFF.region)
+    render = frame if frame.shape == (1080, 1920, 3) else geometry.render_view(frame)
+    patch = geometry.read_content_roi(render, geometry.ContentSearchRegion((1550, 0, 300, 148)))
     assert patch is not None
-    x, y, width, height = 1550, 52, 300, 148
+    x, y, width, height = 1550, 0, 300, 148
     assert patch.origin == (1550, 0) and np.shares_memory(patch.pixels, render)
-    np.testing.assert_array_equal(patch.pixels, frame[y : y + height, x : x + width])
+    np.testing.assert_array_equal(patch.pixels, render[y : y + height, x : x + width])
     result = locate_with_fallback(
         "auto_off", patch.pixels, battle_controls.visible_auto_glyph(machine.templates.auto_off),
         machine._THRESHOLDS["auto_off"], region=(0, 0, width, height),
         reference_size=(width, height), mode=AUTO_OFF.match_mode,
     )
-    legacy = machine._locate(frame, "auto_off")
+    native = isinstance(machine, tower.TowerStateMachine)
+    legacy = machine._locate(render if native else frame, "auto_off")
     assert (legacy is None) == (result is None)
     if result is not None:
         assert legacy is not None
-        assert (result.center[0] + x, result.center[1] + y) == legacy.center
+        assert (result.center[0] + x, result.center[1] + y + (0 if native else 52)) == legacy.center
         assert result.score >= machine._THRESHOLDS["auto_off"]
         assert result.score == pytest.approx(legacy.score, abs=0.002)
     return result
@@ -69,11 +71,10 @@ def _paste_region(destination, source, region):
 @pytest.mark.parametrize(("route", "archive"), (("story", STORY_DARK), ("tower", TOWER_DARK)))
 def test_dark_manual_controls_have_independent_auto_off_glyph(routes, route, archive):
     frame = _read_archive(archive)
-    assert battle_controls.observe_battle_controls(frame) is battle_controls.BattleControls.MANUAL_CONTROLS
-    # This evidence does not turn the original conservative raw classifier into an input grant.
-    assert battle_controls.observe_battle_controls_content(
-        geometry.render_view(frame)
-    ) is battle_controls.BattleControls.TRANSITION
+    if route == "story":
+        assert battle_controls.observe_battle_controls(frame) is battle_controls.BattleControls.MANUAL_CONTROLS
+    render = frame if frame.shape == (1080, 1920, 3) else geometry.render_view(frame)
+    assert battle_controls.observe_battle_controls_content(render) is battle_controls.BattleControls.TRANSITION
     assert _local_auto_off(routes[route], frame) is not None
 
 
@@ -96,9 +97,9 @@ def test_failed_with_both_synthetic_manual_markers_keeps_failure_evidence(routes
     assert _local_auto_off(machine, frame) is None
 
     donor = _read_archive(TOWER_DARK)
-    _paste_region(frame, donor, ARCHIVED_BATTLE_CONTROLS)
-    _paste_region(frame, donor, AUTO_OFF.region)
-    assert battle_controls.observe_battle_controls(frame) is battle_controls.BattleControls.MANUAL_CONTROLS
+    _paste_region(frame, donor, (1400, 888, 520, 192))
+    _paste_region(frame, donor, (1550, 0, 300, 148))
+    assert machine.observe_battle_content(frame) is tower.TowerContentBattleEvidence.FAILED
     assert _local_auto_off(machine, frame) is not None
     assert machine._locate(frame, "battle_failed") == failed
 

@@ -7,6 +7,7 @@ import numpy as np
 from PIL import Image
 
 from auto_game_unified.core.battle_supervisor import AutoBattleState
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import white_mask
 from auto_game_unified.games.epic7 import story as story_module
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
@@ -28,12 +29,12 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         # Independent simulator tower fixture: identical shared FAILED glyph
         # and layout, not a generated crop or a fabricated success frame.
         image = Image.open(ROOT / "tests/fixtures/epic7_tower/battle_failed.png").convert("RGB")
-        frame = np.asarray(image)[:1132, :1982]
+        frame = np.asarray(image)
         for backend in ("emulator", "pc"):
             with self.subTest(backend=backend):
                 root = resolve_template_dir(TEMPLATES.parent, backend)
                 machine = StoryStateMachine(
-                    build_story_templates(root / "story"), StoryState.WAIT_RESULTS
+                    build_story_templates(root / "story"), StoryState.WAIT_RESULTS, content_pixels=True
                 )
                 self.assertIsNotNone(machine.templates.battle_failed)
                 self.assertTrue(machine.observe_battle(frame, None).result_visible)
@@ -47,7 +48,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                 self.assertEqual(machine.completed_cycles, before)
                 for name in ("stage", "team_live_20260809", "battle_auto_on_live_20260809",
                              "results", "complete", "stamina_popup_live_20260809"):
-                    self.assertIsNone(machine._battle_failed(load_fixture(name)), name)
+                    self.assertIsNone(machine._battle_failed(frame_geometry.render_view(load_fixture(name))), name)
 
     def test_battle_guide_warning_requires_title_and_dont_show_button(self):
         popup = load_fixture("battle_guide_warning_live_20260815")

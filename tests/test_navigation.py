@@ -2843,7 +2843,7 @@ class NavigationTests(unittest.TestCase):
 
         navigator = Epic7Navigator(
             build_navigation_templates(TemplateDir(TEMPLATES, "pc")),
-            Runtime(lambda: None, lambda *_: None, back=lambda: None, emit=lambda *_: None),
+            Runtime(lambda: None, lambda *_: None, back=lambda: None, emit=lambda *_: None, raw_landscape_capture=True, landscape_input_is_content=True),
             sleep=lambda _: None,
         )
         tower_home = tower_fixture("home")
@@ -3020,6 +3020,7 @@ class NavigationTests(unittest.TestCase):
         塞回 ``observe()`` 的 ``season_menu`` 分支，这两张帧立刻回到 ``unknown``。
         """
         navigator = self.navigator([])
+        navigator.runtime.raw_landscape_capture = True
 
         for name in ("season", "season_2"):
             with self.subTest(fixture=name):
@@ -3029,8 +3030,8 @@ class NavigationTests(unittest.TestCase):
                 card = find_best_template(
                     screen,
                     navigator.templates.expedition_entry,
-                    region=(400, 240, 1580, 260),
-                    reference_size=REFERENCE_SIZE,
+                    region=(400, 188, 1520, 260),
+                    reference_size=(1920, 1080),
                 )
                 card_score = card.score if card is not None else 0.0
                 self.assertLess(card_score, 0.60)

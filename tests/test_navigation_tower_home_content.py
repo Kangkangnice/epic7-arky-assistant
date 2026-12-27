@@ -75,7 +75,7 @@ def test_tower_home_content_archives(navigator, name, landed, monkeypatch):
 
 
 def test_tower_home_content_requires_both_anchors(navigator, monkeypatch):
-    tower = frame_geometry.render_view(_read(CASES[0][0])).copy()
+    tower = _read(CASES[0][0]).copy()
     button_only = frame_geometry.render_view(_read("epic7_moonlight_theater/episode_fresh.png")).copy()
     title_only = tower.copy()
     button_band = (slice(898, 1080), slice(1400, 1920))

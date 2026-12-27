@@ -236,29 +236,22 @@ def inspect_native_battle_controls(frame: np.ndarray, *, backend: str) -> dict:
 
 
 def inspect_native_tower_battle(frame: np.ndarray, *, backend: str) -> dict:
-    """Compare one archived frame in the already-committed Tower battle phase."""
-    from auto_game_unified.core.battle_supervisor import valid_game_frame_content
+    """Inspect production evidence in an already-committed battle without input."""
     from auto_game_unified.core.recovery import RecoveryGate
     from auto_game_unified.core.runtime import Runtime
     from auto_game_unified.games.epic7 import tower
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
     from auto_game_unified.games.epic7.unknown_screen import LobbySpectatorWake, UnknownScreenWake
 
-    render, legacy, domain = _native_probe_views(frame)
     report = {
-        "mode": "read_only", "input_domain": domain, "recognition_backend": backend,
-        "assumed_phase": "tower_battle_already_committed",
-        "retirement_ready": False,
-        "remaining_evidence": [
-            "same_run_adjacent_frames_and_freshness",
-            "native_auto_point_and_next_action_parity",
-            "battle_entry_and_supervisor_replay",
-            "recovery_and_foreground_guard_end_to_end",
-            "pc_and_adb_live_acceptance",
-        ],
+        "mode": "read_only", "input_domain": "content_fixture", "recognition_backend": backend,
+        "assumed_phase": "tower_battle_already_committed", "retirement_ready": False,
+        "remaining_evidence": ["same_run_adjacent_frames_and_freshness", "pc_and_adb_live_acceptance"],
     }
-    if render is None:
-        return {**report, "status": "incompatible_historical_padding"}
+    try:
+        geometry.require_render_frame(frame)
+    except ValueError:
+        return {**report, "status": "invalid_original_frame"}
     root = Path(__file__).resolve().parents[1] / "games/epic7/templates/tower"
     machine = tower.TowerStateMachine(
         resolve_template_dir(root, backend), initial_state=tower.TowerState.BATTLE,
@@ -270,62 +263,23 @@ def inspect_native_tower_battle(frame: np.ndarray, *, backend: str) -> dict:
     gate = RecoveryGate()
     gate.lock(mode="tower", cycle=1)
     runtime = Runtime(forbidden, forbidden, swipe=forbidden, wake=forbidden,
-                      back=forbidden, emit=lambda _: None)
+                      back=forbidden, emit=lambda _: None, raw_landscape_capture=True,
+                      landscape_input_is_content=True)
     with matching_backend(backend):
-        new = machine.observe_battle_content(render)
-        raw_valid = valid_game_frame_content(render)
-        raw_unknown = UnknownScreenWake(runtime, recovery_gate=gate).handle_content(render, context="战斗中")
-        if legacy is not None:
-            old = machine.observe_battle(legacy, None)
-            unknown = UnknownScreenWake(runtime, recovery_gate=gate).handle(legacy, context="战斗中")
-            spectator = LobbySpectatorWake(runtime, recovery_gate=gate).handle(legacy, context="等大厅")
-
-    evidence = tower.TowerContentBattleEvidence
-    terminal = new in (evidence.FAILED, evidence.CLEAR, evidence.CARD)
-    raw_phase = {
-        evidence.FAILED: "result", evidence.CLEAR: "result", evidence.CARD: "result",
-        evidence.MANUAL_HUD: "manual", evidence.AUTO_HUD: "auto",
-        evidence.INCONCLUSIVE: "inconclusive",
-    }[new]
+        observation = machine.observe_battle(frame, None)
+        unknown = UnknownScreenWake(runtime, recovery_gate=gate).handle_content(frame, context="战斗中")
+        spectator = LobbySpectatorWake(runtime, recovery_gate=gate).handle(frame, context="等大厅")
     native = {
-        "evidence": new.value, "terminal": terminal, "frame_valid": raw_valid, "phase": raw_phase,
-        "auto_point_and_next_action": "not_observed",
+        "evidence": observation.auto_evidence, "terminal": observation.result_visible,
+        "frame_valid": observation.frame_valid, "battle_visible": observation.battle_visible,
+        "auto_state": observation.auto_state.value, "auto_point_content": observation.auto_point,
+        "allowed_action": observation.allowed_action,
     }
-    report.update(observations=1, has_adjacent_capture=False, native=native)
-    if legacy is None:
-        return {
-            **report, "legacy_reference": None, "status": "native_only",
-            "recovery": {"native_unknown_while_battle_locked": raw_unknown.value, "dispatch": "forbidden"},
-        }
-    old_phase = (
-        "result" if old.result_visible else (
-            old.auto_state.value if old.battle_visible and old.auto_state.value != "unknown"
-            else "inconclusive"
-        )
-    )
     return {
-        **report, "legacy_reference": "recorded",
-        "status": (
-            "same_tower_frame_evidence"
-            if old_phase == raw_phase and old.frame_valid == raw_valid
-            and unknown.value == spectator.value == raw_unknown.value == "skipped"
-            else "native_tower_frame_disagrees"
-        ),
-        "legacy": {
-            "phase": old_phase, "result_visible": old.result_visible,
-            "battle_visible": old.battle_visible, "frame_valid": old.frame_valid,
-            "auto_state": old.auto_state.value,
-            "auto_point_content": (
-                geometry.to_render_point(old.auto_point) if old.auto_point is not None else None
-            ),
-            "allowed_action": old.allowed_action[0] if old.allowed_action is not None else None,
-        },
-        "recovery": {
-            "legacy_unknown_while_battle_locked": unknown.value,
-            "legacy_spectator_while_battle_locked": spectator.value,
-            "native_unknown_while_battle_locked": raw_unknown.value,
-            "native_spectator": "not_connected", "dispatch": "forbidden",
-        },
+        **report, "status": "original_observation", "observations": 1,
+        "has_adjacent_capture": False, "native": native,
+        "recovery": {"unknown_while_battle_locked": unknown.value,
+                     "spectator_while_battle_locked": spectator.value, "dispatch": "forbidden"},
     }
 
 

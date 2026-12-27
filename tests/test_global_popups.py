@@ -2529,7 +2529,7 @@ def test_battle_start_confirm_rejects_the_team_page_underneath_it():
             continue
         checked += 1
         screen = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
-        assert find_battle_start_confirm(screen, templates) is None, path.name
+        assert find_battle_start_confirm(screen, templates, content_render=screen if screen.shape == (1080, 1920, 3) else None) is None, path.name
     assert checked >= 4, "队伍页夹具没读到，别当成通过"
 
 

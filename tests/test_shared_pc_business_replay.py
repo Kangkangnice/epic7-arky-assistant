@@ -1225,7 +1225,7 @@ def test_arena_default_battle_to_result_receipt(monkeypatch, tmp_path, backend):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("raw", (False,))
+@pytest.mark.parametrize("raw", (True,))
 def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, tmp_path, backend, raw):
     _replay_tower_receipt(monkeypatch, tmp_path, backend, raw=raw)
 

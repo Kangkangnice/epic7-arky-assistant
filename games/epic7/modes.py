@@ -292,12 +292,11 @@ def _build_expedition(
 
 
 def _build_tower(
-    template_root: Path, state: str, *, content_pixels: bool = False,
+    template_root: Path, state: str,
 ) -> TowerStateMachine:
     return TowerStateMachine(
         template_root / "tower",
         initial_state=TowerState(state),
-        content_pixels=content_pixels,
     )
 
 
@@ -951,7 +950,7 @@ MODE_SPECS = {
         default_state=TowerState.HOME.value,
         states=frozenset(state.value for state in TowerState),
         build_machine=_build_tower,
-        build_content_machine=partial(_build_tower, content_pixels=True),
+        build_content_machine=_build_tower,
         original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=TowerRunner,
         # 默认25层；逐层体力标定15。体力补充按路线设置及预算执行。

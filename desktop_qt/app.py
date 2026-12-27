@@ -1416,7 +1416,7 @@ class QtDesktopWindow(FluentWindow):
         license_note.setWordWrap(True)
         project_layout.addWidget(license_note)
         telemetry_note = BodyLabel(
-            "为持续改进亚卡助手，我们会匿名统计任务使用情况、运行结果及环境类型，不收集游戏账号或个人身份信息。当前仅供维护者测试，默认关闭。",
+            "为持续优化亚卡助手，我们会以匿名方式统计任务使用情况及运行结果，不收集游戏账号或个人身份信息。",
             project,
         )
         telemetry_note.setWordWrap(True)
@@ -3056,7 +3056,7 @@ def main() -> int:
     window._sync_from_controller()
     window.show()
     telemetry_poc.app_started(DATA_ROOT, PRODUCT_VERSION)
-    QTimer.singleShot(400, window._start_update_check)
+    QTimer.singleShot(400, window, window._start_update_check)
     if os.environ.get("ARKY_UPDATE_READY"):
         window.setEnabled(False)
 

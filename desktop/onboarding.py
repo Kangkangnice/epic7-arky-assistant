@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 #: 确认版本。新增义务时递增并重新征得同意；仅放宽义务不要求重新确认。
-CONSENT_VERSION = 2
+CONSENT_VERSION = 3
 
 CONSENT_FILENAME = "consent.json"
 
@@ -27,6 +27,7 @@ DIALOG_WIDTH = 560
 RISK_POINTS = (
     "亚卡助手是一款免费开源的游戏自动化工具。",
     "助手通过游戏画面识别与模拟操作实现自动化，不读取或修改游戏内存、网络数据及客户端文件。",
+    "为持续优化亚卡助手，我们会以匿名方式统计任务使用情况及运行结果，不收集游戏账号或个人身份信息。",
 )
 RISK_NOTICE = "使用本工具可能存在账号及游戏资源风险，相关风险由使用者自行承担。"
 

@@ -45,8 +45,9 @@ def test_task_page_shows_brand_art_and_every_route_icon(qt_app, tmp_path, monkey
         qt_app.processEvents()
         assert window.windowTitle().startswith("亚卡助手")
         about_labels = [label.text() for label in window.findChildren(QLabel)]
-        assert any("匿名统计任务使用情况、运行结果及环境类型" in label for label in about_labels)
-        assert any("当前仅供维护者测试，默认关闭" in label for label in about_labels)
+        assert any("以匿名方式统计任务使用情况及运行结果" in label for label in about_labels)
+        assert any("不收集游戏账号或个人身份信息" in label for label in about_labels)
+        assert not any("当前仅供维护者测试" in label for label in about_labels)
         assert any("https://hcnjvsxvem97.feishu.cn/wiki/RJSywG3M0iL9UVkFf8HcOSiKn0f" in label
                    and "https://hcnjvsxvem97.feishu.cn/wiki/AqF9wl2LZieKePkaIJBcWClWnSc" in label
                    for label in about_labels)

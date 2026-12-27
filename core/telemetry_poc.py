@@ -1,4 +1,4 @@
-"""Opt-in maintainer-only SLS prototype; never enables telemetry by default."""
+"""Structured usage statistics for release builds and isolated maintainer verification."""
 from __future__ import annotations
 
 import json
@@ -6,7 +6,9 @@ import os
 import queue
 import re
 import sqlite3
+import sys
 import threading
+from functools import wraps
 import uuid
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -17,18 +19,32 @@ from urllib.parse import urlsplit
 
 CN = timezone(timedelta(hours=8))
 URL_RE = re.compile(r"https://arky-poc-[a-z0-9-]{1,48}\.cn-(?:hangzhou|shanghai|beijing)\.log\.aliyuncs\.com/logstores/telemetry-poc/track")
+PRODUCTION_ENDPOINT = "https://arky-poc-k6m9r2.cn-hangzhou.log.aliyuncs.com/logstores/telemetry-poc/track"
+PRODUCTION_SCOPE = "production"
 ID_RE = re.compile(r"[0-9a-f]{32}")
 ROUTES = frozenset("arena story expedition tower repeat side_story moonlight_theater hero_synthesis shop_refresh activity_story blacksmith world_boss knights_donation labyrinth_stone sanctuary achievement pet_adoption penguin_purchase craft_equipment community".split())
 BRANDS = frozenset("mumu ldplayer bluestacks nox memu androws avd".split())
 PC_CLIENTS = frozenset({"steam", "stove"})
 SERVER_GROUPS = frozenset({"cn", "overseas"})
-CONTEXT_ENV = "ARKY_TELEMETRY_TEST_CONTEXT"
+CONTEXT_ENV = "ARKY_TELEMETRY_CONTEXT"
 ENV_CODE = re.compile(r"ENV-(?:ADB|CAP|DPI|GAME|PC|SYS)-\d{3}|ENV-(?:ADB|PC)-INIT|ENV-UNKNOWN")
 MAX_ROWS = 256
 MAX_BATCH = 32
 MAX_BODY = 16384
+MAX_CLOSE_WAIT = 0.20
 _SESSION: Session | None = None
 _SESSION_LOCK = threading.Lock()
+
+
+def _best_effort(func):
+    """Telemetry failures are never business failures."""
+    @wraps(func)
+    def guarded(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        except Exception:
+            return None
+    return guarded
 
 
 def _id() -> str:
@@ -67,14 +83,43 @@ def _post(endpoint: str, body: bytes) -> bool:
         connection.close()
 
 
-def _config() -> tuple[str, str] | None:
-    if os.environ.get("ARKY_TELEMETRY_TEST") != "1":
+def _config(root: Path | None = None) -> tuple[str, str] | None:
+    """Release builds collect after the updated notice is accepted; tests are isolated."""
+
+    if root is None:
+        from auto_game_unified.core.data_paths import data_root
+        root = data_root()
+    profile = root / "telemetry-test" / "deployment.json"
+    try:
+        if profile.stat().st_size > 4096:
+            return None
+        payload = json.loads(profile.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict) or not payload.keys() <= {
+            "schema", "enabled", "endpoint", "deployment_id", "expires_at"
+        }:
+            return None
+        if payload.get("schema") != 1 or payload.get("enabled", True) is not True:
+            return None
+        endpoint = payload["endpoint"]
+        deployment_id = payload["deployment_id"]
+        expiry = datetime.fromisoformat(payload["expires_at"])
+        now = datetime.now(timezone.utc)
+        if expiry.tzinfo is None or not now < expiry <= now + timedelta(days=1):
+            return None
+        if not isinstance(endpoint, str) or not isinstance(deployment_id, str):
+            return None
+        if not URL_RE.fullmatch(endpoint) or not ID_RE.fullmatch(deployment_id):
+            return None
+        return endpoint, deployment_id
+    except FileNotFoundError:
+        # Only actual packaged releases collect automatically. CI, development
+        # source, and fixture executions never enter the real statistics.
+        if not getattr(sys, "frozen", False) or os.environ.get("CI"):
+            return None
+        from auto_game_unified.desktop.onboarding import has_consent
+        return (PRODUCTION_ENDPOINT, PRODUCTION_SCOPE) if has_consent(root) else None
+    except (OSError, ValueError, KeyError, TypeError):
         return None
-    endpoint = os.environ.get("ARKY_TELEMETRY_TEST_ENDPOINT", "")
-    poc_id = os.environ.get("ARKY_TELEMETRY_TEST_ID", "")
-    if not URL_RE.fullmatch(endpoint) or not ID_RE.fullmatch(poc_id):
-        return None
-    return endpoint, poc_id
 
 
 def _dimensions(backend: str, values: dict[str, str]) -> dict[str, str]:
@@ -89,15 +134,18 @@ def _dimensions(backend: str, values: dict[str, str]) -> dict[str, str]:
     }
 
 
-def request_context(backend: str, report: Any) -> dict[str, str]:
+def request_context(backend: str, report: Any, *, root: Path | None = None) -> dict[str, str]:
     """Read already-confirmed preflight metadata without discovering or probing again."""
-    if _config() is None or report is None:
+    try:
+        if _config(root) is None or report is None:
+            return {}
+        return _dimensions(backend, {
+            "brand": getattr(report, "brand", ""),
+            "pc_client": getattr(report, "pc_client", ""),
+            "server_group": getattr(report, "emulator_region", "") or "",
+        })
+    except Exception:
         return {}
-    return _dimensions(backend, {
-        "brand": getattr(report, "brand", ""),
-        "pc_client": getattr(report, "pc_client", ""),
-        "server_group": getattr(report, "emulator_region", "") or "",
-    })
 
 
 def _encode(rows: list[dict[str, str]]) -> bytes:
@@ -110,6 +158,7 @@ class Session:
         self.path = path
         self.endpoint = endpoint
         self.poc_id = poc_id
+        self.is_test = poc_id != PRODUCTION_SCOPE
         self.version = version if re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,3}", version) else "unknown"
         self.queue: queue.Queue[dict[str, str]] = queue.Queue(maxsize=64)
         self.stop = threading.Event()
@@ -146,13 +195,15 @@ class Session:
         if fields.get("detection_purpose", "manual") not in {"manual", "pre_run"} or fields.get("closeout", "unknown") not in {"unknown", "unconfirmed"}:
             return False
         row = {
-            "schema": "1", "is_test": "true", "poc_id": self.poc_id, "event_id": _id(),
+            "schema": "1", "is_test": "true" if self.is_test else "false", "event_id": _id(),
             "stat_day": _day(), "version": self.version,
             "platform": platform if platform in {"pc", "emulator"} else "unknown",
             "brand": "unknown", "pc_client": "unknown", "server_group": "unknown",
             "event_kind": kind, "route_id": "none",
             "result": "none", "error_category": "none", **fields,
         }
+        if self.is_test:
+            row["poc_id"] = self.poc_id
         try:
             self.queue.put_nowait(row)
             self.wake.set()
@@ -188,6 +239,8 @@ class Session:
             except queue.Empty:
                 break
             try:
+                if _config(self.path.parent.parent) != (self.endpoint, self.poc_id):
+                    continue
                 row["install_id"] = install
                 with c:
                     count = c.execute("SELECT COUNT(*) FROM pending").fetchone()[0]
@@ -198,7 +251,13 @@ class Session:
                 self.queue.task_done()
 
     def _send(self, c: sqlite3.Connection) -> bool:
-        expiry = (datetime.now(CN).date() - timedelta(days=29)).isoformat()
+        # The operator may close or expire a deployment while the app is open.
+        # Do not send queued rows for a revoked or replaced profile.
+        if _config(self.path.parent.parent) != (self.endpoint, self.poc_id):
+            with c:
+                c.execute("DELETE FROM pending")
+            return True
+        expiry = (datetime.now(CN).date() - timedelta(days=29 if self.is_test else 6)).isoformat()
         with c:
             c.execute("DELETE FROM pending WHERE day<?", (expiry,))
         rows: list[dict[str, str]] = []
@@ -240,9 +299,11 @@ class Session:
             self.ready.wait()
             c = self._connect()
             try:
+                retry = 10
                 while not self.stop.is_set():
                     ok = self._send(c)
-                    self.stop.wait(1 if ok else 10)
+                    self.stop.wait(1 if ok else retry)
+                    retry = 10 if ok else min(300, retry * 2)
                 self.writer_done.wait(1)
                 self._send(c)
             finally:
@@ -253,25 +314,28 @@ class Session:
     def close(self) -> None:
         self.stop.set()
         self.wake.set()
-        self.writer.join(timeout=1)
-        self.sender.join(timeout=4)
+        # Give the local journal a short chance to persist the final row. Never wait
+        # for the cloud: the daemon sender may finish or the next process can retry.
+        self.writer.join(timeout=MAX_CLOSE_WAIT)
 
 
 def _session(data_root: Path, version: str) -> Session | None:
     global _SESSION
-    config = _config()
+    config = _config(data_root)
     if config is None:
         return None
     try:
         with _SESSION_LOCK:
             if _SESSION is None:
                 endpoint, poc_id = config
-                _SESSION = Session(data_root / "telemetry-test" / (poc_id + ".sqlite"), endpoint, poc_id, version)
+                folder = "telemetry" if poc_id == PRODUCTION_SCOPE else "telemetry-test"
+                _SESSION = Session(data_root / folder / (poc_id + ".sqlite"), endpoint, poc_id, version)
             return _SESSION
     except Exception:
         return None
 
 
+@_best_effort
 def close() -> None:
     global _SESSION
     s = _SESSION
@@ -280,12 +344,14 @@ def close() -> None:
         s.close()
 
 
+@_best_effort
 def app_started(data_root: Path, version: str) -> None:
     s = _session(data_root, version)
     if s is not None:
         s.offer("app_start", "unknown")
 
 
+@_best_effort
 def environment_result(data_root: Path, version: str, backend: str, *, passed: bool,
                        error_code: str | None, brand: str, recheck: bool,
                        pc_client: str = "", server_group: str = "") -> None:
@@ -304,6 +370,7 @@ class RouteTelemetry:
         self.dimensions = _dimensions(backend, dimensions or {})
         self.active: dict[str, tuple[str, str]] = {}
 
+    @_best_effort
     def start(self, route: str) -> None:
         if route not in ROUTES:
             return
@@ -312,6 +379,7 @@ class RouteTelemetry:
                               **self.dimensions):
             self.active[route] = (eid, day)
 
+    @_best_effort
     def finish(self, outcome: Any) -> None:
         key = self.active.pop(outcome.mode, None)
         if key is None:
@@ -329,6 +397,7 @@ class RouteTelemetry:
                            closeout="unconfirmed" if outcome.closeout_warning else "unknown",
                            **self.dimensions)
 
+@_best_effort
 def route_session(data_root: Path, version: str, backend: str, live: bool) -> RouteTelemetry | None:
     s = _session(data_root, version) if live else None
     if s is None:

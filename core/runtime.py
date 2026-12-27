@@ -376,8 +376,11 @@ class Runtime:
 
     def require_action_frame(self, frame_size: tuple[int, int]) -> None:
         """Require the action's declared physical direction to match the latest admitted capture."""
+        space = self._input_capture_space
+        if space is None:
+            raise SceneEvidenceUnconfirmed("尚未取得本次通道有效画面，未发送坐标输入")
         expected = {CONTENT_PIXELS: frame_geometry.RENDER_SIZE,
-                    PORTRAIT_PIXELS: frame_geometry.PORTRAIT_SIZE}.get(self._input_capture_space)
+                    PORTRAIT_PIXELS: frame_geometry.PORTRAIT_SIZE}.get(space)
         if expected is None or frame_size != expected:
             raise SceneEvidenceUnconfirmed("动作来源方向与当前原图不一致，未发送输入")
 

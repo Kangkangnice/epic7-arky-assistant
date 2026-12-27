@@ -913,7 +913,7 @@ class RewardClosedLoopTests(unittest.TestCase):
 class BattleRecognitionTests(unittest.TestCase):
     def test_real_battle_frame_is_recognized_by_the_shared_check(self) -> None:
         frame = load("battle")
-        self.assertTrue(mt.battle_scene_visible_content(frame))
+        self.assertTrue(mt.battle_scene_visible(frame))
         probe = machine()
         self.assertIs(probe.observe_page(frame), MoonlightState.BATTLE)
         self.assertTrue(probe.observe_battle(frame, None).battle_visible)
@@ -921,7 +921,7 @@ class BattleRecognitionTests(unittest.TestCase):
     def test_failed_shared_check_does_not_enter_battle_watch(self) -> None:
         probe = machine()
         frame = load("battle")
-        with mock.patch.object(mt, "battle_scene_visible_content", return_value=False):
+        with mock.patch.object(mt, "battle_scene_visible", return_value=False):
             self.assertIsNone(probe.observe_page(frame))
             observation = probe.observe_battle(frame, None)
             self.assertFalse(observation.battle_visible)
@@ -929,7 +929,7 @@ class BattleRecognitionTests(unittest.TestCase):
 
     def test_known_story_page_takes_precedence(self) -> None:
         probe = machine()
-        with mock.patch.object(mt, "battle_scene_visible_content", return_value=True):
+        with mock.patch.object(mt, "battle_scene_visible", return_value=True):
             self.assertIs(probe.observe_page(load("story")), MoonlightState.STORY)
 
     def test_nonbattle_fixtures_do_not_enter_battle_watch(self) -> None:

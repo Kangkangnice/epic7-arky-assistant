@@ -1,0 +1,178 @@
+[
+  {
+    "route": "sanctuary",
+    "backend": "emulator",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_sanctuary_original_claim_receipts_and_closeout[emulator]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_archived_route_completes_receipts_and_return_without_old_canvas[emulator-sanctuary]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[sanctuary-emulator]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "sanctuary",
+    "backend": "pc",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_sanctuary_original_claim_receipts_and_closeout[pc]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_archived_route_completes_receipts_and_return_without_old_canvas[pc-sanctuary]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[sanctuary-pc]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "penguin_purchase",
+    "backend": "emulator",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_penguin_purchase_original_fifty_receipt_and_closeout[emulator]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_archived_route_completes_receipts_and_return_without_old_canvas[emulator-penguin]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[penguin_purchase-emulator]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "penguin_purchase",
+    "backend": "pc",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_penguin_purchase_original_fifty_receipt_and_closeout[pc]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_archived_route_completes_receipts_and_return_without_old_canvas[pc-penguin]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[penguin_purchase-pc]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "pet_adoption",
+    "backend": "emulator",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_pet_adoption_original_food_receipt_and_closeout[emulator]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_pet_shop_drag_and_receipt_without_old_canvas[emulator]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[pet_adoption-emulator]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "pet_adoption",
+    "backend": "pc",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_pet_adoption_original_food_receipt_and_closeout[pc]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_pet_shop_drag_and_receipt_without_old_canvas[pc]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[pet_adoption-pc]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "craft_equipment",
+    "backend": "emulator",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_craft_original_runs_from_lobby_through_receipt_and_returns[sell-emulator]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_craft_sells_and_returns_without_old_canvas[emulator]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[craft_equipment-emulator]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "craft_equipment",
+    "backend": "pc",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_craft_original_runs_from_lobby_through_receipt_and_returns[sell-pc]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_craft_sells_and_returns_without_old_canvas[pc]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[craft_equipment-pc]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "shop_refresh",
+    "backend": "emulator",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns[lobby-original-emulator]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_shop_drag_and_return_without_old_canvas[emulator]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[shop_refresh-emulator]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "shop_refresh",
+    "backend": "pc",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns[lobby-original-pc]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_shop_drag_and_return_without_old_canvas[pc]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[shop_refresh-pc]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "knights_donation",
+    "backend": "emulator",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_knights_donation_original_requests_support_and_claims_weekly[emulator]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_knights_donation_route_without_old_canvas[emulator]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[knights_donation-emulator]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "knights_donation",
+    "backend": "pc",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_knights_donation_original_requests_support_and_claims_weekly[pc]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_knights_donation_route_without_old_canvas[pc]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[knights_donation-pc]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "expedition",
+    "backend": "emulator",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_expedition_battle_to_result_receipt[True-emulator]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_expedition_receipts_and_return_without_old_canvas[emulator]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[expedition-emulator]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "expedition",
+    "backend": "pc",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_expedition_battle_to_result_receipt[True-pc]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_expedition_receipts_and_return_without_old_canvas[pc]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[expedition-pc]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "expedition",
+    "backend": "emulator",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_expedition_original_from_lobby_via_activity_tab_to_empty_posters[emulator]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_expedition_from_activity_tab_without_old_canvas[emulator]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[expedition-emulator]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "expedition",
+    "backend": "pc",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_expedition_original_from_lobby_via_activity_tab_to_empty_posters[pc]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_expedition_from_activity_tab_without_old_canvas[pc]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[expedition-pc]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "repeat",
+    "backend": "emulator",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_repeat_battle_to_replay_receipt[original-emulator]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_repeat_battle_receipt_without_old_canvas[emulator]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[repeat-emulator]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "repeat",
+    "backend": "pc",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_repeat_battle_to_replay_receipt[original-pc]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_repeat_battle_receipt_without_old_canvas[pc]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[repeat-pc]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "tower",
+    "backend": "emulator",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_tower_resume_selected_card_to_floor_receipt_and_closeout[True-emulator]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_tower_card_receipt_without_old_canvas[emulator]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[tower-emulator]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "tower",
+    "backend": "pc",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_tower_resume_selected_card_to_floor_receipt_and_closeout[True-pc]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_tower_card_receipt_without_old_canvas[pc]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[tower-pc]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "blacksmith",
+    "backend": "emulator",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_blacksmith_original_route_keeps_sale_and_challenge_evidence[sale-emulator]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_blacksmith_sale_without_old_canvas[emulator]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[blacksmith-emulator]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  },
+  {
+    "route": "blacksmith",
+    "backend": "pc",
+    "before_node": "tests/test_shared_pc_business_replay.py::test_blacksmith_original_route_keeps_sale_and_challenge_evidence[sale-pc]",
+    "after_node": "tests/test_default_raw_cutover_gate.py::test_default_blacksmith_sale_without_old_canvas[pc]",
+    "assembly": "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[blacksmith-pc]",
+    "reason": "same full real route replay, retained default business and independent explicit/default assembly"
+  }
+]

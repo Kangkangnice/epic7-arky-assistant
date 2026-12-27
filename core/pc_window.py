@@ -749,11 +749,11 @@ class Epic7PcWindow:
         self._new_fit = True
         return WindowCalibration(before, fitted.client, True)
 
-    def refresh_canvas(self) -> None:
-        """Trigger one real size change on the fitted borderless window."""
+    def refresh_canvas(self) -> bool:
+        """Try one redraw only while the current desktop owns a new provisional fit."""
         session = current_session()
-        if session is None or not session.owns_window:
-            return
+        if session is None or not session.owns_window or not getattr(self, "_new_fit", False):
+            return False
         hwnd = self._find_window()
         self._assert_task_binding(hwnd)
         record = session.read()
@@ -779,6 +779,7 @@ class Epic7PcWindow:
                 and g.exstyle == record.fitted_exstyle,
                 attempts=_RESIZE_CHECKS,
             )
+        return True
 
     def _validated_rect(self, hwnd) -> WindowRect:
         # 抓帧与输入共用窗口状态及客户区校验。

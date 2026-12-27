@@ -574,3 +574,54 @@ def test_single_axis_fit_rejects_monitor_size_as_runtime_canvas(managed_window, 
         game.ensure_render_size()
     assert session.read().phase == "ready"
     game._user32.PostMessageW.assert_not_called()
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_stale_probe_does_not_resize_ordinary_or_already_approved_windows(managed_window, monkeypatch, ready):
+    """A stale frame is not permission to modify an ordinary or established window."""
+    from dataclasses import replace
+    import numpy as np
+    from auto_game_unified.desktop import preflight
+
+    game, session, window = managed_window
+    if ready:
+        game.ensure_render_size()
+        game.finish_window_probe(passed=True)
+        assert session.read().phase == "ready"
+    else:
+        window.style, window.zoomed = 0x16CF0000, False
+        window.outer = Rect(0, 0, 1938, 1127)
+        binding = replace(game._binding(123), monitor=Rect(0, 0, 2560, 1440))
+        monkeypatch.setattr(game, "_binding", lambda _: binding)
+        assert session.read() is None
+
+    before = window.outer
+    stale = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    stale[47:, :1902] = 128
+    game._user32.SetWindowPos.reset_mock()
+    game._user32.SetWindowLongW.reset_mock()
+    monkeypatch.setattr(game, "capture_content", lambda: stale)
+    monkeypatch.setattr(preflight, "sleep", lambda _: None)
+    report = preflight.run_preflight(window_backend="pc", pc_window_factory=lambda: game,
+                                     platform_name="Windows", pc_manual_check=not ready)
+    assert report.error_code == "ENV-PC-005"
+    assert not report.can_start
+    assert window.outer == before
+    game._user32.SetWindowPos.assert_not_called()
+    game._user32.SetWindowLongW.assert_not_called()
+    assert session.approved is None
+    if ready:
+        assert session.read().phase == "ready"
+    else:
+        assert session.read() is None
+
+
+def test_new_provisional_canvas_redraw_still_rejects_lost_window_marker(managed_window):
+    game, session, window = managed_window
+    game.ensure_render_size()
+    assert session.read().phase == "verify"
+    window.marker = None
+    game._user32.SetWindowPos.reset_mock()
+    with pytest.raises(RuntimeError, match="尚未进入校准验证"):
+        game.refresh_canvas()
+    game._user32.SetWindowPos.assert_not_called()

@@ -773,12 +773,66 @@ def test_pc_canvas_stale_detection_distinguishes_unfilled_surface():
     assert _stale_canvas_content(partial) is False
 
 
-def _stale_probe_window(frames):
+@pytest.mark.parametrize(("width", "height"), [(1904, 1041), (1902, 1033)])
+def test_pc_canvas_rejects_historical_measured_old_extent(width, height):
+    # Reproduce both #220 measured geometries on a normal archived PC frame.
+    import cv2
+    from auto_game_unified.core.image_io import imread
+    from auto_game_unified.desktop.preflight import _stale_canvas_content
+
+    path = Path(__file__).parent / "fixtures/epic7_blacksmith/pc_home_full_20261213.png"
+    image = imread(path)
+    assert image is not None
+    normal = cv2.cvtColor(image[frame_geometry.LEGACY_TOP:, :1920], cv2.COLOR_BGR2RGB)
+    shifted = np.zeros_like(normal)
+    shifted[-height:, :width] = cv2.resize(normal, (width, height))
+    assert not _stale_canvas_content(normal)
+    assert _stale_canvas_content(shifted)
+
+
+@pytest.mark.parametrize("path", [
+    "epic7_shop_refresh_pc/secret_shop_page_pc_20261104_072013.png",
+    "epic7_battle_hud_pc/battle_dark_effect.png",
+    "epic7_hero_pc/imprint_page_no_reddot_pc_20261108.png",
+    "epic7_tower_pc/card_after_instant_battle_pc.png",
+])
+def test_pc_canvas_allows_archived_dark_or_bordered_game_pages(path):
+    from auto_game_unified.core.image_io import imread
+    from auto_game_unified.desktop.preflight import _stale_canvas_content
+
+    frame = imread(Path(__file__).parent / "fixtures" / path)
+    assert frame is not None
+    raw = frame[frame_geometry.LEGACY_TOP:, :1920]
+    assert raw.shape == (1080, 1920, 3)
+    assert not _stale_canvas_content(raw)
+
+
+@pytest.mark.parametrize(("bounds", "prior", "stale"), [
+    ((0, 6, 1920, 1080), None, False),  # Actual current WGC boundary, no previous resize.
+    ((0, 6, 1920, 1080), (1920, 1080), False),
+    ((0, 13, 1920, 1067), None, False),  # Symmetric cinematic edge.
+    ((0, 0, 1902, 1080), (1902, 1080), True),
+    ((0, 0, 1902, 1080), None, False),
+    ((0, 47, 1920, 1080), (1920, 1033), True),
+    ((0, 47, 1920, 1080), (1910, 1033), False),  # Only one axis matches prior.
+    ((9, 23, 1911, 1056), (1902, 1033), True),  # Centered measured prior extent.
+    ((9, 23, 1911, 1056), None, False),
+    ((0, 0, 1902, 1033), None, True),  # Corner-aligned two-axis evidence.
+])
+def test_pc_canvas_stale_geometry_with_measured_resize(bounds, prior, stale):
+    from auto_game_unified.desktop.preflight import _stale_canvas_content
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    left, top, right, bottom = bounds
+    frame[top:bottom, left:right] = 128
+    assert _stale_canvas_content(frame, prior) is stale
+
+
+def _stale_probe_window(frames, *, can_refresh=True):
     stale = np.zeros((1080, 1920, 3), dtype=np.uint8)
     stale[47:1080, 0:1902] = 128
     full = np.full((1080, 1920, 3), 128, dtype=np.uint8)
     full[100:300, 200:500] = 255
-    states = {"finish": None, "refresh": 0}
+    states = {"finish": None, "refresh": 0, "captures": 0}
 
     class Window:
         def __init__(self):
@@ -790,10 +844,12 @@ def _stale_probe_window(frames):
             )
 
         def capture_content(self):
+            states['captures'] += 1
             return self.frames.pop(0) if self.frames else stale
 
         def refresh_canvas(self):
-            states["refresh"] += 1
+            states["refresh"] += int(can_refresh)
+            return can_refresh
 
         def finish_window_probe(self, *, passed):
             states["finish"] = passed
@@ -828,6 +884,28 @@ def test_pc_preflight_recovers_stale_canvas_after_refresh(monkeypatch):
     assert report.status is PreflightStatus.PASS
     assert states["finish"] is True
     assert states["refresh"] == 1
+
+
+@pytest.mark.parametrize("recover", [True, False])
+def test_pc_preflight_continues_waiting_when_redraw_not_authorized(monkeypatch, recover):
+    from auto_game_unified.desktop import preflight
+
+    delays = []
+    monkeypatch.setattr(preflight, "sleep", delays.append)
+    window, states = _stale_probe_window(
+        ["stale", "stale", "stale", "full"] if recover else ["stale"] * 10,
+        can_refresh=False,
+    )
+    window.ensure_render_size = lambda: WindowCalibration(
+        WindowRect(0, 0, 1920, 1080), WindowRect(0, 0, 1920, 1080), False,
+    )
+    report = preflight._probe_pc(window)
+    assert report.can_start is recover
+    assert report.error_code == (None if recover else "ENV-PC-005")
+    assert states["finish"] is recover
+    assert states["refresh"] == 0
+    assert states["captures"] == (4 if recover else 10)
+    assert len(delays) == (3 if recover else 10)
 
 
 def test_decode_failure_hint_does_not_blame_window_display():

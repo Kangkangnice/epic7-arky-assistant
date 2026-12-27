@@ -248,12 +248,10 @@ def _content_box(screen: np.ndarray, threshold: int = 8) -> tuple[int, int, int,
     return int(cols[0]), int(rows[0]), int(cols[-1]) + 1, int(rows[-1]) + 1
 
 
-def _stale_canvas_content(screen: np.ndarray) -> bool:
-    """Detect a captured canvas whose content does not fill the calibrated client area.
-
-    A dark or fully black frame has no measurable content bounds and is left to
-    the existing contrast gate; ordinary edge pixels are covered by the tolerance.
-    """
+def _stale_canvas_content(
+    screen: np.ndarray, previous_size: tuple[int, int] | None = None,
+) -> bool:
+    """Identify measured old-canvas geometry, not darkness on an arbitrary game page."""
     if screen.ndim != 3 or screen.shape[2] != 3:
         return False
     box = _content_box(screen)
@@ -261,13 +259,26 @@ def _stale_canvas_content(screen: np.ndarray) -> bool:
         return False
     target_w, target_h = frame_geometry.RENDER_SIZE
     width, height = box[2] - box[0], box[3] - box[1]
-    return (
-        width >= target_w * _CANVAS_MIN_COVERAGE
-        and height >= target_h * _CANVAS_MIN_COVERAGE
-        and (width < target_w - _CANVAS_EDGE_TOLERANCE
-             or height < target_h - _CANVAS_EDGE_TOLERANCE)
+    tolerance = _CANVAS_EDGE_TOLERANCE
+    if width < target_w * _CANVAS_MIN_COVERAGE or height < target_h * _CANVAS_MIN_COVERAGE:
+        return False
+    short_w, short_h = width < target_w - tolerance, height < target_h - tolerance
+    if not (short_w or short_h):
+        return False
+    # A measured resize provides evidence for both axes, including single-axis or centered content.
+    if previous_size is not None:
+        old_w, old_h = previous_size
+        if (
+            (short_w and old_w < target_w - tolerance or short_h and old_h < target_h - tolerance)
+            and abs(width - old_w) <= tolerance and abs(height - old_h) <= tolerance
+        ):
+            return True
+    # Without a measured old size, require the known corner-aligned two-axis shape.
+    corner_aligned = (
+        min(box[0], target_w - box[2]) <= tolerance
+        and min(box[1], target_h - box[3]) <= tolerance
     )
-
+    return short_w and short_h and corner_aligned
 
 def _probe_content_frame(screen: np.ndarray) -> tuple[int, int] | PreflightReport:
     """Use only spatial variation within the captured game pixels."""
@@ -306,22 +317,26 @@ def _probe_pc(window: Epic7PcWindow, *, manual_check: bool | None = None) -> Pre
     try:
         stale = False
         screen = None
+        previous_size = (
+            (calibration.before.width, calibration.before.height)
+            if calibration.adjusted and calibration.before.size != calibration.after.size else None
+        )
         for attempt in range(_CANVAS_SETTLE_ATTEMPTS):
             screen = window.capture_content()
-            if not _stale_canvas_content(screen):
+            if not _stale_canvas_content(screen, previous_size):
                 break
-            note("canvas_stale", attempt=attempt + 1)
+            note("canvas_stale", attempt=attempt + 1, content_bounds=_content_box(screen),
+                 previous_size=previous_size)
             if attempt == 2:
                 refresh = getattr(window, "refresh_canvas", None)
-                if refresh is not None:
-                    refresh()
-            else:
-                sleep(_CANVAS_SETTLE_DELAY)
+                if refresh is not None and refresh():
+                    continue
+            sleep(_CANVAS_SETTLE_DELAY)
         else:
             stale = True
         checked = (
             _blocked(
-                "PC 游戏画布未铺满：实际画面仍停留在调整前的尺寸。"
+                "PC 游戏画布未铺满：检测到符合旧画布特征的内容边界。"
                 "请在游戏内手动切换一次全屏再切回普通窗口后重新检测环境。",
                 "ENV-PC-005",
             )

@@ -1,0 +1,83 @@
+name: issue129-research-baseline
+on:
+  push:
+    branches: ["research/129-native-baseline"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  measured-shards:
+    name: Research baseline shard ${{ matrix.shard }}/4
+    runs-on: windows-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13.14"
+      - name: Install exact #289 Windows dependencies
+        run: |
+          python -m pip install --upgrade pip==26.3.1
+          python -m pip install -r auto_game_unified/requirements-dev.txt -c auto_game_unified/research/issue129/windows-lock.txt
+          python -m pip check
+      - name: Timing only, current production partition
+        run: |
+          python auto_game_unified/research/issue129/bench129.py --repo auto_game_unified --a 639699605565b3e37316d529361eac9c3b5b52f7 --rounds A --shard $env:SHARD --output "$env:RUNNER_TEMP/arky129-ledger" --work "$env:RUNNER_TEMP/arky129-checkout"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue129-baseline-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/arky129-ledger/environment.json
+            ${{ runner.temp }}/arky129-ledger/dependencies.txt
+            ${{ runner.temp }}/arky129-ledger/summary.json
+            ${{ runner.temp }}/arky129-ledger/*/collected.json
+            ${{ runner.temp }}/arky129-ledger/*/all-collected.json
+            ${{ runner.temp }}/arky129-ledger/*/protocol.json
+            ${{ runner.temp }}/arky129-ledger/*/reports.jsonl
+            ${{ runner.temp }}/arky129-ledger/*/pictures.json
+            ${{ runner.temp }}/arky129-ledger/*/session.json
+            ${{ runner.temp }}/arky129-ledger/*/summary.json
+            ${{ runner.temp }}/arky129-ledger/*/process.json
+            ${{ runner.temp }}/arky129-ledger/*/stdout.txt
+            ${{ runner.temp }}/arky129-ledger/*/junit.xml
+            ${{ runner.temp }}/arky129-ledger/*/command.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Audit real decoded and constructed dimensions (separate run)
+        run: |
+          python auto_game_unified/research/issue129/bench129.py --repo auto_game_unified --a 639699605565b3e37316d529361eac9c3b5b52f7 --rounds A --pictures --shard $env:SHARD --output "$env:RUNNER_TEMP/arky129-pictures" --work "$env:RUNNER_TEMP/arky129-audit-checkout"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue129-pictures-baseline-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/arky129-pictures/environment.json
+            ${{ runner.temp }}/arky129-pictures/dependencies.txt
+            ${{ runner.temp }}/arky129-pictures/summary.json
+            ${{ runner.temp }}/arky129-pictures/*/collected.json
+            ${{ runner.temp }}/arky129-pictures/*/all-collected.json
+            ${{ runner.temp }}/arky129-pictures/*/protocol.json
+            ${{ runner.temp }}/arky129-pictures/*/reports.jsonl
+            ${{ runner.temp }}/arky129-pictures/*/pictures.json
+            ${{ runner.temp }}/arky129-pictures/*/session.json
+            ${{ runner.temp }}/arky129-pictures/*/summary.json
+            ${{ runner.temp }}/arky129-pictures/*/process.json
+            ${{ runner.temp }}/arky129-pictures/*/stdout.txt
+            ${{ runner.temp }}/arky129-pictures/*/junit.xml
+            ${{ runner.temp }}/arky129-pictures/*/command.json
+          if-no-files-found: error
+          retention-days: 14

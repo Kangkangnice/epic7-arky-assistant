@@ -55,11 +55,11 @@ def _original_receipt_runner(backend, frame_box, clicks, *, emit=lambda _: None)
     root = resolve_template_dir(TEMPLATES, backend)
     machine = MoonlightStateMachine(
         build_moonlight_templates(root / "moonlight_theater"),
-        initial_state=MoonlightState.EPISODE, content_pixels=True,
+        initial_state=MoonlightState.EPISODE,
     )
     runtime = Runtime(
         capture=lambda: frame_box[0].copy(), click=clicks.append,
-        raw_landscape_capture=True, landscape_input_is_content=True, emit=emit,
+        emit=emit,
     )
     return machine, runtime, MoonlightRunner(machine, runtime, sleep=lambda _: None)
 
@@ -91,7 +91,7 @@ def test_original_moonlight_receipt_accepts_only_bound_claim_and_verified_exit(b
         assert machine.next_action(runtime.capture()) is None
         with pytest.raises(PurchaseReceiptUnclear):
             runner._perform_action(
-                MoonlightAction(name="close-reward", point=(959, 790), content_pixels=True)
+                MoonlightAction(name="close-reward", point=(959, 790))
             )
         assert not clicks
 
@@ -116,7 +116,7 @@ def test_original_moonlight_receipt_accepts_only_bound_claim_and_verified_exit(b
         assert machine.next_action(runner._capture_frame()) is None
         with pytest.raises(PurchaseReceiptUnclear):
             runner._perform_action(
-                MoonlightAction(name="close-reward", point=(959, 841), content_pixels=True)
+                MoonlightAction(name="close-reward", point=(959, 841))
             )
         assert clicks == [claim_point]
 
@@ -166,14 +166,12 @@ def test_original_moonlight_runner_dispatches_owned_reward_once(backend):
 
     with matching_backend(backend):
         runtime = Runtime(
-            capture=capture, click=calls.append, raw_landscape_capture=True,
-            landscape_input_is_content=True,
+            capture=capture, click=calls.append,
             monotonic=lambda: float(ticks), emit=logs.append,
         )
         runtime.set_capture_guard(guard)
         machine = MoonlightStateMachine(
             root / "moonlight_theater", initial_state=MoonlightState.EPISODE,
-            content_pixels=True,
         )
         runner = MoonlightRunner(machine, runtime, sleep=lambda _: None)
         assert runner.run(max_cycles=1) == 1
@@ -227,14 +225,12 @@ def test_original_moonlight_runner_ticket_to_owned_reward(backend):
 
     with matching_backend(backend):
         runtime = Runtime(
-            capture=capture, click=click, raw_landscape_capture=True,
-            landscape_input_is_content=True,
+            capture=capture, click=click,
             monotonic=lambda: float(ticks), emit=logs.append,
         )
         runtime.set_capture_guard(guard)
         machine = MoonlightStateMachine(
             root / "moonlight_theater", initial_state=MoonlightState.ENTRY,
-            content_pixels=True,
         )
         runner = MoonlightRunner(machine, runtime, sleep=lambda _: None)
         assert runner.run(max_cycles=1) == 1

@@ -103,7 +103,7 @@ def test_activity_original_frame_retains_confirmed_anchor_and_action_contracts(b
             assert match.score == pytest.approx(score, abs=1e-5)
             action = machine.next_action(screen)
             assert action is not None and action.name == action_name
-            assert action.point == point and action.content_pixels is True
+            assert action.point == point and action.frame_size == (1920, 1080)
             assert action.source_page == source and landing in action.target_pages
         with pytest.raises(ValueError, match="raw game RGB"):
             ActivityStoryStateMachine(profile)._locate(fixture("select_pending")[:, :-1], "watch_story_title")

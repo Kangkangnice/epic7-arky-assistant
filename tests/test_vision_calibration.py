@@ -97,3 +97,28 @@ def test_pc_battle_hud_original_provenance():
         require_render_frame(frame)
         assert hashlib.sha256(frame.tobytes()).hexdigest() == row["pixel_sha"]
         assert row["removed_nonzero"] == 0
+
+
+
+def test_independent_original_hud_source_calibrates_two_controls_and_holds_out_pause():
+    from auto_game_unified.tools import vision_calibration_probe as probe
+
+    rows = {row["case"]: row for row in probe.hud_transfer(probe.INDEPENDENT_HUD_SOURCE)}
+    # Independently measured using unchanged original ROI, threshold and scale search.
+    # This is a separate actual source; it does not replace the required source
+    # in the other experiment nor claim a fresh continuous device session.
+    expected = {
+        "battle_after_skip": (1.0, (1863, 49), .97404152),
+        "battle_scaled_ui": (.99, (1841, 61), .94058681),
+        "battle_dark_effect": (.99, (1841, 61), .94142711),
+    }
+    for name, (profile_scale, center, score) in expected.items():
+        row = rows[name]
+        assert row["profile"]["anchor_count"] == 2
+        assert row["profile"]["scale"] == profile_scale
+        assert tuple(row["candidate"]["center"]) == center
+        assert row["candidate"]["score"] == pytest.approx(score, abs=1e-5)
+        assert row["candidate"]["scale"] == 1.0
+        assert row["rejection"] is None
+    assert rows["non_battle"]["profile"] is None
+    assert rows["non_battle"]["candidate"] is None

@@ -94,8 +94,8 @@ def test_pc_route_assembles_without_reading_overrides_by_default(monkeypatch, as
 
 def test_pc_route_without_original_machine_stops_before_input(monkeypatch, assembly):
     route = "story"
-    match = "主线没有登记原图状态机"
-    monkeypatch.setitem(MODE_SPECS, route, replace(MODE_SPECS[route], build_content_machine=None))
+    match = "主线没有登记状态机"
+    monkeypatch.setitem(MODE_SPECS, route, replace(MODE_SPECS[route], build_machine=None))
     assemble, reads, runtime, enter_mode, runner_type, closeout = assembly
     monkeypatch.delenv("EPIC7_PC_OVERLAY_OFF", raising=False)
 

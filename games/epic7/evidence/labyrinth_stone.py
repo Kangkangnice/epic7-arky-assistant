@@ -417,7 +417,7 @@ MAP_BUTTON_BLUE_SAT = 60
 def map_button_blue_blob(
     screen: np.ndarray,
 ) -> tuple[float, Optional[tuple[int, int]]]:
-    """左上角那坨蓝色的**占比**与**重心**（全画布坐标）。
+    """左上角那坨蓝色的**占比**与**重心**（原图坐标）。
 
     返回 ``(占比, 重心)``；一个蓝色像素都没有时重心是 ``None``。
     重心可以直接当点击点用 —— 站定帧量出来 (98,78)，与菱形模板中心 (102,85)
@@ -445,7 +445,7 @@ def map_button_blue_blob(
 
 # ---- 地图 pin 的布局判据 ----------------------------------------------------------
 
-# 蓝松鼠 pin 中心 -> 目标（出口传送门）pin 中心的实测偏移（基准画布像素）。
+# 蓝松鼠 pin 中心 -> 目标（出口传送门）pin 中心的实测偏移（原图像素）。
 # 实测帧：``runtime_logs/_lab_capture_redo_pan1_after.png``
 # 松鼠 pin 中心 (528, 289)、目标 pin 中心 (699, 130)。
 MERCHANT_PIN_TO_TARGET = (171, -159)

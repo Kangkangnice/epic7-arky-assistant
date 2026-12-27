@@ -32,13 +32,16 @@ CASES = (
 )
 
 
-def hud_transfer() -> list[dict]:
+HUD_SOURCE = "epic7_story/battle_auto_off_live_20260809.png"
+INDEPENDENT_HUD_SOURCE = "epic7_story/battle_manual_skill_variant_live_20260815.png"
+
+
+def hud_transfer(source: str = HUD_SOURCE) -> list[dict]:
     """Calibrate on speed and chat, then locate pause on historical PC frames.
 
     All patches come from one emulator frame. The third patch and its search
     region never participate in calibration. No image is written to disk.
     """
-    source = "epic7_story/battle_auto_off_live_20260809.png"
     reference = matcher.load_template(str(FIXTURES / source))
     size = frame_geometry.RENDER_SIZE
 
@@ -155,11 +158,13 @@ def main(argv=None):
         reports.append(row)
         print(json.dumps(row, ensure_ascii=True))
     hud_rows = hud_transfer()
-    incomplete |= any(row["rejection"] in {"invalid_original_source", "invalid_original_target"} for row in hud_rows)
-    print(json.dumps({"hud_transfer": hud_rows}, ensure_ascii=True))
+    independent_hud = hud_transfer(INDEPENDENT_HUD_SOURCE)
+    incomplete |= any(row["rejection"] in {"invalid_original_source", "invalid_original_target"}
+                      for row in (*hud_rows, *independent_hud))
+    print(json.dumps({"hud_transfer": hud_rows, "independent_hud_transfer": independent_hud}, ensure_ascii=True))
     if args.report is not None:
         args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps({"schema": 1, "scope": "historical frame experiments; no production approval", "frames": reports, "hud_transfer": hud_rows}, indent=2), encoding="utf-8")
+        args.report.write_text(json.dumps({"schema": 1, "scope": "historical frame experiments; no production approval", "frames": reports, "hud_transfer": hud_rows, "independent_hud_transfer": independent_hud}, indent=2), encoding="utf-8")
     return 2 if incomplete else 0
 
 

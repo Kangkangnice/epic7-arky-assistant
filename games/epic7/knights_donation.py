@@ -47,7 +47,6 @@ from auto_game_unified.games.epic7.evidence.knights_donation import (
 from auto_game_unified.games.epic7.knights_support_digits import (
     OCR_MIN_CONFIDENCE,
     OCR_SCALES,
-    SIZE_TOLERANCE,
     RowNumbers,
     load_digit_glyphs,
     read_row_numbers_ocr,
@@ -178,7 +177,7 @@ def request_button_relative_v(
 
 # 满额整串模板供回归使用；主流程以 `read_support_limit_used` 的已用点数判定。
 # 模板正例：`runtime_diagnostics/epic7_knights_donation/20260925_213803_468044_knights_support-one_stuck.png`。
-# 字形裁框标定：画布 x 1244..1350、y 199..221。
+# 字形裁框标定：原图 x 1244..1350、y 147..169。
 SUPPORT_LIMIT_BOX = (1242, 145, 110, 27)
 # 搜索区：套住右上角那一整行、不越到别的区域（左侧的进度图标留在框外，
 # 图标在不同帧里会变颜色，把它包进来只会平白多一个变量）。
@@ -211,13 +210,11 @@ def read_support_limit_used(
 
     调用方遇到 None 必须跳过支援环节。
     """
-    if screen.ndim != 3 or screen.shape[2] != 3:
-        return None
-    if abs(screen.shape[1] / reference_size[0] - 1) > SIZE_TOLERANCE or abs(
-        screen.shape[0] / reference_size[1] - 1
-    ) > SIZE_TOLERANCE:
+    if screen.shape != (*reference_size[::-1], 3) or screen.dtype != np.uint8:
         return None
     x, y, width, height = region
+    if min(x, y) < 0 or min(width, height) <= 0 or x + width > reference_size[0] or y + height > reference_size[1]:
+        return None
     patch = screen[y : y + height, x : x + width]
     if patch.size == 0:
         return None

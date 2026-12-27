@@ -16,7 +16,6 @@ from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
 from auto_game_unified.games.epic7.expedition import ExpeditionStateMachine
 from auto_game_unified.games.epic7.story import StoryStateMachine, build_story_templates
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
 
@@ -41,9 +40,8 @@ def test_white_glyph_transfers_across_battle_backgrounds(route, backend):
     )
     def fixture_frame(filename: str) -> np.ndarray:
         frame = read_rgb_fixture(FIXTURES / filename)
-        if route == "expedition":
-            return frame if frame.shape[:2] == frame_geometry.RENDER_SIZE[::-1] else frame_geometry.render_view(frame)
-        return legacy_frame_archive.embed_render_frame(frame) if frame.shape[:2] == frame_geometry.RENDER_SIZE[::-1] else frame
+        frame_geometry.require_render_frame(frame)
+        return frame
 
     with matcher.matching_backend(backend):
         for filename, expected in examples:
@@ -51,7 +49,7 @@ def test_white_glyph_transfers_across_battle_backgrounds(route, backend):
             found = machine._locate(frame, "auto_off")
             assert (found is not None) == expected, filename
             diagnostic = inspect_profile(
-                frame, profile, profile.template_root, content_pixels=(route == "expedition"),
+                frame, profile, profile.template_root,
             ).atoms["auto_off"]
             assert diagnostic.observed == expected, filename
             if expected:

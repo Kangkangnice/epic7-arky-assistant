@@ -1436,7 +1436,8 @@ def test_main_run_daily_wires_the_real_run_mode(monkeypatch):
     wired = captured["run_mode"]
     assert isinstance(wired, functools.partial)
     assert wired.func is real_run_mode
-    assert wired.keywords["raw_landscape_capture"] is True
+    assert set(wired.keywords) == {"sleep"}
+    assert callable(wired.keywords["sleep"])
     assert captured["dry_run"] is False
     assert captured["selected"] == ["arena"]
     assert exit_code == 0
@@ -1464,7 +1465,7 @@ def test_pc_batch_uses_shared_segment_probe_and_keeps_countdown_inspection(monke
         runtime.set_capture_guard.assert_called_once()
         kwargs["inspect"]()
         inspect_countdown.assert_called_once_with(
-            window_backend="pc", stop_file=None, respect_interval=True, raw_landscape_capture=True
+            window_backend="pc", stop_file=None, respect_interval=True
         )
         return DailyReport()
 
@@ -1871,8 +1872,7 @@ def test_countdown_interval_uses_current_probe_owner_before_route(monkeypatch, t
 
     monkeypatch.setenv("EPIC7_DATA_DIR", str(tmp_path))
     render = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    probe = Runtime(lambda: render, lambda _point: pytest.fail("缓存探针不得发输入"),
-                    raw_landscape_capture=True)
+    probe = Runtime(lambda: render, lambda _point: pytest.fail("缓存探针不得发输入"))
     probe.set_capture_guard(lambda *_args: pytest.fail("缓存探针不得执行弹窗守卫"))
     navigator = SimpleNamespace(observe=lambda _frame: SimpleNamespace(name="lobby"))
     monkeypatch.setattr(main_module, "_build_daily_probe", lambda **_kwargs: (probe, navigator))
@@ -1972,7 +1972,7 @@ def test_countdown_inspect_reuses_the_side_story_spec_but_drops_resume(monkeypat
     _stub_countdown_entry_lock(monkeypatch, main_module)
 
     payload = main_module.inspect_side_story_countdown(
-        window_backend="emulator", stop_file=None, raw_landscape_capture=False
+        window_backend="emulator", stop_file=None
     )
 
     spec = seen["spec"]
@@ -2024,7 +2024,7 @@ def test_countdown_inspect_returns_none_when_nothing_was_read(monkeypatch, tmp_p
 
     assert (
         main_module.inspect_side_story_countdown(
-            window_backend="emulator", stop_file=None, raw_landscape_capture=False
+            window_backend="emulator", stop_file=None
         )
         is None
     )
@@ -2061,7 +2061,7 @@ def test_countdown_inspect_ended_saves_an_ended_marker_not_a_fake_zero(
     _stub_countdown_entry_lock(monkeypatch, main_module)
 
     payload = main_module.inspect_side_story_countdown(
-        window_backend="emulator", stop_file=None, raw_landscape_capture=False
+        window_backend="emulator", stop_file=None
     )
 
     assert payload["ended"] is True
@@ -2091,7 +2091,7 @@ def test_countdown_inspect_closeout_stop_preserves_prior_outcomes(monkeypatch):
     ))
 
     report = _run_with_inspect(
-        lambda: main_module.inspect_side_story_countdown(window_backend="emulator", stop_file=None, raw_landscape_capture=False)
+        lambda: main_module.inspect_side_story_countdown(window_backend="emulator", stop_file=None)
     )
 
     assert report.stopped_by_user is True
@@ -2479,14 +2479,14 @@ def test_sanctuary_reports_only_sources_with_a_confirmed_reward_popup():
     from auto_game_unified.games.epic7.evidence.sanctuary import CLAIM_ROW_CENTERS
 
     runner = _note_runner("sanctuary", completed_cycles=1)
-    claim = SimpleNamespace(name="claim-row", point=(1600, CLAIM_ROW_CENTERS[0]), content_pixels=False)
-    care = SimpleNamespace(name="care", point=(1600, CLAIM_ROW_CENTERS[2]), content_pixels=False)
+    claim = SimpleNamespace(name="claim-row", point=(1600, CLAIM_ROW_CENTERS[0]), frame_size=(1920, 1080))
+    care = SimpleNamespace(name="care", point=(1600, CLAIM_ROW_CENTERS[2]), frame_size=(1920, 1080))
     assert "未确认领取结果" in runner.route_note()
     runner._transition_success_detail(care, None)
     assert "未确认领取结果" in runner.route_note()
     runner._transition_success_detail(claim, None)
     assert runner.route_note() == "已确认领取：企鹅巢穴；奖励种类和数量未读取"
-    second = SimpleNamespace(name="claim-row", point=(1600, CLAIM_ROW_CENTERS[1]), content_pixels=False)
+    second = SimpleNamespace(name="claim-row", point=(1600, CLAIM_ROW_CENTERS[1]), frame_size=(1920, 1080))
     runner._transition_success_detail(second, None)
     assert runner.route_note() == "已确认领取：企鹅巢穴、精灵之泉；奖励种类和数量未读取"
     runner.runtime.dry_run = True

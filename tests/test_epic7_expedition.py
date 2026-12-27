@@ -67,8 +67,6 @@ def screen_with(*items: tuple[np.ndarray, tuple[int, int]]) -> np.ndarray:
     screen = np.zeros(SIZE, dtype=np.uint8)
     for template, (x, y) in items:
         height, width = template.shape[:2]
-        # 调用点仍按历史参考坐标声明，这里统一换算到 1920×1080 原图坐标域。
-        y -= frame_geometry.LEGACY_TOP
         screen[y : y + height, x : x + width] = template
     return screen
 
@@ -76,8 +74,7 @@ def screen_with(*items: tuple[np.ndarray, tuple[int, int]]) -> np.ndarray:
 def recorded_screen(name: str, group: str = "epic7_expedition") -> np.ndarray:
     path = ROOT / "tests" / "fixtures" / group / f"{name}.png"
     frame = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
-    if frame.shape[:2] == (frame_geometry.REFERENCE_SIZE[1], frame_geometry.REFERENCE_SIZE[0]):
-        return frame[frame_geometry.LEGACY_TOP : frame_geometry.LEGACY_TOP + 1080, :1920].copy()
+    frame_geometry.require_render_frame(frame)
     return frame
 
 
@@ -137,7 +134,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
     def test_home_opens_my_wanted_posters(self):
         machine = self.machine()
 
-        action = machine.next_action(screen_with((TEMPLATES.home, (1600, 980))))
+        action = machine.next_action(screen_with((TEMPLATES.home, (1600, 928))))
 
         self.assertEqual("open-my-posters", action.name)
         self.assertEqual(ExpeditionState.HOME, machine.state)
@@ -155,8 +152,8 @@ class ExpeditionStateMachineTests(unittest.TestCase):
     def test_poster_list_selects_first_card_button_top_to_bottom(self):
         machine = self.machine(ExpeditionState.POSTERS)
         screen = screen_with(
-            (TEMPLATES.poster_embark, (1050, 620)),
-            (TEMPLATES.poster_embark, (1050, 280)),
+            (TEMPLATES.poster_embark, (1050, 568)),
+            (TEMPLATES.poster_embark, (1050, 228)),
         )
 
         action = machine.next_action(screen)
@@ -166,7 +163,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
 
     def test_bottom_right_global_embark_is_never_a_poster(self):
         machine = self.machine(ExpeditionState.POSTERS)
-        screen = screen_with((TEMPLATES.poster_embark, (1760, 1010)))
+        screen = screen_with((TEMPLATES.poster_embark, (1760, 958)))
 
         with self.assertRaisesRegex(RuntimeError, "未识别到远征队出发按钮"):
             machine.next_action(screen)
@@ -175,15 +172,15 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         machine = self.machine(ExpeditionState.POSTERS)
 
         with self.assertRaises(PostersExhausted):
-            machine.next_action(screen_with((TEMPLATES.empty_posters, (850, 480))))
+            machine.next_action(screen_with((TEMPLATES.empty_posters, (850, 428))))
 
     def test_home_recognizes_posters_list_when_home_button_absent(self):
         # 实机：状态仍是主页，但画面已是通缉传单列表（返回落点偏差/转场动画），
         # 主页锚点缺失。修复前会误判为未知画面进入唤醒死循环。
         machine = self.machine(ExpeditionState.HOME)
         screen = screen_with(
-            (TEMPLATES.poster_embark, (517, 750)),
-            (TEMPLATES.back, (0, 52)),
+            (TEMPLATES.poster_embark, (517, 698)),
+            (TEMPLATES.back, (0, 0)),
         )
 
         action = machine.next_action(screen)
@@ -196,8 +193,8 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         # 按钮仍在滑入动画中未命中。修复前会抛 RuntimeError，导致转场失败。
         machine = self.machine(ExpeditionState.POSTERS)
         screen = screen_with(
-            (TEMPLATES.expedition_list, (1100, 100)),
-            (TEMPLATES.back, (0, 52)),
+            (TEMPLATES.expedition_list, (1100, 48)),
+            (TEMPLATES.back, (0, 0)),
         )
 
         self.assertIsNone(machine.next_action(screen))
@@ -249,30 +246,28 @@ class ExpeditionStateMachineTests(unittest.TestCase):
     # ---- 「阶段:N」槽位读取：选择优先级 / 回退 / 锁定与未知 ----------------------
 
     def _slot_patch(self, frame, cx, cy):
-        cy -= frame_geometry.LEGACY_TOP
         return frame[cy - 41 : cy + 41, cx - 55 : cx + 55].copy()
 
     def _paint_slot(self, frame, cx, cy, patch):
-        cy -= frame_geometry.LEGACY_TOP
         frame[cy - 41 : cy + 41, cx - 55 : cx + 55] = patch
 
     def _emu_slot_materials(self):
         emu = recorded_screen("difficulty_3_selected")
         pc = recorded_screen("difficulty_pc_live_20261205_phase1")
         # 模拟器第三阶段帧：槽1/槽2 是「可用」亮红爪痕，槽3 是「已选」白底。
-        available = self._slot_patch(emu, 805, 728)
-        selected = self._slot_patch(emu, 1115, 728)
+        available = self._slot_patch(emu, 805, 676)
+        selected = self._slot_patch(emu, 1115, 676)
         # PC 阶段一帧：槽2 是「锁定」压暗爪痕。
-        locked = self._slot_patch(pc, 960, 688)
+        locked = self._slot_patch(pc, 960, 636)
         # 弹窗内部没有控件的深色底，用来抹掉槽位、构造「未知」。
-        blank = self._slot_patch(pc, 600, 688)
+        blank = self._slot_patch(pc, 600, 636)
         return emu, available, selected, locked, blank
 
     def test_all_phases_unlocked_still_prefers_phase_three(self):
         emu, available, _selected, _locked, _blank = self._emu_slot_materials()
         frame = emu.copy()
         # 把已选的槽3 换成「可用」⇒ 三槽都可用、没有选中项。
-        self._paint_slot(frame, 1115, 728, available)
+        self._paint_slot(frame, 1115, 676, available)
         machine = real_machine(ExpeditionState.DIFFICULTY)
 
         action = machine.next_action(frame)
@@ -284,8 +279,8 @@ class ExpeditionStateMachineTests(unittest.TestCase):
     def test_falls_back_to_phase_two_when_three_and_one_are_locked(self):
         emu, available, _selected, locked, _blank = self._emu_slot_materials()
         frame = emu.copy()
-        self._paint_slot(frame, 1115, 728, locked)  # 第三阶段锁定
-        self._paint_slot(frame, 805, 728, locked)  # 第一阶段锁定
+        self._paint_slot(frame, 1115, 676, locked)  # 第三阶段锁定
+        self._paint_slot(frame, 805, 676, locked)  # 第一阶段锁定
         machine = real_machine(ExpeditionState.DIFFICULTY)
 
         action = machine.next_action(frame)
@@ -297,7 +292,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
     def test_preselected_one_does_not_override_available_three(self):
         _emu, available, _selected, _locked, _blank = self._emu_slot_materials()
         frame = recorded_screen("difficulty_pc_live_20261205_phase1").copy()
-        self._paint_slot(frame, 1115, 688, available)
+        self._paint_slot(frame, 1115, 636, available)
         machine = real_machine(ExpeditionState.DIFFICULTY)
 
         self.assertFalse(machine.is_in_state(frame, ExpeditionState.DIFFICULTY_CONFIRM))
@@ -306,7 +301,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
     def test_two_selected_slots_are_conflicting_evidence(self):
         emu, _available, selected, _locked, _blank = self._emu_slot_materials()
         frame = emu.copy()
-        self._paint_slot(frame, 805, 728, selected)
+        self._paint_slot(frame, 805, 676, selected)
         machine = real_machine(ExpeditionState.DIFFICULTY)
 
         self.assertFalse(machine.is_in_state(frame, ExpeditionState.DIFFICULTY_CONFIRM))
@@ -316,7 +311,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
     def test_select_three_does_not_accept_phase_one_as_its_target(self):
         emu, available, _selected, _locked, _blank = self._emu_slot_materials()
         frame = emu.copy()
-        self._paint_slot(frame, 1115, 728, available)
+        self._paint_slot(frame, 1115, 676, available)
         machine = real_machine(ExpeditionState.DIFFICULTY)
         action = machine.next_action(frame)
         self.assertEqual("select-difficulty-3", action.name)
@@ -328,7 +323,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
     def test_unknown_three_blocks_available_two(self):
         emu, _available, _selected, _locked, blank = self._emu_slot_materials()
         frame = emu.copy()
-        self._paint_slot(frame, 1115, 728, blank)
+        self._paint_slot(frame, 1115, 676, blank)
         machine = real_machine(ExpeditionState.DIFFICULTY)
 
         with self.assertRaisesRegex(SceneEvidenceUnconfirmed, "读不出可确认的阶段"):
@@ -338,7 +333,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         emu, _available, _selected, _locked, blank = self._emu_slot_materials()
         frame = emu.copy()
         for cx in (805, 960, 1115):
-            self._paint_slot(frame, cx, 728, blank)
+            self._paint_slot(frame, cx, 676, blank)
         machine = real_machine(ExpeditionState.DIFFICULTY)
 
         self.assertTrue(machine.is_in_state(frame, ExpeditionState.DIFFICULTY))
@@ -371,7 +366,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         machine = self.machine(ExpeditionState.POSTERS)
 
         action = machine.next_action(
-            screen_with((TEMPLATES.poster_embark, (517, 750)))
+            screen_with((TEMPLATES.poster_embark, (517, 698)))
         )
 
         self.assertEqual("select-first-poster", action.name)
@@ -386,30 +381,30 @@ class ExpeditionStateMachineTests(unittest.TestCase):
             return action.name
 
         self.assertEqual("prepare-battle", act(
-            screen_with((TEMPLATES.prepare_battle, (1650, 980))), ExpeditionState.TEAM
+            screen_with((TEMPLATES.prepare_battle, (1650, 928))), ExpeditionState.TEAM
         ))
         self.assertEqual("battle-start", act(
-            screen_with((TEMPLATES.battle_start, (1400, 980))), ExpeditionState.BATTLE
+            screen_with((TEMPLATES.battle_start, (1400, 928))), ExpeditionState.BATTLE
         ))
         self.assertEqual(0, machine.completed_cycles)
         self.assertEqual("confirm-result", act(
-            screen_with((TEMPLATES.result_confirm, (1700, 980))), ExpeditionState.OUTCOME
+            screen_with((TEMPLATES.result_confirm, (1700, 928))), ExpeditionState.OUTCOME
         ))
         self.assertEqual("public-recruit", act(
-            screen_with((TEMPLATES.public_recruit, (900, 980))), ExpeditionState.RECRUIT_CONFIRM
+            screen_with((TEMPLATES.public_recruit, (900, 928))), ExpeditionState.RECRUIT_CONFIRM
         ))
         self.assertEqual("confirm-public-recruit", act(screen_with(
-            (TEMPLATES.public_title, (850, 350)),
-            (TEMPLATES.public_confirm, (930, 800)),
+            (TEMPLATES.public_title, (850, 298)),
+            (TEMPLATES.public_confirm, (930, 748)),
         ), ExpeditionState.RECRUIT_RETURN))
         self.assertEqual("return-from-expedition", act(screen_with(
-            (TEMPLATES.public_recruited, (950, 1000)),
-            (TEMPLATES.back, (45, 70)),
+            (TEMPLATES.public_recruited, (950, 948)),
+            (TEMPLATES.back, (45, 18)),
         ), ExpeditionState.RETURNING))
         self.assertEqual(0, machine.completed_cycles)
         self.assertEqual("return-to-expedition-home", act(screen_with(
-            (TEMPLATES.expedition_list, (1250, 180)),
-            (TEMPLATES.back, (45, 70)),
+            (TEMPLATES.expedition_list, (1250, 128)),
+            (TEMPLATES.back, (45, 18)),
         ), ExpeditionState.HOME))
         self.assertEqual(1, machine.completed_cycles)
         self.assertEqual(ExpeditionState.HOME, machine.state)
@@ -470,14 +465,14 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         machine = self.machine(ExpeditionState.OUTCOME)
 
         action = machine.next_action(
-            screen_with((TEMPLATES.campfire_idle, (800, 150)))
+            screen_with((TEMPLATES.campfire_idle, (800, 98)))
         )
 
         self.assertEqual("wake-campfire-ui", action.name)
         self.assertEqual((1000, 548), action.point)
         self.assertEqual(ExpeditionState.OUTCOME, machine.state)
         self.assertTrue(machine.is_in_state(
-            screen_with((TEMPLATES.campfire_idle, (800, 150))),
+            screen_with((TEMPLATES.campfire_idle, (800, 98))),
             ExpeditionState.OUTCOME,
         ))
 
@@ -485,21 +480,21 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         machine = self.machine(ExpeditionState.RECRUIT_RETURN)
 
         action = machine.next_action(
-            screen_with((TEMPLATES.campfire_idle, (800, 150)))
+            screen_with((TEMPLATES.campfire_idle, (800, 98)))
         )
 
         self.assertEqual("wake-campfire-ui", action.name)
         self.assertEqual((1000, 548), action.point)
         self.assertEqual(ExpeditionState.RECRUIT_RETURN, machine.state)
         self.assertTrue(machine.is_in_state(
-            screen_with((TEMPLATES.campfire_idle, (800, 150))),
+            screen_with((TEMPLATES.campfire_idle, (800, 98))),
             ExpeditionState.RECRUIT_RETURN,
         ))
 
     def test_preview_does_not_mutate_state_or_count(self):
         machine = self.machine()
 
-        action, outcome = machine.preview(screen_with((TEMPLATES.home, (1600, 980))))
+        action, outcome = machine.preview(screen_with((TEMPLATES.home, (1600, 928))))
 
         self.assertEqual("open-my-posters", action.name)
         self.assertEqual((ExpeditionState.HOME, 0), outcome)
@@ -762,7 +757,8 @@ def _live_screen(path: Path) -> np.ndarray:
     raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
     assert raw is not None, f"读不到现场帧 {path}"
     rgb = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
-    return rgb if rgb.shape == (1080, 1920, 3) else frame_geometry.render_view(rgb).copy()
+    frame_geometry.require_render_frame(rgb)
+    return rgb
 
 
 class PcSeasonEntryTests(unittest.TestCase):
@@ -807,5 +803,5 @@ def test_content_actions_land_on_physical_points():
     action = machine.next_action(recorded_screen("posters"))
 
     assert action is not None and action.name == "select-first-poster"
-    assert action.content_pixels is True
+    assert action.frame_size == frame_geometry.RENDER_SIZE
     assert frame_geometry.is_content_point(action.point)

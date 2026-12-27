@@ -36,7 +36,7 @@ from unittest import mock
 import cv2
 import numpy as np
 
-from auto_game_unified import main as main_module
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import get_mode
@@ -94,9 +94,11 @@ EXPECTED_FIRST_ACTION = {
 
 
 def _load(directory: Path, name: str) -> np.ndarray:
-    return cv2.cvtColor(
+    frame = cv2.cvtColor(
         cv2.imread(str(directory / f"{Path(name).stem}.png")), cv2.COLOR_BGR2RGB
     )
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 def tower_fixture(name: str) -> np.ndarray:
@@ -104,9 +106,7 @@ def tower_fixture(name: str) -> np.ndarray:
 
 
 def navigation_fixture(name: str) -> np.ndarray:
-    from auto_game_unified.core import frame_geometry
-    frame = _load(NAVIGATION_FIXTURES, name)
-    return frame if frame.shape == (1080, 1920, 3) else frame_geometry.render_view(frame)
+    return _load(NAVIGATION_FIXTURES, name)
 
 
 def new_machine(state: TowerState = TowerState.HOME) -> TowerStateMachine:
@@ -134,7 +134,7 @@ def real_navigator() -> Epic7Navigator:
     """只用来跑 observe() 的真导航器（capture 不会被调用）。"""
     return Epic7Navigator(
         build_navigation_templates(TEMPLATES),
-        Runtime(lambda: np.zeros((1080, 1920, 3), np.uint8), lambda _point: None, raw_landscape_capture=True, landscape_input_is_content=True),
+        Runtime(lambda: np.zeros((1080, 1920, 3), np.uint8), lambda _point: None),
     )
 
 
@@ -393,7 +393,7 @@ class TowerResumedBattleTests(unittest.TestCase):
         supervisor.run.side_effect = fake_run
         runner = TowerRunner(
             machine,
-            Runtime(lambda: tower_fixture("card_unselected"), clicks.append, raw_landscape_capture=True, landscape_input_is_content=True),
+            Runtime(lambda: tower_fixture("card_unselected"), clicks.append),
             sleep=clock.sleep,
             poll_seconds=1,
             now=clock.now,
@@ -420,7 +420,7 @@ class TowerResumedBattleTests(unittest.TestCase):
             return BattleOutcome.RESULT_REACHED
 
         supervisor.run.side_effect = finish
-        runtime = Runtime(lambda: np.zeros((1080, 1920, 3), np.uint8), clicks.append, raw_landscape_capture=True, landscape_input_is_content=True)
+        runtime = Runtime(lambda: np.zeros((1080, 1920, 3), np.uint8), clicks.append)
         runner = TowerRunner(
             machine, runtime, sleep=clock.sleep, now=clock.now, battle_supervisor=supervisor,
         )
@@ -434,6 +434,7 @@ class TowerResumeEntryTests(unittest.TestCase):
     """开局入口：接力命中就跳过「回大厅 → 战斗菜单 → 赛季菜单 → 月塔主页」若干级。"""
 
     def run_tower(self, screens: list[np.ndarray]):
+        from auto_game_unified import main as main_module
         runtime = mock.MagicMock()
         captured: dict[str, TowerStateMachine] = {}
         observer = real_navigator()
@@ -465,7 +466,6 @@ class TowerResumeEntryTests(unittest.TestCase):
             navigator_type.return_value.return_home.side_effect = fake_return_home
             navigator_type.return_value.observe.side_effect = observer.observe
             result = main_module.run_mode(
-                raw_landscape_capture=True,  # Original game pixels.
                 spec=get_mode("tower"),
                 dry_run=False,
                 max_cycles=1,
@@ -557,7 +557,7 @@ class TowerResumeNavigationTests(unittest.TestCase):
 
         navigator = Epic7Navigator(
             build_navigation_templates(TEMPLATES),
-            Runtime(capture, clicks.append, raw_landscape_capture=True, landscape_input_is_content=True),
+            Runtime(capture, clicks.append),
             sleep=lambda _seconds: None,
             transition_frames=8,
         )

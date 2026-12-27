@@ -39,8 +39,6 @@ class RepeatRunnerTests(unittest.TestCase):
             Runtime(
                 lambda: next(screens),
                 clicks.append,
-                raw_landscape_capture=True,
-                landscape_input_is_content=True,
                 emit=(logs if logs is not None else []).append,
             ),
             sleep=lambda _: None,
@@ -57,8 +55,6 @@ class RepeatRunnerTests(unittest.TestCase):
             Runtime(
                 lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda _: None,
-                raw_landscape_capture=True,
-                landscape_input_is_content=True,
             ),
             sleep=lambda _: None,
             battle_supervisor=supervisor,
@@ -79,8 +75,6 @@ class RepeatRunnerTests(unittest.TestCase):
             Runtime(
                 lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda _: None,
-                raw_landscape_capture=True,
-                landscape_input_is_content=True,
             ),
             sleep=lambda _: None,
             battle_supervisor=supervisor,
@@ -109,8 +103,6 @@ class RepeatRunnerTests(unittest.TestCase):
             Runtime(
                 lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 clicks.append,
-                raw_landscape_capture=True,
-                landscape_input_is_content=True,
             ),
             sleep=lambda _: None,
             battle_supervisor=supervisor,
@@ -188,8 +180,6 @@ class RepeatRunnerTests(unittest.TestCase):
             Runtime(
                 lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda _: None,
-                raw_landscape_capture=True,
-                landscape_input_is_content=True,
                 emit=lambda _: None,
             ),
             sleep=lambda _: None,
@@ -204,7 +194,7 @@ class RepeatRunnerTests(unittest.TestCase):
         machine = MagicMock()
         machine.state = RepeatState.BATTLE
         machine.completed_cycles = 0
-        action = RepeatAction("stamina_confirm", (1, 1), content_pixels=True)
+        action = RepeatAction("stamina_confirm", (1, 1))
         machine.preview.return_value = (action, (RepeatState.BATTLE, 0))
         machine.next_action.return_value = action
         clicks = []
@@ -213,8 +203,6 @@ class RepeatRunnerTests(unittest.TestCase):
             Runtime(
                 lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 clicks.append,
-                raw_landscape_capture=True,
-                landscape_input_is_content=True,
                 emit=lambda _: None,
             ),
             sleep=lambda _: None,
@@ -235,8 +223,6 @@ class RepeatRunnerTests(unittest.TestCase):
                 Runtime(
                     lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                     lambda _: None,
-                    raw_landscape_capture=True,
-                    landscape_input_is_content=True,
                     dry_run=True,
                     diagnostic_dir=Path(directory),
                 ),

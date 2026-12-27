@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from auto_game_unified.core.frame_geometry import require_render_frame
 from auto_game_unified.core.matcher import Match, find_template, load_template, matching_backend
-from auto_game_unified.core.runtime import Runtime as GameRuntime
+from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.supervisor import StableObservation
 from auto_game_unified.games.epic7.hero_synthesis import (
     FilterObservation,
@@ -50,13 +50,6 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_hero"
 NAV_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_navigation"
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
-
-
-def Runtime(capture, click, **kwargs):
-    """Use the production native capture/input contract for the existing fake callbacks."""
-    kwargs.setdefault("raw_landscape_capture", True)
-    kwargs.setdefault("landscape_input_is_content", True)
-    return GameRuntime(capture, click, **kwargs)
 
 
 def fixture(name: str):
@@ -452,7 +445,7 @@ def test_hero_black_guard_content_preserves_boundary(bright_columns, expected):
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     frame[:, :bright_columns] = 32
     native = HeroSynthRunner(
-        machine(), Runtime(lambda: None, lambda *_: None, raw_landscape_capture=True),
+        machine(), Runtime(lambda: None, lambda *_: None),
     )
     assert native._is_black_screen(frame) is expected
 
@@ -479,7 +472,7 @@ def test_card_switch_runner_uses_original_pixels_without_promoting_business_resu
     frames = iter([shifted] + [base.copy()] * 4)
     runtime = Runtime(
         lambda: next(frames), lambda *_: pytest.fail("observer may not issue input"),
-        emit=logs.append, raw_landscape_capture=True,
+        emit=logs.append,
     )
     runner = HeroSynthRunner(machine(), runtime, sleep=lambda _: None)
     runner.machine._last_screen = base
@@ -3680,7 +3673,6 @@ class RunnerFlowTests(unittest.TestCase):
             HeroAction(
                 f"next_card_{index}",
                 (1800, 539),
-                content_pixels=True,
                 source_page="英雄列表",
                 target_pages=("英雄列表",),
                 in_page_evidence=f"hero-{index}",
@@ -4305,7 +4297,7 @@ def test_original_hero_archives_keep_irreversible_gate_evidence(backend, album, 
 def test_original_hero_sss_material_is_not_clicked(backend):
     frame = fixture("imprint_sss_material")
     with matching_backend(backend):
-        native = HeroSynthStateMachine(machine().templates, content_pixels=True)
+        native = HeroSynthStateMachine(machine().templates)
         native.state = HeroSynthState.IMPRINT_ADD
         native._active_card_observation = "same-card"
         action = native.next_action(frame)
@@ -4321,7 +4313,7 @@ def test_transmit_grid_filled_without_target_highlight_reaches_transmit():
         cv2.COLOR_BGR2RGB,
     )
     with matching_backend("emulator"):
-        native = HeroSynthStateMachine(machine().templates, content_pixels=True)
+        native = HeroSynthStateMachine(machine().templates)
         native.transmit_phase = TransmitPhase.OPENING
         native.transmit_target_observation = "saved-card"
         native.transmit_continuity_intact = True

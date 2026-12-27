@@ -83,7 +83,6 @@ def test_real_shop_runner_purchase_keeps_centers_and_requires_correct_receipt(ba
     clock, clicks = _Clock(), []
     runtime = _runtime(
         [source, popup, popup, sold, sold], clock=clock, clicks=clicks, swipes=[], logs=[],
-        raw_landscape_capture=True, landscape_input_is_content=True,
     )
     assert runtime.capture() is source
     runner = ShopRefreshRunner(ShopRefreshStateMachine(0), runtime, observer=observer, sleep=clock.sleep)
@@ -110,7 +109,6 @@ def test_real_original_shop_runner_scroll_reads_actual_frames(sample):
     clock, swipes, clicks = _Clock(), [], []
     runtime = _runtime(
         [raw[0], raw[1], raw[2], raw[2]], clock=clock, clicks=clicks, swipes=swipes, logs=[],
-        raw_landscape_capture=True, landscape_input_is_content=True,
     )
     assert runtime.capture() is raw[0]  # 绑定当前原图帧，滑动前需已有同空间画面
     runner = ShopRefreshRunner(ShopRefreshStateMachine(1), runtime, observer=observer, sleep=clock.sleep)
@@ -133,7 +131,6 @@ def test_paid_refresh_real_runner_requires_three_skystones_and_real_changed_shel
     clock, clicks = _Clock(), []
     runtime = _runtime(
         [source, popup, popup, after, after], clock=clock, clicks=clicks, swipes=[], logs=[],
-        raw_landscape_capture=True, landscape_input_is_content=True,
     )
     assert runtime.capture() is source
     machine = ShopRefreshStateMachine(1)
@@ -161,8 +158,7 @@ def test_original_shop_run_does_not_send_input_when_purchase_dialog_covers_shelf
     observer = build_shop_refresh_observer(ROOT / "games" / "epic7" / "templates")
     clock, swipes, clicks = _Clock(), [], []
     runtime = _runtime([popup] * 12, clock=clock, clicks=clicks, swipes=swipes, logs=[])
-    runtime.raw_landscape_capture = True
-    machine = ShopRefreshStateMachine(0, observer=observer, content_pixels=True)
+    machine = ShopRefreshStateMachine(0, observer=observer)
     from auto_game_unified.games.epic7.modes import get_mode
 
     shelf = _fixture("shop_top_live").copy()
@@ -181,7 +177,7 @@ def test_registered_original_shop_resume_accepts_shelf_not_overlapping_modal(bac
 
     spec = get_mode("shop_refresh")
     root = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
-    assert spec.build_content_machine is not None and spec.resume_probe is not None
+    assert spec.build_machine is not None and spec.resume_probe is not None
     for name, expected in (
         ("shop_top_live", ShopPhase.SCAN_TOP),
         ("shop_scroll_bottom_live_20260914_a", ShopPhase.SCAN_BOTTOM),
@@ -190,7 +186,7 @@ def test_registered_original_shop_resume_accepts_shelf_not_overlapping_modal(bac
         ("lobby_shop_entry", None),
     ):
         frame = _fixture(name).copy()
-        machine = spec.build_content_machine(root, spec.default_state)
+        machine = spec.build_machine(root, spec.default_state)
         point = spec.resume_probe(machine, frame, None)
         assert (point is not None) is (expected is not None)
         assert machine.phase is (expected or ShopPhase.SCAN_TOP)

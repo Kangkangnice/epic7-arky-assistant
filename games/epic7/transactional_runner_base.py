@@ -453,6 +453,8 @@ class TransactionalRunnerBase:
             if self._SETTLE_SECONDS is not None
             else self.poll_seconds
         )
+        if isinstance(self.runtime, Runtime):
+            self.runtime.require_action_frame(action.frame_size)
         self._log_transition_start(action)
         self.runtime.click(action.point, action.name)
         # 点完先静置一轮，跳过「下一屏还没渲染出来」那一帧。

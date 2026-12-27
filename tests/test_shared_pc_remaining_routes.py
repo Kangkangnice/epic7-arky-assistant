@@ -73,7 +73,7 @@ def _frame(group: str, name: str) -> np.ndarray:
     key = (group, name)
     cached = _FRAME_CACHE.get(key)
     if cached is None:
-        cached = read_rgb_fixture(FIXTURES / group / f"{name}.png", crop_to_reference=False)
+        cached = read_rgb_fixture(FIXTURES / group / f"{name}.png")
         _FRAME_CACHE[key] = cached
     return cached
 

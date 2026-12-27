@@ -59,7 +59,7 @@ def test_actual_pc_lobby_navigation_records_profile_without_input():
     clicks = []
     logs = []
     with vision_execution("pc") as tracker:
-        runtime = Runtime(lambda: frame, clicks.append, emit=logs.append, raw_landscape_capture=True, landscape_input_is_content=True)
+        runtime = Runtime(lambda: frame, clicks.append, emit=logs.append)
         runtime.vision_tracker = tracker
         root = resolve_template_dir(ROOT / "games/epic7/templates", "pc")
         navigator = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)

@@ -374,6 +374,13 @@ class Runtime:
     def now(self) -> float:
         return self._monotonic() - self._paused_seconds
 
+    def require_action_frame(self, frame_size: tuple[int, int]) -> None:
+        """Require the action's declared physical direction to match the latest admitted capture."""
+        expected = {CONTENT_PIXELS: frame_geometry.RENDER_SIZE,
+                    PORTRAIT_PIXELS: frame_geometry.PORTRAIT_SIZE}.get(self._input_capture_space)
+        if expected is None or frame_size != expected:
+            raise SceneEvidenceUnconfirmed("动作来源方向与当前原图不一致，未发送输入")
+
     def _input_point(self, point: tuple[int, int], operation: str) -> tuple[int, int]:
         """Validate physical pixels against the latest confirmed capture direction."""
         space = self._input_capture_space

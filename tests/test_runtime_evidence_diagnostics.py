@@ -321,7 +321,7 @@ def test_original_landscape_evidence_exports_content_space(tmp_path, monkeypatch
 
     root = Path(__file__).resolve().parents[1]
     raw = read_rgb_fixture(
-        root / "tests/fixtures/epic7_sanctuary/home.png", crop_to_reference=False
+        root / "tests/fixtures/epic7_sanctuary/home.png"
     ).copy()
     profile = build_sanctuary_evidence(root / "games/epic7/templates/sanctuary")
 
@@ -411,7 +411,7 @@ def test_buffered_report_keeps_content_space_evidence_with_operation_frame(tmp_p
 
     repo = Path(__file__).resolve().parents[1]
     raw = read_rgb_fixture(
-        repo / "tests/fixtures/epic7_sanctuary/home.png", crop_to_reference=False
+        repo / "tests/fixtures/epic7_sanctuary/home.png"
     ).copy()
     incident = tmp_path / "first-failure.zip"
     monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))

@@ -286,7 +286,7 @@ class CraftEquipmentMachineTest(unittest.TestCase):
             plan=CraftPlan(hunt="banshee"),
         )
         fresh = machine.next_action(raw("qty_10"))
-        self.assertTrue(fresh.content_pixels)
+        self.assertEqual(fresh.frame_size, frame_geometry.RENDER_SIZE)
         self.assertEqual((fresh.name, fresh.point), ("select-hunt", (601, 162)))
         next_action = machine.next_action(raw("hunt_banshee"))
         self.assertEqual(next_action.name, "select-slot")
@@ -512,7 +512,8 @@ class PcHomePageTests(unittest.TestCase):
             self.skipTest("本机没有 2026-12-04 的未选部位帧")
         raw = cv2.imread(str(_UNSELECTED_LIVE), cv2.IMREAD_COLOR)
         assert raw is not None
-        self.frame = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)[52:1132, :1920]
+        self.frame = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
+        frame_geometry.require_render_frame(self.frame)
         self.machine = CraftEquipmentStateMachine(
             build_craft_equipment_templates(TEMPLATES), plan=CraftPlan()
         )

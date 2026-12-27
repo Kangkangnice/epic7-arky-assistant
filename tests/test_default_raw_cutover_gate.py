@@ -259,6 +259,7 @@ def test_game_runtime_does_not_import_archive_allocator():
 
     root = Path(main.__file__).parent
     assert not (root / "tools/legacy_frame_archive.py").exists()
+    assert not (root / "tests/legacy_frame_archive.py").exists()
     for source in (root / "main.py", *root.joinpath("core").glob("*.py"),
                    *root.joinpath("desktop").glob("*.py"),
                    *root.joinpath("games", "epic7").rglob("*.py"),

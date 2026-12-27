@@ -41,20 +41,20 @@ def test_expedition_confirms_the_opened_nonempty_list_and_offers_a_single_card()
         machine.state = ExpeditionState.POSTERS
         action = machine.next_action(opened)
         assert action.name == "select-first-poster"
-        assert 420 < action.point[0] < 620 and 658 < action.point[1] < 733
+        assert 420 < action.point[0] < 620 and 606 < action.point[1] < 681
         dimmed = opened.copy()
-        dimmed[648:755, 410:625] //= 4
+        dimmed[596:703, 410:625] //= 4
         assert machine.is_in_state(dimmed, ExpeditionState.POSTERS)
         assert machine.next_action(dimmed) is None
         multiple = opened.copy()
-        multiple[648:755, 760:975] = opened[648:755, 410:625]
+        multiple[596:703, 760:975] = opened[596:703, 410:625]
         assert machine.next_action(multiple).name == "select-first-poster"
         difficulty = frame("epic7_expedition", "difficulty_3_selected")
         overlay = cv2.addWeighted(difficulty, 0.5, opened, 0.5, 0)
         assert machine.is_in_state(overlay, ExpeditionState.DIFFICULTY)
         assert not machine.is_in_state(overlay, ExpeditionState.POSTERS)
         assert machine.next_action(overlay) is None
-        opened[648:748, 410:625] = 0
+        opened[596:696, 410:625] = 0
         assert machine.is_in_state(opened, ExpeditionState.POSTERS)
         assert machine.next_action(opened) is None
 
@@ -86,7 +86,7 @@ def test_world_boss_changes_from_opening_chests_to_confirming_opened_rewards():
         before = frame("epic7_world_boss", "level_reward_pc_live_20261203")
         opened = frame("epic7_world_boss", "level_reward_opened_pc_live_20261205")
         disabled = before.copy()
-        button = disabled[889:1006, 800:1120]
+        button = disabled[837:954, 800:1120]
         button[:] = cv2.cvtColor(cv2.cvtColor(button, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
         assert machine.next_action(disabled) is None
         assert machine.next_action(before).name == "open-all-chests"
@@ -94,25 +94,25 @@ def test_world_boss_changes_from_opening_chests_to_confirming_opened_rewards():
         assert machine.observe_page(opened) is WorldBossState.LEVEL_REWARD
         action = machine.next_action(opened)
         assert action.name == "confirm-level-reward"
-        assert 910 < action.point[0] < 1010 and 918 < action.point[1] < 968
-        opened[888:998, 755:1158] = 0
+        assert 910 < action.point[0] < 1010 and 866 < action.point[1] < 916
+        opened[836:946, 755:1158] = 0
         assert machine.next_action(opened) is None
 
 
 def test_same_foreground_confirmation_evidence_transfers_to_arena_with_its_own_guards():
     machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.LIST)
     screen = frame("epic7_arena", "free_refresh_confirm_pc_live_20261107")
-    region = (1110, 760, 240, 85)
+    region = (1110, 708, 240, 85)
     with matching_backend("pc"):
-        text = find_foreground_white_text(screen, region, "确认", (1982, 1132))
+        text = find_foreground_white_text(screen, region, "确认", (1920, 1080))
         assert text is not None
         button = machine.free_refresh_confirm(screen)
         assert button is not None
         assert abs(text.center[0] - button.center[0]) < 20
         assert abs(text.center[1] - button.center[1]) < 20
 
-        screen[766:830, 970:1105] = 0  # Remove the free offer, keep the label.
-        assert find_foreground_white_text(screen, region, "确认", (1982, 1132)) is not None
+        screen[714:778, 970:1105] = 0  # Remove the free offer, keep the label.
+        assert find_foreground_white_text(screen, region, "确认", (1920, 1080)) is not None
         assert machine.free_refresh_confirm(screen) is None
 
 
@@ -123,5 +123,5 @@ def test_gold_refresh_uses_the_same_shared_evidence_on_pc():
         confirm = machine.paid_refresh_confirm(screen)
         assert confirm is not None
         assert 1180 <= confirm.center[0] <= 1280
-        assert 770 <= confirm.center[1] <= 830
+        assert 718 <= confirm.center[1] <= 778
         assert machine.free_refresh_confirm(screen) is None

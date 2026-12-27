@@ -57,7 +57,7 @@ def _read(screen: np.ndarray, region: Region, reference_size: Size,
     rw, rh = reference_size
     if screen.ndim != 3 or screen.shape[2] != 3 or screen.dtype != np.uint8:
         return None
-    if reference_size == frame_geometry.RENDER_SIZE and screen.shape[:2] != frame_geometry.RENDER_SIZE[::-1]:
+    if reference_size in (frame_geometry.RENDER_SIZE, frame_geometry.PORTRAIT_SIZE) and screen.shape[:2] != reference_size[::-1]:
         return None
     if min(x, y) < 0 or min(w, h) <= 0 or x + w > rw or y + h > rh:
         return None

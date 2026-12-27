@@ -177,7 +177,7 @@ class ExpeditionRunnerTests(unittest.TestCase):
         runner = ExpeditionRunner(
             machine,
             Runtime(
-                lambda: np.zeros((60, 100, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda point: None,
             ),
             battle_supervisor=supervisor,
@@ -199,7 +199,7 @@ class ExpeditionRunnerTests(unittest.TestCase):
         runner = ExpeditionRunner(
             machine,
             Runtime(
-                lambda: np.zeros((120, 200, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda _: None,
                 emit=logs.append,
             ),
@@ -241,7 +241,7 @@ class ExpeditionRunnerTests(unittest.TestCase):
         runner = ExpeditionRunner(
             machine,
             Runtime(
-                lambda: np.zeros((120, 200, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda _: None,
                 emit=logs.append,
             ),
@@ -264,7 +264,7 @@ class ExpeditionRunnerTests(unittest.TestCase):
         clock = Clock()
         clicks = []
         machine = ActionMachine()
-        runtime = Runtime(lambda: np.zeros((60, 100, 3), dtype=np.uint8), clicks.append)
+        runtime = Runtime(lambda: np.zeros((1080, 1920, 3), dtype=np.uint8), clicks.append)
         runner = ExpeditionRunner(machine, runtime, sleep=clock.sleep, now=clock.now)
 
         completed = runner.run(max_cycles=1)
@@ -274,7 +274,7 @@ class ExpeditionRunnerTests(unittest.TestCase):
 
     def test_empty_posters_stops_as_resource_exhaustion(self):
         clock = Clock()
-        runtime = Runtime(lambda: np.zeros((60, 100, 3), dtype=np.uint8), lambda _: None)
+        runtime = Runtime(lambda: np.zeros((1080, 1920, 3), dtype=np.uint8), lambda _: None)
         runner = ExpeditionRunner(EmptyMachine(), runtime, sleep=clock.sleep, now=clock.now)
 
         completed = runner.run(max_cycles=4)
@@ -286,7 +286,7 @@ class ExpeditionRunnerTests(unittest.TestCase):
         runner = ExpeditionRunner(
             BattleMachine(),
             Runtime(
-                lambda: np.zeros((120, 200, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda point: None,
             ),
         )
@@ -325,7 +325,7 @@ class ExpeditionRunnerTests(unittest.TestCase):
                 machine,
                 Runtime(
                     capture, clicks.append, diagnostic_dir=Path(directory),
-                    raw_landscape_capture=True, landscape_input_is_content=True,
+
                 ),
                 sleep=clock.sleep,
                 poll_seconds=1,
@@ -346,7 +346,7 @@ class ExpeditionRunnerTests(unittest.TestCase):
         runner = ExpeditionRunner(
             machine,
             Runtime(
-                lambda: np.full((120, 200, 3), 30, dtype=np.uint8),
+                lambda: np.full((1080, 1920, 3), 30, dtype=np.uint8),
                 lambda _: None,
             ),
             sleep=clock.sleep,
@@ -369,7 +369,7 @@ class ExpeditionRunnerTests(unittest.TestCase):
             runner = ExpeditionRunner(
                 machine,
                 Runtime(
-                    lambda: np.zeros((60, 100, 3), dtype=np.uint8),
+                    lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                     clicks.append,
                     diagnostic_dir=Path(directory),
                 ),
@@ -400,7 +400,7 @@ class ExpeditionRunnerTests(unittest.TestCase):
         )
         runtime = Runtime(
             lambda: screen, clicks.append,
-            raw_landscape_capture=True, landscape_input_is_content=True,
+
         )
         runner = ExpeditionRunner(
             machine,
@@ -426,7 +426,7 @@ if __name__ == "__main__":
 
 def test_conflict_interrupts_action_stability():
     clock = Clock()
-    frame = np.zeros((60, 100, 3), dtype=np.uint8)
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     machine = ActionMachine()
     preview_action = machine.preview
     captures = 0
@@ -452,7 +452,7 @@ def test_conflict_interrupts_action_stability():
 
 def test_action_interrupts_conflict_stability():
     clock = Clock()
-    frame = np.zeros((60, 100, 3), dtype=np.uint8)
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     machine = ActionMachine()
     preview_action = machine.preview
     captures = 0
@@ -479,7 +479,7 @@ def test_action_interrupts_conflict_stability():
 @pytest.mark.parametrize("conflicting", [True, False])
 def test_alternating_previews_respect_phase_deadline(conflicting):
     clock = Clock()
-    frame = np.zeros((60, 100, 3), dtype=np.uint8)
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     machine = ActionMachine()
     machine.state = ExpeditionState.DIFFICULTY
     preview_action = machine.preview

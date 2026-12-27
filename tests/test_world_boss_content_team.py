@@ -54,15 +54,27 @@ def _assert_raw_team_parity(file, state, configured, action_name, monkeypatch):
     frame_geometry.require_render_frame(render)
     machine = WorldBossStateMachine(TEMPLATES)
 
-    def forbid(*_args, **_kwargs):
-        pytest.fail("original world boss evidence must not rebuild a compatibility frame")
+    # The production matcher must receive exact physical, bounded pixel views.
+    from auto_game_unified.games.epic7 import world_boss as w
+    from contextlib import contextmanager
+    original = w.trace_content_search
+    observed = []
 
-    monkeypatch.setattr(frame_geometry, "canonical_render_view", forbid)
-    monkeypatch.setattr(frame_geometry, "render_view", forbid)
+    @contextmanager
+    def verify_window(source, region):
+        assert source is render
+        x, y, width, height = region.rect
+        with original(source, region) as patch:
+            assert patch.shape == (height, width, 3)
+            assert patch.ctypes.data == render[y:y+height, x:x+width].ctypes.data
+            observed.append(region.rect)
+            yield patch
+
+    monkeypatch.setattr(w, "trace_content_search", verify_window)
     if state is not None:
         assert machine.observe_page(render) is state
         action = machine.next_action(render)
-        assert action is not None and action.content_pixels
+        assert action is not None and action.frame_size == (1920, 1080)
         assert (action.name, action.point) == (action_name, CLICK_POINTS[action_name])
     for name in ("team_select_title", "team_config_auto", "stamina_popup"):
         direct = machine._locate_in_window(render, name, machine._REGIONS[name], (1920, 1080))
@@ -76,6 +88,7 @@ def _assert_raw_team_parity(file, state, configured, action_name, monkeypatch):
     assert team_detail(render) == expected_detail
     if state is WorldBossState.TEAM_CONFIG:
         assert team_configured(render) is configured
+    assert observed
     with pytest.raises(ValueError, match="raw game RGB frame"):
         machine.observe_page(render[:, :-1])
 
@@ -89,11 +102,19 @@ def test_raw_world_boss_archive_keeps_business_and_battle_decisions(backend, mon
     """All 34 known original frames retain their observed pages, actions and safety outcomes."""
     from auto_game_unified.games.epic7 import world_boss as w
 
-    def reject(*_args):
-        pytest.fail("a World Boss reader rebuilt the compatibility frame")
+    from contextlib import contextmanager
+    original = w.trace_content_search
 
-    monkeypatch.setattr(frame_geometry, "canonical_render_view", reject)
-    monkeypatch.setattr(frame_geometry, "render_view", reject)
+    @contextmanager
+    def verify_window(source, region):
+        frame_geometry.require_render_frame(source)
+        x, y, width, height = region.rect
+        with original(source, region) as patch:
+            assert patch.shape == (height, width, 3)
+            assert patch.ctypes.data == source[y:y+height, x:x+width].ctypes.data
+            yield patch
+
+    monkeypatch.setattr(w, "trace_content_search", verify_window)
     expected = json.loads((FIXTURES / "original_expectations.json").read_text(encoding="utf-8"))
     files = sorted(FIXTURES.glob("*.png"))
     assert len(files) == 34
@@ -133,7 +154,7 @@ def test_raw_world_boss_archive_keeps_business_and_battle_decisions(backend, mon
                     observed = None
                 else:
                     info = _jsonable(action)
-                    observed = {key: info[key] for key in ("name", "point", "source_page", "target_pages", "content_pixels", "advance_any", "in_page_evidence", "starts_battle")}
+                    observed = {key: info[key] for key in ("name", "point", "source_page", "target_pages", "frame_size", "advance_any", "in_page_evidence", "starts_battle")}
             assert observed == case["action"], fixture.name
 
 

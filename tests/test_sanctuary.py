@@ -22,7 +22,7 @@ import cv2
 import numpy as np
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import InvalidVisualMeasurement, matching_backend
 from auto_game_unified.games.epic7 import sanctuary
 from auto_game_unified.games.epic7.evidence.sanctuary import (
@@ -45,7 +45,9 @@ FIXTURES = ROOT / "tests" / "fixtures" / "epic7_sanctuary"
 def frame(name: str) -> np.ndarray:
     raw = cv2.imread(str(FIXTURES / f"{name}.png"), cv2.IMREAD_COLOR)
     assert raw is not None, f"缺夹具 {name}.png"
-    return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
+    rgb = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
+    frame_geometry.require_render_frame(rgb)
+    return rgb
 
 
 def build_machine():
@@ -144,10 +146,10 @@ def test_the_transition_frame_is_not_mistaken_for_the_sanctuary_home():
 ACTION_CASES = [
     ("home", "open-forest", (1786, 260), ("精灵之森",)),
     ("home_from_forest", "open-forest", (1786, 260), ("精灵之森",)),
-    # ⚠️ 可领两行时**只能点最上面那一行**（y=445）。
+    # ⚠️ 可领两行时**只能点最上面那一行**（y=393）。
     ("forest_two_claimable_00", "claim-row", (1558, 393), ("领取完成弹窗",)),
     ("forest_two_claimable_08", "claim-row", (1558, 393), ("领取完成弹窗",)),
-    # 企鹅领掉之后，剩下的那一行是第 2 行（y=619）。
+    # 企鹅领掉之后，剩下的那一行是第 2 行（y=567）。
     ("forest_spring_only", "claim-row", (1558, 567), ("领取完成弹窗",)),
     ("forest_after_penguin", "claim-row", (1558, 567), ("领取完成弹窗",)),
     # 三行全在倒计时、但「照料」按钮亮着 ⇒ 点它（**不换页**，所以出口是
@@ -393,8 +395,8 @@ class FakeRuntime:
         self.now_value += self._step
         return self._frames[index]
 
-    def click(self, point, name, *, content_pixels=False) -> None:
-        assert content_pixels == (self._frames[0].shape[:2] == (1080, 1920))
+    def click(self, point, name) -> None:
+        assert frame_geometry.is_content_point(point)
         self.clicks.append((point, name))
 
     def log(self, message: str) -> None:
@@ -613,7 +615,7 @@ def test_the_navigator_recognises_the_sanctuary_home():
     root = resolve_template_dir(TEMPLATE_ROOT)
     navigator = Epic7Navigator(
         build_navigation_templates(root),
-        types.SimpleNamespace(now=lambda: 0.0, raw_landscape_capture=True),
+        types.SimpleNamespace(now=lambda: 0.0),
         template_root=root,
     )
 
@@ -756,108 +758,104 @@ def test_pc_sanctuary_home_is_named_by_the_forest_row_text(path):
 def test_shared_forest_geometry_keeps_template_text_and_action_evidence():
     from auto_game_unified.core.image_io import imread
     from auto_game_unified.core.matcher import load_template, matching_backend
+    from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
     from auto_game_unified.games.epic7.evidence.penguin_purchase import build_penguin_purchase_evidence
     from auto_game_unified.games.epic7.evidence.sanctuary import SANCTUARY_FOREST_ROW, SANCTUARY_FOREST_TITLE
     from auto_game_unified.games.epic7.shared_text import read_text_backed_atom
 
     fixtures = Path(__file__).parent / "fixtures"
     cases = (
-        ("emulator", "epic7_sanctuary/home.png"),
-        ("emulator", "epic7_sanctuary/forest_two_claimable_00.png"),
-        ("emulator", "epic7_sanctuary/popup_spring.png"),
-        ("pc", "epic7_penguin_purchase/forest_pc_live_20261204.png"),
-        ("pc", "epic7_penguin_purchase/forest_pc_live_20261205_a.png"),
-        ("pc", "epic7_penguin_purchase/forest_pc_live_20261205_b.png"),
+        ("emulator", "epic7_sanctuary/home.png", "forest_row"),
+        ("emulator", "epic7_sanctuary/forest_two_claimable_00.png", "forest_title"),
+        ("emulator", "epic7_sanctuary/popup_spring.png", None),
+        ("pc", "epic7_penguin_purchase/forest_pc_live_20261204.png", "forest_title"),
+        ("pc", "epic7_penguin_purchase/forest_pc_live_20261205_a.png", "forest_title"),
+        ("pc", "epic7_penguin_purchase/forest_pc_live_20261205_b.png", "forest_title"),
     )
     penguin = build_penguin_purchase_evidence(TEMPLATE_ROOT / "penguin_purchase")
     for key, atom in (("sanctuary_home_row", SANCTUARY_FOREST_ROW), ("forest_title", SANCTUARY_FOREST_TITLE)):
         assert penguin.atom(key).region == atom.region
-    for backend, name in cases:
+        assert penguin.atom(key).reference_size == atom.reference_size == frame_geometry.RENDER_SIZE
+    for backend, name, required in cases:
         frame_rgb = cv2.cvtColor(imread(fixtures / name), cv2.COLOR_BGR2RGB)
+        frame_geometry.require_render_frame(frame_rgb)
         with matching_backend(backend):
             for atom in (SANCTUARY_FOREST_ROW, SANCTUARY_FOREST_TITLE):
-                assert not atom.prefer_content_view
                 template = load_template(str(TEMPLATE_ROOT / "sanctuary" / atom.template_path))
-                read = read_text_backed_atom
-                before = read(frame_rgb, replace(atom, prefer_content_view=True), template)
-                after = read(frame_rgb, atom, template)
-                assert after == before, (name, atom.key)
+                with recognition_scope() as trace:
+                    note_frame(frame_rgb)
+                    reading = read_text_backed_atom(frame_rgb, atom, template)
+                if atom.key == required:
+                    assert reading.candidate is not None, (name, atom.key)
+                if reading.candidate is not None:
+                    assert frame_geometry.is_content_point(reading.candidate.center)
+                    assert reading.candidate.score >= atom.threshold
+                assert all(event["frame"] == 1 for event in trace.events)
 
 
+@pytest.mark.parametrize(("name", "expected_page", "action_name", "point"), [
+    ("popup_spring", SanctuaryState.CLAIM_POPUP, "dismiss-claim", (964, 790)),
+    ("popup_penguin", SanctuaryState.CLAIM_POPUP, "dismiss-claim", (964, 790)),
+    ("forest_two_claimable_00", SanctuaryState.FOREST, "claim-row", (1558, 393)),
+    ("home", SanctuaryState.HOME, "open-forest", (1786, 260)),
+])
+def test_reward_close_original_template_preserves_page_and_action(name, expected_page, action_name, point):
+    from auto_game_unified.games.epic7.shared_text import read_text_backed_atom
 
-@pytest.mark.parametrize("name", ["popup_spring", "popup_penguin", "forest_two_claimable_00", "home"])
-def test_reward_close_content_template_preserves_page_and_action(name):
-    current = build_machine()
-    old = build_machine()
-    profile = old.templates.evidence
-    atom = profile.atom("popup_close")
-    assert not atom.prefer_content_view
-    old.templates = replace(old.templates, evidence=replace(profile, atoms={
-        **profile.atoms, "popup_close": replace(atom, prefer_content_view=True),
-    }))
+    machine = build_machine()
+    atom = machine.templates.evidence.atom("popup_close")
     screen = frame(name)
-    assert current._read_atom(screen, "popup_close") == old._read_atom(screen, "popup_close")
-    assert current.observe_page(screen) is old.observe_page(screen)
-    assert current.next_action(screen) == old.next_action(screen)
-
+    assert atom.reference_size == frame_geometry.RENDER_SIZE
+    expected = read_text_backed_atom(screen, atom, machine.templates.popup_close)
+    assert machine._read_atom(screen, "popup_close") == expected
+    assert machine.observe_page(screen) is expected_page
+    action = machine.next_action(screen)
+    assert action.name == action_name and action.point == point
+    assert action.frame_size == frame_geometry.RENDER_SIZE
 
 
 @pytest.mark.parametrize("name", [
     "forest_care_ready", "forest_all_done", "popup_spring", "forest_two_claimable_00",
 ])
-def test_care_content_evidence_matches_legacy_on_archived_frames(name, monkeypatch):
-    from auto_game_unified.core import frame_geometry
+def test_care_original_evidence_matches_independent_gray_pixels(name):
     from auto_game_unified.games.epic7.evidence.sanctuary import probe_care
 
     screen = frame(name)
     template = build_machine().templates.care_text
     result = probe_care(screen, template)
+    roi = screen[819:862, 1622:1750]
+    white_ratio = float((cv2.cvtColor(roi, cv2.COLOR_RGB2GRAY) > 235).mean())
+    assert result.white_ratio == white_ratio
+    assert result.ready == (result.match is not None and white_ratio >= .02)
+    if name == "forest_care_ready":
+        assert result.ready and result.match.center == (1686, 840)
+    elif name == "forest_all_done":
+        assert result.present and not result.ready and result.white_ratio == 0.0
 
-    def no_content(_):
-        raise ValueError("legacy only")
 
-    monkeypatch.setattr(frame_geometry, "render_view", no_content)
-    assert result == probe_care(screen, template)
-
-
-def test_claim_row_content_view_preserves_clicks_and_diagnostic_coordinates(monkeypatch):
-    from auto_game_unified.core import frame_geometry
+def test_claim_row_original_pixels_preserve_order_and_diagnostic_coordinates():
     from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
 
     m = build_machine()
-    original = frame_geometry.render_view
-    for name in ("forest_two_claimable_00", "forest_spring_only", "popup_spring", "forest_all_done"):
+    cases = {
+        "forest_two_claimable_00": [(1558, 393), (1558, 567)],
+        "forest_spring_only": [(1558, 567)],
+        "popup_spring": [],
+        "forest_all_done": [],
+    }
+    for name, expected in cases.items():
         screen = frame(name)
-        calls = []
-
-        def content_view(value, calls=calls):
-            calls.append(value)
-            return original(value)
-
-        with monkeypatch.context() as patch:
-            patch.setattr(frame_geometry, "render_view", content_view)
-            with recognition_scope() as current:
-                note_frame(screen)
-                actual = claimable_rows(screen, m.templates.claim_text)
-        assert not calls
-
-        def legacy(_):
-            raise ValueError("simulate unavailable content view")
-
-        with monkeypatch.context() as patch:
-            patch.setattr(frame_geometry, "render_view", legacy)
-            with recognition_scope() as baseline:
-                note_frame(screen)
-                expected = claimable_rows(screen, m.templates.claim_text)
-        assert actual == expected
+        with recognition_scope() as current:
+            note_frame(screen)
+            actual = claimable_rows(screen, m.templates.claim_text)
+        assert [row.center for row in actual] == expected, name
         now = [event for event in current.events if event["name"] == "repeated_scan"]
-        before = [event for event in baseline.events if event["name"] == "repeated_scan"]
-        assert now and now == before
-        assert all(event["frame"] == 1 for event in now)
+        assert now and all(event["frame"] == 1 for event in now)
+        assert all(event["coordinate_space"] == "game_content_px" for event in now)
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-def test_original_only_runner_completes_same_two_verified_receipts(backend, monkeypatch):
+def test_original_only_runner_completes_same_two_verified_receipts(backend):
 
     runtime = FakeRuntime(_script(*FULL_CHAIN))
     machine = build_machine()
@@ -874,13 +872,13 @@ def test_original_only_care_preserves_bright_and_cooldown_decisions(backend):
     with matching_backend(backend):
         machine = build_machine()
         action = machine.next_action(frame("forest_care_ready"))
-        assert action.content_pixels and action.name == "care"
+        assert action.frame_size == frame_geometry.RENDER_SIZE and action.name == "care"
         assert action.point == (1686, 840)
         assert machine.next_action(frame("forest_all_done")) is None
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-def test_sanctuary_business_run_with_real_original_capture_guard(backend, monkeypatch):
+def test_sanctuary_business_run_with_real_original_capture_guard(backend):
     from auto_game_unified.main import build_route_popup_guard
     from auto_game_unified.core.runtime import Runtime
     from auto_game_unified.games.epic7.modes import get_mode
@@ -894,14 +892,9 @@ def test_sanctuary_business_run_with_real_original_capture_guard(backend, monkey
         baseline = SanctuaryRunner(blueprint, expected, sleep=lambda _: None, poll_seconds=0)
         assert baseline.run(max_cycles=1) == 1
 
-    def no_canvas(*_args, **_kwargs):
-        pytest.fail("business segment must not rebuild a compatibility image")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_canvas)
     source = FakeRuntime(raw)
     clicks = []
-    runtime = Runtime(source.capture, clicks.append, emit=lambda _: None, monotonic=source.now,
-                      raw_landscape_capture=True, landscape_input_is_content=True)
+    runtime = Runtime(source.capture, clicks.append, emit=lambda _: None, monotonic=source.now)
     machine = sanctuary.SanctuaryStateMachine(templates / "sanctuary")
     guard = build_route_popup_guard(get_mode("sanctuary"), {}, templates, allow_battle_start_confirm=True)
     guard.sleep = lambda _: None

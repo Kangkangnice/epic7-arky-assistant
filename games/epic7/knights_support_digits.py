@@ -3,7 +3,7 @@
 模拟器与 PC 业务统一调用 read_row_numbers_ocr；字模 0~5 路径供回归兼容。
 不足/充足绿色 BGR 标定 (98,174,27)/(98,175,27)，不能靠颜色判材料不足。
 两侧有效才比较：verdict=True 表示不足，False 表示不低于需求，None 表示未知。
-非基准尺寸超过容差返回双 None；主流程不得因读数未知而支援。
+与声明的原图尺寸不一致时返回双 None；主流程不得因读数未知而支援。
 同行区域相对按钮中心，字模宽高过滤及 18x24 归一化用于兼容读数。
 留一验证 17/17、整行重读 5/5，不代表全数字及全客户端覆盖。
 """
@@ -23,7 +23,7 @@ from auto_game_unified.core.matcher import best_match, load_template
 from auto_game_unified.core.recognition_trace import record_observation
 from auto_game_unified.games.epic7.shared_text import _read_region
 
-# 与 matcher 同口径的原图画布（所有区域常量都按这个口径量）。
+# 与 matcher 同口径的原图尺寸（所有区域常量均为物理像素）。
 REFERENCE_SIZE = (1920, 1080)
 
 # 「持有：N」文字带：**相对按钮匹配中心**的偏移。
@@ -44,7 +44,7 @@ GREEN_VALUE_MIN = 140
 WHITE_SATURATION_MAX = 60
 WHITE_VALUE_MIN = 200
 
-# 连通域筛成「一个数字字形」的条件（基准口径，会按画面缩放）：
+# 连通域筛成「一个数字字形」的条件（原图物理像素）：
 # - 宽 4~20：剔掉「持有」两个字（宽 23~24）与「支援」（宽 29~30）；
 # - 高 ≥ 15：剔掉冒号、千分位逗号（高 3~8）与「个」的碎块（高 9~12）；
 #   同时把「个」的竖笔（宽 3）也剔掉。
@@ -62,12 +62,7 @@ GLYPH_CANVAS = (18, 24)
 # ⇒ 0.70 左右两边都留了余量。
 GLYPH_MATCH_MIN_SCORE = 0.70
 
-# ⚠️ **判据只在1920×1080 原图上生效**。实测把原图放大到 2 倍之后，
-# 绿色文字那一侧就读不出来了（重采样把字缘的色相拉走、掩膜碎掉），
-# 而项目里**没有**其它分辨率的真帧可以验证。与其发布一条没验证过的缩放逻辑
-# （读错比读不出更糟），不如在别的尺寸上**整条判据弃权**，无法用它授权支援。
-# 这也与模块 docstring 的口径一致：换客户端/换分辨率时判据必须重采。
-SIZE_TOLERANCE = 0.02
+# 字形区域是原图物理像素，不接受其他尺寸或重采样后的画面。
 
 # 必须齐备的字模。缺一个就在**构建期**报错：宁可加载不动，也不要安静地退回「照旧点」。
 REQUIRED_DIGITS = (0, 1, 2, 3, 4, 5)
@@ -147,7 +142,7 @@ def white_mask(patch: np.ndarray) -> np.ndarray:
 def glyph_boxes(mask: np.ndarray) -> list[tuple[int, int, int, int]]:
     """把掩膜里像「一个数字」的连通域挑出来，按 x 排序。
 
-    两个样式共用同一套筛子（实测量到的边界见常量注释）。只在基准画布上调用 ——
+    两个样式共用同一套筛子（实测量到的边界见常量注释）。只在实际原图上调用 ——
     别的分辨率由 ``read_row_numbers`` 提前弃权，所以这里不需要缩放。
     """
     count, _, stats, _ = cv2.connectedComponentsWithStats(
@@ -289,13 +284,9 @@ def read_row_numbers(
 
     ``screen`` 必须是 RGB（与 ``runtime.capture()`` / ``load_template`` 同口径）。
 
-    ⚠️ 只能在基准画布上判：``screen`` 尺寸偏离 ``reference_size`` 超过
-    ``SIZE_TOLERANCE`` 时**整条判据弃权**（返回两侧都是 ``None``）——
-    理由见 ``SIZE_TOLERANCE`` 的注释。
+    画面尺寸必须与原图声明完全一致，否则两侧都返回 ``None``。
     """
-    if abs(screen.shape[1] / reference_size[0] - 1) > SIZE_TOLERANCE or abs(
-        screen.shape[0] / reference_size[1] - 1
-    ) > SIZE_TOLERANCE:
+    if screen.shape != (*reference_size[::-1], 3) or screen.dtype != np.uint8:
         return RowNumbers(None, None)
     holdings_patch, required_patch = _patches(screen, button_center)
     if holdings_patch.size == 0 or required_patch.size == 0:
@@ -384,9 +375,7 @@ def read_row_numbers_ocr(
     两种后端共用 OCR 判据，不依赖数字模板。读不出的一侧返回 ``None``，
     调用方跳过该行。
     """
-    if abs(screen.shape[1] / reference_size[0] - 1) > SIZE_TOLERANCE or abs(
-        screen.shape[0] / reference_size[1] - 1
-    ) > SIZE_TOLERANCE:
+    if screen.shape != (*reference_size[::-1], 3) or screen.dtype != np.uint8:
         return RowNumbers(None, None)
     holdings_patch, required_patch = _patches(screen, button_center)
     if holdings_patch.size == 0 or required_patch.size == 0:

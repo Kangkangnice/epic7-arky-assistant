@@ -79,6 +79,7 @@ def test_actual_original_arena_replay_keeps_every_decision_and_point(backend):
                 else:
                     observed = _jsonable(action)
                     if observed is not None:
+                        assert action.frame_size == frame_geometry.RENDER_SIZE
                         observed.pop("reason", None)
                 assert observed == target, (name, state)
 
@@ -97,7 +98,7 @@ def test_arena_resume_navigation_entry_and_selected_contract(backend):
             frame = _read(FIXTURES / "epic7_navigation" / f"{name}.png")
             navigator = Epic7Navigator(
                 build_navigation_templates(root),
-                Runtime(lambda frame=frame: frame, lambda _: None, raw_landscape_capture=True, landscape_input_is_content=True),
+                Runtime(lambda frame=frame: frame, lambda _: None),
             )
             observation = navigator.observe(frame)
             found = detect_resume_point(machine, frame, observed_page=observation.name)

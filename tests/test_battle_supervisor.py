@@ -1081,11 +1081,11 @@ def test_original_validity_matches_independent_real_pixel_sample():
         "epic7_story/battle_auto_skill_cooldown_live_20260818.png",
         "epic7_tower/battle_failed.png",
     ):
-        recorded = read_rgb_fixture(root / path, crop_to_reference=False)
+        recorded = read_rgb_fixture(root / path)
         expected = bool(np.mean(recorded[5:]) >= 3.0 and np.std(recorded[5:]) >= 5.0)
         assert valid_game_frame(recorded) is expected
     for path in ("epic7_navigation/lobby.png", "epic7_story/battle_auto_on_live_20260809.png"):
-        recorded = read_rgb_fixture(root / path, crop_to_reference=False)
+        recorded = read_rgb_fixture(root / path)
         with pytest.raises(ValueError):
             valid_game_frame(recorded)
     wrong_size = np.full((1132,1982,3),3,np.uint8)
@@ -1197,8 +1197,8 @@ def test_original_top_edge_auto_glyph_vetoes_hudless_observation_without_pause(n
     from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
     root = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
-    observed = read_rgb_fixture(root / name, crop_to_reference=False)
-    no_hud = read_rgb_fixture(root / "epic7_story" / "skill_animation_live_20260813.png", crop_to_reference=False)
+    observed = read_rgb_fixture(root / name)
+    no_hud = read_rgb_fixture(root / "epic7_story" / "skill_animation_live_20260813.png")
     frame_geometry.require_render_frame(observed)
     frame_geometry.require_render_frame(no_hud)
     screen = observed.copy()

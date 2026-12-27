@@ -83,7 +83,7 @@ def test_lobby_entry_and_popups_are_not_resume_points():
 def test_other_routes_pages_are_not_shop_resume_points():
     """别条路线的页面不能被商店判据吃掉（跨路线负例的代表帧）。"""
 
-    machine = ShopRefreshStateMachine(1, observer=build_shop_refresh_observer(TEMPLATES), content_pixels=True)
+    machine = ShopRefreshStateMachine(1, observer=build_shop_refresh_observer(TEMPLATES))
     others = (
         ("epic7_navigation", "lobby_animated_updated"),
         ("epic7_navigation", "lobby_fodder"),
@@ -219,7 +219,7 @@ def test_unknown_shop_entry_uses_public_home_then_navigates(backend, fixture):
     home_return, navigator, runtime = Mock(side_effect=public_return), Mock(), Mock()
     with matching_backend(backend):
         root = resolve_template_dir(TEMPLATES, backend)
-        machine = spec.build_content_machine(root, spec.default_state)
+        machine = spec.build_machine(root, spec.default_state)
         main._enter_mode(spec, machine, navigator, runtime, home_return)
     navigator.navigate.assert_called_once_with("shop_refresh", lobby_screen=lobby)
     assert machine.phase is ShopPhase.SCAN_TOP

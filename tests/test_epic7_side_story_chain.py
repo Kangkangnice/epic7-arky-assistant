@@ -211,7 +211,7 @@ class NormalToBossChainTests(unittest.TestCase):
     def test_next_difficulty_lands_on_the_mainline_page_name(self):
         """推进难度后的助手页使用主线共享身份。"""
 
-        machine = build_side_story_machine(TEMPLATES, content_pixels=True)
+        machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_BOSS
         action = machine.next_action(boss_scene())
 
@@ -351,7 +351,7 @@ class BossExhaustedChainTests(unittest.TestCase):
     def test_boss_done_scene_clicks_leave_and_terminates(self):
         """BOSS 打满后离开地狱级场景页，置最终退场标记。"""
 
-        machine = build_side_story_machine(TEMPLATES, content_pixels=True)
+        machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_BOSS
         machine._boss_advances = 3  # 已站上地狱级（档位序号 3）：⓪b 不再点「下一个难度」
         machine._boss_done = True

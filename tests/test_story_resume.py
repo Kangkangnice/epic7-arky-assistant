@@ -112,11 +112,11 @@ EXPECTED_FIRST_ACTION = {
 
 
 def _load(directory: Path, name: str) -> np.ndarray:
-    # 兼容带不带 .png 后缀的两种写法；旧基准 3200x2000 的夹具裁左上角当基准帧。
+    # 保留真实截图的完整尺寸，错误尺寸不得修剪或隐式缩放。
     image = np.asarray(
         Image.open(directory / f"{Path(name).stem}.png").convert("RGB")
     )
-    return image[:1132, :1982]
+    return image
 
 
 def navigation_fixture(name: str) -> np.ndarray:
@@ -133,7 +133,7 @@ def real_navigator() -> Epic7Navigator:
     """只用来跑 observe() 的真导航器（capture 不会被调用）。"""
     return Epic7Navigator(
         build_navigation_templates(TEMPLATES),
-        Runtime(lambda: np.zeros((1132, 1982, 3), np.uint8), lambda _point: None),
+        Runtime(lambda: np.zeros((1080, 1920, 3), np.uint8), lambda _point: None),
     )
 
 
@@ -441,7 +441,6 @@ class StoryResumeEntryTests(unittest.TestCase):
             navigator_type.return_value.return_home.side_effect = fake_return_home
             navigator_type.return_value.observe.side_effect = observer.observe
             result = main_module.run_mode(
-                raw_landscape_capture=False,  # Historical padded recording, injected Runtime.
                 spec=get_mode("story"),
                 dry_run=False,
                 max_cycles=1,
@@ -526,7 +525,6 @@ class StoryResumeEntryTests(unittest.TestCase):
         ):
             navigator_type.return_value.return_home.return_value = lobby
             main_module.run_mode(
-                raw_landscape_capture=False,  # Historical padded recording, injected Runtime.
                 spec=spec,
                 dry_run=False,
                 max_cycles=1,

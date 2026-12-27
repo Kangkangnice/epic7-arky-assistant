@@ -41,9 +41,8 @@ def test_page_observation_matches_across_backends(route):
     frames = _frames(route)
     assert frames, f"{route} 没有可用的整屏夹具"
     spec = get_mode(route)
-    assert spec.build_content_machine is not None
     machines = {
-        backend: spec.build_content_machine(
+        backend: spec.build_machine(
             resolve_template_dir(TEMPLATES, backend), spec.default_state
         )
         for backend in ("emulator", "pc")
@@ -51,8 +50,6 @@ def test_page_observation_matches_across_backends(route):
 
     for path in frames:
         screen = read_rgb_fixture(path)
-        if screen.shape == (1132, 1982, 3):
-            screen = frame_geometry.render_view(screen)
         frame_geometry.require_render_frame(screen)
         seen = {}
         for backend, machine in machines.items():

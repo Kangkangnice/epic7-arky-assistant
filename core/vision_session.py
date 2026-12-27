@@ -61,11 +61,11 @@ class Anchor:
             raise ValueError("Invalid anchor threshold")
         x, y, w, h = self.region
         width, height = self.reference_size
-        # Existing evidence profiles sometimes end beyond the canvas (e.g. arena
-        # list_ready y=900,h=250). The authoritative matcher clips the right/bottom
-        # edge, so preserve that ROI rather than changing its business meaning.
+        # Local image algorithms may declare right/bottom overhangs; the
+        # authoritative matcher clips the local edge. Full game ROIs use
+        # physical coordinates in the current original frame.
         if min(x, y) < 0 or min(w, h, width, height) <= 0 or x >= width or y >= height:
-            raise ValueError("Anchor region outside reference canvas")
+            raise ValueError("Anchor region outside declared image dimensions")
         if self.mode not in matcher.MATCH_MODES:
             raise ValueError("Invalid matching representation")
 
@@ -243,7 +243,7 @@ def calibrate(screen: np.ndarray, anchors: tuple[Anchor, ...]) -> ViewportProfil
     Anchor identity and foreground are supplied by the caller's preflight
     contract. This estimator cannot establish that semantic identity itself.
     Require a scale independently supported by every anchor; a different
-    local score peak alone is not evidence of a different canvas size.
+    local score peak alone is not evidence of a different image extent.
     """
     if len(anchors) < 2 or screen.ndim != 3 or screen.shape[2] != 3 or screen.size == 0:
         return None

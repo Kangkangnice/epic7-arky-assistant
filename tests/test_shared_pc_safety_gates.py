@@ -65,11 +65,7 @@ def _shop_template(name: str) -> np.ndarray:
 
 def _arena_frame(name: str) -> np.ndarray:
     screen = _rgb(ARENA_FIXTURES / name)
-    if screen.shape[:2] == (1080, 1920):
-        canvas = np.zeros((1132, 1982, 3), dtype=np.uint8)
-        canvas[52:, :1920] = screen
-        return canvas
-    assert screen.shape[:2] == (1132, 1982)
+    assert screen.shape == (1080,1920,3), name
     return screen
 
 
@@ -424,7 +420,7 @@ def test_hero_sss_is_skipped_or_shared_pc_fails_closed(template_root, backend):
 def test_hero_maximum_imprint_has_no_dangerous_shared_action(template_root, backend):
     from auto_game_unified.games.epic7.hero_vision import SafetyClass
 
-    frame = _rgb(HERO_PC_FIXTURES / "imprint_max_level_pc_live_20261108.png")[:1132, :1982]
+    frame = _rgb(HERO_PC_FIXTURES / "imprint_max_level_pc_live_20261108.png")
     machine = get_mode("hero_synthesis").build_machine(
         template_root, HeroSynthState.HERO_LIST.value
     )
@@ -444,7 +440,7 @@ def test_hero_maximum_imprint_has_no_dangerous_shared_action(template_root, back
     negative[y:y + h, x:x + w] = 0
     assert not machine._imprint_max_level_notice_present(negative)
     assert not machine._imprint_max_level_notice_present(
-        _rgb(HERO_PC_FIXTURES / "imprint_page_no_reddot_pc_20261108.png")[:1132, :1982]
+        _rgb(HERO_PC_FIXTURES / "imprint_page_no_reddot_pc_20261108.png")
     )
 
 
@@ -474,7 +470,7 @@ def test_shared_clipped_hero_red_dot_is_not_missed(template_root, backend, name)
     machine = get_mode("hero_synthesis").build_machine(
         template_root, HeroSynthState.HERO_LIST.value
     )
-    frame = _rgb(HERO_PC_FIXTURES / name)[:1132, :1982]
+    frame = _rgb(HERO_PC_FIXTURES / name)
     assert machine._red_dot_present(frame)
     for filename in ("list_no_reddot.png", "list_grey_3s.png",
                      "live_equipment_subpage_20260825.png"):

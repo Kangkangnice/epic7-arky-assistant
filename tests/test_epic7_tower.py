@@ -15,7 +15,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from auto_game_unified.core.battle_supervisor import AutoBattleState, valid_game_frame_content as valid_game_frame
+from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.battle_supervisor import AutoBattleState, valid_game_frame
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
 from auto_game_unified.core.matcher import find_best_template, load_template, matching_backend
 from auto_game_unified.core.runtime import Runtime
@@ -147,8 +148,8 @@ def screen_with(*items: tuple[np.ndarray, tuple[int, int]]) -> np.ndarray:
 
 
 def _original(frame):
-    from auto_game_unified.core import frame_geometry
-    return frame if frame.shape == SIZE else frame_geometry.render_view(frame)
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 PC_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_tower_pc"
@@ -156,12 +157,12 @@ PC_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_tower_pc"
 
 def recorded_screen(name: str) -> np.ndarray:
     path = FIXTURES / f"{name}.png"
-    return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    return _original(cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB))
 
 
 def recorded_pc_screen(name: str) -> np.ndarray:
     path = PC_FIXTURES / f"{name}.png"
-    return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    return _original(cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB))
 
 
 def real_machine(state: TowerState = TowerState.HOME) -> TowerStateMachine:
@@ -987,7 +988,7 @@ class AutoOffJudgeIsBackgroundFreeTests(unittest.TestCase):
         screen = recorded_screen(self.DEAD_ZONE)
 
         report = inspect_profile(
-            screen, build_tower_evidence(TEMPLATES_DIR), TEMPLATES_DIR, content_pixels=True
+            screen, build_tower_evidence(TEMPLATES_DIR), TEMPLATES_DIR
         )
         route = real_machine(TowerState.BATTLE)._locate(screen, "auto_off")
 
@@ -1126,8 +1127,8 @@ class RetrySuppressionTests(unittest.TestCase):
             self._index += 1
             return frame
 
-        def click(self, point, name, *, content_pixels=False) -> None:
-            assert content_pixels
+        def click(self, point, name) -> None:
+            assert frame_geometry.is_content_point(point)
             self.clicks.append((point, name))
 
         def log(self, message: str) -> None:

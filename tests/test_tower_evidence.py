@@ -4,6 +4,7 @@ from pathlib import Path
 import cv2
 
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import (
     SCALE_FALLBACK_ANCHORS,
     find_best_template,
@@ -136,7 +137,9 @@ PC_FRAME_NAMES = ("card_pc_live_20261103", "card_pc_live_20261103_b")
 
 def _pc_frame(name: str):
     path = PC_FIXTURES / f"{name}.png"
-    return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    frame = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 

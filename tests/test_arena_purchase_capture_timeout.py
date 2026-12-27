@@ -116,8 +116,7 @@ class PurchaseReceiptCaptureTimeoutTests(unittest.TestCase):
             window.click,
             emit=logs.append,
             diagnostic_dir=Path(directory.name),
-            monotonic=clock, raw_landscape_capture=True,
-            landscape_input_is_content=True,
+            monotonic=clock,
         )
         machine = ArenaStateMachine(
             build_templates(TEMPLATES), initial_state=ArenaState.BATTLE
@@ -134,7 +133,7 @@ class PurchaseReceiptCaptureTimeoutTests(unittest.TestCase):
             name="purchase-friendship-ticket",
             point=PURCHASE_POINT,
             source_state=ArenaState.BATTLE,
-            target_states=(ArenaState.TEAM,), content_pixels=True,
+            target_states=(ArenaState.TEAM,), frame_size=(1920, 1080),
         )
 
         with self.assertRaises(PurchaseReceiptUnclear) as caught:
@@ -158,7 +157,7 @@ class PurchaseReceiptCaptureTimeoutTests(unittest.TestCase):
             name="switch-to-quick-battle",
             point=PURCHASE_POINT,
             source_state=ArenaState.BATTLE,
-            target_states=(ArenaState.TEAM,), content_pixels=True,
+            target_states=(ArenaState.TEAM,), frame_size=(1920, 1080),
         )
 
         with self.assertRaises(subprocess.TimeoutExpired) as caught:
@@ -193,8 +192,7 @@ class NormalReceiptStillProceedsTests(unittest.TestCase):
             capture,
             clicks.append,
             emit=logs.append,
-            monotonic=clock, raw_landscape_capture=True,
-            landscape_input_is_content=True,
+            monotonic=clock,
         )
         machine = ArenaStateMachine(
             build_templates(TEMPLATES), initial_state=ArenaState.BATTLE
@@ -206,7 +204,7 @@ class NormalReceiptStillProceedsTests(unittest.TestCase):
             name="purchase-friendship-ticket",
             point=PURCHASE_POINT,
             source_state=ArenaState.BATTLE,
-            target_states=(ArenaState.TEAM,), content_pixels=True,
+            target_states=(ArenaState.TEAM,), frame_size=(1920, 1080),
         )
 
         runner._current_action = action

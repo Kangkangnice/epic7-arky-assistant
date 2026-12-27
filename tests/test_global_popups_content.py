@@ -42,7 +42,7 @@ CAPTURES = (
 @pytest.mark.parametrize("profile", ["pc", "emulator"])
 @pytest.mark.parametrize(("expected", "name", "positive_profiles"), CAPTURES)
 def test_original_pixels_preserve_popup_identity_and_close_match(profile, expected, name, positive_profiles):
-    screen = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
+    screen = read_rgb_fixture(FIXTURES / name)
     frame_geometry.require_render_frame(screen)
     with matching_backend(profile):
         for kind, locate, load, folder, _, close_region in CASES:
@@ -70,7 +70,7 @@ def test_original_pixels_preserve_popup_identity_and_close_match(profile, expect
 def test_original_pixels_cannot_accept_a_single_popup_anchor(profile, case, sample, removed):
     _, locate, load, folder, title_region, close_region = case
     _, name, _ = sample
-    frame = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
+    frame = read_rgb_fixture(FIXTURES / name)
     raw = frame.copy()
     frame_geometry.require_render_frame(raw)
     rectangle = title_region if removed == "title" else close_region
@@ -112,7 +112,7 @@ def test_tutorial_skip_region_uses_visible_content_on_original_frames():
 
 
 def test_popup_reader_rejects_crossing_game_region_without_synthesizing_padding():
-    raw = read_rgb_fixture(FIXTURES / "epic7_global" / "web_network_error_live_20261007.png", crop_to_reference=False)
+    raw = read_rgb_fixture(FIXTURES / "epic7_global" / "web_network_error_live_20261007.png")
     reader = popups._PopupRegionReader(raw)
     web = popups.load_web_network_error_templates(TEMPLATES / "navigation")
     with pytest.raises(ValueError, match="inside game content"):
@@ -124,7 +124,7 @@ def test_popup_reader_rejects_crossing_game_region_without_synthesizing_padding(
 @pytest.mark.parametrize("profile", ["pc", "emulator"])
 @pytest.mark.parametrize("name", ["knights_signin_popup.png", "knights_signin_popup_pc_live_20261108.png"])
 def test_raw_knights_signin_preserves_literal_ocr_fallback(profile, name, monkeypatch):
-    screen = read_rgb_fixture(FIXTURES / "epic7_world_boss" / name, crop_to_reference=False)
+    screen = read_rgb_fixture(FIXTURES / "epic7_world_boss" / name)
     frame_geometry.require_render_frame(screen)
     templates = popups.load_knights_signin_templates(TEMPLATES / "navigation")
     # Disable only the primary template path; real OCR must still read both

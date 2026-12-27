@@ -202,7 +202,7 @@ def test_stamina_popup_is_excluded_from_team_config():
 def test_regions_and_thresholds_align_with_measured_scores():
     """阈值必须落在「本路线分」与「跨路线最高分」之间，别拍脑袋。"""
 
-    # 2026-09-21 全库 185 张 1982×1132 夹具扫描的跨路线最高分。
+    # 跨路线已标定的最高分基线，当前原图仍须满足原排他阈值。
     # ``team_config_auto`` 是新加的锚点（原先靠常驻标题栏猜配置队伍页，会不自愈），
     # ``stamina_popup`` 复用 story 的模板、不做跨路线排他扫描（它本来就是全局弹窗）。
     cross_route_best = {
@@ -388,7 +388,6 @@ def test_shared_pc_navigation_reaches_world_boss_home(monkeypatch):
 
     root = resolve_template_dir(TEMPLATES.parent, "pc")
     runtime = MagicMock()
-    runtime.raw_landscape_capture = True
     navigator = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)
 
     assert navigator.observe(_screen("worldboss_home_pc_live_20261103")).name == "worldboss_home"
@@ -410,14 +409,13 @@ def test_shared_pc_navigation_distinguishes_tower_from_theater(monkeypatch):
 
     root = resolve_template_dir(TEMPLATES.parent, "pc")
     runtime = MagicMock()
-    runtime.raw_landscape_capture = True
     navigator = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)
     fixtures = ROOT / "tests" / "fixtures"
 
     assert navigator.observe(load_template(str(fixtures / "epic7_tower/home.png"))).name == "tower_home"
     theater_path = next(fixtures.glob("*/theater_home_pc_20261104_073014.png"))
     theater = load_template(str(theater_path))
-    theater = theater if theater.shape == (1080, 1920, 3) else frame_geometry.render_view(theater)
+    frame_geometry.require_render_frame(theater)
     assert navigator.observe(theater).name != "tower_home"
 
 

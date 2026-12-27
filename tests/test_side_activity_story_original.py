@@ -70,7 +70,7 @@ def test_side_story_original_period_actions_keep_physical_targets(backend):
         if isinstance(value, Enum):
             return value.value
         if isinstance(value, dict):
-            return {k: normalize(v) for k, v in value.items() if k != "content_pixels"}
+            return {k: normalize(v) for k, v in value.items()}
         if isinstance(value, (tuple, list)):
             return [normalize(v) for v in value]
         return value

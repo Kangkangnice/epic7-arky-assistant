@@ -91,17 +91,17 @@ class WindowGeometryTests(unittest.TestCase):
         self.assertTrue(np.all(captured == 127))
 
     def test_click_coordinate_is_translated_back_to_desktop(self):
-        viewport = WindowViewport(lambda: WindowRect(40, 30, 991, 566))
+        viewport = WindowViewport(lambda: WindowRect(40, 30, 960, 540))
         self.assertEqual((140, 230), viewport.to_desktop((100, 200)))
 
     def test_scale_is_relative_to_the_template_capture_size(self):
-        viewport = WindowViewport(lambda: WindowRect(40, 30, 991, 566))
-        self.assertEqual((0.5, 0.5), viewport.scale_for((1982, 1132)))
+        viewport = WindowViewport(lambda: WindowRect(40, 30, 960, 540))
+        self.assertEqual((0.5, 0.5), viewport.scale_for((1920, 1080)))
 
     def test_rejects_a_window_with_a_different_aspect_ratio(self):
         viewport = WindowViewport(lambda: WindowRect(40, 30, 900, 900))
         with self.assertRaisesRegex(RuntimeError, "游戏窗口宽高比发生变化"):
-            viewport.scale_for((1982, 1132))
+            viewport.scale_for((1920, 1080))
 
 
 

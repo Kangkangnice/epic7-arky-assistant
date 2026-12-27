@@ -279,6 +279,9 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaises(SceneEvidenceUnconfirmed):
             runtime.click((0, 0), "before-capture")
         runtime.capture()
+        runtime.require_action_frame((1920, 1080))
+        with self.assertRaises(SceneEvidenceUnconfirmed):
+            runtime.require_action_frame((1080, 1920))
         for point in ((-1, 0), (1920, 1079), (1919, 1080), (1.0, 2)):
             with self.subTest(point=point), self.assertRaises(SceneEvidenceUnconfirmed):
                 runtime.click(point, "outside")
@@ -300,6 +303,9 @@ class RuntimeTests(unittest.TestCase):
             runtime.capture()
         runtime.bind_portrait_input(PortraitInput(lambda: portrait[0], calls.append, lambda *_: None))
         self.assertIs(runtime.capture(), frame)
+        runtime.require_action_frame((1080, 1920))
+        with self.assertRaises(SceneEvidenceUnconfirmed):
+            runtime.require_action_frame((1920, 1080))
         runtime.click((1079, 1919), "portrait-last-pixel")
         with self.assertRaises(SceneEvidenceUnconfirmed):
             runtime.click((1080, 1919), "outside-portrait")

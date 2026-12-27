@@ -232,7 +232,10 @@ def screen(name: str, *, directory: Path = FIXTURES) -> np.ndarray:
     """
     bgr = cv2.imread(str(directory / f"{name}.png"), cv2.IMREAD_COLOR)
     assert bgr is not None, f"读不到夹具 {name}"
-    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    from auto_game_unified.core.frame_geometry import require_render_frame
+    require_render_frame(rgb)
+    return rgb
 
 
 # 实拍标注帧（持久证据，见 ``evidence/knights_donation.py`` 的模块 docstring）。
@@ -1355,8 +1358,6 @@ class _RecordingRuntime(Runtime):
     """
 
     def __init__(self, *args, **kwargs) -> None:
-        kwargs.setdefault("raw_landscape_capture", True)
-        kwargs.setdefault("landscape_input_is_content", True)
         super().__init__(*args, **kwargs)
         self.actions: list[str] = []
 
@@ -1980,8 +1981,6 @@ def live_screen(path: Path) -> np.ndarray:
     bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
     assert bgr is not None, f"读不到现场帧 {path}"
     rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    if rgb.shape[:2] == (1132, 1982):
-        rgb = frame_geometry.canonical_render_view(rgb)
     frame_geometry.require_render_frame(rgb)
     return rgb
 
@@ -2213,8 +2212,7 @@ def test_overseas_title_false_positive_does_not_become_support_confirmation(name
     root = Path(__file__).resolve().parents[1] / "games" / "epic7" / "templates" / "knights_donation"
     path = Path(__file__).parent / "fixtures" / "epic7_global" / name
     image = matcher.load_template(str(path))
-    if image.shape[:2] == (1132, 1982):
-        image = frame_geometry.render_view(image)
+    frame_geometry.require_render_frame(image)
     with vision_execution("emulator"):
         matcher.configure_overseas_text(True)
         model = KnightsDonationStateMachine(root)
@@ -2231,5 +2229,5 @@ def test_original_guild_entry_keeps_the_measured_content_center():
         frame_geometry.require_render_frame(raw)
         model = KnightsDonationStateMachine(build_knights_donation_templates(TEMPLATES))
         action = model.next_action(raw)
-        assert action.name == "open-activity" and action.content_pixels
+        assert action.name == "open-activity" and action.frame_size == frame_geometry.RENDER_SIZE
         assert action.point == (79, 487)

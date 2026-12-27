@@ -122,12 +122,13 @@ ALL_FIXTURES = tuple(RESUMABLE_FIXTURES) + KNIGHTS_HOME_FIXTURES + REFUSED_FIXTU
 
 
 def _screen(group: str, name: str) -> np.ndarray:
-    """Load original game RGB; other modules may still supply canonical archive fixtures."""
+    """Load the complete archived original game RGB without resizing or cropping."""
     from auto_game_unified.core import frame_geometry
     bgr = cv2.imread(str(FIXTURES / group / f"{name}.png"), cv2.IMREAD_COLOR)
     assert bgr is not None, f"夹具不存在：{group}/{name}.png"
     rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    return rgb if rgb.shape == (1080, 1920, 3) else frame_geometry.render_view(rgb[:1132, :1982])
+    frame_geometry.require_render_frame(rgb)
+    return rgb
 
 
 def _wb(name: str) -> np.ndarray:
@@ -272,7 +273,7 @@ def test_both_result_branches_click_the_same_button():
     action = machine.next_action(_wb("battle_result"))
     assert action is not None and action.name == "confirm-result"
     assert action.point == CLICK_POINTS["open-level-reward"]
-    assert action.content_pixels
+    assert action.frame_size == (1920, 1080)
 
 
 # ---- 3. 判据与运行期同源 ----
@@ -291,7 +292,7 @@ def test_both_result_branches_click_the_same_button():
 def test_the_judgement_is_the_same_anchors_the_runtime_uses(name: str, atom: str):
     """抹掉该页的专属锚点就认不出 —— 证明接力点不是巧合命中。
 
-    夹具都是基准尺寸（1982×1132），``REGIONS`` 的坐标可以直接用、不需要换算。
+    这组夹具均为完整1920×1080原图，直接验证实际物理坐标。
     """
 
     screen = _wb(name)

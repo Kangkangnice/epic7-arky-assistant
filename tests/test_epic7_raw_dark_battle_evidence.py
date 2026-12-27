@@ -5,7 +5,6 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from auto_game_unified.tests.fixture_images import ARCHIVED_BATTLE_CONTROLS
 from auto_game_unified.core import frame_geometry as geometry
 from auto_game_unified.core.matcher import locate_with_fallback
 from auto_game_unified.games.epic7 import arena, battle_controls, story, tower
@@ -24,9 +23,7 @@ TOWER_FAILED = "epic7_tower/battle_failed"
 def _read_archive(relative):
     with Image.open(ROOT / "tests/fixtures" / f"{relative}.png") as image:
         frame = np.array(image.convert("RGB"))
-    if frame.shape != (1080, 1920, 3):
-        assert not frame[:geometry.LEGACY_TOP].any()
-        assert not frame[:, geometry.RENDER_SIZE[0]:].any()
+    geometry.require_render_frame(frame)
     return frame
 
 
@@ -41,7 +38,7 @@ def routes():
 
 def _local_auto_off(machine, frame):
     """Compare visible raw pixels and hit centers to an independent archived decision."""
-    render = frame if frame.shape == (1080, 1920, 3) else geometry.render_view(frame)
+    render = frame
     patch = geometry.read_content_roi(render, geometry.ContentSearchRegion((1550, 0, 300, 148)))
     assert patch is not None
     x, y, width, height = 1550, 0, 300, 148
@@ -52,14 +49,13 @@ def _local_auto_off(machine, frame):
         machine._THRESHOLDS["auto_off"], region=(0, 0, width, height),
         reference_size=(width, height), mode=AUTO_OFF.match_mode,
     )
-    native = isinstance(machine, tower.TowerStateMachine)
-    legacy = machine._locate(render if native else frame, "auto_off")
-    assert (legacy is None) == (result is None)
+    whole = machine._locate(render, "auto_off")
+    assert (whole is None) == (result is None)
     if result is not None:
-        assert legacy is not None
-        assert (result.center[0] + x, result.center[1] + y + (0 if native else 52)) == legacy.center
+        assert whole is not None
+        assert (result.center[0] + x, result.center[1] + y) == whole.center
         assert result.score >= machine._THRESHOLDS["auto_off"]
-        assert result.score == pytest.approx(legacy.score, abs=0.002)
+        assert result.score == pytest.approx(whole.score, abs=0.002)
     return result
 
 
@@ -71,10 +67,8 @@ def _paste_region(destination, source, region):
 @pytest.mark.parametrize(("route", "archive"), (("story", STORY_DARK), ("tower", TOWER_DARK)))
 def test_dark_manual_controls_have_independent_auto_off_glyph(routes, route, archive):
     frame = _read_archive(archive)
-    if route == "story":
-        assert battle_controls.observe_battle_controls(frame) is battle_controls.BattleControls.MANUAL_CONTROLS
-    render = frame if frame.shape == (1080, 1920, 3) else geometry.render_view(frame)
-    assert battle_controls.observe_battle_controls_content(render) is battle_controls.BattleControls.TRANSITION
+    assert battle_controls.observe_battle_controls(frame, dark_manual_corroboration=lambda: True) is battle_controls.BattleControls.MANUAL_CONTROLS
+    assert battle_controls.observe_battle_controls(frame) is battle_controls.BattleControls.TRANSITION
     assert _local_auto_off(routes[route], frame) is not None
 
 
@@ -82,8 +76,9 @@ def test_victory_with_synthetic_dark_rings_keeps_victory_and_lacks_auto_off(rout
     frame = _read_archive(ARENA_VICTORY)
     victory = routes["arena"]._locate(frame, "result_victory")
     assert victory is not None
-    _paste_region(frame, _read_archive(STORY_DARK), ARCHIVED_BATTLE_CONTROLS)
-    assert battle_controls.observe_battle_controls(frame) is battle_controls.BattleControls.MANUAL_CONTROLS
+    _paste_region(frame, _read_archive(STORY_DARK), (1400, 888, 520, 192))
+    assert battle_controls.observe_battle_controls(frame, dark_manual_corroboration=lambda: True) is battle_controls.BattleControls.MANUAL_CONTROLS
+    assert battle_controls.observe_battle_controls(frame) is battle_controls.BattleControls.TRANSITION
     assert _local_auto_off(routes["story"], frame) is None
     assert _local_auto_off(routes["tower"], frame) is None
     assert routes["arena"]._locate(frame, "result_victory") == victory

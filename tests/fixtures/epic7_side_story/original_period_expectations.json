@@ -19,6 +19,10 @@
         "source_state": "stage",
         "target_states": [
           "stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "stage",
@@ -43,6 +47,10 @@
         "source_state": "stage",
         "target_states": [
           "stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "stage",
@@ -70,6 +78,10 @@
         "target_states": [
           "team",
           "stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "stage",
@@ -95,6 +107,10 @@
         "source_state": "team",
         "target_states": [
           "team"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -120,6 +136,10 @@
         "source_state": "team",
         "target_states": [
           "wait_battle"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -147,6 +167,10 @@
         "target_states": [
           "wait_results",
           "wait_complete"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -173,6 +197,10 @@
         "target_states": [
           "wait_results",
           "wait_complete"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -207,6 +235,10 @@
           "wait_next_stage",
           "active",
           "stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_results",
@@ -235,6 +267,10 @@
           "team",
           "stage",
           "wait_next_stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_next_stage",
@@ -260,6 +296,10 @@
         "source_state": "team",
         "target_states": [
           "wait_battle"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -289,6 +329,10 @@
           "wait_skip_confirm",
           "active",
           "stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "active",
@@ -322,6 +366,10 @@
           "stage",
           "wait_complete",
           "wait_results"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_skip_confirm",
@@ -349,6 +397,10 @@
         "target_states": [
           "wait_results",
           "wait_complete"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_skip_confirm",
@@ -375,6 +427,10 @@
         "target_states": [
           "wait_results",
           "wait_complete"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_skip_confirm",
@@ -409,6 +465,10 @@
           "wait_next_stage",
           "active",
           "stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_results",
@@ -437,6 +497,10 @@
           "team",
           "stage",
           "wait_next_stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_next_stage",
@@ -462,6 +526,10 @@
         "source_state": "team",
         "target_states": [
           "team"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -487,6 +555,10 @@
         "source_state": "team",
         "target_states": [
           "wait_battle"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -514,6 +586,10 @@
         "target_states": [
           "wait_results",
           "wait_complete"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -540,6 +616,10 @@
         "target_states": [
           "wait_results",
           "wait_complete"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -574,6 +654,10 @@
           "wait_next_stage",
           "active",
           "stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_results",
@@ -602,6 +686,10 @@
           "team",
           "stage",
           "wait_next_stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_next_stage",
@@ -627,6 +715,10 @@
         "source_state": "team",
         "target_states": [
           "team"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -652,6 +744,10 @@
         "source_state": "team",
         "target_states": [
           "wait_battle"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -679,6 +775,10 @@
         "target_states": [
           "wait_results",
           "wait_complete"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -705,6 +805,10 @@
         "target_states": [
           "wait_results",
           "wait_complete"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -739,6 +843,10 @@
           "wait_next_stage",
           "active",
           "stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_results",
@@ -767,6 +875,10 @@
           "team",
           "stage",
           "wait_next_stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_next_stage",
@@ -793,6 +905,10 @@
         "source_state": "stage",
         "target_states": [
           "stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "stage",
@@ -817,6 +933,10 @@
         "source_state": "stage",
         "target_states": [
           "stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "stage",
@@ -844,6 +964,10 @@
         "target_states": [
           "team",
           "stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "stage",
@@ -869,6 +993,10 @@
         "source_state": "team",
         "target_states": [
           "team"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -894,6 +1022,10 @@
         "source_state": "team",
         "target_states": [
           "wait_battle"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -921,6 +1053,10 @@
         "target_states": [
           "wait_results",
           "wait_complete"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -947,6 +1083,10 @@
         "target_states": [
           "wait_results",
           "wait_complete"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -981,6 +1121,10 @@
           "wait_next_stage",
           "active",
           "stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_results",
@@ -1009,6 +1153,10 @@
           "team",
           "stage",
           "wait_next_stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_next_stage",
@@ -1034,6 +1182,10 @@
         "source_state": "team",
         "target_states": [
           "wait_battle"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -1063,6 +1215,10 @@
           "wait_skip_confirm",
           "active",
           "stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "active",
@@ -1096,6 +1252,10 @@
           "stage",
           "wait_complete",
           "wait_results"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_skip_confirm",
@@ -1123,6 +1283,10 @@
         "target_states": [
           "wait_results",
           "wait_complete"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_skip_confirm",
@@ -1149,6 +1313,10 @@
         "target_states": [
           "wait_results",
           "wait_complete"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_skip_confirm",
@@ -1183,6 +1351,10 @@
           "wait_next_stage",
           "active",
           "stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_results",
@@ -1211,6 +1383,10 @@
           "team",
           "stage",
           "wait_next_stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_next_stage",
@@ -1236,6 +1412,10 @@
         "source_state": "team",
         "target_states": [
           "team"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -1261,6 +1441,10 @@
         "source_state": "team",
         "target_states": [
           "wait_battle"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -1288,6 +1472,10 @@
         "target_states": [
           "wait_results",
           "wait_complete"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -1314,6 +1502,10 @@
         "target_states": [
           "wait_results",
           "wait_complete"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -1348,6 +1540,10 @@
           "wait_next_stage",
           "active",
           "stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_results",
@@ -1376,6 +1572,10 @@
           "team",
           "stage",
           "wait_next_stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_next_stage",
@@ -1401,6 +1601,10 @@
         "source_state": "team",
         "target_states": [
           "team"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -1426,6 +1630,10 @@
         "source_state": "team",
         "target_states": [
           "wait_battle"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -1453,6 +1661,10 @@
         "target_states": [
           "wait_results",
           "wait_complete"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -1479,6 +1691,10 @@
         "target_states": [
           "wait_results",
           "wait_complete"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "team",
@@ -1513,6 +1729,10 @@
           "wait_next_stage",
           "active",
           "stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_results",
@@ -1541,6 +1761,10 @@
           "team",
           "stage",
           "wait_next_stage"
+        ],
+        "frame_size": [
+          1920,
+          1080
         ]
       },
       "state": "wait_next_stage",

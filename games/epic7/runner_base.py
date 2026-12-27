@@ -261,6 +261,8 @@ class ModeRunnerBase:
 
         需要滑动等不同输入方式的路线覆写此钩子，不能将滑动误发为起点点击。
         """
+        if isinstance(self.runtime, Runtime):
+            self.runtime.require_action_frame(action.frame_size)
         self.runtime.click(action.point, action.name)
 
     def _transition_completed(
@@ -642,6 +644,8 @@ class ModeRunnerBase:
                 f"模式={self._MODE_LABEL} 页面={self._state_label(self.machine.state)} "
                 f"动作={action.name} 状态=诊断"
             )
+            if isinstance(self.runtime, Runtime):
+                self.runtime.require_action_frame(action.frame_size)
             self._perform_action(action)
         return self.machine.completed_cycles
 
@@ -1094,6 +1098,8 @@ class ModeRunnerBase:
                         f"模式={self._MODE_LABEL} 决策={decision_hint}"
                     )
                 with operation_basis(self.runtime, screen):
+                    if isinstance(self.runtime, Runtime):
+                        self.runtime.require_action_frame(action.frame_size)
                     self._perform_action(action)
                 self._after_action_click(action)
                 if last_transition_action is None:

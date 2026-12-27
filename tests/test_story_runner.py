@@ -8,7 +8,7 @@ import numpy as np
 
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.matcher import Match
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7.story import StoryAction, StoryRunner, StoryState, StoryStateMachine, build_story_templates
 from auto_game_unified.tests.fixture_images import iter_named_frames
 from auto_game_unified.tests.fixture_images import story_fixture as fixture
@@ -48,7 +48,7 @@ class StoryRunnerTests(unittest.TestCase):
         runner = StoryRunner(
             machine,
             Runtime(
-                lambda: np.zeros((60, 100, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda point: None,
             ),
             battle_supervisor=supervisor,
@@ -68,7 +68,7 @@ class StoryRunnerTests(unittest.TestCase):
         runner = StoryRunner(
             machine,
             Runtime(
-                lambda: np.zeros((60, 100, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda point: None,
             ),
             battle_supervisor=supervisor,
@@ -110,7 +110,7 @@ class StoryRunnerTests(unittest.TestCase):
                 return StoryAction("stuck", (1, 1))
 
         runtime = Runtime(
-            lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
+            lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
             lambda _: None,
             emit=lambda _: None,
         )
@@ -176,7 +176,7 @@ class StoryRunnerTests(unittest.TestCase):
         ]
         screens = iter(
             [fixture("stage")] * 6
-            + [np.zeros((1132, 1982, 3), dtype=np.uint8)]
+            + [np.zeros((1080, 1920, 3), dtype=np.uint8)]
             + [screen for screen in map(fixture, names) for _ in range(2)]
         )
         now = [0.0]
@@ -203,7 +203,7 @@ class StoryRunnerTests(unittest.TestCase):
         sleeps: list[float] = []
         with TemporaryDirectory() as directory:
             runtime = Runtime(
-                lambda: np.zeros((2000, 3200, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda _: None,
                 dry_run=True,
                 diagnostic_dir=Path(directory),
@@ -216,6 +216,13 @@ class StoryRunnerTests(unittest.TestCase):
                 runner.run(max_cycles=1)
 
         self.assertEqual([], sleeps)
+
+    def test_runtime_rejects_wrong_size_before_story_input(self):
+        clicks = []
+        runtime = Runtime(lambda: np.zeros((2000, 3200, 3), dtype=np.uint8), clicks.append)
+        with self.assertRaises(SceneEvidenceUnconfirmed):
+            runtime.capture()
+        self.assertEqual([], clicks)
 
     def test_two_cycles_complete_and_enable_auto_once_per_cycle(self):
         names = [
@@ -355,7 +362,7 @@ class StoryRunnerTests(unittest.TestCase):
             # 给诊断目录：万一自救被删掉，这里会在**抛错**时把「动作 stuck …」
             # 带出来（比「未配置诊断截图目录」好读得多）。
             runtime = Runtime(
-                lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 click,
                 diagnostic_dir=Path(directory),
                 emit=lambda _: None,
@@ -375,7 +382,7 @@ class StoryRunnerTests(unittest.TestCase):
     def test_source_departure_without_target_never_repeats_old_transition_click(self):
         screens = iter(
             [fixture("stage")] * 2
-            + [np.zeros((1132, 1982, 3), dtype=np.uint8)] * 2
+            + [np.zeros((1080, 1920, 3), dtype=np.uint8)] * 2
         )
         clicks: list[tuple[int, int]] = []
         now = [0.0]
@@ -406,7 +413,7 @@ class StoryRunnerTests(unittest.TestCase):
         screens = iter(
             [fixture("skip_confirm")] * 2
             + [fixture("story")] * 2
-            + [np.zeros((1132, 1982, 3), dtype=np.uint8)] * 4
+            + [np.zeros((1080, 1920, 3), dtype=np.uint8)] * 4
         )
         clicks: list[tuple[int, int]] = []
         now = [0.0]
@@ -447,7 +454,7 @@ class StoryRunnerTests(unittest.TestCase):
         screens = iter(
             [fixture("skip_confirm")] * 2
             + [fixture("complete")] * 2
-            + [np.zeros((1132, 1982, 3), dtype=np.uint8)] * 8
+            + [np.zeros((1080, 1920, 3), dtype=np.uint8)] * 8
         )
         clicks: list[tuple[int, int]] = []
         logs: list[str] = []
@@ -496,7 +503,7 @@ class StoryRunnerTests(unittest.TestCase):
             return None
 
         with patch.object(machine, "_locate", side_effect=locate):
-            action = machine.next_action(np.zeros((1132, 1982, 3), dtype=np.uint8))
+            action = machine.next_action(np.zeros((1080, 1920, 3), dtype=np.uint8))
 
         self.assertEqual("complete", action.name)
         self.assertEqual(StoryState.WAIT_COMPLETE, machine.state)

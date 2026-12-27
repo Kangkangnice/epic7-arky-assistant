@@ -25,7 +25,7 @@ DATE = popups.DateChangeTemplates(title=None, close=None, shared_only=True)
 @pytest.mark.parametrize("profile", ["pc", "emulator"])
 @pytest.mark.parametrize(("name", "kind"), SAMPLES)
 def test_final_global_stop_detector_matches_archive(profile, name, kind):
-    screen = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
+    screen = read_rgb_fixture(FIXTURES / name)
     frame_geometry.require_render_frame(screen)
     bag = popups.load_equipment_bag_full_templates(TEMPLATES)
     assert bag is not None
@@ -51,7 +51,7 @@ def test_final_global_stop_detector_matches_archive(profile, name, kind):
 @pytest.mark.parametrize("anchor", ["title", "cancel"])
 def test_bag_stop_cannot_accept_a_single_anchor(profile, anchor):
     screen = read_rgb_fixture(
-        FIXTURES / "equipment_bag_full_emulator_live_20261118.png", crop_to_reference=False,
+        FIXTURES / "equipment_bag_full_emulator_live_20261118.png",
     )
     bag = popups.load_equipment_bag_full_templates(TEMPLATES)
     assert bag is not None
@@ -64,7 +64,7 @@ def test_bag_stop_cannot_accept_a_single_anchor(profile, anchor):
 
 
 def test_date_title_without_close_remains_a_hard_stop():
-    screen = read_rgb_fixture(FIXTURES / "date_change_pc_live_20261103.png", crop_to_reference=False)
+    screen = read_rgb_fixture(FIXTURES / "date_change_pc_live_20261103.png")
     x, y, w, h = popups._DATE_CHANGE_CLOSE_REGION
     screen[y:y + h, x:x + w] = 0
     with matching_backend("pc"), pytest.raises(popups.SharedNoticeCloseUnconfirmed):

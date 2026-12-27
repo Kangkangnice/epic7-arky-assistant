@@ -32,7 +32,7 @@ ROUTES = {
                   "epic7_side_story_resume epic7_side_story_submap side_activity_story_original",
     "activity_story": "epic7_activity_story side_activity_story_original",
     "hero_synthesis": "hero_synthesis hero_evidence hero_layering hero_profile_runtime",
-    "knights_donation": "knights_donation knights_donation_ocr_reading knights_donation_resume knights_support_digits",
+    "knights_donation": "knights_donation knights_donation_ocr_reading knights_donation_resume knights_support_digits knights_original_geometry",
     "world_boss": "world_boss_evidence world_boss_resume world_boss_runner world_boss_content_team",
     "shop_refresh": "shop_refresh_evidence shop_refresh_runner shop_refresh_resume shop_refresh_original_observer",
     "sanctuary": "sanctuary",

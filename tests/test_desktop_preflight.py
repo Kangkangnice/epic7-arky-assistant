@@ -5,7 +5,6 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.adb_connection import AdbConnection
 from auto_game_unified.core.emulator_adb import REQUIRED_DISPLAY_DENSITY, DisplayDensity
@@ -373,7 +372,7 @@ def test_preflight_always_captures_native_and_preserves_report_size(backend):
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 @pytest.mark.parametrize(("shape", "dtype"), [
-    ((1132, 1982, 3), np.uint8),  # No fallback to the legacy padded frame.
+    ((1132, 1982, 3), np.uint8),  # Reject wrong dimensions.
     ((1080, 1920), np.uint8),
     ((1080, 1920, 4), np.uint8),
     ((1080, 1920, 3), np.float32),
@@ -598,17 +597,13 @@ def test_double_failure_retains_both_platforms_and_detection_ids():
 
 
 @pytest.mark.parametrize("backend", ("pc", "emulator"))
-def test_default_preflight_measures_actual_pixels_only(monkeypatch, backend):
+def test_default_preflight_measures_actual_pixels_only(backend):
     raw = np.ones((1080, 1920, 3), dtype=np.uint8)
     raw[:540, :, 0] = 0
     raw[540:, :, 0] = 2
     assert float(raw[:, :, 0].std()) == 1.0
-    assert float(legacy_frame_archive.embed_render_frame(raw).std()) < 1.0
-
-    def forbid_padding(_render):
-        pytest.fail("Default preflight must not construct the compatibility frame")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_padding)
+    # A channel can contain sufficient variation even when all-channel variance is lower.
+    assert float(raw.std()) < 1.0
     window = CaptureProbe(raw)
     assert _run_capture_probe(window, backend).can_start
     assert window.calls == ["content"]

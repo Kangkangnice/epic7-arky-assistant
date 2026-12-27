@@ -93,8 +93,7 @@ class _NativeRuntime(Runtime):
                 return frame
             return capture()
 
-        super().__init__(next_frame, click, raw_landscape_capture=True,
-                         landscape_input_is_content=True, **kwargs)
+        super().__init__(next_frame, click, **kwargs)
 
     def prime(self, frame):
         self.source_frame = frame
@@ -109,10 +108,7 @@ def _runtime(
     clicks: list[tuple[tuple[int, int], str]],
     swipes: list[tuple[tuple[int, int], tuple[int, int], int]],
     logs: list[str],
-    raw_landscape_capture: bool = True,
-    landscape_input_is_content: bool = True,
 ) -> Runtime:
-    assert raw_landscape_capture and landscape_input_is_content
     frames = iter(screens)
     runtime = _NativeRuntime(
         lambda: next(frames),
@@ -1072,8 +1068,6 @@ def test_runner_hands_off_stable_transaction_frames_to_next_scan(
         swipe=swipe,
         emit=logs.append,
         monotonic=clock.now,
-        raw_landscape_capture=True,
-        landscape_input_is_content=True,
         stop_requested=lambda: stop_after_scroll and any(
             "目标=商店底部" in line for line in logs
         ),
@@ -1805,7 +1799,6 @@ def test_scroll_strict_evidence_stops_on_rebound_or_unreadable_frame(backend, ca
     clock, clicks, swipes, logs = _Clock(), [], [], []
     runtime = _runtime(
         [source, *frames], clock=clock, clicks=clicks, swipes=swipes, logs=logs,
-        raw_landscape_capture=True, landscape_input_is_content=True,
     )
     assert runtime.capture() is source  # 绑定当前原图帧，滑动前需已有同空间画面
     observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
@@ -1850,7 +1843,7 @@ def test_candidate_poll_credits_frame_work_and_prior_pause(
         # Guard processing is part of the credited work for a clean frame.
         clock.sleep(.3)
         if guard == "input":
-            rt.click((1, 1), "fixture", content_pixels=True)
+            rt.click((1, 1), "fixture")
         return (frame.copy() if guard == "replace" else frame), guard == "popup"
 
     runtime.set_capture_guard(check)
@@ -2223,7 +2216,7 @@ def test_real_normal_shelf_position_and_scroll_admission(
         observation = observer.observe(screen)
         assert observation.page is ShopPage.SHOP
         assert observation.layout == expected_layout
-        machine = ShopRefreshStateMachine(0, observer=observer, content_pixels=True)
+        machine = ShopRefreshStateMachine(0, observer=observer)
         resume = detect_resume_point(machine, screen)
         assert resume is not None
         assert resume.state is (
@@ -2235,7 +2228,6 @@ def test_real_normal_shelf_position_and_scroll_admission(
         end = _fixture("shop_scroll_bottom_live_20260914_a").copy()
         runtime = _runtime(
             [screen, end, end], clock=clock, clicks=clicks, swipes=swipes, logs=logs,
-            raw_landscape_capture=True, landscape_input_is_content=True,
         )
         assert runtime.capture() is screen
         machine.complete_top_scan()
@@ -2269,7 +2261,7 @@ def test_bottom_resume_without_target_rows_completes_scan(backend):
             def observe(self, _screen):
                 return empty
 
-        machine = ShopRefreshStateMachine(0, observer=observer, content_pixels=True)
+        machine = ShopRefreshStateMachine(0, observer=observer)
         resume = detect_resume_point(machine, screen)
         assert resume.state is ShopPhase.SCAN_BOTTOM
         machine.resume_from(ShopPhase.SCAN_BOTTOM)
@@ -2278,7 +2270,6 @@ def test_bottom_resume_without_target_rows_completes_scan(backend):
             machine,
             _runtime(
                 [screen, screen, screen], clock=clock, clicks=clicks, swipes=swipes, logs=logs,
-                raw_landscape_capture=True, landscape_input_is_content=True,
             ),
             observer=EmptyRowsObserver(), sleep=clock.sleep, poll_seconds=.1,
         )

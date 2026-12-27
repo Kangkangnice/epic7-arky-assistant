@@ -24,7 +24,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.runtime import PurchaseReceiptUnclear, ShopScanUnconfirmed
+from auto_game_unified.core.runtime import PurchaseReceiptUnclear, SceneEvidenceUnconfirmed, ShopScanUnconfirmed
 from auto_game_unified.games.epic7 import labyrinth_stone
 from auto_game_unified.games.epic7.evidence.shop_refresh import raw_list_fingerprint
 from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
@@ -212,7 +212,8 @@ def test_selecting_region_one_is_sent_as_a_double_click():
     主循环的重试次数与页内验收依据。
     """
     machine = build_machine()
-    runtime = FakeRuntime([])
+    runtime = FakeRuntime([frame("labyrinth_detail")])
+    assert runtime.capture().shape == (1080, 1920, 3)
     runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
 
     runner._perform_action(
@@ -261,7 +262,8 @@ def test_map_closes_itself_after_three_pans():
     machine = build_machine(entered=True)
 
     screen = frame("map")
-    runtime = FakeRuntime([])
+    runtime = FakeRuntime([screen])
+    assert runtime.capture() is screen
     runner = LabyrinthStoneRunner(machine, runtime)
     for _ in range(6):
         assert machine.next_action(screen).name == "pan-map"
@@ -286,15 +288,15 @@ def test_map_pan_budget_is_consumed_only_by_real_swipes(backend):
     from auto_game_unified.games.epic7.modes import get_mode
 
     class StopAtMapClose(FakeRuntime):
-        def click(self, point, name, *, content_pixels: bool = False):
-            super().click(point, name, content_pixels=content_pixels)
+        def click(self, point, name):
+            super().click(point, name)
             if name == "close-map":
                 raise ManualStop("test stop after observing close request")
 
     screen = frame("map")
     with matching_backend(backend):
         spec = get_mode("labyrinth_stone")
-        machine = spec.build_content_machine(TEMPLATE_ROOT, spec.default_state)
+        machine = spec.build_machine(TEMPLATE_ROOT, spec.default_state)
         machine.mark_entered()
         runtime = StopAtMapClose([screen], step=1.0)
         runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
@@ -334,24 +336,24 @@ def test_map_overflow_correction_reaches_clickable_exit_with_real_runner(backend
     from auto_game_unified.core.runtime import ManualStop
     from auto_game_unified.games.epic7.modes import get_mode
 
-    # Reported #261 coordinates, converted by the existing content-to-reference
-    # contract. The page is a real fixture, with just the merchant match injected.
+    # Reported #261 physical coordinates. The page is a real fixture, with only
+    # the merchant match injected.
     screen = frame("map_pinned")
     observed = {"pin": (989, 449)}
 
     class ReplayedMap(FakeRuntime):
-        def swipe(self, start, end, duration_ms, name, *, content_pixels: bool = False):
-            super().swipe(start, end, duration_ms, name, content_pixels=content_pixels)
+        def swipe(self, start, end, duration_ms, name):
+            super().swipe(start, end, duration_ms, name)
             observed["pin"] = tuple(p + e - a for p, a, e in zip(observed["pin"], start, end, strict=True))
 
-        def click(self, point, name, *, content_pixels: bool = False):
-            super().click(point, name, content_pixels=content_pixels)
+        def click(self, point, name):
+            super().click(point, name)
             if name == "use-exit-pin":
                 raise ManualStop("exit point observed")
 
     with matching_backend(backend):
         spec = get_mode("labyrinth_stone")
-        machine = spec.build_content_machine(TEMPLATE_ROOT, spec.default_state)
+        machine = spec.build_machine(TEMPLATE_ROOT, spec.default_state)
         machine.mark_entered()
         locate = machine._locate
         monkeypatch.setattr(
@@ -432,10 +434,12 @@ def test_map_pan_exception_stops_without_confirming_input(monkeypatch):
 
 def test_map_pan_dry_run_does_not_consume_the_real_budget():
     machine = build_machine(entered=True)
-    runtime = FakeRuntime([])
+    screen = frame("map")
+    runtime = FakeRuntime([screen])
     runtime.dry_run = True
+    assert runtime.capture() is screen
     runner = LabyrinthStoneRunner(machine, runtime)
-    runner._perform_action(machine.next_action(frame("map")))
+    runner._perform_action(machine.next_action(screen))
 
     assert machine.map_drags == 0
     assert not runtime.clicks
@@ -797,10 +801,22 @@ class FakeRuntime:
             raise IndexError("replay has no frames")
         return self._last_frame
 
-    def click(self, point, name, *, content_pixels: bool = False) -> None:
+    def require_action_frame(self, frame_size: tuple[int, int]) -> None:
+        if frame_size != (1920, 1080):
+            raise SceneEvidenceUnconfirmed("test action direction does not match landscape")
+        try:
+            frame_geometry.require_render_frame(self._last_frame)
+        except ValueError as error:
+            raise SceneEvidenceUnconfirmed("test input lacks an admitted original frame") from error
+
+    def click(self, point, name) -> None:
+        self.require_action_frame((1920, 1080))
+        assert frame_geometry.is_content_point(point)
         self.clicks.append((point, name))
 
-    def swipe(self, start, end, duration_ms, name, *, content_pixels: bool = False) -> None:
+    def swipe(self, start, end, duration_ms, name) -> None:
+        self.require_action_frame((1920, 1080))
+        assert frame_geometry.is_content_point(start) and frame_geometry.is_content_point(end)
         self.swipes.append((start, end, duration_ms, name))
 
     def log(self, message: str) -> None:
@@ -875,7 +891,7 @@ def test_team_title_requires_consecutive_observations(backend, allow_entry):
 
     with matching_backend(backend):
         spec = get_mode("labyrinth_stone")
-        machine = spec.build_content_machine(TEMPLATE_ROOT, spec.default_state)
+        machine = spec.build_machine(TEMPLATE_ROOT, spec.default_state)
         runtime = FakeRuntime([])
         runner = LabyrinthStoneRunner(machine, runtime)
         stable = StableObservation(required=2)
@@ -947,9 +963,11 @@ def test_merchant_label_alone_cannot_open_shop():
 @pytest.mark.parametrize("truncate", [False, True])
 def test_shop_row_bands_match_content_pixels_for_actual_list_frames(name, truncate):
     screen = frame(name)
+    machine = build_machine()
     if truncate:
         screen = screen[:1000, :1250]
-    machine = build_machine()
+        with pytest.raises(ValueError):
+            machine.observe_page(screen)
     # Include both visible edges.
     for top, bottom in [(0, 33), (177, 232), (612, 667), (829, 884), (1025, 1080)]:
         band = machine._shop_row_band(screen, top, bottom)
@@ -1485,7 +1503,8 @@ def test_content_list_search_reuses_visible_target_and_stops_after_three_swipes(
         machine = labyrinth_stone.LabyrinthStoneStateMachine(
             resolve_template_dir(TEMPLATE_ROOT, backend) / "labyrinth_stone",
         )
-        runtime = FakeRuntime([])
+        runtime = FakeRuntime([hidden])
+        assert runtime.capture() is hidden
         runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None)
         assert machine.next_action(visible).name == "open-labyrinth-entry"
         assert machine.list_scrolls == 0
@@ -1738,44 +1757,49 @@ def test_shop_content_scan_preserves_actual_route_decisions(
     from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
 
     screen = frame(fixture)
-    render_view = frame_geometry.render_view
     original_scan = labyrinth_stone.scan_repeated_with_fallback
-    content_scans = []
-    inside_scan = False
+    expected_rows = {"shop": (247, "friendship"), "shop_clipped_bottom_row_live_20261019": (791, "friendship")}
+    machine = build_machine(entered=True, teleported=True, **flags)
+    scanned = []
 
-    def observe_content(value):
-        if inside_scan:
-            content_scans.append(value is screen)
-        return render_view(value)
+    def observe_scan(name, pixels, *args, **kwargs):
+        atom = machine.templates.evidence.atom(name)
+        x, y, width, height = atom.region
+        expected_patch = screen[y:y+height, x:x+width]
+        assert pixels.shape == expected_patch.shape
+        assert pixels.ctypes.data == expected_patch.ctypes.data
+        assert kwargs["reference_size"] == (width, height)
+        assert kwargs["region"] == (0, 0, width, height)
+        scanned.append(atom.region)
+        return original_scan(name, pixels, *args, **kwargs)
 
-    def observe_scan(*args, **kwargs):
-        nonlocal inside_scan
-        inside_scan = True
-        try:
-            return original_scan(*args, **kwargs)
-        finally:
-            inside_scan = False
-
-    def legacy_scan(*args, **kwargs):
-        kwargs["prefer_content_view"] = False
-        return original_scan(*args, **kwargs)
-
-    def decide():
-        machine = build_machine(entered=True, teleported=True, **flags)
-        with matching_backend(backend), recognition_scope() as trace:
-            note_frame(screen)
-            action = machine.next_action(screen)
-        scans = [event for event in trace.events if event["name"] == "repeated_scan"]
-        return action, machine.pending_row, machine.pending_kind, machine.blocked_reason, scans
-
-    monkeypatch.setattr(frame_geometry, "render_view", observe_content)
     monkeypatch.setattr(labyrinth_stone, "scan_repeated_with_fallback", observe_scan)
-    actual = decide()
-    assert not content_scans
-    monkeypatch.setattr(labyrinth_stone, "scan_repeated_with_fallback", legacy_scan)
-    assert actual == decide()
-    assert (actual[0].name if actual[0] else None) == action_name
-    assert actual[-1] and all(event["frame"] == 1 for event in actual[-1])
+    with matching_backend(backend), recognition_scope() as trace:
+        note_frame(screen)
+        action = machine.next_action(screen)
+    scans = [event for event in trace.events if event["name"] == "repeated_scan"]
+    assert scanned and scans
+    assert all(event["frame"] == 1 and event["frame_size"] == (1920, 1080)
+               and event["coordinate_space"] == "game_content_px" and event["region"] in scanned
+               for event in scans)
+    assert (action.name if action else None) == action_name
+    if action is not None:
+        assert action.frame_size == (1920, 1080)
+        assert frame_geometry.is_content_point(action.point)
+        assert action.source_page == "商店页"
+    if action_name == "buy-stone":
+        row, kind = expected_rows[fixture]
+        assert action.point == (1792, row)
+        assert (machine.pending_row, machine.pending_kind) == (row, kind)
+        assert action.target_pages == ("购买确认弹窗",)
+    elif action_name == "scroll-shop":
+        assert machine.pending_row is None and machine.pending_kind is None
+        assert action.in_page_evidence
+    else:
+        assert machine.shop_scan_unproven
+        assert machine.pending_row is None and machine.pending_kind is None
+        assert "迷宫商店扫描未确认" in machine.blocked_reason
+    assert machine.bought == 0
 
 
 @pytest.mark.parametrize("name", ["room", "room_entering", "room_west"])

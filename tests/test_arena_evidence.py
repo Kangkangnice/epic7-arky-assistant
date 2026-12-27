@@ -2,9 +2,9 @@ from pathlib import Path
 
 import cv2
 import pytest
-import numpy as np
 
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import Match, load_template
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import (
@@ -39,12 +39,8 @@ def _screen(name: str):
     return screen
 
 def _shared_original(path):
-    # 共享路线夹具后续独立迁移，本文件仅使用已核实全零额外边缘的原图像素。
     screen = load_template(str(path))
-    if screen.shape == (1132, 1982, 3):
-        assert not np.any(screen[:52]) and not np.any(screen[:, 1920:])
-        screen = screen[52:1132, :1920].copy()
-    assert screen.shape == (1080, 1920, 3)
+    frame_geometry.require_render_frame(screen)
     return screen
 
 
@@ -84,7 +80,7 @@ def test_selected_fixture_matches_runtime_and_profile_page_state(monkeypatch):
     machine = ArenaStateMachine(build_templates(TEMPLATES))
 
     assert not machine.is_in_state(screen, ArenaState.SELECTED)
-    assert inspect_profile(screen, profile, TEMPLATES, content_pixels=True).pages["arena.selected"] is not EvidenceState.SAFE
+    assert inspect_profile(screen, profile, TEMPLATES).pages["arena.selected"] is not EvidenceState.SAFE
     locate = machine._locate
     match = diagnostics.best_match_with_fallback
     anchors = {"challenge": Match((959, 994), 1.0), "list_ready": Match((961, 996), .95)}
@@ -94,7 +90,7 @@ def test_selected_fixture_matches_runtime_and_profile_page_state(monkeypatch):
         return anchors[name] if name in anchors else match(name, *args, **kwargs)
     monkeypatch.setattr(machine, "_locate", runtime_match)
     monkeypatch.setattr(diagnostics, "best_match_with_fallback", profile_match)
-    report = inspect_profile(screen, profile, TEMPLATES, content_pixels=True)
+    report = inspect_profile(screen, profile, TEMPLATES)
 
     assert machine.is_in_state(screen, ArenaState.SELECTED)
     assert report.pages["arena.selected"] is EvidenceState.SAFE
@@ -105,7 +101,7 @@ def test_quick_battle_fixture_matches_runtime_and_profile_team_state():
     profile = build_arena_evidence(TEMPLATES)
     machine = ArenaStateMachine(build_templates(TEMPLATES))
 
-    report = inspect_profile(screen, profile, TEMPLATES, content_pixels=True)
+    report = inspect_profile(screen, profile, TEMPLATES)
 
     assert machine.is_in_state(screen, ArenaState.TEAM)
     assert report.pages["arena.team"] is EvidenceState.SAFE
@@ -153,7 +149,7 @@ def test_shared_pc_rank_confirmation_is_used_in_transition_and_rejects_reward_ov
     machine = _shared_pc_machine(monkeypatch, ArenaState.CONFIRMING)
     screen = _screen("rank_promotion_pc_live_20261103.png")
     confirm_result = Action(
-        name="confirm-result", point=(1749, 996), content_pixels=True,
+        name="confirm-result", point=(1749, 996), frame_size=(1920, 1080),
         source_state=ArenaState.RESULT,
         target_states=(ArenaState.CONFIRMING, ArenaState.LIST),
     )
@@ -175,7 +171,6 @@ def test_shared_pc_navigation_distinguishes_rank_confirmation_and_rank_reward(mo
 
     root = resolve_template_dir(TEMPLATES, "pc")
     runtime = MagicMock()
-    runtime.raw_landscape_capture = True
     navigator = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)
     promotion = _screen("rank_promotion_pc_live_20261103.png")
     reward = _shared_original(FIXTURES.parent / "epic7_global" / "arena_rank_reward_pc_live_20261106.png")
@@ -203,7 +198,7 @@ def test_shared_pc_arena_runner_preserves_notice_with_missing_close(monkeypatch,
     reward[743:853, 860:1140] = 0
     inputs = []
     runtime = Runtime(lambda: reward, inputs.append, emit=lambda message: None,
-                      raw_landscape_capture=True, landscape_input_is_content=True)
+                      )
     runtime.set_capture_guard(Epic7GlobalPopupGuard(
         load_network_reconnect_templates(root / "global"),
         arena_rank_reward_templates=load_arena_rank_reward_templates(root / "navigation"),
@@ -245,11 +240,11 @@ def test_shared_pc_free_refresh_waits_for_foreground_confirmation_and_new_list(m
     runner = ArenaRunner(
         machine,
         Runtime(lambda: next(screens), clicks.append, emit=lambda line: None,
-                raw_landscape_capture=True, landscape_input_is_content=True),
+                ),
         sleep=lambda seconds: None,
     )
 
-    action = Action("refresh-opponents", machine._refresh_point(source_list), content_pixels=True,
+    action = Action("refresh-opponents", machine._refresh_point(source_list), frame_size=(1920, 1080),
                     source_state=ArenaState.LIST, target_states=(ArenaState.LIST,))
     assert runner._wait_until_safe_list(action, source_list=source_list)
     assert len(clicks) == 1
@@ -279,7 +274,7 @@ def test_refresh_title_blocks_background_without_authorized_confirmation(backend
     monkeypatch.setattr(machine, "free_refresh_confirm", lambda _screen: None)
     assert not machine.is_in_state(overlay, ArenaState.LIST)
     assert not machine.action_source_visible(
-        overlay, Action("refresh-opponents", (1344, 173), content_pixels=True)
+        overlay, Action("refresh-opponents", (1344, 173), frame_size=(1920, 1080))
     )
     with pytest.raises(RuntimeError, match="更新交战对手"):
         machine.next_action(overlay)
@@ -293,10 +288,10 @@ def test_refresh_title_blocks_background_without_authorized_confirmation(backend
     runner = ArenaRunner(
         machine,
         Runtime(lambda: next(screens), clicks.append, emit=lambda line: None,
-                raw_landscape_capture=True, landscape_input_is_content=True),
+                ),
         sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
     )
     runner.now = lambda: now[0]
-    action = Action("refresh-opponents", machine._refresh_point(ready), content_pixels=True)
+    action = Action("refresh-opponents", machine._refresh_point(ready), frame_size=(1920, 1080))
     assert not runner._wait_until_safe_list(action, source_list=ready)
     assert clicks == []

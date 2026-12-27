@@ -63,7 +63,7 @@ class ProjectLayoutTests(unittest.TestCase):
                 "relationship_unlock_pc_live_20261107.png",
                 # 模拟器解锁缘分（尤娜）正例。
                 "relationship_unlock_emulator_live_20261122.png",
-                # PC 宠物礼物角标；用户截图还原为 1982x1132 画布。
+                # PC 宠物礼物角标采用游戏原图。
                 "pet_gift_pc_live_20261107.png",
                 # 背包已满及关闭后页面正反例。
                 "equipment_bag_full_emulator_live_20261118.png",

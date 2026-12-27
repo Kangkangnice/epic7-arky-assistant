@@ -237,9 +237,10 @@ def test_overseas_named_notice_reuses_pc_title_and_close(fixture, loader, reader
 
     root = Path(__file__).resolve().parents[1]
     templates = root / "games" / "epic7" / "templates" / "navigation"
-    screen = frame_geometry.render_view(read_rgb_fixture(
-        root / "tests" / "fixtures" / "epic7_global" / fixture, crop_to_reference=False,
-    )).copy()
+    screen = read_rgb_fixture(
+        root / "tests" / "fixtures" / "epic7_global" / fixture,
+    ).copy()
+    frame_geometry.require_render_frame(screen)
     negative = np.zeros_like(screen)
     result = {}
     for backend, overseas in (("pc", False), ("emulator", True)):
@@ -247,9 +248,9 @@ def test_overseas_named_notice_reuses_pc_title_and_close(fixture, loader, reader
             matcher.configure_overseas_text(overseas)
             loaded = getattr(global_popups, loader)(resolve_template_dir(templates, backend))
             observe = getattr(global_popups, reader)
-            result[backend] = observe(screen, loaded, content_render=screen)
+            result[backend] = observe(screen, loaded)
             assert result[backend] is not None
-            assert observe(negative, loaded, content_render=negative) is None
+            assert observe(negative, loaded) is None
     assert result["emulator"] == result["pc"]
 
 

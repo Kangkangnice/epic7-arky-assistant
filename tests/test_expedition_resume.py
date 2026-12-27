@@ -36,7 +36,7 @@ from unittest import mock
 import numpy as np
 from PIL import Image
 
-from auto_game_unified import main as main_module
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.expedition import (
@@ -104,8 +104,7 @@ def _load(directory: Path, name: str) -> np.ndarray:
     image = np.asarray(
         Image.open(directory / f"{Path(name).stem}.png").convert("RGB")
     )
-    if image.shape[:2] == (1132, 1982):
-        return image[52:1132, :1920].copy()
+    frame_geometry.require_render_frame(image)
     return image
 
 
@@ -128,8 +127,6 @@ def real_navigator() -> Epic7Navigator:
         Runtime(
             lambda: np.zeros((1080, 1920, 3), np.uint8),
             lambda _point: None,
-            raw_landscape_capture=True,
-            landscape_input_is_content=True,
         ),
     )
 
@@ -441,6 +438,7 @@ class ExpeditionResumeEntryTests(unittest.TestCase):
     """开局入口：接力命中就跳过「回大厅 → 战斗菜单 → 赛季菜单 → 远征主页」若干级。"""
 
     def run_expedition(self, screens: list[np.ndarray]):
+        from auto_game_unified import main as main_module
         runtime = mock.MagicMock()
         captured: dict[str, ExpeditionStateMachine] = {}
         observer = real_navigator()
@@ -468,7 +466,6 @@ class ExpeditionResumeEntryTests(unittest.TestCase):
             navigator_type.return_value.return_home.side_effect = fake_return_home
             navigator_type.return_value.observe.side_effect = observer.observe
             result = main_module.run_mode(
-                raw_landscape_capture=False,  # Historical padded recording, injected Runtime.
                 spec=get_mode("expedition"),
                 dry_run=False,
                 max_cycles=1,
@@ -556,8 +553,6 @@ class ExpeditionResumeNavigationTests(unittest.TestCase):
         runtime = Runtime(
             capture,
             clicks.append,
-            raw_landscape_capture=True,
-            landscape_input_is_content=True,
         )
         runtime.capture()
         navigator = Epic7Navigator(

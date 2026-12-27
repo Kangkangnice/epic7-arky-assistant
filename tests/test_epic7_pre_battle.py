@@ -192,7 +192,7 @@ def test_native_route_switch_is_not_battle_start_and_agrees_with_supervisor():
             root = resolve_template_dir(TEMPLATES.parent, backend)
             cases = (
                 (ArenaStateMachine(build_templates(root), initial_state=ArenaState.TEAM), arena, (1432, 993)),
-                (StoryStateMachine(build_story_templates(root / "story"), initial_state=StoryState.TEAM, content_pixels=True), wide, (1863, 992)),
+                (StoryStateMachine(build_story_templates(root / "story"), initial_state=StoryState.TEAM), wide, (1863, 992)),
                 (ExpeditionStateMachine(root / "expedition", initial_state=ExpeditionState.TEAM), wide, (1863, 992)),
                 (RepeatStateMachine(build_repeat_templates(root / "repeat"), initial_state=RepeatState.TEAM), arena, (1432, 993)),
             )

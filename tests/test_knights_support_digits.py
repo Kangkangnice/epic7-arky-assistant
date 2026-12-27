@@ -171,12 +171,12 @@ class UnknownTests(unittest.TestCase):
         """非基准分辨率 ⇒ **整条判据弃权**（实测 2 倍下绿色那侧根本读不出来）。
 
         项目里没有别的分辨率的真帧可验，所以这里刻意不给「缩放后也能读」的承诺 ——
-        读错比读不出更糟。换了分辨率要按 ``SIZE_TOLERANCE`` 的注释重新采。
+        读错比读不出更糟。其他尺寸不能作为原图数字证据。
         """
         frame = screen("support_page_short_material")
         glyphs = real_glyphs()
 
-        for scale in (2.0, 0.5):
+        for scale in (2.0, 0.5, 0.99):
             big = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_LINEAR)
             center = (round(1681 * scale), round(517 * scale))
             with self.subTest(scale=scale):

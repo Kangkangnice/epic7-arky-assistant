@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.games.epic7 import tower
 from auto_game_unified.tools.tower_battle_plan_replay import replay_tower_battle_plan
 
@@ -14,7 +15,9 @@ DARK = "battle_manual_auto_icon_dead_zone"
 
 def load(name):
     with Image.open(FIXTURES / f"{name}.png") as image:
-        return np.array(image.convert("RGB"))
+        frame = np.array(image.convert("RGB"))
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 def verify_recovery_held(report):

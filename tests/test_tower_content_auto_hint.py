@@ -18,9 +18,8 @@ TEMPLATES = ROOT / "games/epic7/templates"
 def load(group, name):
     with Image.open(ROOT / "tests/fixtures" / group / (name + ".png")) as image:
         frame = np.array(image.convert("RGB"))
-    if frame.shape[:2] == (geometry.RENDER_SIZE[1], geometry.RENDER_SIZE[0]):
-        return frame
-    return geometry.render_view(frame)
+    geometry.require_render_frame(frame)
+    return frame
 
 
 @pytest.fixture(params=("pc", "emulator"))
@@ -61,7 +60,7 @@ def test_dark_hud_without_the_button_cannot_nominate_point(configured):
     archive = dark()
     x, y, width, height = machine._REGIONS["auto_off"]
     archive[y : y + height, x : x + width] = 0  # synthetic occluded button, not real run
-    assert battle_controls.observe_battle_controls_content(archive) is battle_controls.BattleControls.TRANSITION
+    assert battle_controls.observe_battle_controls(archive) is battle_controls.BattleControls.TRANSITION
     assert machine._locate(archive, "auto_off") is None
     assert machine.inspect_content_auto_hint(archive, foreground_guard=guard) is None
 
@@ -132,7 +131,7 @@ def test_original_tower_runner_handoff_prefers_settlement_and_never_toggles(conf
         paste(terminal, archive, region)
     frames = iter((archive, terminal, terminal))
     clicks = []
-    runtime = tower.Runtime(lambda: next(frames), clicks.append, raw_landscape_capture=True, landscape_input_is_content=True)
+    runtime = tower.Runtime(lambda: next(frames), clicks.append)
     runner = tower.TowerRunner(machine, runtime, sleep=lambda _: None)
     runner._run_committed_battle(cycle=1)
     assert machine.state is tower.TowerState.CARD
@@ -144,11 +143,17 @@ def test_original_tower_runner_rejects_unconfirmed_input_channel(configured):
     machine, _ = configured
     archive = dark()
     terminal = load("epic7_tower", "battle_failed")
-    frames = iter((archive, archive, terminal, terminal))
+    # The current Runtime authorizes only after a valid current frame. This
+    # explicit synthetic malformed capture is a channel-error case, not a
+    # replacement for either genuine battle or result fixture.
+    frames = iter((archive, archive[:, :-1], terminal, terminal))
     clicks = []
-    runtime = tower.Runtime(lambda: next(frames), clicks.append, raw_landscape_capture=True)
+    runtime = tower.Runtime(lambda: next(frames), clicks.append)
     runner = tower.TowerRunner(machine, runtime, sleep=lambda _: None)
     from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
-    with pytest.raises(SceneEvidenceUnconfirmed, match="当前通道不接受横屏原图坐标"):
+    with pytest.raises(SceneEvidenceUnconfirmed, match="原图取图通道收到不兼容画面"):
         runner._run_committed_battle(cycle=1)
+    # A rejected capture also revokes authorization based on the prior frame.
+    with pytest.raises(SceneEvidenceUnconfirmed, match="尚未取得本次通道有效画面"):
+        runtime.click((1689, 46), "enable-auto-battle")
     assert clicks == []

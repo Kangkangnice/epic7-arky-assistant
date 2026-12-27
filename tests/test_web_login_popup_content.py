@@ -28,7 +28,7 @@ LOGIN_POSITIVE = "login_reward_pc_live_20261103.png"
     ("reward_notice_pc_live_20261101.png", None),
 ])
 def test_web_and_login_identify_only_their_archived_foreground(profile, name, expected):
-    screen = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
+    screen = read_rgb_fixture(FIXTURES / name)
     frame_geometry.require_render_frame(screen)
     with matching_backend(profile):
         for kind, find, templates in (
@@ -51,7 +51,7 @@ def test_web_and_login_identify_only_their_archived_foreground(profile, name, ex
 @pytest.mark.parametrize("profile", ["pc", "emulator"])
 @pytest.mark.parametrize("erase", [(624, 498, 672, 84), (1852, 14, 54, 54)])
 def test_web_error_requires_message_and_close_from_actual_frame(profile, erase):
-    screen = read_rgb_fixture(FIXTURES / WEB_POSITIVE, crop_to_reference=False)
+    screen = read_rgb_fixture(FIXTURES / WEB_POSITIVE)
     with matching_backend(profile):
         assert popups.find_web_network_error_close(screen, WEB) is not None
         x, y, w, h = erase
@@ -60,7 +60,7 @@ def test_web_error_requires_message_and_close_from_actual_frame(profile, erase):
 
 
 def test_shared_login_reward_never_falls_through_without_close():
-    screen = read_rgb_fixture(FIXTURES / LOGIN_POSITIVE, crop_to_reference=False)
+    screen = read_rgb_fixture(FIXTURES / LOGIN_POSITIVE)
     x, y, w, h = popups._LOGIN_REWARD_CLOSE_REGION
     screen[y:y + h, x:x + w] = 0
     with matching_backend("pc"), pytest.raises(popups.SharedNoticeCloseUnconfirmed):

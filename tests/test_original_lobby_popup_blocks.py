@@ -24,7 +24,7 @@ CASES = (
 
 
 def _screen(name):
-    return read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
+    return read_rgb_fixture(FIXTURES / name)
 
 
 @pytest.fixture(params=["pc", "emulator"])

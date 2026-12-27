@@ -367,7 +367,7 @@ def test_runner_uses_the_requested_cycle_limit(templates):
     runtime = Runtime(
         lambda: load("altar_popup"),
         lambda *args: None,
-        dry_run=True, raw_landscape_capture=True, landscape_input_is_content=True,
+        dry_run=True,
         emit=lambda line: None,
     )
     runner = PenguinPurchaseRunner(m, runtime)
@@ -392,7 +392,7 @@ def test_unknown_forbidden_overlay_is_not_proven_absent(templates, monkeypatch):
     from auto_game_unified.games.epic7 import penguin_purchase as pp_module
 
     frame = load("forest_with_altar")
-    def unavailable(screen, atom, *, content_pixels=False):
+    def unavailable(screen, atom):
         return NativeAtomReading(
             EvidenceTruth.UNKNOWN,
             Attempt(mode="ocr", scale=2.0, match=None, rejection="ocr_unavailable"),
@@ -429,7 +429,7 @@ def test_strict_native_diagnostics_agree_with_migrated_page_contract(templates):
         ("quantity_max", "penguin_purchase.quantity"),
     ):
         frame = load(fixture)
-        inspection = inspect_profile(frame, profile, profile.template_root, content_pixels=True)
+        inspection = inspect_profile(frame, profile, profile.template_root)
         assert inspection.pages[page] is EvidenceState.SAFE
         assert inspection.strict_pages[page] is EvidenceState.SAFE
         for key in profile.page(page).required:
@@ -461,7 +461,7 @@ def test_penguin_content_matching_preserves_all_evidence_on_archived_frames(temp
         backend = "pc" if "_pc_" in path.name else "emulator"
         backends.add(backend)
         with matching_backend(backend):
-            report = inspect_profile(frame, profile, profile.template_root, content_pixels=True)
+            report = inspect_profile(frame, profile, profile.template_root)
             for key in profile.atoms:
                 reading = model._read_atom(frame, key)
                 assert report.candidate_details[key][0]["status"] == reading.truth.value, (path.name, key)
@@ -492,7 +492,6 @@ def test_0533_emulator_live_frames_are_read_by_ocr_on_both_backends(
         assert m.observe_page(frame) is expected
         inspection = inspect_profile(
             frame, m.templates.evidence, m.templates.evidence.template_root,
-            content_pixels=True,
         )
         assert inspection.pages[page_key] is EvidenceState.SAFE
 
@@ -535,7 +534,7 @@ def test_0533_altar_template_anchor_click_point_matches_content_center(templates
     assert action.name == "open-quantity"
     raw = m._read_atom(frame, "nest_buy_button").candidate.center
     assert action.point == raw
-    assert action.content_pixels
+    assert action.frame_size == frame_geometry.RENDER_SIZE
     assert 100 <= raw[0] <= 500 and 738 <= raw[1] <= 868
 
 
@@ -547,7 +546,7 @@ def test_quantity_buy_button_click_point_matches_content_center(templates):
     assert action.name == "buy"
     raw = m._read_atom(frame, "quantity_buy_text").candidate.center
     assert action.point == raw
-    assert action.content_pixels
+    assert action.frame_size == frame_geometry.RENDER_SIZE
     assert frame_geometry.is_content_point(action.point)
 
 
@@ -564,9 +563,9 @@ def test_0533_forest_frame_gives_an_exact_open_altar_point(templates):
     assert ocr is not None
     action = m.next_action(frame)
     assert action.name == "open-altar"
-    assert action.content_pixels and action.point == ocr.center
+    assert action.frame_size == frame_geometry.RENDER_SIZE and action.point == ocr.center
     inspection = inspect_profile(
-        frame, m.templates.evidence, m.templates.evidence.template_root, content_pixels=True
+        frame, m.templates.evidence, m.templates.evidence.template_root
     )
     assert inspection.atoms["altar_button"].center == action.point
     assert inspection.atoms["altar_button"].reference_size == frame_geometry.RENDER_SIZE

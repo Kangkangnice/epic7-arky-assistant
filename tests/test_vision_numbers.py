@@ -88,3 +88,10 @@ def test_non_original_frame_is_not_resized_into_a_number(engine, shape, method):
 def test_original_reader_rejects_out_of_bounds_number_region(engine, region):
     assert numbers.read_fraction(np.zeros((1080, 1920, 3), np.uint8), region, (1920, 1080)) is None
     assert not engine[0]
+
+
+@pytest.mark.parametrize("method", ["fraction", "percentage"])
+def test_portrait_number_reader_rejects_almost_native_size(engine, method):
+    reader = getattr(numbers, f"read_{method}")
+    assert reader(np.zeros((1904, 1071, 3), np.uint8), (400, 300, 40, 30), (1080, 1920)) is None
+    assert not engine[0]

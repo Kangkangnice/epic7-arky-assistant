@@ -67,7 +67,7 @@ RESOURCE_ROUTES = (
     "penguin_purchase",
 )
 
-BLACK = np.zeros((1132, 1982, 3), dtype=np.uint8)
+BLACK = np.zeros((1080, 1920, 3), dtype=np.uint8)
 NATIVE_BLACK = np.zeros((1080, 1920, 3), dtype=np.uint8)
 NATIVE_ROUTES = frozenset({
     "penguin_purchase", "blacksmith", "craft_equipment", "knights_donation",

@@ -75,7 +75,7 @@ def test_result_has_priority_over_both_manual_cues(machine):
 def test_raw_validity_checks_physical_top_rows(machine, monkeypatch):
     render = np.zeros((1080, 1920, 3), dtype=np.uint8)
     render[10:32] = 255
-    assert tower.valid_game_frame_content(render)
+    assert tower.valid_game_frame(render)
     monkeypatch.setattr(machine, "_content_battle_anchor", lambda frame, name: name == "battle_failed")
     assert machine.observe_battle_content(render) is EVIDENCE.FAILED
 
@@ -111,9 +111,6 @@ def test_default_tower_supervisor_reads_exact_bounded_anchor_evidence(machine, g
         note_frame(frame)
         baseline = machine.observe_battle(frame, frame)
 
-    def forbid(*_args, **_kwargs):
-        pytest.fail("production supervisor must not reconstruct or crop a compatibility canvas")
-
     original_match = machine._content_battle_match
     names = []
 
@@ -122,12 +119,11 @@ def test_default_tower_supervisor_reads_exact_bounded_anchor_evidence(machine, g
         assert render is frame
         return original_match(render, name)
 
-    monkeypatch.setattr(geometry, "canonical_render_view", forbid)
-    monkeypatch.setattr(geometry, "render_view", forbid)
     monkeypatch.setattr(machine, "_content_battle_match", bounded)
     with recognition_scope() as trace:
         note_frame(frame)
         observed = machine.observe_battle(frame, frame)
+    geometry.require_render_frame(frame)
     assert names and names[0] == "battle_failed"
     assert observed == baseline
     assert list(trace.events) == list(baseline_trace.events)
@@ -144,7 +140,7 @@ def test_default_supervisor_never_toggles_when_failure_overlaps_dark_manual_hud(
         conflict[y:y + h, x:x + w] = manual[y:y + h, x:x + w]
     frames = iter((manual, conflict, conflict.copy()))
     clicks = []
-    runtime = Runtime(lambda: next(frames), clicks.append, emit=lambda _: None, raw_landscape_capture=True, landscape_input_is_content=True)
+    runtime = Runtime(lambda: next(frames), clicks.append, emit=lambda _: None)
     gate = RecoveryGate()
     supervisor = BattleSupervisor(
         runtime, gate, BattleConfig(mode="tower"), now=lambda: 1., sleep=lambda _: None,
@@ -164,7 +160,7 @@ def test_original_tower_team_actions_preserve_overlay_priority(machine, name, ex
     native = type(machine)(machine.templates, initial_state=tower.TowerState.TEAM)
     original = read_tower(name)
     action = native.next_action(original)
-    assert action is not None and action.name == expected and action.content_pixels
+    assert action is not None and action.name == expected and action.frame_size == geometry.RENDER_SIZE
     assert action.point == {
         "battle_guide": (1122, 742),
         "hero_restore": (1130, 836),
@@ -179,15 +175,17 @@ def test_original_tower_team_actions_preserve_overlay_priority(machine, name, ex
 def test_original_tower_stamina_requires_three_atoms_and_preserves_no_purchase_budget(machine):
     from auto_game_unified.games.epic7.stamina import StaminaBudget
 
-    # This archive predates blank shell margins; the three modal ROIs are all interior.
+    # Preserve this distinct real stamina capture; it must be replaced by an
+    # authenticated original frame before the original-dimension gate can pass.
     path = ROOT / "tests/fixtures/epic7_story/stamina_popup_live_20260809.png"
     with Image.open(path) as image:
         old = np.array(image.convert("RGB"))
-    original = geometry.render_view(old)
+    geometry.require_render_frame(old)
+    original = old
     native = type(machine)(machine.templates, initial_state=tower.TowerState.TEAM)
     assert native._stamina_shortage(original)
     action = native.next_action(original)
-    assert action is not None and action.name == "stamina-material" and action.content_pixels
+    assert action is not None and action.name == "stamina-material" and action.frame_size == geometry.RENDER_SIZE
     assert action.point == native._find_stamina(original, "stamina_material").center
     native.stamina_budget = StaminaBudget(enabled=False)
     with pytest.raises(tower.StaminaShortage):
@@ -204,10 +202,10 @@ def test_original_tower_candidate_authorizes_only_corroborated_dark_manual_frame
     )
     archived = read_tower("battle_manual_auto_icon_dead_zone")
     raw = archived
-    assert not battle_controls.battle_scene_visible_content(raw)
+    assert not battle_controls.battle_scene_visible(raw)
     assert native._battle_visible(raw)
     observation = native.observe_battle(raw, None)
-    assert observation.content_pixels and observation.auto_point == (1689, 46)
+    assert observation.frame_valid and observation.auto_point == (1689, 46)
     assert native.next_action(raw) is None  # Supervisor owns auto toggle.
 
     x, y, w, h = native._REGIONS["auto_off"]

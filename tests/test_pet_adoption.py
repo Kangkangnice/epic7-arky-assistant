@@ -53,7 +53,9 @@ def load(name: str) -> np.ndarray:
 
     data = (FIXTURES / f"{name}.png").read_bytes()
     bgr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    frame_geometry.require_render_frame(rgb)
+    return rgb
 
 
 @pytest.fixture(scope="module")
@@ -421,8 +423,6 @@ def replay_purchase(templates, wait_frames, *, buy_food=True, buy_toys=False, mo
 
     runtime = Runtime(
         capture, lambda point: actions.append(point), monotonic=lambda: elapsed,
-        raw_landscape_capture=True,
-        landscape_input_is_content=True,
     )
     m = machine(templates)
     runner = PetAdoptionRunner(
@@ -745,41 +745,37 @@ def test_pc_free_popup_stops_when_the_quota_text_disappears(templates):
         ("purchase_done", "open-purchase"),
     ),
 )
-def test_supply_content_view_preserves_route_decision_and_trace(
+def test_supply_original_view_preserves_route_decision_and_trace(
     templates, monkeypatch, backend, fixture, action_name,
 ):
     from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
     from auto_game_unified.games.epic7 import pet_adoption
 
     screen = load(fixture)
-    render_view = frame_geometry.render_view
     scan = pet_adoption.scan_repeated_with_fallback
     calls = []
 
-    def observe_render(value):
-        calls.append(value is screen)
-        return render_view(value)
+    def observed(name, pixels, template, threshold, **kwargs):
+        assert np.shares_memory(pixels, screen)
+        x, y, w, h = templates.evidence.atom(name).region
+        assert kwargs["reference_size"] == (w, h)
+        assert kwargs["region"] == (0, 0, w, h)
+        np.testing.assert_array_equal(pixels, screen[y:y+h, x:x+w])
+        calls.append(name)
+        return scan(name, pixels, template, threshold, **kwargs)
 
-    def old_scan(*args, **kwargs):
-        kwargs["prefer_content_view"] = False
-        return scan(*args, **kwargs)
-
-    def decide():
-        m = machine(templates, buy_food=True, buy_toys=True)
-        with matching_backend(backend), recognition_scope() as trace:
-            note_frame(screen)
-            action = m.next_action(screen)
-        scan_events = [event for event in trace.events if event["name"] == "repeated_scan"]
-        return action, m.pending_buy, m.completed_cycles, m.finish_reason, scan_events
-
-    monkeypatch.setattr(frame_geometry, "render_view", observe_render)
-    actual = decide()
-    assert not calls
-    monkeypatch.setattr(pet_adoption, "scan_repeated_with_fallback", old_scan)
-    expected = decide()
-    assert actual == expected
-    assert (actual[0].name if actual[0] else None) == action_name
-    assert actual[-1] and all(event["frame"] == 1 for event in actual[-1])
+    monkeypatch.setattr(pet_adoption, "scan_repeated_with_fallback", observed)
+    m = machine(templates, buy_food=True, buy_toys=True)
+    with matching_backend(backend), recognition_scope() as trace:
+        note_frame(screen)
+        action = m.next_action(screen)
+    scan_events = [event for event in trace.events if event["name"] == "repeated_scan"]
+    assert (action.name if action else None) == action_name
+    assert (m.pending_buy is not None) is (action_name == "open-purchase")
+    assert m.completed_cycles == (1 if action is None else 0)
+    assert bool(m.finish_reason) is (action is None)
+    assert calls and scan_events and all(event["frame"] == 1 for event in scan_events)
+    assert all(event["coordinate_space"] == "game_content_px" for event in scan_events)
 
 
 @pytest.mark.parametrize(
@@ -809,8 +805,10 @@ def test_shared_purchase_crop_preserves_real_row_decisions_and_diagnostics(
         uses.append((image is screen, box))
         return original(image, box, **kwargs)
 
-    def legacy(image, box, **kwargs):
+    def independent_pixels(image, box, **kwargs):
         x, y, w, h = box
+        if x < 0 or y < 0 or x + w > image.shape[1] or y + h > image.shape[0]:
+            return image[:0, :0]
         return image[y:y + h, x:x + w]
 
     def run():
@@ -832,15 +830,15 @@ def test_shared_purchase_crop_preserves_real_row_decisions_and_diagnostics(
     # 已售罄的宠物用品可以在报价格之前结束，其他场景确认确实走了共用裁图。
     if fixture != "shop_bottom_weekly_cooldown":
         assert any(from_screen for from_screen, _ in uses)
-    monkeypatch.setattr(shop_purchase, "_patch", legacy)
+    monkeypatch.setattr(shop_purchase, "_patch", independent_pixels)
     assert actual == run()
 
 
-def test_shared_purchase_crop_preserves_noncanonical_and_invalid_boxes():
+def test_shared_purchase_crop_preserves_bounded_local_and_invalid_boxes():
     from auto_game_unified.games.epic7.evidence.shop_purchase import _patch
 
     source = load("shop_bottom_bright")
-    for image in (source, source[:1100, :1900]):
+    for image in (source, source[:1000, :1900]):
         for x, y, w, h in ((55, 50, 32, 20), (1010, 480, 280, 40), (1890, 910, 70, 45)):
             actual = _patch(image, (x, y, w, h))
             if x + w <= image.shape[1]:
@@ -848,7 +846,7 @@ def test_shared_purchase_crop_preserves_noncanonical_and_invalid_boxes():
             else:
                 assert not actual.size
     assert not _patch(source, (-1, 80, 20, 20)).size
-    assert not _patch(source, (90, 1130, 40, 20)).size
+    assert not _patch(source, (90, 1080, 40, 20)).size
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
@@ -861,6 +859,6 @@ def test_raw_pet_adoption_keeps_free_and_paid_actions_separate(templates, backen
     with matching_backend(backend):
         action = machine(templates).next_action(load(name))
     assert action.name == expected
-    assert action.content_pixels is True
+    assert action.frame_size == frame_geometry.RENDER_SIZE
     assert action.point == point
     assert action.target_pages == (state_label(target),)

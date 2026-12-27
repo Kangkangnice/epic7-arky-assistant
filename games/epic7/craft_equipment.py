@@ -64,7 +64,7 @@ from auto_game_unified.games.epic7.unknown_screen import UnknownPage, Unrecogniz
 DEFAULT_CYCLES = 20
 ITEMS_PER_CYCLE = 10
 
-# 五个讨伐：游戏内名称 + 用户习惯叫法 + 顶部 tab 的画布坐标。
+# 五个讨伐：游戏内名称 + 用户习惯叫法 + 顶部 tab 的原图坐标。
 # 名称以界面原文为准：国服「报丧妖」「阿吉玛纳克」「卡戴斯」。
 HUNT_TABS: tuple[tuple[str, str, str, int], ...] = (
     ("dragon", "双足飞龙", "龙讨伐", 297),

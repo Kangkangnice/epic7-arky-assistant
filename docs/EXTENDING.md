@@ -43,7 +43,7 @@ python -m auto_game_unified.tools.doc_review --scenario new-route
 python tools/check_evidence.py --mode arena --screen tests/fixtures/epic7_arena/quick_battle_selected_live_20260826.png
 ```
 
-证据清单中的搜索区域允许延伸到画面底部或右侧边缘，因为现有 matcher 会裁剪截图；区域起点、宽高和阈值仍会被校验。新增路线应先在 `evidence/<route>.py` 建立原子证据和页面组合，再写业务状态机。
+证据清单中的搜索区域必须位于对应方向的完整游戏原图内；边缘搜索区域直接声明可见像素范围。区域起点、宽高、画面方向和阈值均须校验，不裁剪其他分辨率来凑规格。新增路线应先在 `evidence/<route>.py` 建立原子证据和页面组合，再写业务状态机。
 
 检查器会输出 `config`、`template`、`region`、`reference_size`、`score`、`threshold`、`observed` 和 `center`。未达到阈值也必须保留数值 `score`，不能只显示“未命中”。当前命令行检查器只注册了竞技场；主线、远征和英雄合成通过正式失败出口生成同样字段的证据包。
 

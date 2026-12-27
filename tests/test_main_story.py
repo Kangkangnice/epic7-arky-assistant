@@ -446,8 +446,8 @@ class MainStoryTests(unittest.TestCase):
 
         window.capture_content.return_value = np.zeros((1080, 1920, 3), dtype=np.uint8)
         runtime.capture()
-        runtime.click((1000, 548), "wake-campfire-ui", content_pixels=True)
-        runtime.click((1062, 993), "public-recruit", content_pixels=True)
+        runtime.click((1000, 548), "wake-campfire-ui")
+        runtime.click((1062, 993), "public-recruit")
 
         window.wake_content.assert_called_once_with((1000, 548))
         window.click_content.assert_called_once_with((1062, 993))
@@ -478,7 +478,7 @@ class MainStoryTests(unittest.TestCase):
 
         window.capture_content.return_value = np.zeros((1080, 1920, 3), dtype=np.uint8)
         runtime.capture()
-        runtime.swipe((1300, 798), (1300, 168), 500, "shop-scroll-bottom", content_pixels=True)
+        runtime.swipe((1300, 798), (1300, 168), 500, "shop-scroll-bottom")
 
         window.swipe_content.assert_called_once_with((1300, 798), (1300, 168), 500)
         window.swipe.assert_not_called()
@@ -555,7 +555,6 @@ class MainStoryTests(unittest.TestCase):
             default_state="x",
             states=frozenset({"x"}),
             build_machine=lambda *_a, **_k: object(),
-            build_content_machine=lambda *_a, **_k: object(),
             runner_type=_SpyRunner,
             # 钩子拿到的必须是**主线的运行时产物根**，不是 modes 自己猜的一个。
             # 源码运行时它就是包目录；打包安装后是 %LOCALAPPDATA%\ArkyAssistant
@@ -624,7 +623,6 @@ class MainStoryTests(unittest.TestCase):
         runner_type.return_value.run.return_value = 0
         spec = replace(
             get_mode("story"),
-            build_content_machine=build_machine,
             runner_type=runner_type,
         )
         with patch.object(main_module, "_build_runtime", return_value=runtime):
@@ -1104,11 +1102,11 @@ def test_emulator_shop_trial_stays_under_runtime_guard(monkeypatch, tmp_path):
     active = True
     runtime.popup_guard_light = True
     assert runtime.capture()[0, 0, 0] == 1
-    runtime.click((100, 28), "shop-test", content_pixels=True)
+    runtime.click((100, 28), "shop-test")
     window.click_shop_trial.assert_called_once_with((100, 28), runtime.check_stop)
     runtime.popup_guard_light = False
     assert runtime.capture()[0, 0, 0] == 0
-    runtime.click((100, 28), "normal-test", content_pixels=True)
+    runtime.click((100, 28), "normal-test")
     window.click_content.assert_called_once_with((100, 28))
     assert window.capture_content.call_count == 2
     window.capture_shop_trial.assert_called_once_with(runtime.check_stop)
@@ -1143,9 +1141,9 @@ def test_landscape_input_dispatch_has_no_old_backend_fallback(monkeypatch, tmp_p
 
     window.capture_content.return_value = np.zeros((1080, 1920, 3), dtype=np.uint8)
     runtime.capture()
-    runtime.click((1919, 1079), "test-bottom-right", content_pixels=True)
-    runtime.click((0, 0), "wake-campfire-ui", content_pixels=True)
-    runtime.swipe((0, 0), (1919, 1079), 300, "test-drag", content_pixels=True)
+    runtime.click((1919, 1079), "test-bottom-right")
+    runtime.click((0, 0), "wake-campfire-ui")
+    runtime.swipe((0, 0), (1919, 1079), 300, "test-drag")
     runtime.back()
     window.click_content.assert_called_once_with((1919, 1079))
     window.wake_content.assert_called_once_with((0, 0))
@@ -1153,9 +1151,9 @@ def test_landscape_input_dispatch_has_no_old_backend_fallback(monkeypatch, tmp_p
     window.back.assert_called_once_with()
 
     with pytest.raises(RuntimeError, match="游戏内容外"):
-        runtime.click((0, -1), "reject-above-top", content_pixels=True)
+        runtime.click((0, -1), "reject-above-top")
     with pytest.raises(RuntimeError, match="游戏内容外"):
-        runtime.swipe((0, 0), (1920, 0), 300, "reject-right-padding", content_pixels=True)
+        runtime.swipe((0, 0), (1920, 0), 300, "reject-right-padding")
     assert window.click_content.call_count == window.swipe_content.call_count == 1
     window.click.assert_not_called()
     window.wake.assert_not_called()
@@ -1190,7 +1188,7 @@ def test_community_portrait_never_uses_landscape_projection(monkeypatch, tmp_pat
     portrait.is_portrait.return_value = False
     switch.demote_to_landscape()
     runtime.capture()
-    runtime.click((100, 28), "landscape-tap", content_pixels=True)
+    runtime.click((100, 28), "landscape-tap")
     window.click_content.assert_called_once_with((100, 28))
 
 
@@ -1246,7 +1244,7 @@ def test_run_mode_uses_declared_capture_trial_only_after_navigation(
     monkeypatch.setattr(main_module, "_enter_mode", enter)
     spec = replace(get_mode("shop_refresh" if registered else "story"),
                    name="test_registered_trial", preflight=None, runner_options=None,
-                   build_content_machine=lambda *_: object(), runner_type=Runner)
+                   runner_type=Runner)
     result = main_module.run_mode(spec=spec, start_state=spec.default_state,
                                   dry_run=dry_run, max_cycles=1, window_backend=backend)
     assert result.completed_cycles == 1

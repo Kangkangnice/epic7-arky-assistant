@@ -28,7 +28,7 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates" / "global"
     ("equipment_bag_full_emulator_live_20261118.png", None),
 ])
 def test_network_archives_keep_the_same_retry_point(profile, name, expected):
-    screen = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
+    screen = read_rgb_fixture(FIXTURES / name)
     frame_geometry.require_render_frame(screen)
     templates = popups.load_network_reconnect_templates(resolve_template_dir(TEMPLATES, profile))
     assert templates.retry_button is None  # The production repository uses shared resources only.
@@ -45,7 +45,7 @@ def test_network_archives_keep_the_same_retry_point(profile, name, expected):
 @pytest.mark.parametrize("profile", ["pc", "emulator"])
 def test_network_ocr_path_will_not_turn_missing_retry_text_into_center_fallback(profile):
     screen = read_rgb_fixture(
-        FIXTURES / "network_reconnect_pc_live_20261101.png", crop_to_reference=False,
+        FIXTURES / "network_reconnect_pc_live_20261101.png",
     )
     templates = popups.load_network_reconnect_templates(resolve_template_dir(TEMPLATES, profile))
     with matching_backend(profile):
@@ -55,7 +55,7 @@ def test_network_ocr_path_will_not_turn_missing_retry_text_into_center_fallback(
 
 
 def test_native_path_does_not_silently_skip_an_optional_whole_frame_template():
-    screen = read_rgb_fixture(FIXTURES / "network_reconnect.png", crop_to_reference=False)
+    screen = read_rgb_fixture(FIXTURES / "network_reconnect.png")
     frame_geometry.require_render_frame(screen)
     shared = popups.load_network_reconnect_templates(TEMPLATES)
     custom = replace(shared, retry_button=shared.message)

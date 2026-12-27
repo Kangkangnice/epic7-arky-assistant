@@ -44,7 +44,7 @@ def test_fixture_cache_bypasses_nonfixtures_and_preserves_real_decoding(tmp_path
     Image.new("RGB", (2_000, 1_200), (10, 20, 30)).save(screen)
     Image.new("RGB", (10, 10), (10, 20, 30)).save(outside)
     cache = FixtureImageCache(fixtures, 0)
-    assert cache.read_rgb_fixture(screen).shape == (1_132, 1_982, 3)
+    assert cache.read_rgb_fixture(screen).shape == (1_200, 2_000, 3)
     assert cache.retained_bytes == 0
 
     cache = FixtureImageCache(fixtures, 1_200)
@@ -54,16 +54,17 @@ def test_fixture_cache_bypasses_nonfixtures_and_preserves_real_decoding(tmp_path
     assert cache.retained_bytes == 0
 
 
-def test_full_and_cropped_replays_keep_their_own_dimensions(tmp_path):
+def test_read_rgb_fixture_keeps_exact_decoded_dimensions(tmp_path):
     from auto_game_unified.tests.fixture_images import FixtureImageCache
 
     screen = tmp_path / "screen.png"
     Image.new("RGB", (2_000, 1_200)).save(screen)
     cache = FixtureImageCache(tmp_path, 16 * 1024**2)
 
-    assert cache.read_rgb_fixture(screen).shape == (1_132, 1_982, 3)
-    assert cache.read_rgb_fixture(screen, crop_to_reference=False).shape == (1_200, 2_000, 3)
-    assert cache.read_rgb_fixture(screen).shape == (1_132, 1_982, 3)
+    assert cache.read_rgb_fixture(screen).shape == (1_200, 2_000, 3)
+    with Image.open(screen) as source:
+        assert np.array_equal(cache.read_rgb_fixture(screen), np.asarray(source.convert("RGB")))
+    assert cache.read_rgb_fixture(screen).shape == (1_200, 2_000, 3)
 
 
 def test_pytest_limits_the_opencv_thread_pool():

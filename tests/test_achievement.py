@@ -12,6 +12,8 @@ from unittest import mock
 
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import RENDER_SIZE, require_render_frame
+
 from auto_game_unified.games.epic7.achievement import (
     AchievementState,
     AchievementStateMachine,
@@ -44,6 +46,7 @@ def load(name: str) -> np.ndarray:
     data = (PC_FIXTURES / f"{name}.png").read_bytes()
     bgr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     image = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    require_render_frame(image)
     return image
 
 
@@ -359,7 +362,7 @@ class SharedAchievementTests(unittest.TestCase):
                 self.assertEqual(action.name, name)
                 self.assertLessEqual(abs(action.point[0] - point[0]), 12)
                 self.assertLessEqual(abs(action.point[1] - point[1]), 12)
-                self.assertTrue(action.content_pixels)
+                self.assertEqual(action.frame_size, RENDER_SIZE)
 
     def test_shared_pc_reward_title_prevents_an_action_without_a_visible_close(self):
         screen = load("reward_popup_pc_live_20261108").copy()
@@ -392,7 +395,7 @@ class SharedAchievementTests(unittest.TestCase):
 
         navigator = Epic7Navigator(
             build_navigation_templates(self.root),
-            runtime=SimpleNamespace(now=lambda: 0.0, raw_landscape_capture=True),
+            runtime=SimpleNamespace(now=lambda: 0.0),
             template_root=self.root,
         )
         for fixture, page, anchor in (

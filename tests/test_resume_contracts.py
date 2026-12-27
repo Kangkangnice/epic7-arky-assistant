@@ -37,7 +37,7 @@ FIXTURES = ROOT / "tests" / "fixtures"
 TEMPLATE_ROOT = ROOT / "games" / "epic7" / "templates"
 COVERAGE_DOC = ROOT / "docs" / "RESUME_COVERAGE.md"
 
-REFERENCE_WIDTH, REFERENCE_HEIGHT = 1982, 1132
+REFERENCE_WIDTH, REFERENCE_HEIGHT = 1920, 1080
 
 NAVIGATED_MODES = tuple(
     sorted(name for name, spec in MODE_SPECS.items() if spec.needs_navigation)
@@ -312,12 +312,8 @@ def _reference_frames(mode: str, names: tuple[str, ...]) -> Iterator[np.ndarray]
         path = group / name
         raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
         assert raw is not None, f"无法读取接力夹具 {path}"
-        height, width = raw.shape[:2]
-        if (width, height) == (1920, 1080):
-            yield cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
-            continue
-        assert height >= REFERENCE_HEIGHT and width >= REFERENCE_WIDTH, f"夹具小于基准画布 {path}"
-        frame = cv2.cvtColor(raw[:REFERENCE_HEIGHT, :REFERENCE_WIDTH], cv2.COLOR_BGR2RGB)
+        assert raw.shape == (REFERENCE_HEIGHT, REFERENCE_WIDTH, 3), f"接力原图尺寸不正确 {path}"
+        frame = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
         del raw
         yield frame
 

@@ -67,7 +67,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -150,7 +149,6 @@
       "auto_state": "auto",
       "battle_visible": true,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -237,7 +235,6 @@
       "auto_state": "auto",
       "battle_visible": true,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -331,7 +328,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -357,7 +353,10 @@
     "action": {
       "battle": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "enable-auto",
         "point": [
@@ -438,7 +437,6 @@
       "auto_state": "manual",
       "battle_visible": true,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -525,7 +523,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -554,7 +551,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -571,7 +571,10 @@
       },
       "list": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -597,7 +600,10 @@
       },
       "selected": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -671,7 +677,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -786,7 +791,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -869,7 +873,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -895,7 +898,10 @@
     "action": {
       "battle": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "purchase-friendship-ticket",
         "point": [
@@ -930,7 +936,10 @@
       },
       "team": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "purchase-friendship-ticket",
         "point": [
@@ -1029,7 +1038,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": true,
       "pre_battle_visible": false,
@@ -1133,7 +1141,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -1162,7 +1169,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -1251,7 +1261,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -1298,7 +1307,10 @@
       },
       "team": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "battle-start",
         "point": [
@@ -1368,7 +1380,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": true,
@@ -1401,7 +1412,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -1418,7 +1432,10 @@
       },
       "list": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "switch-to-challenge-tab",
         "point": [
@@ -1444,7 +1461,10 @@
       },
       "selected": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "switch-to-challenge-tab",
         "point": [
@@ -1518,7 +1538,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -1569,7 +1588,10 @@
       },
       "team": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "switch-to-normal-battle",
         "point": [
@@ -1626,7 +1648,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": true,
@@ -1741,7 +1762,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": true,
       "pre_battle_visible": false,
@@ -1788,7 +1808,10 @@
       },
       "team": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "battle-start",
         "point": [
@@ -1858,7 +1881,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": true,
@@ -1891,7 +1913,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "quick-confirm-result",
         "point": [
@@ -1912,7 +1937,10 @@
       },
       "quick_result": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "quick-confirm-result",
         "point": [
@@ -1989,7 +2017,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -2022,7 +2049,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "quick-confirm-result",
         "point": [
@@ -2043,7 +2073,10 @@
       },
       "quick_result": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "quick-confirm-result",
         "point": [
@@ -2120,7 +2153,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -2153,7 +2185,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "quick-confirm-result",
         "point": [
@@ -2174,7 +2209,10 @@
       },
       "quick_result": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "quick-confirm-result",
         "point": [
@@ -2251,7 +2289,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -2302,7 +2339,10 @@
       },
       "team": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "switch-to-normal-battle",
         "point": [
@@ -2359,7 +2399,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": true,
@@ -2392,7 +2431,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -2474,7 +2516,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -2507,7 +2548,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -2589,7 +2633,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -2622,7 +2665,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "confirm-rank",
         "point": [
@@ -2704,7 +2750,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -2798,7 +2843,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -2827,7 +2871,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "confirm-result",
         "point": [
@@ -2854,7 +2901,10 @@
       },
       "result": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "confirm-result",
         "point": [
@@ -2925,7 +2975,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -3019,7 +3068,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -3144,7 +3192,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": true,
       "pre_battle_visible": false,
@@ -3248,7 +3295,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -3331,7 +3377,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -3414,7 +3459,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -3497,7 +3541,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -3580,7 +3623,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -3609,7 +3651,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -3626,7 +3671,10 @@
       },
       "list": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "claim-weekly-reward",
         "point": [
@@ -3652,7 +3700,10 @@
       },
       "selected": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "claim-weekly-reward",
         "point": [
@@ -3719,7 +3770,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -3752,7 +3802,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -3769,7 +3822,10 @@
       },
       "list": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -3795,7 +3851,10 @@
       },
       "selected": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -3862,7 +3921,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -3956,7 +4014,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -4039,7 +4096,6 @@
       "auto_state": "auto",
       "battle_visible": true,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -4126,7 +4182,6 @@
       "auto_state": "auto",
       "battle_visible": true,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -4220,7 +4275,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -4246,7 +4300,10 @@
     "action": {
       "battle": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "enable-auto",
         "point": [
@@ -4327,7 +4384,6 @@
       "auto_state": "manual",
       "battle_visible": true,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -4414,7 +4470,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -4443,7 +4498,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -4460,7 +4518,10 @@
       },
       "list": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -4486,7 +4547,10 @@
       },
       "selected": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -4560,7 +4624,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -4675,7 +4738,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -4704,7 +4766,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -4793,7 +4858,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -4819,7 +4883,10 @@
     "action": {
       "battle": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "purchase-friendship-ticket",
         "point": [
@@ -4854,7 +4921,10 @@
       },
       "team": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "purchase-friendship-ticket",
         "point": [
@@ -4953,7 +5023,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": true,
       "pre_battle_visible": false,
@@ -4982,7 +5051,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -5085,7 +5157,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -5114,7 +5185,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -5217,7 +5291,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -5264,7 +5337,10 @@
       },
       "team": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "battle-start",
         "point": [
@@ -5334,7 +5410,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": true,
@@ -5367,7 +5442,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -5384,7 +5462,10 @@
       },
       "list": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "switch-to-challenge-tab",
         "point": [
@@ -5410,7 +5491,10 @@
       },
       "selected": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "switch-to-challenge-tab",
         "point": [
@@ -5484,7 +5568,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -5535,7 +5618,10 @@
       },
       "team": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "switch-to-normal-battle",
         "point": [
@@ -5592,7 +5678,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": true,
@@ -5707,7 +5792,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": true,
       "pre_battle_visible": false,
@@ -5754,7 +5838,10 @@
       },
       "team": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "battle-start",
         "point": [
@@ -5824,7 +5911,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": true,
@@ -5857,7 +5943,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "quick-confirm-result",
         "point": [
@@ -5878,7 +5967,10 @@
       },
       "quick_result": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "quick-confirm-result",
         "point": [
@@ -5955,7 +6047,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -5988,7 +6079,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "quick-confirm-result",
         "point": [
@@ -6009,7 +6103,10 @@
       },
       "quick_result": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "quick-confirm-result",
         "point": [
@@ -6086,7 +6183,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -6119,7 +6215,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "quick-confirm-result",
         "point": [
@@ -6140,7 +6239,10 @@
       },
       "quick_result": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "quick-confirm-result",
         "point": [
@@ -6217,7 +6319,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -6268,7 +6369,10 @@
       },
       "team": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "switch-to-normal-battle",
         "point": [
@@ -6325,7 +6429,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": true,
@@ -6358,7 +6461,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -6440,7 +6546,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -6473,7 +6578,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -6555,7 +6663,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -6588,7 +6695,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "confirm-rank",
         "point": [
@@ -6676,7 +6786,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -6709,7 +6818,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "confirm-rank",
         "point": [
@@ -6790,7 +6902,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -6823,7 +6934,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "confirm-result",
         "point": [
@@ -6850,7 +6964,10 @@
       },
       "result": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "confirm-result",
         "point": [
@@ -6921,7 +7038,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -6954,7 +7070,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "confirm-result",
         "point": [
@@ -6981,7 +7100,10 @@
       },
       "result": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "confirm-result",
         "point": [
@@ -7052,7 +7174,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -7181,7 +7302,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": true,
       "pre_battle_visible": false,
@@ -7207,7 +7327,10 @@
     "action": {
       "battle": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "purchase-friendship-ticket",
         "point": [
@@ -7242,7 +7365,10 @@
       },
       "team": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "purchase-friendship-ticket",
         "point": [
@@ -7320,7 +7446,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": true,
       "pre_battle_visible": false,
@@ -7349,7 +7474,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -7431,7 +7559,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -7460,7 +7587,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -7542,7 +7672,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -7571,7 +7700,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -7653,7 +7785,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -7736,7 +7867,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -7765,7 +7895,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -7782,7 +7915,10 @@
       },
       "list": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "claim-weekly-reward",
         "point": [
@@ -7808,7 +7944,10 @@
       },
       "selected": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "claim-weekly-reward",
         "point": [
@@ -7882,7 +8021,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,
@@ -7915,7 +8053,10 @@
       },
       "confirming": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -7932,7 +8073,10 @@
       },
       "list": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -7958,7 +8102,10 @@
       },
       "selected": {
         "advance_any": false,
-        "content_pixels": true,
+        "frame_size": [
+          1920,
+          1080
+        ],
         "in_page_evidence": "",
         "name": "select-opponent",
         "point": [
@@ -8032,7 +8179,6 @@
       "auto_state": "unknown",
       "battle_visible": false,
       "business_progress": false,
-      "content_pixels": true,
       "frame_valid": true,
       "pre_battle_business_visible": false,
       "pre_battle_visible": false,

@@ -41,6 +41,7 @@ class FakeAction:
     def __init__(self, name: str, **fields) -> None:
         self.name = name
         self.point = (10, 10)
+        self.frame_size = (1920, 1080)
         self.__dict__.update(fields)
 
 
@@ -76,7 +77,7 @@ class FakeRuntime:
         return self.now_value
 
     def capture(self):
-        return np.zeros((8, 8, 3), dtype=np.uint8)
+        return np.zeros((1080, 1920, 3), dtype=np.uint8)
 
     def click(self, point, name) -> None:
         self.clicks.append((point, name))
@@ -147,7 +148,7 @@ class CurrentDecisionRetryTests(unittest.TestCase):
 
     def test_changed_coordinate_space_blocks_retry(self):
         changed = FakeAction(
-            "open", source_page="source", target_pages=("target",), content_pixels=True
+            "open", source_page="source", target_pages=("target",), frame_size=(1080, 1920)
         )
         self.assertEqual([((10, 10), "open")], self._clicks_for(changed))
 

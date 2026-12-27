@@ -35,7 +35,9 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates"
 
 def fixture(group: str, name: str) -> np.ndarray:
     path = ROOT / "tests" / "fixtures" / group / f"{name}.png"
-    return np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+    frame = np.asarray(Image.open(path).convert("RGB"))
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 def test_quick_page_is_a_shared_pre_battle_action_for_supervised_routes():
@@ -44,7 +46,7 @@ def test_quick_page_is_a_shared_pre_battle_action_for_supervised_routes():
         (ArenaStateMachine(build_templates(TEMPLATES)), quick),
         (StoryStateMachine(build_story_templates(TEMPLATES / "story")), quick),
         (RepeatStateMachine(build_repeat_templates(TEMPLATES / "repeat")), quick),
-        (ExpeditionStateMachine(TEMPLATES / "expedition"), frame_geometry.render_view(quick)),
+        (ExpeditionStateMachine(TEMPLATES / "expedition"), quick),
     )
 
     for machine, frame in machines:
@@ -54,7 +56,7 @@ def test_quick_page_is_a_shared_pre_battle_action_for_supervised_routes():
         assert observation.allowed_action[0] == "switch-to-normal-battle"
         x, y = observation.allowed_action[1]
         assert 1380 <= x <= 1490
-        assert 995 <= y <= 1100
+        assert 943 <= y <= 1048
 
 
 def test_story_wide_quick_page_switches_back_to_normal_battle():
@@ -72,8 +74,8 @@ def test_story_wide_quick_page_switches_back_to_normal_battle():
     assert observation.allowed_action is not None
     assert observation.allowed_action[0] == "switch-to-normal-battle"
     switch_x, switch_y = observation.allowed_action[1]
-    assert 1800 <= switch_x <= 1930
-    assert 995 <= switch_y <= 1100
+    assert 1800 <= switch_x <= 1919
+    assert 943 <= switch_y <= 1048
 
     action = machine.next_action(quick)
     assert action is not None
@@ -116,7 +118,7 @@ def test_normal_pages_keep_each_route_start_action():
 
 def test_supervised_route_quick_pages_switch_before_the_real_battle_start():
     quick = fixture("epic7_arena", "quick_battle_selected_live_20260826")
-    raw_quick = frame_geometry.render_view(quick)
+    raw_quick = quick
     cases = (
         (
             ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.TEAM),
@@ -195,7 +197,7 @@ def test_arena_quick_option_uses_the_quick_button_when_enabled():
     # 快速战斗点击是真实开战输入，但不打开「战斗开始」确认授权窗口。
     assert action.starts_battle is False
     assert 1200 <= action.point[0] <= 1320
-    assert 1000 <= action.point[1] <= 1090
+    assert 948 <= action.point[1] <= 1038
     assert machine.state is ArenaState.TEAM
 
 
@@ -227,7 +229,7 @@ def test_option_on_switches_normal_page_to_quick_battle():
     assert action.target_states == (ArenaState.TEAM, ArenaState.BATTLE)
     assert action.starts_battle is False
     assert 1380 <= action.point[0] <= 1480
-    assert 990 <= action.point[1] <= 1080
+    assert 938 <= action.point[1] <= 1028
     assert machine.state is ArenaState.TEAM
 
 
@@ -265,7 +267,7 @@ def test_arena_quick_option_does_not_change_supervisor_allowed_action():
 
 def test_simulator_routes_require_confirmed_battle_ui_before_auto_toggle():
     enemy_turn = fixture("epic7_arena", "battle_auto_off_enemy_turn_live_20260826")
-    raw_enemy_turn = frame_geometry.render_view(enemy_turn)
+    raw_enemy_turn = enemy_turn
     cases = (
         (ArenaStateMachine(build_templates(TEMPLATES)), enemy_turn,
          "epic7_arena", "battle_manual_stuck_live_20260814"),

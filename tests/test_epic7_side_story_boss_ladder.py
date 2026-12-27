@@ -39,7 +39,7 @@ class BossLadderTests(unittest.TestCase):
     def test_fresh_machine_advances_tier_on_boss_scene(self):
         """BOSS 段中级结束后请求升档，实际点击后才更新档位。"""
 
-        machine = build_side_story_machine(TEMPLATES, content_pixels=True)
+        machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_BOSS
         self.assertEqual(0, machine._boss_advances)
 
@@ -70,7 +70,7 @@ class BossLadderTests(unittest.TestCase):
     def test_idle_decisions_do_not_advance_tier(self):
         """等待转场时反复计算决策不得累计实际推进档位。"""
 
-        machine = build_side_story_machine(TEMPLATES, content_pixels=True)
+        machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_BOSS
 
         for _ in range(5):
@@ -83,7 +83,7 @@ class BossLadderTests(unittest.TestCase):
     def test_at_hell_tier_next_difficulty_is_not_clicked(self):
         """地狱级档位序号3时走重新进行，不再选择下一难度。"""
 
-        machine = build_side_story_machine(TEMPLATES, content_pixels=True)
+        machine = build_side_story_machine(TEMPLATES)
         machine._boss_advances = 3  # 已站上地狱级（档位序号 3）
 
         action = machine.next_action(boss_scene())

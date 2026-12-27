@@ -576,8 +576,8 @@ class _ReplayRuntime:
             return self.frames.pop(0)
         return self.frames[0]
 
-    def click(self, point, action="", *, content_pixels=True):
-        assert content_pixels is True
+    def click(self, point, action=""):
+        assert 0 <= point[0] < 1920 and 0 <= point[1] < 1080
         self.clicks.append(point)
 
     def log(self, message):
@@ -652,7 +652,7 @@ def _inspect_with_payload(monkeypatch, tmp_path, payload):
 
     monkeypatch.setattr(main_module, "run_mode", fake_run_mode)
     return main_module.inspect_side_story_countdown(
-        window_backend="emulator", stop_file=None, raw_landscape_capture=True
+        window_backend="emulator", stop_file=None
     ), countdown
 
 
@@ -746,7 +746,7 @@ def test_countdown_inspection_never_confirms_a_battle_popup(monkeypatch, backend
     monkeypatch.setattr(main, "_enter_mode", capture_at_entry)
 
     with pytest.raises(EndOfRecording):
-        main.inspect_side_story_countdown(window_backend=backend, stop_file=None, raw_landscape_capture=True)
+        main.inspect_side_story_countdown(window_backend=backend, stop_file=None)
 
     assert clicks == []
 
@@ -784,7 +784,7 @@ def test_original_countdown_read_and_closeout_require_current_episode(archive, c
     assert (now["days"], now.get("hours"), now.get("minutes")) == (
         (13, 12, None) if archive is episode_page else (11, None, 51)
     )
-    machine = build_side_story_machine(TEMPLATES, countdown_only=True, content_pixels=True)
+    machine = build_side_story_machine(TEMPLATES, countdown_only=True)
     assert machine.countdown_exit_page(original) is None
     with pytest.raises(SideStoryCountdownRead):
         machine.next_action(original)

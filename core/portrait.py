@@ -1,6 +1,6 @@
 """模拟器游戏内竖屏页面的独立取图和输入通道。
 
-复用 Epic7Window 的 ADB 客户端；方向由安卓截图尺寸判断，竖屏画布为
+复用 Epic7Window 的 ADB 客户端；方向由安卓截图尺寸判断，竖屏原图为
 1080×1920，点击使用安卓原始坐标。横屏段由 Epic7Window 与 Runtime 负责。
 方向和画幅须在有界等待后符合要求，否则抛 OrientationError；不能把异尺寸帧
 交给状态机。
@@ -152,10 +152,10 @@ class PortraitChannel:
     # ── 输入 ────────────────────────────────────────────────────────────────
 
     def click(self, point: tuple[int, int]) -> None:
-        """按标准画布坐标点击（与 ``capture`` 同一坐标系，无需换算）。"""
+        """按竖屏原图坐标点击（与 ``capture`` 同一坐标系，无需换算）。"""
         width, height = PORTRAIT_CANVAS
         if not (0 <= point[0] < width and 0 <= point[1] < height):
-            raise RuntimeError(f"拒绝在竖屏画布外点击：{point}")
+            raise RuntimeError(f"拒绝在竖屏原图外点击：{point}")
         self._run_adb(f"shell input tap {point[0]} {point[1]}")
 
     def swipe(

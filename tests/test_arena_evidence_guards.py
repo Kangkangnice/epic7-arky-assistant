@@ -12,6 +12,7 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import (
     Action,
@@ -40,11 +41,7 @@ GLOBAL_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_global"
 def fixture(name: str, *, family: str = "arena") -> np.ndarray:
     base = GLOBAL_FIXTURES if family == "global" else FIXTURES
     image = np.asarray(Image.open(base / f"{name}.png").convert("RGB"))
-    # 全局弹窗路线夹具在后续独立迁移；此已核实截图的额外边缘全为零。
-    if family == "global" and image.shape == (1132, 1982, 3):
-        assert not np.any(image[:52]) and not np.any(image[:, 1920:])
-        image = image[52:1132, :1920]
-    assert image.shape == (1080, 1920, 3)
+    frame_geometry.require_render_frame(image)
     return image
 
 
@@ -132,9 +129,9 @@ class ArenaEvidenceGuardTests(unittest.TestCase):
         overlay[398 : 398 + 180, 700 : 700 + 600] = network[398 : 398 + 180, 700 : 700 + 600]
         full = real_loader(TEMPLATES / "global")
         without = loader_without_variant(TEMPLATES / "global")
-        self.assertIsNotNone(find_network_retry(overlay, full, content_render=overlay), "完好装配应认出断网文案")
+        self.assertIsNotNone(find_network_retry(overlay, full), "完好装配应认出断网文案")
         self.assertIsNone(
-            find_network_retry(overlay, without, content_render=overlay),
+            find_network_retry(overlay, without),
             "缺变体模板时同一帧认不出 —— 这正是必须装配期拦住的原因",
         )
 
@@ -243,13 +240,12 @@ class ArenaEvidenceGuardTests(unittest.TestCase):
                 lambda: screen,
                 lambda point: None,
                 emit=lambda line: None,
-                monotonic=monotonic, raw_landscape_capture=True,
-                landscape_input_is_content=True,
+                monotonic=monotonic,
             ),
             sleep=lambda seconds: None,
         )
         return runner._wait_until_weekly_reward_claimed(
-            Action("claim-weekly-reward", (245, 644), content_pixels=True)
+            Action("claim-weekly-reward", (245, 644), frame_size=(1920, 1080))
         )
 
 

@@ -87,7 +87,7 @@ _PAGES = (
 # 免得换个账号分类名不同就又认不出。
 CLASS_COUNT = 4
 CLASS_ICON_POINTS = tuple((91, 168 + 120 * index) for index in range(CLASS_COUNT))
-# 每个分类图标**左上角角标**的搜索区（基准画布）。红点中心实测 (41, 图标y-30)。
+# 每个分类图标**左上角角标**的搜索区（原图坐标）。红点中心实测 (41, 图标y-30)。
 CLASS_DOT_ZONES: tuple[tuple[int, int, int, int], ...] = tuple(
     (16, point[1] - 52, 54, 56) for point in CLASS_ICON_POINTS
 )
@@ -137,7 +137,6 @@ def claim_all_green_ratio(
     frame_geometry.require_render_frame(screen)
     return hsv_fraction(
         screen, region, REFERENCE_SIZE, lower=low, upper=high,
-        round_endpoints=True,
     )
 
 

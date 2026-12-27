@@ -24,7 +24,7 @@ CASES = (
 
 
 def _screen(name):
-    return read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
+    return read_rgb_fixture(FIXTURES / name)
 
 
 @pytest.fixture(params=["pc", "emulator"])
@@ -57,7 +57,7 @@ def test_observed_maze_arrival_matches_existing_open_labyrinth_transition(machin
         assert arrived is expected and state_label(arrived) in action.target_pages
 
 
-def test_missing_original_select_team_button_is_not_recovered_from_old_frame(machine):
+def test_missing_original_select_team_button_blocks_detail_classification(machine):
     frame = _screen(CASES[0][0])
     raw = frame.copy()
     atom = machine.templates.evidence.atom("select_team_button")

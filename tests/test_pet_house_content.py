@@ -1,4 +1,4 @@
-"""历史整帧只读回放。原图取旧画布内容区，不调用输入或动作规划。"""
+"""真实整帧只读回放。不调用输入或动作规划。"""
 
 from pathlib import Path
 
@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified.core import image_io
+from auto_game_unified.core.frame_geometry import require_render_frame
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.core.vision_session import read_profile_atom
@@ -20,7 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 def load(name):
     image = image_io.imread(ROOT / "tests" / "fixtures" / "epic7_pet_adoption" / f"{name}.png")
     assert image is not None
-    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    require_render_frame(rgb)
+    return rgb
 
 
 @pytest.fixture(scope="module")
@@ -43,7 +46,7 @@ def templates():
 ])
 def test_house_anchors_against_navigation(backend, name, expected, templates):
     frame = load(name)
-    nav = Epic7Navigator(templates, Runtime(lambda: frame, lambda _: pytest.fail("unexpected input"), raw_landscape_capture=True, landscape_input_is_content=True))
+    nav = Epic7Navigator(templates, Runtime(lambda: frame, lambda _: pytest.fail("unexpected input")))
     with matching_backend(backend):
         page = nav.observe(frame)
         title = read_profile_atom(frame, HOUSE_TITLE, templates.pet_house_page_title).candidate

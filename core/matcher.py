@@ -877,15 +877,15 @@ def find_best_template(
 ) -> Optional[Match]:
     """Return the highest-scoring template position without applying a threshold.
 
-    ``reference_size`` is the image size used to create the template.  When the
-    emulator window is displayed at another uniform scale, both its templates
-    and search region are scaled to the live capture before matching.
+    ``reference_size`` declares the image extent used by a search. Full game
+    inputs must match their declared horizontal or portrait original size.
+    Explicit local image algorithms may use a uniform relative scale.
 
     ``template_scale`` is an **extra** resampling of the
     template on top of that — it exists because the PC client draws the same
     widget at a slightly different physical size between sessions (see
     ``SCALE_FALLBACK_ANCHORS``).  Only the template is rescaled; ``region``
-    is in canvas coordinates and must **not** follow it.
+    is in declared image coordinates and must **not** follow it.
 
     ``mode`` selects the comparison domain (see ``MATCH_MODE_*``); it is applied
     to the already-cropped, already-resized pair.
@@ -959,7 +959,7 @@ def _strict_scan_response(
 ) -> tuple[tuple[np.ndarray, int, int, int, int] | None, str | None]:
     """Shared strict scoring preparation; preserve intentional reference ROI clipping.
 
-    Legacy callers can declare a right/bottom overhang; that remains clipped
+    Explicit local callers can declare a right/bottom overhang; that remains clipped
     exactly as before. Invalid origin, aspect ratio, input or response is not
     a measured negative. Only the response map of this call is retained.
     """
@@ -1396,11 +1396,14 @@ def find_all_templates(
     每一行右侧都有一个一模一样的绿色「支援1个」按钮，而业务需要**逐个**点过去）。
     只拿 ``find_best_template`` 的话永远只能看到分数最高的那一个。
 
-    ``min_gap`` 是非极大值抑制半径（基准画布像素）：与已选中的点距离小于它的
+    ``min_gap`` 是非极大值抑制半径（当前图像像素）：与已选中的点距离小于它的
     候选会被丢掉，避免同一个按钮被沿边缘重复报出来。取值应当**小于两个真实
     实例的间距、大于模板自身尺寸**，否则会把相邻的两个真实实例误当同一个。
     """
     _note_match_entry("find_all_templates")
+    if reference_size in (frame_geometry.RENDER_SIZE, frame_geometry.PORTRAIT_SIZE):
+        if screen.shape != (*reference_size[::-1], 3) or screen.dtype != np.uint8:
+            return []
     if reference_size is not None:
         scale_x = screen.shape[1] / reference_size[0]
         scale_y = screen.shape[0] / reference_size[1]

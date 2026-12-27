@@ -729,3 +729,16 @@ def test_original_matcher_rejects_rescaled_viewport():
     assert find_best_template(screen, template, (0, 0, 100, 100), (1920, 1080)) is None
     scan = matcher.scan_unique_template(screen, template, 0.8, (0, 0, 100, 100), (1920, 1080))
     assert scan.rejection == "viewport_mismatch"
+
+
+def test_full_frame_repeated_match_rejects_non_native_shape_before_scoring():
+    template = np.random.default_rng(319).integers(0, 256, (20, 20, 3), dtype=np.uint8)
+    for size, bad_shape in (((1920, 1080), (1071, 1904, 3)), ((1080, 1920), (1904, 1071, 3))):
+        screen = np.zeros(bad_shape, dtype=np.uint8)
+        with mock.patch.object(cv2, "matchTemplate", side_effect=AssertionError("invalid frame was scored")):
+            assert find_all_templates(screen, template, 0.90, reference_size=size) == []
+        # A genuine-size frame preserves physical coordinates without projection.
+        raw = np.zeros((*size[::-1], 3), dtype=np.uint8)
+        raw[30:50, 40:60] = template
+        assert [m.center for m in find_all_templates(raw, template, 0.99,
+                    reference_size=size, region=(20, 20, 80, 80))] == [(50, 40)]

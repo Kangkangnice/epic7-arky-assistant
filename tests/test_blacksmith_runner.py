@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.core.frame_geometry import is_content_point
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.runtime import ManualStop
 from auto_game_unified.games.epic7.blacksmith import (
@@ -106,8 +107,8 @@ class ScriptedRuntime:
                 self._page_captures = 0
         return self.frames[self.current]
 
-    def click(self, point, name, *, content_pixels) -> None:
-        assert content_pixels is True
+    def click(self, point, name) -> None:
+        assert is_content_point(point)
         self.clicks.append((point, name))
         nxt = self.script.get(name)
         if nxt:
@@ -130,8 +131,8 @@ def _install_popup_guard(rt):
     )
 
     root = TEMPLATES.parent / "global"
-    capture = Runtime(rt.capture, lambda point: rt.click(point, "dismiss-smith-upgrade", content_pixels=True),
-                      monotonic=rt.now, emit=rt.log, raw_landscape_capture=True, landscape_input_is_content=True)
+    capture = Runtime(rt.capture, lambda point: rt.click(point, "dismiss-smith-upgrade"),
+                      monotonic=rt.now, emit=rt.log)
     capture.set_capture_guard(Epic7GlobalPopupGuard(
         load_network_reconnect_templates(root),
         smith_upgrade_templates=load_smith_upgrade_templates(root),
@@ -295,8 +296,8 @@ def test_fever_retries_until_percentage_drops():
     rt = ScriptedRuntime("fever", {}, max_captures=32)
     times = []
 
-    def click(point, name, *, content_pixels):
-        assert content_pixels is True
+    def click(point, name):
+        assert is_content_point(point)
         assert name == "activate_fever"
         times.append(rt.now())
         if len(times) == 2:
@@ -337,8 +338,8 @@ def test_fever_still_full_after_reconnect_does_not_block_storage():
 
 def test_changed_card_allows_next_click():
     rt = ScriptedRuntime("skills_ready", {"open_skill_panel": SKILL}, max_captures=24)
-    def click(point, name, *, content_pixels):
-        assert content_pixels is True
+    def click(point, name):
+        assert is_content_point(point)
         rt.clicks.append((point, name))
         rt.current = {"skills_ready": SKILL, SKILL: "moved", "moved": "locked", "locked": "idle"}[rt.current]
     rt.click = click
@@ -378,9 +379,9 @@ def test_same_skill_price_change_resets_attempts():
         rt.frames[key][588:968, 100:370] = card[:, :, ::-1]
     click = rt.click
 
-    def upgrade(point, name, *, content_pixels):
-        assert content_pixels is True
-        click(point, name, content_pixels=content_pixels)
+    def upgrade(point, name):
+        assert is_content_point(point)
+        click(point, name)
         if name == "upgrade_skill" and len(rt.clicks) == 5:
             rt.current = "after"
 
@@ -413,8 +414,8 @@ def test_rewards_then_one_sale_and_no_repeat_on_unchanged_full_box():
     path = iter([("claim_reward", "next_reward"), ("claim_reward", "done"),
                  ("open_storage", STORAGE), ("sell_all", "full_home")])
 
-    def click(point, name, *, content_pixels):
-        assert content_pixels is True
+    def click(point, name):
+        assert is_content_point(point)
         expected, target = next(path)
         assert expected == name
         rt.clicks.append((point, name))
@@ -452,8 +453,8 @@ def test_challenge_losses_then_win(monkeypatch, stuck):
         ("confirm_challenge_win", UPGRADE), ("dismiss-smith-upgrade", "idle"),
     ])
 
-    def click(point, name, *, content_pixels):
-        assert content_pixels is True
+    def click(point, name):
+        assert is_content_point(point)
         if stuck and name == "retry_challenge":
             rt.clicks.append((point, name))
             return
@@ -508,7 +509,7 @@ def test_reconnect_does_not_extend_hours():
     elapsed = [0]
     clicks = []
     screen = _frame("reward")
-    runtime = Runtime(lambda: screen, clicks.append, monotonic=lambda: elapsed[0], raw_landscape_capture=True, landscape_input_is_content=True)
+    runtime = Runtime(lambda: screen, clicks.append, monotonic=lambda: elapsed[0])
     def guard(rt, image):
         if elapsed[0] >= 2:
             elapsed[0] += 3600
@@ -580,9 +581,9 @@ def test_pc_skill_navigation_finishes_before_new_reward(popup):
     rt.frames["reward"] = imread(str(FIXTURES / "pc_reward_1123.png"))[:, :, ::-1].copy()
     click = rt.click
 
-    def advance(point, name, *, content_pixels):
-        assert content_pixels is True
-        click(point, name, content_pixels=content_pixels)
+    def advance(point, name):
+        assert is_content_point(point)
+        click(point, name)
         if name == "open_skill_panel":
             rt.script[name] = SKILL
 
@@ -631,9 +632,9 @@ def test_pc_upgrade_first_affordable_then_fifth():
     rt.script.update({"upgrade_skill": "fifth", "close_skill_panel": "idle"})
     click = rt.click
 
-    def advance(point, name, *, content_pixels):
-        assert content_pixels is True
-        click(point, name, content_pixels=content_pixels)
+    def advance(point, name):
+        assert is_content_point(point)
+        click(point, name)
         if name == "upgrade_skill":
             rt.script["upgrade_skill"] = "locked"
 

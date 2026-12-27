@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from auto_game_unified.games.epic7 import moonlight_theater as mt
-from auto_game_unified.core.frame_geometry import require_render_frame
+from auto_game_unified.core.frame_geometry import is_content_point, require_render_frame
 from auto_game_unified.core.matcher import matching_backend
 
 import numpy as np
@@ -1071,8 +1071,8 @@ class FakeRuntime:
     def last_frame(self) -> np.ndarray | None:
         return self._last_frame
 
-    def click(self, point, name, *, content_pixels=False) -> None:
-        assert content_pixels is True
+    def click(self, point, name) -> None:
+        assert is_content_point(point)
         self.clicks.append((point, name))
 
     def log(self, message: str) -> None:

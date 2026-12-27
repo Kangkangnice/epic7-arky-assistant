@@ -31,6 +31,7 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.games.epic7.arena import (
     Action,
     ArenaRunner,
@@ -97,8 +98,8 @@ class _Recorder:
     def capture(self) -> np.ndarray:
         return self._frames.capture()
 
-    def click(self, point: tuple[int, int], action: str, *, content_pixels: bool = False) -> None:
-        assert content_pixels
+    def click(self, point: tuple[int, int], action: str) -> None:
+        assert frame_geometry.is_content_point(point)
         self.clicks.append((point, action))
 
     def back(self, action: str = "back") -> None:
@@ -143,7 +144,7 @@ def test_shared_templates_keep_pc_ticket_popup_in_front(monkeypatch, fixture, of
     screen = canvas(ARENA_FIXTURES / fixture)
     purchase = Action(
         "purchase-friendship-ticket", (1126, 831),
-        source_state=ArenaState.BATTLE, target_states=(ArenaState.TEAM,), content_pixels=True,
+        source_state=ArenaState.BATTLE, target_states=(ArenaState.TEAM,), frame_size=(1920, 1080),
     )
 
     observation = machine.observe_battle(screen, previous_screen=None)
@@ -162,7 +163,7 @@ def test_shared_templates_keep_pc_ticket_popup_in_front(monkeypatch, fixture, of
             machine.next_action(screen)
         original = Action(
             purchase.name, purchase.point,
-            source_state=ArenaState.TEAM, target_states=(ArenaState.TEAM,), content_pixels=True,
+            source_state=ArenaState.TEAM, target_states=(ArenaState.TEAM,), frame_size=(1920, 1080),
         )
         assert runner._retry_point(original, screen) is None
 
@@ -170,10 +171,7 @@ def test_shared_templates_keep_pc_ticket_popup_in_front(monkeypatch, fixture, of
 def test_shared_templates_close_only_the_ticket_popup_before_home(monkeypatch):
     root = resolve_template_dir(TEMPLATES, "pc")
     machine = ArenaStateMachine(build_templates(root), initial_state=ArenaState.BATTLE)
-    # 商店路线夹具尚待独立迁移，已验证其非游戏边缘全为零，仅提取现有游戏像素。
-    shop_archive = cv2.cvtColor(cv2.imread(str(FIXTURES / "epic7_shop_refresh" / "covenant_purchase_confirm_live_20260831.png")), cv2.COLOR_BGR2RGB)
-    assert not np.any(shop_archive[:52]) and not np.any(shop_archive[:, 1920:])
-    shop_original = shop_archive[52:1132, :1920]
+    shop_original = canvas(FIXTURES / "epic7_shop_refresh" / "covenant_purchase_confirm_live_20260831.png")
     unrelated = (
         canvas(LABYRINTH_FIXTURES / "buy_confirm.png"),
         shop_original,

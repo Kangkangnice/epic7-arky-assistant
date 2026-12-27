@@ -24,7 +24,7 @@ FIXTURES = {
     "confirm": ("epic7_labyrinth_stone", "giveup_confirm.png"),
     "detail": ("epic7_labyrinth_stone", "detail_after_giveup.png"),
     "quick_menu": ("epic7_labyrinth_stone", "quick_menu.png"),
-    "lobby": ("epic7_navigation", "lobby.png"),
+    "lobby": ("epic7_navigation", "lobby_activity_updated_live_20261105_1909.png"),
     "unknown": ("epic7_labyrinth_stone", "unknown_dialog.png"),
 }
 
@@ -35,7 +35,8 @@ def assets():
     for name, (directory, filename) in FIXTURES.items():
         frame = imread(ROOT / "tests/fixtures" / directory / filename)
         assert frame is not None
-        content = frame if directory == "epic7_labyrinth_stone" else frame_geometry.render_view(frame)
+        frame_geometry.require_render_frame(frame)
+        content = frame
         success, png = cv2.imencode(".png", content)
         assert success
         pngs[name] = png.tobytes()
@@ -77,7 +78,6 @@ class _Replay:
             self.capture,
             self.click,
             back=self.back,
-            raw_landscape_capture=True, landscape_input_is_content=True,
             emit=self.logs.append,
             stop_requested=lambda: self.stop_after is not None and len(self.captures) >= self.stop_after,
             monotonic=lambda: self.time,

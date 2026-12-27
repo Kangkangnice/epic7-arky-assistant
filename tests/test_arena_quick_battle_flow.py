@@ -49,7 +49,7 @@ def make_runner(
     return ArenaRunner(
         machine,
         Runtime(lambda: next(screens), clicks.append, emit=logs.append,
-                raw_landscape_capture=True, landscape_input_is_content=True),
+                ),
         sleep=lambda seconds: None,
     )
 
@@ -70,7 +70,7 @@ def make_retry_runner(
     runner = ArenaRunner(
         machine,
         Runtime(lambda: next(screens), clicks.append, emit=logs.append,
-                raw_landscape_capture=True, landscape_input_is_content=True),
+                ),
         sleep=lambda seconds: None,
     )
     return runner, machine
@@ -217,7 +217,7 @@ def test_quick_entry_direct_landing_records_outcome_once_and_continues():
     runner = ArenaRunner(
         machine,
         Runtime(lambda: next(screens), lambda point: None, emit=logs.append,
-                raw_landscape_capture=True, landscape_input_is_content=True),
+                ),
         sleep=lambda seconds: None,
         quick_battle=True,
     )
@@ -399,7 +399,7 @@ QUICK_TARGETS = (
 def start_quick_action() -> Action:
     return Action(
         name="start-quick-battle",
-        point=(1257, 993), content_pixels=True,
+        point=(1257, 993), frame_size=(1920, 1080),
         source_state=ArenaState.TEAM,
         target_states=QUICK_TARGETS + (ArenaState.TEAM,),
     )

@@ -54,13 +54,13 @@ _BLANK_CACHE: np.ndarray | None = None
 def blank() -> np.ndarray:
     """一帧全黑画面。
 
-    ⚠️ **全局复用同一块内存**：本机内存紧张，每个测试各分配一张 1982×1132×3
+    ⚠️ **全局复用同一块内存**：本机内存紧张，每个测试各分配一张 1920×1080×3
     （6.4 MB）会在跑整套时偶发 ``MemoryError``（本仓库已知的环境 artifact）。
     这些测试只拿它当「一帧画面」，从来不改它，共享是安全的。
     """
     global _BLANK_CACHE
     if _BLANK_CACHE is None:
-        _BLANK_CACHE = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        _BLANK_CACHE = np.zeros((1080, 1920, 3), dtype=np.uint8)
     return _BLANK_CACHE
 
 

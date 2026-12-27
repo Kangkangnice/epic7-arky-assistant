@@ -50,7 +50,7 @@ SUPPORT_PROBE = 0.55
 def frame_of(directory: Path, name: str) -> np.ndarray:
     raw = imread(str(directory / f"{name}.png"), cv2.IMREAD_COLOR)
     assert raw is not None, f"缺夹具 {directory.name}/{name}.png"
-    return cv2.cvtColor(raw[:1132, :1982], cv2.COLOR_BGR2RGB)
+    return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
 
 
 def knights_frame(name: str) -> np.ndarray:
@@ -346,16 +346,19 @@ def test_row_family_reads_content_without_changing_identity_or_trace(
     else:
         directory = PET_FIXTURES if route == "pet" else SANCTUARY_FIXTURES
     screen = frame_of(directory, fixture)
-    original = frame_geometry.render_view
-    used = []
+    frame_geometry.require_render_frame(screen)
+    original = frame_geometry.read_content_roi
+    sampled = []
 
-    def read_content(value):
-        result = original(value)
-        used.append(value is screen)
+    def inspect_native_roi(value, region):
+        result = original(value, region)
+        if value is screen and result is not None:
+            x, y = result.origin
+            h, w = result.pixels.shape[:2]
+            np.testing.assert_array_equal(result.pixels, screen[y:y+h, x:x+w])
+            assert np.shares_memory(result.pixels, screen)
+            sampled.append((x,y,w,h))
         return result
-
-    def disable_content(_):
-        raise ValueError("compare the legacy matcher path")
 
     def read():
         if route == "knights":
@@ -380,11 +383,12 @@ def test_row_family_reads_content_without_changing_identity_or_trace(
         scans = [event for event in trace.events if event["name"] == "repeated_scan"]
         return result, scans, trace.events
 
-    monkeypatch.setattr(frame_geometry, "render_view", read_content)
+    monkeypatch.setattr(frame_geometry, "read_content_roi", inspect_native_roi)
     actual = observe()
     assert len(actual[1]) >= 2
-    frame_geometry.require_render_frame(screen)
-    assert not used
-    monkeypatch.setattr(frame_geometry, "render_view", disable_content)
+    assert sampled
+    sample_order = tuple(sampled)
+    sampled.clear()
     assert actual == observe()
+    assert tuple(sampled) == sample_order
     assert all(event["frame"] == 1 for event in actual[1])

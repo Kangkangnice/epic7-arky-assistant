@@ -19,10 +19,6 @@ from auto_game_unified.core.image_io import imread
 _IMREAD = imread
 _OPEN = Image.open
 
-# Control area on archived battle frames, independent of the production reader.
-ARCHIVED_BATTLE_CONTROLS = (1400, 940, 520, 192)
-
-
 def story_fixture(name: str) -> np.ndarray:
     """主线通关与结算复用已有的无模拟器工具栏截图。"""
     root = Path(__file__).parent / "fixtures"
@@ -33,7 +29,7 @@ def story_fixture(name: str) -> np.ndarray:
         path = root / "epic7_side_story/results.png"
     else:
         path = root / "epic7_story" / f"{stem}.png"
-    return np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+    return np.asarray(Image.open(path).convert("RGB"))
 
 
 def png_fixtures_of_size(root: Path, size: tuple[int, int]) -> Iterator[Path]:
@@ -152,16 +148,13 @@ class FixtureImageCache:
             # Preserve lazy decoding when Pillow would report a damaged image on load.
             return _OPEN(fp)
 
-    def read_rgb_fixture(self, path: Path, *, crop_to_reference: bool = True):
+    def read_rgb_fixture(self, path: Path):
         def decode():
             raw = _IMREAD(str(path), cv2.IMREAD_COLOR)
             assert raw is not None, f"缺夹具 {path}"
-            # The side-story captures include pixels outside the reference canvas.
-            if crop_to_reference:
-                raw = raw[:1132, :1982]
             return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
 
-        return self._read(self._key(path, ("rgb", crop_to_reference)), decode)
+        return self._read(self._key(path, "rgb"), decode)
 
 
 def _fixture_cache_budget() -> int:

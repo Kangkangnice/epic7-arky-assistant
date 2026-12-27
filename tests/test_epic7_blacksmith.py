@@ -280,7 +280,7 @@ def test_blacksmith_original_sees_same_archived_confirms(backend, home, page, ac
         model.next_action(_screen(home))
         decision = model.next_action(_screen(page))
         assert decision is not None and decision.name == action
-        assert decision.content_pixels
+        assert decision.frame_size == (1920, 1080)
 
 
 def test_shared_templates_use_game_pixels(tmp_path):

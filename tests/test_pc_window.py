@@ -1149,3 +1149,38 @@ def test_pc_native_geometry_preflight_wgc_and_background_input(system_dpi, monit
             assert state["context"] == default
         finally:
             configure_desktop_session(None)
+
+
+def test_physical_dpi_context_is_reentrant_and_thread_local():
+    from concurrent.futures import ThreadPoolExecutor
+
+    game = Epic7PcWindow()
+    game._user32 = MagicMock()
+    other = Epic7PcWindow()
+    other._user32 = MagicMock()
+    dpi = game._user32.SetThreadDpiAwarenessContext
+    other_dpi = other._user32.SetThreadDpiAwarenessContext
+    old_context = 1234
+    dpi.return_value = old_context
+    other_dpi.return_value = old_context
+
+    def other_thread():
+        with other._physical_pixels():
+            with other._physical_pixels():
+                assert other_dpi.call_count == 1
+        assert other_dpi.call_count == 2
+        assert other_dpi.call_args.args[0] == old_context
+
+    with pytest.raises(RuntimeError, match="test error"):
+        with game._physical_pixels():
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(other_thread).result(timeout=10)
+            with game._physical_pixels():
+                assert dpi.call_count == 1
+                raise RuntimeError("test error")
+    assert dpi.call_count == 2
+    assert dpi.call_args.args[0] == old_context
+    # The exception must not leave a stale active marker on this thread.
+    with game._physical_pixels():
+        assert dpi.call_count == 3
+    assert dpi.call_count == 4

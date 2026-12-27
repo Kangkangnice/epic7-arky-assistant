@@ -141,7 +141,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     ),
     "core/runtime.py": ("runtime", "unicode_paths", "default_input_guards"),
     "core/content_target.py": ("content_target", "default_input_guards", "manual_stop_propagation"),
-    "core/pc_window.py": ("pc_window", "content_target", "default_input_guards"),
+    "core/pc_window.py": ("pc_window", "pc_window_background", "content_target", "default_input_guards", "desktop_preflight"),
     "core/window.py": ("window", "content_target", "default_input_guards"),
     "core/emulator_adb.py": ("emulator_adb", "content_target", "default_input_guards"),
     "core/emulator_discovery.py": ("emulator_discovery", "emulator_adb", "desktop_preflight"),

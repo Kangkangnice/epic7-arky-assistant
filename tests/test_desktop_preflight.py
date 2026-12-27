@@ -209,9 +209,23 @@ def test_pc_preflight_blocks_when_game_runs_elevated_but_assistant_does_not():
 def test_pc_preflight_uses_the_real_permission_gate(
     monkeypatch, client_elevated, assistant_elevated, allowed,
 ):
+    from ctypes import c_void_p
+    from unittest.mock import Mock
+
     from auto_game_unified.core import pc_window
 
     target_pid = os.getpid() + 1
+    physical = c_void_p(-4).value
+    default_context = 1234
+    current_context = default_context
+
+    def set_dpi_context(value):
+        nonlocal current_context
+        previous = current_context
+        current_context = value.value if isinstance(value, c_void_p) else value
+        return previous
+
+    dpi = Mock(side_effect=set_dpi_context)
 
     def get_window_pid(_hwnd, pid):
         pid._obj.value = target_pid
@@ -225,9 +239,15 @@ def test_pc_preflight_uses_the_real_permission_gate(
         IsIconic=lambda _hwnd: False,
         IsZoomed=lambda _hwnd: False,
         GetWindowLongW=lambda _hwnd, _index: 0x00C00000,
+        SetThreadDpiAwarenessContext=dpi,
     )
     monkeypatch.setattr(window, "_find_window", lambda: 1)
-    monkeypatch.setattr(window, "_rect", lambda _hwnd: WindowRect(0, 0, 1920, 1080))
+
+    def physical_rect(_hwnd):
+        assert current_context == physical
+        return WindowRect(0, 0, 1920, 1080)
+
+    monkeypatch.setattr(window, "_rect", physical_rect)
     monkeypatch.setattr(window, "capture_content", FakePcWindow().capture_content)
     monkeypatch.setattr(
         pc_window, "_is_process_elevated",
@@ -238,8 +258,14 @@ def test_pc_preflight_uses_the_real_permission_gate(
         window_backend="pc", pc_window_factory=lambda: window, platform_name="Windows",
     )
     assert report.can_start is allowed
-    if not allowed:
+    assert current_context == default_context
+    if allowed:
+        assert dpi.call_count == 2
+        assert dpi.call_args_list[0].args[0].value == physical
+        assert dpi.call_args_list[1].args == (default_context,)
+    else:
         assert "客户端以管理员权限运行" in report.message
+        dpi.assert_not_called()
 
 
 @pytest.mark.parametrize("fail", [False, True])

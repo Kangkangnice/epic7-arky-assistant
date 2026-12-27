@@ -13,6 +13,7 @@ def source(path, old, new):
 @pytest.mark.parametrize(("path", "expected"), [
     ("desktop/controller.py", {"desktop_controller", "desktop_session", "desktop_worker", "desktop_preflight", "desktop_qt_arky"}),
     ("desktop/preflight.py", {"desktop_preflight", "pc_live_precondition", "desktop_controller", "desktop_qt_arky", "pc_window", "pc_window_background"}),
+    ("core/pc_window.py", {"pc_window", "pc_window_background", "desktop_preflight", "default_input_guards"}),
     ("desktop/session.py", {"desktop_session", "desktop_controller", "desktop_qt_arky", "desktop_worker"}),
 ])
 def test_desktop_window_io_consumer_mapping(path, expected):

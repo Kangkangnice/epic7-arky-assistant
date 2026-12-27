@@ -33,9 +33,10 @@ NAVIGATION_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_navigation"
 def _lobby_frame() -> np.ndarray:
     """真大厅帧 —— 全黑帧认不出来，会掉进兜底分支，测不出「到家」这条路。"""
     image = np.asarray(
-        Image.open(NAVIGATION_FIXTURES / "lobby.png").convert("RGB")
+        Image.open(NAVIGATION_FIXTURES / "lobby_animated_updated.png").convert("RGB")
     )
-    return image[:1132, :1982]
+    frame_geometry.require_render_frame(image)
+    return image
 
 
 def _indoor_frame() -> np.ndarray:
@@ -49,7 +50,8 @@ def _indoor_frame() -> np.ndarray:
             ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone" / "room.png"
         ).convert("RGB")
     )
-    return image[:1132, :1982]
+    frame_geometry.require_render_frame(image)
+    return image
 
 
 def _quick_menu_over_arena_frame() -> np.ndarray:
@@ -59,7 +61,8 @@ def _quick_menu_over_arena_frame() -> np.ndarray:
             "RGB"
         )
     )
-    return image[:1132, :1982]
+    frame_geometry.require_render_frame(image)
+    return image
 
 
 LOBBY_FRAME: np.ndarray
@@ -111,6 +114,7 @@ def _sequence_runtime(
         click=(clicks.append if clicks is not None else lambda *_a, **_k: None),
         back=(lambda: backs.append(1)) if backs is not None else (lambda: None),
         emit=(logs.append if logs is not None else lambda _m: None),
+        raw_landscape_capture=True, landscape_input_is_content=True,
         monotonic=clock,
     )
     return runtime, sleep
@@ -124,19 +128,18 @@ def _sequence_runtime(
     ],
 )
 def test_home_return_skips_the_dimmed_quick_menu_button(directory, fixture):
-    lobby = frame_geometry.render_view(LOBBY_FRAME)
+    lobby = LOBBY_FRAME
     blocked = np.asarray(
         Image.open(ROOT / "tests" / "fixtures" / directory / fixture).convert("RGB")
-    )[:1132, :1982]
+    )
+    frame_geometry.require_render_frame(blocked)
     templates = home_return_module.build_home_return_templates(
         TEMPLATES, build_navigation_templates(TEMPLATES)
     )
-    if blocked.shape != (1080, 1920, 3):
-        blocked = frame_geometry.render_view(blocked)
     # These frames still contain the button shape, despite the foreground overlay.
     assert find_template(
         blocked, templates.quick_menu_button, 0.82,
-        region=home_return_module._CONTENT_REGIONS["quick_menu_button"].rect,
+        region=home_return_module._REGIONS["quick_menu_button"],
         reference_size=frame_geometry.RENDER_SIZE,
     ) is not None
 
@@ -165,15 +168,15 @@ def test_home_return_skips_the_dimmed_quick_menu_button(directory, fixture):
 
 @pytest.mark.parametrize("dialog_leaves", [True, False])
 def test_home_return_prioritizes_the_give_up_dialog_over_a_bright_quick_menu(dialog_leaves):
-    lobby = frame_geometry.render_view(LOBBY_FRAME)
+    lobby = LOBBY_FRAME
     dialog = np.asarray(Image.open(
         ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone" / "giveup_confirm.png"
     ).convert("RGB")).copy()
     active = np.asarray(Image.open(
         NAVIGATION_FIXTURES / "arena_mode_regular_rank_20261005.png"
     ).convert("RGB"))
-    active = frame_geometry.render_view(active)
-    x, y, width, height = home_return_module._CONTENT_REGIONS["quick_menu_button"].rect
+    frame_geometry.require_render_frame(active)
+    x, y, width, height = home_return_module._REGIONS["quick_menu_button"]
     dialog[y:y + height, x:x + width] = active[y:y + height, x:x + width]
     templates = home_return_module.build_home_return_templates(
         TEMPLATES, build_navigation_templates(TEMPLATES)
@@ -198,7 +201,7 @@ def test_home_return_prioritizes_the_give_up_dialog_over_a_bright_quick_menu(dia
     )
 
     expected = home_return_module._locate(
-        dialog, templates.giveup_dialog_finish, "giveup_dialog_finish", content_pixels=True,
+        dialog, templates.giveup_dialog_finish, "giveup_dialog_finish",
     )
     assert expected is not None
     assert result is lobby
@@ -210,7 +213,7 @@ def test_pause_recovery_rechecks_a_late_give_up_button(next_page):
     import cv2
 
     fixtures = ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone"
-    lobby = frame_geometry.render_view(LOBBY_FRAME)
+    lobby = LOBBY_FRAME
     pause = np.asarray(Image.open(fixtures / "pause_menu.png").convert("RGB"))
     confirm = np.asarray(Image.open(fixtures / "giveup_confirm.png").convert("RGB"))
     missing = pause.copy()
@@ -497,8 +500,8 @@ class RealWiringTests(unittest.TestCase):
                     str(TEMPLATES / "labyrinth_stone" / "quick_menu_grid_top.png")
                 ),
                 0.82,
-                region=(1500, 230, 300, 240),
-                reference_size=(1982, 1132),
+                region=(1500, 178, 300, 240),
+                reference_size=(1920, 1080),
             ),
             "夹具前提变了：大网格在这一帧上已经过阈，这条测试抓不住 2026-10-30 的回退",
         )
@@ -527,7 +530,7 @@ class RealWiringTests(unittest.TestCase):
         self.assertEqual(1, len(clicks), f"应当点一次酒馆，实际点了 {clicks}")
         x, y = clicks[0]
         self.assertTrue(
-            1590 <= x <= 1820 and 860 <= y <= 1060,
+            1590 <= x <= 1820 and 808 <= y <= 1008,
             f"点下去的位置不是酒杯图标：{clicks[0]}",
         )
 
@@ -686,7 +689,8 @@ class RealWiringTests(unittest.TestCase):
         """亮蓝按钮仍可点。点击未转场时，保留两次止损和 ESC 退场。"""
         visible = np.asarray(Image.open(
             NAVIGATION_FIXTURES / "arena_mode_regular_rank_20261005.png"
-        ).convert("RGB"))[:1132, :1982]
+        ).convert("RGB"))
+        frame_geometry.require_render_frame(visible)
         logs: list[str] = []
         navigator = _real_navigator(visible, logs=logs)
         home_return = main_module.HomeReturn(
@@ -764,7 +768,7 @@ def _real_navigator(
         lambda: frame,
         clicks.append,
         back=lambda: backs.append(1),
-        raw_landscape_capture=frame is INDOOR_FRAME, landscape_input_is_content=frame is INDOOR_FRAME,
+        raw_landscape_capture=True, landscape_input_is_content=True,
         emit=(logs.append if logs is not None else lambda _message: None),
         monotonic=clock,
     )
@@ -884,24 +888,22 @@ def test_bounded_home_return_readers_equal_canonical_legacy_archives(backend, mo
             if path.endswith(("shop_clipped_bottom_row_live_20261019.png", "ticket_purchase_popup_pc_live_20261101.png")):
                 assert original[-1] is None
 
-@pytest.mark.parametrize("raw", [False, True])
 @pytest.mark.parametrize("destination", ["lobby", "battle", "unknown"])
-def test_opening_resume_unknown_clicks_once_and_then_only_observes(raw, destination, monkeypatch):
+def test_opening_resume_unknown_clicks_once_and_then_only_observes(destination, monkeypatch):
     """开局无 UI 时探测一次，之后只读取截图直到大厅、接力点或现有时间上限。"""
     from auto_game_unified.core import frame_geometry
     from auto_game_unified.games.epic7.unknown_screen import LobbySpectatorWake
 
     def read(name):
-        frame = np.asarray(Image.open(ROOT / "tests" / "fixtures" / name).convert("RGB"))[:1132, :1982]
-        if frame.shape == (1080, 1920, 3):
-            return frame.copy() if raw else legacy_frame_archive.embed_render_frame(frame)
-        return frame_geometry.render_view(frame).copy() if raw else frame
+        frame = np.asarray(Image.open(ROOT / "tests" / "fixtures" / name).convert("RGB"))
+        frame_geometry.require_render_frame(frame)
+        return frame.copy()
 
     unknown = read("epic7_world_boss/battle_skill_anim.png")
     if destination == "lobby":
-        target = read("epic7_navigation/lobby.png")
+        target = read("epic7_navigation/lobby_animated_updated.png")
     elif destination == "battle":
-        target = read("epic7_arena/battle.png")
+        target = read("epic7_arena/battle_auto_off_enemy_turn_live_20260826.png")
     else:
         target = unknown
     frames = iter([unknown] * 4 + [target] * 2)
@@ -912,8 +914,8 @@ def test_opening_resume_unknown_clicks_once_and_then_only_observes(raw, destinat
         clicks.append,
         back=lambda: backs.append(True),
         monotonic=clock,
-        raw_landscape_capture=raw,
-        landscape_input_is_content=raw,
+        raw_landscape_capture=True,
+        landscape_input_is_content=True,
         emit=lambda _: None,
     )
 
@@ -955,7 +957,7 @@ def test_opening_resume_unknown_clicks_once_and_then_only_observes(raw, destinat
     else:
         assert home_return_module.return_home_v2(**args) is target
     center = LobbySpectatorWake.CENTER
-    assert clicks == [center if raw else frame_geometry.to_legacy_point(center)]
+    assert clicks == [center]
     assert backs == []
     # 中心点击发出前只用到两次普通取图及一次路障判断；
     # 此后禁止全局守卫发送动作，也禁止路径恢复。
@@ -990,7 +992,7 @@ def test_no_resume_authorization_keeps_normal_return_action(monkeypatch):
     unknown = np.asarray(
         Image.open(ROOT / "tests" / "fixtures" / "epic7_world_boss" / "battle_skill_anim.png").convert("RGB")
     )
-    unknown = legacy_frame_archive.embed_render_frame(unknown)
+    frame_geometry.require_render_frame(unknown)
     clicks, backs = [], []
     runtime, sleep = _sequence_runtime(
         [unknown, unknown, LOBBY_FRAME, LOBBY_FRAME], clicks=clicks, backs=backs

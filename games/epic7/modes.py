@@ -270,14 +270,13 @@ def _build_arena(
 
 
 def _build_story(
-    template_root: Path, state: str, *, content_pixels: bool = False,
+    template_root: Path, state: str,
 ) -> StoryStateMachine:
     return StoryStateMachine(
         build_story_templates(template_root / "story"),
         initial_state=StoryState(state),
         pc_rules=is_pc(template_root),
         story_cutscene=True,
-        content_pixels=content_pixels,
     )
 
 
@@ -307,20 +306,20 @@ def _build_repeat(template_root: Path, state: str) -> RepeatStateMachine:
 
 
 def _build_side_story(
-    template_root: Path, state: str, *, content_pixels: bool = False,
+    template_root: Path, state: str,
 ) -> SideStoryStateMachine:
     # 模板子目录是 templates/side_story，里面只放本路线独有的五张图；
     # 主线那一整套（队伍/战斗/剧情/结算）由 build_side_story_machine 从兄弟目录
     # templates/story 复用，不重新加载一遍。
-    return build_side_story_machine(template_root / "side_story", state, content_pixels=content_pixels)
+    return build_side_story_machine(template_root / "side_story", state)
 
 
 def _build_activity_story(
-    template_root: Path, state: str, *, content_pixels: bool = False,
+    template_root: Path, state: str,
 ) -> ActivityStoryStateMachine:
     # 同 _build_side_story：目录里只放本路线独有的三张图（标题 / 票券徽章 /
     # 免费的标记），主线那一整套从兄弟目录 templates/story 复用。
-    return build_activity_story_machine(template_root / "activity_story", state, content_pixels=content_pixels)
+    return build_activity_story_machine(template_root / "activity_story", state)
 
 
 def _build_blacksmith(
@@ -361,15 +360,9 @@ def _blacksmith_runner_options(
     return {"duration_seconds": seconds}
 
 
-def _build_hero_synthesis(
-    template_root: Path, state: str, *, content_pixels: bool = False,
-) -> HeroSynthStateMachine:
+def _build_hero_synthesis(template_root: Path, state: str) -> HeroSynthStateMachine:
     """两端使用同一英雄状态机和共享视觉观察。"""
-    return HeroSynthStateMachine(
-        build_hero_templates(template_root),
-        initial_state=HeroSynthState(state),
-        content_pixels=content_pixels,
-    )
+    return HeroSynthStateMachine(build_hero_templates(template_root), initial_state=HeroSynthState(state))
 
 
 def _build_shop_refresh(template_root: Path, state: str) -> ShopRefreshStateMachine:
@@ -815,7 +808,6 @@ MODE_SPECS = {
         default_state=StoryState.STAGE.value,
         states=frozenset(state.value for state in StoryState),
         build_machine=_build_story,
-        build_content_machine=partial(_build_story, content_pixels=True),
         runner_type=StoryRunner,
         # 主线自动推进；999 是保护上限而非业务目标。
         # 体力预算及无法继续的关卡结论由路线自身判据处理。
@@ -1027,7 +1019,6 @@ MODE_SPECS = {
         # 复用主线状态集；地图及场景位置按当前画面识别。
         states=frozenset(state.value for state in StoryState),
         build_machine=_build_side_story,
-        build_content_machine=partial(_build_side_story, content_pixels=True),
         runner_type=SideStoryRunner,
         # 自动推进本期关卡；99 是保护上限，真实终点由支线路线证据判定。
         default_cycles=99,
@@ -1112,7 +1103,7 @@ MODE_SPECS = {
         default_state=HeroSynthState.HERO_LIST.value,
         states=frozenset(state.value for state in HeroSynthState),
         build_machine=_build_hero_synthesis,
-        build_content_machine=partial(_build_hero_synthesis, content_pixels=True),
+        build_content_machine=_build_hero_synthesis,
         runner_type=HeroSynthRunner,
         # 传送奖励属于不可逆交易回执；同外观的公共奖励守卫必须让路线先核验。
         # 共享关闭控件标定中心(960,843)。
@@ -1204,7 +1195,6 @@ MODE_SPECS = {
         # 独有页面（观看故事页）不占新状态 —— 它每帧靠画面现判。
         states=frozenset(state.value for state in StoryState),
         build_machine=_build_activity_story,
-        build_content_machine=partial(_build_activity_story, content_pixels=True),
         runner_type=ActivityStoryRunner,
         # 「一次把本期看完」⇒ 没有「看几遍」的概念，次数不给用户选。
         # 99 只是兜底上限；真实终点是右下角按钮**不再消耗票**，那一步抛

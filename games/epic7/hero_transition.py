@@ -7,8 +7,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.frame_geometry import (
-    REFERENCE_SIZE,
-    render_roi_for_legacy_region,
+    require_render_frame,
 )
 
 
@@ -50,13 +49,14 @@ class CardSwitchMotionObserver:
     departure_difference: float = 6.0
     settle_difference: float = 2.5
     required_settle_frames: int = 1
-    content_pixels: bool = False
+    content_pixels: bool = True
 
     # 只观察右侧卡片主体，避开立绘边缘、顶部空白与滚动条。
-    # 原图 x=1615..1899, y=275..912；旧画布高度偏移 52。
-    _LIST_ZONE = (1615, 327, 285, 638)
+    _LIST_ZONE = (1615, 275, 285, 638)
 
     def __post_init__(self) -> None:
+        if self.content_pixels is not True:
+            raise ValueError("hero motion requires original game pixels")
         self.phase = MotionPhase.WAITING_DEPARTURE
         self.accumulated_shift = 0.0
         self.settle_frames = 0
@@ -71,22 +71,8 @@ class CardSwitchMotionObserver:
         self._peak_score = -1.0
 
     def _gray(self, screen: np.ndarray) -> np.ndarray:
-        if self.content_pixels:
-            # Keep the original measurement window (including its blank right
-            # edge) without constructing a padded frame.
-            window = render_roi_for_legacy_region(screen, self._LIST_ZONE)
-            if window is None:
-                raise ValueError("hero card list is outside game content")
-            return self._blur_gray(window.pixels)
+        require_render_frame(screen)
         x, y, w, h = self._LIST_ZONE
-        scale_x = screen.shape[1] / REFERENCE_SIZE[0]
-        scale_y = screen.shape[0] / REFERENCE_SIZE[1]
-        x, y, w, h = (
-            round(x * scale_x),
-            round(y * scale_y),
-            round(w * scale_x),
-            round(h * scale_y),
-        )
         return self._blur_gray(screen[y : y + h, x : x + w])
 
     @staticmethod

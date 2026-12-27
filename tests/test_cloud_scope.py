@@ -145,6 +145,14 @@ def test_arena_and_lobby_include_actual_failure():
      {"arena_original_contracts", "arena_runner", "arena_resume"}),
     ("tests/fixtures/epic7_world_boss/original_expectations.json",
      {"world_boss_content_team", "world_boss_evidence", "world_boss_runner"}),
+    ("tests/fixtures/epic7_navigation/home_return_original_expectations.json",
+     {"home_return_original_contracts"}),
+    ("tests/fixtures/epic7_hero/native_gate_expectations.json",
+     {"hero_synthesis"}),
+    ("tests/fixtures/epic7_hero/fixture_provenance.json",
+     {"hero_fixture_provenance"}),
+    ("tests/fixtures/epic7_side_story/original_period_expectations.json",
+     {"epic7_side_story", "side_activity_story_original"}),
     ("tests/fixtures/epic7_moonlight_theater/original_expectations.json",
      {"moonlight_original_contracts"}),
     ("tests/fixtures/epic7_navigation/original_expectations.json",
@@ -536,3 +544,24 @@ def test_cnb_release_mirror_selects_executable_node_regression(path):
     picked, _, warnings = scope.check.plan_tests([path], scope._suite())
     assert "test_cnb_release_mirror.py" in picked
     assert not warnings
+
+
+@pytest.mark.parametrize("path", sorted(scope.check.HERO_PROVENANCE_FIXTURES))
+def test_hero_real_and_derived_source_pairs_select_provenance_contract(path):
+    result = scope.select([path])
+    assert "hero_fixture_provenance" in result.tests and not result.unknown
+    selected, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert "test_hero_fixture_provenance.py" in selected and not warnings
+
+
+@pytest.mark.parametrize("path", (
+    "tests/fixtures/epic7_arena/normal_battle_ready_live_20260826.png",
+    "tests/fixtures/epic7_navigation/lobby_animated_updated.png",
+    "tests/fixtures/epic7_story/complete_story_live_20261122.png",
+    "tests/fixtures/epic7_global/knights_growth_rank_live_20261030.png",
+))
+def test_home_return_contract_maps_actual_cross_route_sources(path):
+    result = scope.select([path])
+    assert "home_return_original_contracts" in result.tests and not result.unknown
+    selected, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert "test_home_return_original_contracts.py" in selected and not warnings

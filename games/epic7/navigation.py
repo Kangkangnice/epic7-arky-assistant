@@ -1404,7 +1404,6 @@ class Epic7Navigator:
             screen,
             self.templates.story_skip_confirm,
             self._story_thresholds["skip_confirm"],
-            content_render=screen,
         )
         if story_skip_confirm is not None:
             return PageObservation("story_skip_confirm", story_skip_confirm.score)
@@ -1412,7 +1411,6 @@ class Epic7Navigator:
             screen,
             self.templates.story_skip,
             self._story_thresholds["skip"],
-            content_render=screen,
         )
         if story_skip is not None:
             return PageObservation("story_playing", story_skip.score)
@@ -1593,7 +1591,6 @@ class Epic7Navigator:
             self.templates.story_ready,
             self.templates.story_ready_updated,
             self._story_thresholds["prepare_battle"],
-            content_render=screen,
         )
         if story:
             return PageObservation("story_ready", story.score)
@@ -1601,7 +1598,6 @@ class Epic7Navigator:
             screen,
             self.templates.story_watch,
             self._story_thresholds["watch_story"],
-            content_render=screen,
         )
         if story_watch:
             return PageObservation("story_ready", story_watch.score)
@@ -1670,7 +1666,6 @@ class Epic7Navigator:
                 screen,
                 self.templates.story_skip,
                 self._story_thresholds["skip"],
-                content_render=screen,
             )
             action = "skip-story-during-navigation"
         elif observation.name == "story_skip_confirm":
@@ -1678,7 +1673,6 @@ class Epic7Navigator:
                 screen,
                 self.templates.story_skip_confirm,
                 self._story_thresholds["skip_confirm"],
-                content_render=screen,
             )
             action = "confirm-story-skip-during-navigation"
         else:

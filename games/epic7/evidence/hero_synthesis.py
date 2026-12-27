@@ -6,34 +6,35 @@ template paths, search regions and thresholds that are likely to change with UI.
 
 from pathlib import Path
 
+from auto_game_unified.core.frame_geometry import RENDER_SIZE
 from auto_game_unified.core.visual_evidence import VisualKind
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 from ..template_paths import is_pc
 
 
-REFERENCE_SIZE = (1982, 1132)
+REFERENCE_SIZE = RENDER_SIZE
 # 刻印页箭头右侧的目标评级，复用 rating_sss 字形及其 0.90 阈值。
-IMPRINT_PREVIEW_SSS_REGION = (270, 402, 195, 125)
+IMPRINT_PREVIEW_SSS_REGION = (270, 350, 195, 125)
 IMPRINT_PREVIEW_SSS_SCALE = 1.10
 REGIONS = {
-    "filter_button": (1450, 160, 200, 60),
-    "filter_level_label": (600, 500, 200, 120),
-    "filter_attribute_label": (630, 250, 220, 90),
-    "filter_star3_selected": (1050, 590, 180, 90),
-    "filter_star3_unselected": (1050, 590, 180, 90),
-    "filter_sort_grade_selected": (1390, 245, 460, 85),
-    "filter_sort_grade_unselected": (1390, 245, 460, 85),
-    "auto_select_label": (780, 990, 260, 100),
-    "story_back": (0, 40, 120, 160),
-    "imprint_button": (1000, 900, 250, 200),
-    "rating_sss": (130, 435, 180, 130),
-    "sss_material": (1750, 350, 230, 650),
-    "sss_material_warning_title": (500, 420, 1000, 250),
-    "sss_material_warning_close": (700, 650, 550, 220),
-    "imprint_result_title": (650, 180, 700, 300),
-    "imprint_result_close": (650, 730, 700, 300),
-    "transmit_reward_title": (760, 220, 460, 170),
-    "transmit_reward_close": (760, 740, 460, 230),
+    "filter_button": (1450, 108, 200, 60),
+    "filter_level_label": (600, 448, 200, 120),
+    "filter_attribute_label": (630, 198, 220, 90),
+    "filter_star3_selected": (1050, 538, 180, 90),
+    "filter_star3_unselected": (1050, 538, 180, 90),
+    "filter_sort_grade_selected": (1390, 193, 460, 85),
+    "filter_sort_grade_unselected": (1390, 193, 460, 85),
+    "auto_select_label": (780, 938, 260, 100),
+    "story_back": (0, 0, 120, 148),
+    "imprint_button": (1000, 848, 250, 200),
+    "rating_sss": (130, 383, 180, 130),
+    "sss_material": (1750, 298, 170, 650),
+    "sss_material_warning_title": (500, 368, 1000, 250),
+    "sss_material_warning_close": (700, 598, 550, 220),
+    "imprint_result_title": (650, 128, 700, 300),
+    "imprint_result_close": (650, 678, 700, 300),
+    "transmit_reward_title": (760, 168, 460, 170),
+    "transmit_reward_close": (760, 688, 460, 230),
 }
 
 THRESHOLDS = {
@@ -57,7 +58,6 @@ THRESHOLDS = {
 }
 
 DEFAULT_THRESHOLD = 0.80
-FILTER_ATTRIBUTE_SMALL_THRESHOLD = 0.75
 
 _TEMPLATE_PATHS = {
     "filter_button": "hero/filter_button.png",
@@ -123,7 +123,7 @@ _REGION_FOR_TEMPLATE = {
 # PC 使用独立搜索区覆盖完整徽章；窄框裁切时标定仅 0.216（阈 0.90）。
 # 模拟器继续使用共享基线区域，见 test_hero_evidence.py。
 _PC_REGIONS = {
-    "rating_sss": (30, 380, 400, 250),
+    "rating_sss": (30, 328, 400, 250),
 }
 # 列表与刻印页评分使用同一 rating_sss 原子，按平台适用区域读取。
 

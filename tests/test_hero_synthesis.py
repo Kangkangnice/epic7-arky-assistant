@@ -1,6 +1,7 @@
 """英雄合成模式：页面判定、动作决策、安全护栏与完整流程测试。"""
 
 import ast
+import json
 import inspect
 import unittest
 from dataclasses import replace
@@ -11,9 +12,9 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 import pytest
-from auto_game_unified.core.frame_geometry import render_view
+from auto_game_unified.core.frame_geometry import require_render_frame
 from auto_game_unified.core.matcher import Match, find_template, load_template, matching_backend
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import Runtime as GameRuntime
 from auto_game_unified.core.supervisor import StableObservation
 from auto_game_unified.games.epic7.hero_synthesis import (
     FilterObservation,
@@ -51,6 +52,13 @@ NAV_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_navigation"
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
 
 
+def Runtime(capture, click, **kwargs):
+    """Use the production native capture/input contract for the existing fake callbacks."""
+    kwargs.setdefault("raw_landscape_capture", True)
+    kwargs.setdefault("landscape_input_is_content", True)
+    return GameRuntime(capture, click, **kwargs)
+
+
 def fixture(name: str):
     return cv2.cvtColor(
         cv2.imread(str(FIXTURES / f"{name}.png")), cv2.COLOR_BGR2RGB
@@ -85,7 +93,7 @@ def settled_next(m: HeroSynthStateMachine, screen):
 
 def test_transmit_reward_with_time_library_copy_closes_once_recognized():
     path = FIXTURES.parent / "epic7_hero_pc" / "transmit_reward_pc_live_20261203.png"
-    screen = load_template(str(path))
+    screen = load_template(str(path)).copy()
     # 专门验证未启用公共文字候选时的时间图书馆正文 OCR 分支。
     with matching_backend("emulator"):
         m = machine()
@@ -95,7 +103,7 @@ def test_transmit_reward_with_time_library_copy_closes_once_recognized():
         action = settled_next(m, screen)
         assert action is not None and action.name == "close_reward"
 
-        screen[365:470, 660:1350] = 0
+        screen[313:418, 660:1350] = 0
         assert not m._transmit_reward_present(screen)
 
 def imprint_one_remaining_after_add():
@@ -106,24 +114,21 @@ def imprint_one_remaining_after_add():
     screen[y : y + h, x : x + w] = added[y : y + h, x : x + w]
     x, y, w, h = HeroSynthStateMachine._IMPRINT_COST_ZONE
     screen[y : y + h, x : x + w] = added[y : y + h, x : x + w]
-    screen[530:650, 1370:1465] = 0
+    screen[478:598, 1370:1465] = 0
     return screen
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
-@pytest.mark.parametrize("raw", [False, True])
-def test_imprint_full_slots_stop_adding_even_if_up_remains(backend, raw):
+def test_imprint_full_slots_stop_adding_even_if_up_remains(backend):
     """用真实空槽、已入槽与仍有 Up 的画面构造六槽满页。"""
     screen = imprint_one_remaining_after_add()
     x, y, w, h = HeroSynthStateMachine._IMPRINT_SLOT_ZONES[0]
     filled = screen[y : y + h, x : x + w].copy()
     for x, y, w, h in HeroSynthStateMachine._IMPRINT_SLOT_ZONES[1:]:
         screen[y : y + h, x : x + w] = filled
-    if raw:
-        screen = render_view(screen)
     with matching_backend(backend):
         m = HeroSynthStateMachine(
-            build_hero_templates(resolve_template_dir(TEMPLATES, backend)), content_pixels=raw
+            build_hero_templates(resolve_template_dir(TEMPLATES, backend))
         )
         m.state = HeroSynthState.IMPRINT_ADD
         assert m._imprint_filled_slot_count(screen) == 6
@@ -135,15 +140,12 @@ def test_imprint_full_slots_stop_adding_even_if_up_remains(backend, raw):
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
-@pytest.mark.parametrize("raw", [False, True])
-def test_imprint_partial_slots_with_up_still_add_after_repeated_previews(backend, raw):
+def test_imprint_partial_slots_with_up_still_add_after_repeated_previews(backend):
     """相同帧的只读预览不能把未满、仍可加料的页面变成合成。"""
     screen = imprint_one_remaining_after_add()
-    if raw:
-        screen = render_view(screen)
     with matching_backend(backend):
         m = HeroSynthStateMachine(
-            build_hero_templates(resolve_template_dir(TEMPLATES, backend)), content_pixels=raw
+            build_hero_templates(resolve_template_dir(TEMPLATES, backend))
         )
         m.state = HeroSynthState.IMPRINT_ADD
         assert m._imprint_filled_slot_count(screen) == 1
@@ -154,8 +156,7 @@ def test_imprint_partial_slots_with_up_still_add_after_repeated_previews(backend
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
-@pytest.mark.parametrize("raw", [False, True])
-def test_real_imprint_preview_sss_badge_and_non_sss_negatives(backend, raw):
+def test_real_imprint_preview_sss_badge_and_non_sss_negatives(backend):
     """PC 实拍 SS→SSS、国服未达满级的真实预览，以及平移真实左侧 SS 徽记的构造反例。"""
     pc = load_template(str(FIXTURES.parent / "epic7_hero_pc" / "imprint_max_level_pc_live_20261108.png"))
     x, y, w, h = IMPRINT_PREVIEW_SSS_REGION
@@ -164,20 +165,17 @@ def test_real_imprint_preview_sss_badge_and_non_sss_negatives(backend, raw):
     ss_preview[y:y+h, x:x+w] = pc[y:y+h, x-216:x-216+w]
     with matching_backend(backend):
         m = HeroSynthStateMachine(
-            build_hero_templates(resolve_template_dir(TEMPLATES, backend)), content_pixels=raw
+            build_hero_templates(resolve_template_dir(TEMPLATES, backend))
         )
-        def transform(screen):
-            return render_view(screen) if raw else screen
-        assert m._imprint_preview_is_sss(transform(pc))
-        assert not m._imprint_preview_is_sss(transform(ss_preview))
+        assert m._imprint_preview_is_sss(pc)
+        assert not m._imprint_preview_is_sss(ss_preview)
         for name in ("imprint_added", "imprint_after_synth", "imprint_up_cards_no_sss",
                      "imprint_sss_material_behind_card_20261003"):
-            assert not m._imprint_preview_is_sss(transform(fixture(name)))
+            assert not m._imprint_preview_is_sss(fixture(name))
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
-@pytest.mark.parametrize("raw", [False, True])
-def test_imprint_target_sss_stops_adding_with_up_still_present(backend, raw):
+def test_imprint_target_sss_stops_adding_with_up_still_present(backend):
     """来自真实满预览的徽记叠到原有一槽/剩余 Up 夹具，验证业务护栏。"""
     screen = imprint_one_remaining_after_add()
     pc = load_template(str(FIXTURES.parent / "epic7_hero_pc" / "imprint_max_level_pc_live_20261108.png"))
@@ -186,12 +184,9 @@ def test_imprint_target_sss_stops_adding_with_up_still_present(backend, raw):
     fee_unreadable = screen.copy()
     x, y, w, h = HeroSynthStateMachine._IMPRINT_COST_ZONE
     fee_unreadable[y:y+h, x:x+w] = 0
-    if raw:
-        screen = render_view(screen)
-        fee_unreadable = render_view(fee_unreadable)
     with matching_backend(backend):
         m = HeroSynthStateMachine(
-            build_hero_templates(resolve_template_dir(TEMPLATES, backend)), content_pixels=raw
+            build_hero_templates(resolve_template_dir(TEMPLATES, backend))
         )
         m.state = HeroSynthState.IMPRINT_ADD
         assert m._imprint_preview_is_sss(screen)
@@ -208,15 +203,12 @@ def test_imprint_target_sss_stops_adding_with_up_still_present(backend, raw):
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
-@pytest.mark.parametrize("raw", [False, True])
-def test_imprint_material_scores_are_reused_within_one_decision(backend, raw):
+def test_imprint_material_scores_are_reused_within_one_decision(backend):
     """整页与每个 Up 行各评分一次；新帧重新评分。"""
     screen = fixture("imprint_up_cards_no_sss")
-    if raw:
-        screen = render_view(screen)
     with matching_backend(backend):
         m = HeroSynthStateMachine(
-            build_hero_templates(resolve_template_dir(TEMPLATES, backend)), content_pixels=raw
+            build_hero_templates(resolve_template_dir(TEMPLATES, backend))
         )
         m.state = HeroSynthState.IMPRINT_ADD
         rows = m._up_badge_rows(screen)
@@ -393,7 +385,7 @@ class CardSwitchMotionObserverTests(unittest.TestCase):
         animated = base.copy()
         # The prior entire-list window also contained this animated portrait edge.
         # The card-body crop must not observe changes outside its fixed bounds.
-        animated[327:965, 1450:1615] = 255 - animated[327:965, 1450:1615]
+        animated[275:913, 1450:1615] = 255 - animated[275:913, 1450:1615]
         observer = CardSwitchMotionObserver(base)
         for _ in range(6):
             self.assertFalse(observer.update(animated))
@@ -403,8 +395,8 @@ class CardSwitchMotionObserverTests(unittest.TestCase):
     def test_central_portrait_animation_is_outside_motion_roi(self):
         base = fixture("list_reddot")
         animated = base.copy()
-        animated[250:900, 650:1350] = np.roll(
-            animated[250:900, 650:1350], 20, axis=0
+        animated[198:848, 650:1350] = np.roll(
+            animated[198:848, 650:1350], 20, axis=0
         )
         observer = CardSwitchMotionObserver(base)
 
@@ -431,53 +423,68 @@ def test_card_switch_content_replays_same_observer_and_identity(backend):
     if backend == "pc_same_name":
         assert hero._hero_identity_fingerprint(base) == hero._hero_identity_fingerprint(changed)
         assert hero._is_max_rating(base) and not hero._is_max_rating(changed)
-    for next_frame in (changed, base):
-        expected = CardSwitchMotionObserver(base)
-        native = CardSwitchMotionObserver(render_view(base), content_pixels=True)
-        # 两次观察完整落点的回放；不是两次独立现场采样。
-        for index, frame in enumerate([next_frame] * 5):
-            assert native.update(render_view(frame)) == expected.update(frame)
-            if next_frame is changed and index == 1:
-                assert native.phase is MotionPhase.SETTLED
-        assert native.samples == expected.samples
-        assert native.phase is expected.phase
-        if next_frame is base:
-            assert native.phase is MotionPhase.WAITING_DEPARTURE
-        assert hero._hero_identity_fingerprint(
-            render_view(next_frame), content_pixels=True,
-        ) == hero._hero_identity_fingerprint(next_frame)
+    expected = json.loads((FIXTURES / "native_gate_expectations.json").read_text(encoding="utf-8"))
+    for label,next_frame in (("changed",changed),("same",base)):
+        native = CardSwitchMotionObserver(base)
+        want=expected[f"motion/{backend}/{label}"]
+        assert [native.update(next_frame) for _ in range(5)] == want["decisions"]
+        assert native.phase.value == want["phase"]
+        from dataclasses import asdict
+        from enum import Enum
+        for got,reference in zip(native.samples,want["samples"],strict=True):
+            values=asdict(got)
+            for key,val in values.items():
+                if isinstance(val,Enum):
+                    val=val.value
+                if isinstance(val,float):
+                    assert val == pytest.approx(reference[key],abs=1e-5)
+                else:
+                    assert val==reference[key]
+        assert hero._hero_identity_fingerprint(base) == want["identity_before"]
+        assert hero._hero_identity_fingerprint(next_frame) == want["identity_after"]
 
     with pytest.raises(ValueError, match="raw game RGB"):
-        native.update(base)
+        native.update(base[:-1])
 
 
 @pytest.mark.parametrize("bright_columns,expected", [(29, True), (30, False)])
 def test_hero_black_guard_content_preserves_boundary(bright_columns, expected):
-    from auto_game_unified.tests.legacy_frame_archive import embed_render_frame
-
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     frame[:, :bright_columns] = 32
-    legacy = HeroSynthRunner(machine(), Runtime(lambda: None, lambda *_: None))
     native = HeroSynthRunner(
         machine(), Runtime(lambda: None, lambda *_: None, raw_landscape_capture=True),
     )
-    assert legacy._is_black_screen(embed_render_frame(frame)) is expected
     assert native._is_black_screen(frame) is expected
+
+
+def test_hero_native_black_guard_exact_integer_boundaries():
+    runner=HeroSynthRunner(machine(),Runtime(lambda:None,lambda *_:None))
+    screen=np.full((1080,1920,3),8,dtype=np.uint8)
+    pixels=screen.reshape(-1,3)
+    pixels[:535680]=9
+    assert runner._is_black_screen(screen)
+    pixels[535680]=9
+    assert not runner._is_black_screen(screen)
+    screen[:]=0
+    pixels[:32108]=32
+    assert runner._is_black_screen(screen)
+    pixels[32108]=32
+    assert not runner._is_black_screen(screen)
 
 
 def test_card_switch_runner_uses_original_pixels_without_promoting_business_result():
     base = fixture("list_reddot")
     shifted = shifted_list(base, -16)
     logs = []
-    frames = iter(render_view(frame) for frame in [shifted] + [base.copy()] * 4)
+    frames = iter([shifted] + [base.copy()] * 4)
     runtime = Runtime(
         lambda: next(frames), lambda *_: pytest.fail("observer may not issue input"),
         emit=logs.append, raw_landscape_capture=True,
     )
     runner = HeroSynthRunner(machine(), runtime, sleep=lambda _: None)
-    runner.machine._last_screen = render_view(base)
+    runner.machine._last_screen = base
     runner._after_action_click(HeroAction(
-        "next_card_same", (1800, 591), transition_kind="card_change",
+        "next_card_same", (1800, 539), transition_kind="card_change",
         in_page_evidence=runner.machine._hero_identity_fingerprint(base),
     ))
     assert runner._card_switch_motion_confirmed
@@ -699,11 +706,7 @@ class CardSwitchRunnerTests(unittest.TestCase):
         runner.machine._last_screen = base
         runner._after_action_click(original)
 
-        with patch.object(runner.machine, "preview") as preview:
-            preview.return_value = (
-                None,
-                (HeroSynthState.HERO_LIST, 0),
-            )
+        with patch.object(runner.machine, "preview", wraps=runner.machine.preview) as preview:
             action = runner._stable_next_action(
                 fixture("list_no_reddot"), StableObservation(required=1)
             )
@@ -1140,7 +1143,7 @@ class TransmitTransactionTests(unittest.TestCase):
         m = machine(verify_filter=True)
         original = fixture("list_reddot")
         animated = original.copy()
-        animated[250:800, 1600:1900] = 255 - animated[250:800, 1600:1900]
+        animated[198:748, 1600:1900] = 255 - animated[198:748, 1600:1900]
         self.assertNotEqual(
             m._detail_fingerprint(original),
             m._detail_fingerprint(animated),
@@ -1473,27 +1476,23 @@ class FilterObservationTests(unittest.TestCase):
             m._observe_filter(fixture("filter_open_star3_unselected")),
         )
 
-    def test_scaled_selected_panel_preserves_selected_state(self):
+    def test_wrong_size_selected_panel_is_rejected(self):
         m = machine()
         screen = cv2.resize(
             fixture("filter_open"), (991, 566), interpolation=cv2.INTER_AREA
         )
-        self.assertIs(
-            FilterObservation.FILTER_OPEN_STAR3_SELECTED,
-            m._observe_filter(screen),
-        )
+        with self.assertRaises(ValueError):
+            m._observe_filter(screen)
 
-    def test_scaled_unselected_panel_preserves_unselected_state(self):
+    def test_wrong_size_unselected_panel_is_rejected(self):
         m = machine()
         screen = cv2.resize(
             fixture("filter_open_star3_unselected"),
             (991, 566),
             interpolation=cv2.INTER_AREA,
         )
-        self.assertIs(
-            FilterObservation.FILTER_OPEN_STAR3_UNSELECTED,
-            m._observe_filter(screen),
-        )
+        with self.assertRaises(ValueError):
+            m._observe_filter(screen)
 
     def test_panel_missing_either_permanent_anchor_is_unknown(self):
         m = machine()
@@ -1523,29 +1522,11 @@ class FilterObservationTests(unittest.TestCase):
         }
         self.assertEqual(expected, actual)
 
-    def test_only_scaled_filter_fixtures_are_classified_as_open_panel(self):
+    def test_wrong_size_filter_fixtures_are_rejected(self):
         m = machine()
-        open_observations = {
-            FilterObservation.FILTER_OPEN_STAR3_SELECTED,
-            FilterObservation.FILTER_OPEN_STAR3_UNSELECTED,
-        }
-        expected = {
-            "filter_open.png",
-            "filter_open_star3_unselected.png",
-            "filter_open_star3_grade_sort.png",
-            "filter_open_star3_unselected_grade_sort.png",
-        }
-        actual = {
-            path.name
-            for path in FIXTURES.glob("*.png")
-            if m._observe_filter(
-                cv2.resize(
-                    fixture(path.stem), (991, 566), interpolation=cv2.INTER_AREA
-                )
-            )
-            in open_observations
-        }
-        self.assertEqual(expected, actual)
+        for path in FIXTURES.glob("*.png"):
+            with self.subTest(name=path.name), self.assertRaises(ValueError):
+                m._observe_filter(cv2.resize(fixture(path.stem),(960,540),interpolation=cv2.INTER_AREA))
 
     def test_grade_sort_observation_distinguishes_other_desc_asc_and_unknown(self):
         m = machine()
@@ -1568,14 +1549,14 @@ class FilterObservationTests(unittest.TestCase):
             m._observe_grade_sort(fixture("filter_open_star3_unselected")),
         )
         asc = fixture("filter_open_star3_grade_sort").copy()
-        asc[260:304, 1708:1798] = asc[260:304, 1708:1798][:, ::-1]
+        asc[208:252, 1708:1798] = asc[208:252, 1708:1798][:, ::-1]
         self.assertIs(
             GradeSortObservation.GRADE_ASCENDING,
             m._observe_grade_sort(asc),
         )
         # 选中/未选模板都不命中时不得猜测为某种排序。
         unknown = fixture("filter_open_star3_grade_sort").copy()
-        unknown[270:310, 1420:1560] = 255
+        unknown[218:258, 1420:1560] = 255
         self.assertIs(
             GradeSortObservation.UNKNOWN,
             m._observe_grade_sort(unknown),
@@ -1632,8 +1613,8 @@ class HeroPageEvidenceTests(unittest.TestCase):
         """正文句抹掉后必须回到未识别，不得靠关闭控件单独判页。"""
         screen = load_template(
             str(FIXTURES.parent / "epic7_hero_pc" / "imprint_result_pc_live_20261210.png")
-        )
-        screen[395:465, 620:1320] = 0
+        ).copy()
+        screen[343:413, 620:1320] = 0
         m = machine(verify_filter=True)
 
         m.next_action(screen)
@@ -1702,28 +1683,29 @@ class HeroPageEvidenceTests(unittest.TestCase):
 class HeroListDecisionTests(unittest.TestCase):
     def test_red_dot_zone_matches_tight_user_marked_region(self):
         m = machine()
-        self.assertEqual((1030, 942, 32, 35), m._REDDOT_ZONE)
+        self.assertEqual((1030, 890, 32, 35), m._REDDOT_ZONE)
 
     def test_red_dot_ignores_unrelated_orange_pixels_in_navigation_screens(self):
         m = machine()
-        for name in ("lobby", "story_stage"):
+        for path in (NAV_FIXTURES / "lobby_animated_updated.png",
+                     FIXTURES.parent / "epic7_story/stage_battle_ready_updated.png"):
             screen = cv2.cvtColor(
-                cv2.imread(str(NAV_FIXTURES / f"{name}.png")), cv2.COLOR_BGR2RGB
+                cv2.imread(str(path)), cv2.COLOR_BGR2RGB
             )
-            self.assertFalse(m._red_dot_present(screen), name)
+            self.assertFalse(m._red_dot_present(screen), path.name)
 
     def test_red_dot_survives_brown_character_background(self):
         m = machine()
-        screen = np.zeros((1132, 1982, 3), dtype=np.uint8)
-        screen[942:977, 1030:1062] = (116, 92, 72)
-        cv2.circle(screen, (1047, 959), 9, (219, 85, 11), -1)
+        screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        screen[890:925, 1030:1062] = (116, 92, 72)
+        cv2.circle(screen, (1047, 907), 9, (219, 85, 11), -1)
         self.assertTrue(m._red_dot_present(screen))
 
     def test_list_first_visit_opens_filter(self):
         m = machine()
         action = m.next_action(fixture("list_reddot"))
         self.assertEqual("open_filter", action.name)
-        self.assertEqual((1540, 191), action.point)
+        self.assertEqual((1540, 139), action.point)
         self.assertTrue(action.reason.startswith("英雄信息页已确认，打开三星筛选；"))
         self.assertIn("级别=", action.reason)
         self.assertIn("属性=", action.reason)
@@ -1733,14 +1715,14 @@ class HeroListDecisionTests(unittest.TestCase):
         action = m.next_action(fixture("list_reddot"))
         self.assertEqual("open_imprint", action.name)
         self.assertLess(abs(action.point[0] - 1098), 8)
-        self.assertLess(abs(action.point[1] - 995), 8)
+        self.assertLess(abs(action.point[1] - 943), 8)
         self.assertIs(m.state, HeroSynthState.HERO_LIST)
 
     def test_list_no_reddot_advances(self):
         m = machine(verify_filter=True)
         action = settled_next(m, fixture("list_no_reddot"))
         self.assertTrue(action.name.startswith("next_card"))
-        self.assertEqual((1800, 591), action.point)
+        self.assertEqual((1800, 539), action.point)
 
     def test_adjacent_same_name_sss_then_no_dot_opens_transmit(self):
         """同名 3S 本体后的无红点副本必须走传送，而非普通跳过。"""
@@ -1774,7 +1756,7 @@ class HeroListDecisionTests(unittest.TestCase):
     def test_list_no_reddot_with_live_button_score_advances(self):
         """模拟器按钮轻微变体得分 0.537 时仍应按无红点卡跳过。"""
         m = machine(verify_filter=True)
-        low_score = Match(center=(1098, 995), score=0.537)
+        low_score = Match(center=(1098, 943), score=0.537)
         with patch.object(m, "_locate_button", return_value=low_score):
             action = m.next_action(fixture("list_no_reddot"))
         self.assertTrue(action.name.startswith("next_card"))
@@ -1835,7 +1817,7 @@ class HeroListDecisionTests(unittest.TestCase):
     def test_end_of_cards_completes_cycle(self):
         m = machine(verify_filter=True)
         first = fixture("list_end_of_cards").copy()
-        first[350:650, 150:700] = 0
+        first[298:598, 150:700] = 0
         self.assertIsNone(m.next_action(first))
         self.assertIsNone(m.next_action(fixture("list_end_of_cards")))
         self.assertEqual(0, m.completed_cycles)
@@ -2090,7 +2072,7 @@ class HeroListTransitionTests(unittest.TestCase):
     def test_open_imprint_retry_identity_ignores_list_animation(self):
         original = fixture("list_reddot")
         animated = original.copy()
-        animated[250:800, 1600:1900] = 255 - animated[250:800, 1600:1900]
+        animated[198:748, 1600:1900] = 255 - animated[198:748, 1600:1900]
         m = machine(verify_filter=True)
 
         first = m.next_action(original)
@@ -2163,8 +2145,8 @@ class FilterDecisionTests(unittest.TestCase):
 
     def test_equipment_subtab_switches_to_hero_info_before_filtering(self):
         screen = fixture("list_unfiltered").copy()
-        info = (0, 150, 127, 105)
-        equip = (0, 255, 127, 105)
+        info = HeroSynthStateMachine._HERO_INFO_TAB_ZONE
+        equip = HeroSynthStateMachine._EQUIPMENT_TAB_ZONE
         ix, iy, iw, ih = info
         ex, ey, ew, eh = equip
         info_pixels = screen[iy : iy + ih, ix : ix + iw].copy()
@@ -2182,7 +2164,7 @@ class FilterDecisionTests(unittest.TestCase):
         action = machine().next_action(screen)
 
         self.assertEqual("select_hero_info_tab", action.name)
-        self.assertEqual((65, 200), action.point)
+        self.assertEqual((65, 148), action.point)
         self.assertEqual("英雄装备页", action.source_page)
         self.assertEqual(("英雄列表",), action.target_pages)
 
@@ -2201,7 +2183,7 @@ class FilterDecisionTests(unittest.TestCase):
         m = machine()
         action = m.next_action(fixture("filter_open"))
         self.assertEqual("select_grade_sort", action.name)
-        self.assertEqual((1600, 292), action.point)
+        self.assertEqual((1600, 240), action.point)
         self.assertIn("排序=other", action.reason)
         self.assertFalse(m.filter_verified)
 
@@ -2209,7 +2191,7 @@ class FilterDecisionTests(unittest.TestCase):
         m = machine()
         action = m.next_action(fixture("filter_open_star3_grade_sort"))
         self.assertEqual("close_filter", action.name)
-        self.assertEqual((1540, 191), action.point)
+        self.assertEqual((1540, 139), action.point)
         self.assertIn("排序=grade_descending", action.reason)
         self.assertFalse(m.filter_verified)
 
@@ -2217,7 +2199,7 @@ class FilterDecisionTests(unittest.TestCase):
         m = machine()
         action = m.next_action(fixture("filter_open_star3_unselected"))
         self.assertEqual("select_star3", action.name)
-        self.assertEqual((1110, 636), action.point)
+        self.assertEqual((1110, 584), action.point)
         self.assertFalse(m.filter_verified)
 
     def test_grade_sort_unselected_panel_selects_star3_first(self):
@@ -2232,36 +2214,34 @@ class FilterDecisionTests(unittest.TestCase):
     def test_grade_sort_ascending_clicks_desc_direction(self):
         m = machine()
         screen = fixture("filter_open_star3_grade_sort").copy()
-        screen[260:304, 1708:1798] = screen[260:304, 1708:1798][:, ::-1]
+        screen[208:252, 1708:1798] = screen[208:252, 1708:1798][:, ::-1]
         action = m.next_action(screen)
         self.assertEqual("set_grade_sort_desc", action.name)
-        self.assertEqual((1777, 283), action.point)
+        self.assertEqual((1777, 231), action.point)
         self.assertIn("排序=grade_ascending", action.reason)
         self.assertFalse(m.filter_verified)
 
     def test_grade_sort_unknown_panel_waits_without_action(self):
         m = machine()
         screen = fixture("filter_open_star3_grade_sort").copy()
-        screen[270:310, 1420:1560] = 255
+        screen[218:258, 1420:1560] = 255
         self.assertIsNone(m.next_action(screen))
         self.assertFalse(m.filter_verified)
 
-    def test_grade_sort_points_follow_template_match_when_scaled(self):
+    def test_grade_sort_rejects_non_native_frame_before_click(self):
         m = machine()
         scaled = cv2.resize(
             fixture("filter_open"), (991, 566), interpolation=cv2.INTER_AREA
         )
-        action = m.next_action(scaled)
-        self.assertEqual("select_grade_sort", action.name)
-        self.assertEqual((800, 146), action.point)
+        with self.assertRaises(ValueError):
+            m.next_action(scaled)
 
         m_asc = machine()
         asc = fixture("filter_open_star3_grade_sort").copy()
-        asc[260:304, 1708:1798] = asc[260:304, 1708:1798][:, ::-1]
+        asc[208:252, 1708:1798] = asc[208:252, 1708:1798][:, ::-1]
         scaled_asc = cv2.resize(asc, (991, 566), interpolation=cv2.INTER_AREA)
-        action_asc = m_asc.next_action(scaled_asc)
-        self.assertEqual("set_grade_sort_desc", action_asc.name)
-        self.assertEqual((889, 141), action_asc.point)
+        with self.assertRaises(ValueError):
+            m_asc.next_action(scaled_asc)
 
     def test_open_filter_keeps_same_action_when_click_is_swallowed(self):
         m = machine()
@@ -2350,7 +2330,7 @@ class ImprintDecisionTests(unittest.TestCase):
         m.state = HeroSynthState.IMPRINT_ADD
         screen = fixture("imprint_added")
         waiting = np.zeros_like(screen)
-        waiting[:150, :125] = screen[:150, :125]
+        waiting[:98, :125] = screen[:98, :125]
         self.assertIsNotNone(m._back_point(waiting))
 
         self.assertIsNone(m.next_action(waiting))
@@ -2365,7 +2345,7 @@ class ImprintDecisionTests(unittest.TestCase):
         m.state = HeroSynthState.IMPRINT_ADD
         screen = fixture("imprint_added")
         waiting = np.zeros_like(screen)
-        waiting[:150, :125] = screen[:150, :125]
+        waiting[:98, :125] = screen[:98, :125]
 
         for interruption in (np.zeros_like(screen), screen):
             with self.subTest(back_visible=m._back_point(interruption) is not None):
@@ -2381,7 +2361,7 @@ class ImprintDecisionTests(unittest.TestCase):
         screen = fixture("imprint_added")
         unready = np.full_like(screen, 30)
         waiting = unready.copy()
-        waiting[:150, :125] = screen[:150, :125]
+        waiting[:98, :125] = screen[:98, :125]
         transmitting = waiting.copy()
         x, y, w, h = machine()._region("auto_select_label")
         transmitting[y:y + h, x:x + w] = fixture("transmit_confirm")[y:y + h, x:x + w]
@@ -2503,7 +2483,7 @@ class ImprintDecisionTests(unittest.TestCase):
         m = machine()
         m.state = HeroSynthState.IMPRINT_ADD
         screen = fixture("imprint_up_cards_no_sss").copy()
-        screen[390:990, 1370:1982] = 0
+        screen[338:938, 1370:1920] = 0
 
         for _ in range(4):
             self.assertIsNone(m.next_action(screen))
@@ -2705,7 +2685,7 @@ class ImprintDecisionTests(unittest.TestCase):
         )
         action = m.next_action(fixture("list_reddot"))
         self.assertEqual("open_transmit_for_current_card", action.name)
-        self.assertEqual((1735, 1060), action.point)
+        self.assertEqual((1735, 1008), action.point)
 
     def test_pending_transmit_uses_continuous_return_when_identity_differs(self):
         m = machine(verify_filter=True)
@@ -2766,7 +2746,7 @@ class ImprintDecisionTests(unittest.TestCase):
         action = m.next_action(fixture("imprint_up_cards_no_sss"))
         self.assertTrue(action.name.startswith("add_material"))
         self.assertEqual(1710, action.point[0])
-        self.assertLess(abs(action.point[1] - 451), 15)
+        self.assertLess(abs(action.point[1] - 399), 15)
 
     def test_normal_synthesis_actions_publish_transition_contracts(self):
         cases = (
@@ -2821,7 +2801,7 @@ class ImprintDecisionTests(unittest.TestCase):
         self.assertIsNone(m.next_action(fixture("imprint_added")))
         action = m.next_action(fixture("imprint_added"))
         self.assertEqual("start_synthesis", action.name)
-        self.assertEqual((1149, 1078), action.point)
+        self.assertEqual((1149, 1026), action.point)
         self.assertIs(m.state, HeroSynthState.IMPRINT_ADD)
 
     def test_start_synthesis_retries_while_ready_material_page_remains(self):
@@ -2894,7 +2874,7 @@ class ImprintDecisionTests(unittest.TestCase):
         action = m.next_action(fixture("imprint_after_synth"))
         self.assertEqual("back_to_list", action.name)
         self.assertLess(abs(action.point[0] - 30), 20)
-        self.assertLess(abs(action.point[1] - 92), 20)
+        self.assertLess(abs(action.point[1] - 40), 20)
         self.assertIs(m.state, HeroSynthState.IMPRINT_REWARD)
 
     def test_back_to_list_retries_until_hero_list_evidence_appears(self):
@@ -2934,8 +2914,8 @@ class ImprintDecisionTests(unittest.TestCase):
         m = machine()
         m.state = HeroSynthState.IMPRINT_CONFIRM
         screen = fixture("imprint_result_popup").copy()
-        screen[180:480, 650:1350] = 0
-        screen[1020:1110, 900:1400] = fixture("imprint_added")[1020:1110, 900:1400]
+        screen[128:428, 650:1350] = 0
+        screen[968:1058, 900:1400] = fixture("imprint_added")[968:1058, 900:1400]
         with self.assertRaises(UnrecognizedScreen):
             m.next_action(screen)
 
@@ -2944,7 +2924,7 @@ class ImprintDecisionTests(unittest.TestCase):
         action = m.next_action(fixture("synth_confirm"))
         self.assertEqual("confirm_synthesis", action.name)
         self.assertLess(abs(action.point[0] - 1121), 15)
-        self.assertLess(abs(action.point[1] - 775), 20)
+        self.assertLess(abs(action.point[1] - 723), 20)
         self.assertIs(m.state, HeroSynthState.IMPRINT_CONFIRM)
 
     def test_imprint_result_popup_closes_before_returning_to_list(self):
@@ -2953,13 +2933,13 @@ class ImprintDecisionTests(unittest.TestCase):
         action = m.next_action(fixture("imprint_result_popup"))
         self.assertEqual("close_imprint_result", action.name)
         self.assertLess(abs(action.point[0] - 991), 20)
-        self.assertLess(abs(action.point[1] - 850), 20)
+        self.assertLess(abs(action.point[1] - 798), 20)
         self.assertIs(m.state, HeroSynthState.IMPRINT_REWARD)
 
     def test_blue_band_without_gold_is_not_confirm(self):
         """只有蓝色带（如列表动画误现）而无金色取消带时不得当作确认弹窗。"""
         img = cv2.imread(str(FIXTURES / "list_reddot.png"))
-        img[760:790, 980:1262] = (255, 110, 50)  # BGR 蓝
+        img[708:738, 980:1262] = (255, 110, 50)  # BGR 蓝
         m = machine(verify_filter=True)
         action = m.next_action(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
         self.assertEqual("open_imprint", action.name)
@@ -2985,19 +2965,19 @@ class TransmitDecisionTests(unittest.TestCase):
         card = m._transmit_target_card(fixture("transmit_select"))
         self.assertIsNotNone(card)
         _, y, _ = card
-        self.assertGreaterEqual(y, 460)
-        self.assertLessEqual(y, 520)
-        self.assertNotEqual(393, y)
+        self.assertGreaterEqual(y, 408)
+        self.assertLessEqual(y, 468)
+        self.assertNotEqual(341, y)
 
     def test_transmit_refuses_highlighted_sss_card_when_grid_is_empty(self):
         screen = fixture("transmit_select")
         # 右侧第二格是空槽；用它覆盖第一格，构造“尚未选入材料”的画面。
-        screen[370:490, 110:530] = screen[370:490, 530:950]
+        screen[318:438, 110:530] = screen[318:438, 530:950]
         sss = cv2.imread(
             str(TEMPLATES / "hero" / "sss_material.png"), cv2.IMREAD_COLOR
         )
         sss = cv2.cvtColor(sss, cv2.COLOR_BGR2RGB)
-        screen[480:518, 1750:1814] = sss
+        screen[428:466, 1750:1814] = sss
         m = machine()
         m.transmit_phase = TransmitPhase.OPENING
         m.transmit_target_observation = "saved-card"
@@ -3014,7 +2994,7 @@ class TransmitDecisionTests(unittest.TestCase):
         m.transmit_continuity_intact = True
         action = m.next_action(fixture("transmit_select"))
         self.assertEqual("start_transmit", action.name)
-        self.assertEqual((1203, 1057), action.point)
+        self.assertEqual((1203, 1005), action.point)
 
     def test_filled_transmit_grid_ignores_next_highlighted_sss_card(self):
         """选中目标后高亮跳到下一张 SSS 时，必须继续传送已入格副本。"""
@@ -3045,7 +3025,7 @@ class TransmitDecisionTests(unittest.TestCase):
         m.transmit_continuity_intact = True
         action = m.next_action(fixture("transmit_selected"))
         self.assertEqual("start_transmit", action.name)
-        self.assertEqual((1203, 1057), action.point)
+        self.assertEqual((1203, 1005), action.point)
 
     def test_transmit_confirm_popup_clicked(self):
         m = machine()
@@ -3082,7 +3062,7 @@ class TransmitDecisionTests(unittest.TestCase):
         m.transmit_target_observation = "saved-card"
         action = m.next_action(fixture("reward_popup"))
         self.assertEqual("close_reward", action.name)
-        self.assertEqual((960, 843), action.point)
+        self.assertEqual((960, 791), action.point)
         self.assertIs(m.state, HeroSynthState.TRANSMIT_RETURNING)
 
     def test_transmit_reward_returns_to_list_instead_of_transmitting_again(self):
@@ -3221,8 +3201,8 @@ class GuardTests(unittest.TestCase):
     def test_hero_identity_ignores_animation_to_the_right_of_name(self):
         original = fixture("list_no_reddot")
         animated = original.copy()
-        animated[165:310, 425:575] = np.roll(
-            animated[165:310, 425:575], 24, axis=0
+        animated[113:258, 425:575] = np.roll(
+            animated[113:258, 425:575], 24, axis=0
         )
         m = machine(verify_filter=True)
 
@@ -3249,8 +3229,8 @@ class GuardTests(unittest.TestCase):
         m = machine(verify_filter=True)
         screen = fixture("list_reddot")
         animated = screen.copy()
-        animated[350:650, 150:700] = cv2.GaussianBlur(
-            animated[350:650, 150:700], (3, 3), 0
+        animated[298:598, 150:700] = cv2.GaussianBlur(
+            animated[298:598, 150:700], (3, 3), 0
         )
         self.assertEqual(
             m._detail_fingerprint(screen),
@@ -3266,18 +3246,16 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(0, m.completed_cycles)
         self.assertTrue(m.filter_verified)
 
-    def test_scaled_window_keeps_actions_and_points(self):
+    def test_wrong_size_window_never_produces_actions(self):
         m = machine(verify_filter=True)
         scaled = cv2.resize(
             fixture("list_reddot"), (991, 566), interpolation=cv2.INTER_AREA
         )
-        action = m.next_action(scaled)
-        self.assertEqual("open_imprint", action.name)
-        self.assertEqual((549, 498), action.point)
+        with self.assertRaises(ValueError):
+            m.next_action(scaled)
         m2 = machine()
-        action2 = m2.next_action(scaled)
-        self.assertEqual("open_filter", action2.name)
-        self.assertEqual((770, 96), action2.point)
+        with self.assertRaises(ValueError):
+            m2.next_action(scaled)
 
     def test_every_hero_action_construction_declares_its_transition_contract(self):
         """每个 HeroAction 构造点须声明来源与目标页；静态检查覆盖夹具无法触达的内部上下文。"""
@@ -3410,7 +3388,7 @@ class NavigationTests(unittest.TestCase):
 
     def test_lobby_stays_lobby(self):
         lobby = cv2.cvtColor(
-            cv2.imread(str(NAV_FIXTURES / "lobby.png")), cv2.COLOR_BGR2RGB
+            cv2.imread(str(NAV_FIXTURES / "lobby_animated_updated.png")), cv2.COLOR_BGR2RGB
         )
         observation = self.navigator().observe(lobby)
         self.assertEqual("lobby", observation.name)
@@ -3513,7 +3491,7 @@ class RunnerFlowTests(unittest.TestCase):
         m = machine()
         m.state = HeroSynthState.IMPRINT_ADD
         screen = fixture("imprint_up_cards_no_sss").copy()
-        screen[390:990, 1370:1465] = 0
+        screen[338:938, 1370:1465] = 0
         x, y, w, h = m._UP_STRIP_ZONE
         screen[y : y + h, x : x + w] = 0
         m._last_screen = screen
@@ -3701,7 +3679,8 @@ class RunnerFlowTests(unittest.TestCase):
         actions = [
             HeroAction(
                 f"next_card_{index}",
-                (1800, 591),
+                (1800, 539),
+                content_pixels=True,
                 source_page="英雄列表",
                 target_pages=("英雄列表",),
                 in_page_evidence=f"hero-{index}",
@@ -4131,10 +4110,10 @@ class RunnerFlowTests(unittest.TestCase):
         """持续变化的未识别画面（如带动画的列表）不能无限等待。"""
         import itertools
 
-        nav = ROOT / "tests" / "fixtures" / "epic7_navigation"
         screens = itertools.cycle(
-            cv2.cvtColor(cv2.imread(str(nav / name)), cv2.COLOR_BGR2RGB)
-            for name in ("lobby.png", "story_stage.png")
+            cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+            for path in (NAV_FIXTURES / "lobby_animated_updated.png",
+                         FIXTURES.parent / "epic7_story/stage_battle_ready_updated.png")
         )
         clock = itertools.count(1, 10)  # 每次 now() 前进 10 秒
         machine_ = HeroSynthStateMachine(build_hero_templates(TEMPLATES))
@@ -4160,10 +4139,12 @@ class BlackScreenTests(unittest.TestCase):
             sleep=(clock.sleep if clock is not None else (lambda _: None)),
         )
 
-    def test_simulator_black_classifier_ignores_legacy_top_padding(self):
+    def test_native_black_classifier_and_invalid_dimensions(self):
         runner = self.runner()
-        black = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        black = np.zeros((1080, 1920, 3), dtype=np.uint8)
         self.assertTrue(runner._is_black_screen(black))
+        with self.assertRaises(ValueError):
+            runner._is_black_screen(np.zeros((1132,1982,3),dtype=np.uint8))
 
     def test_every_recorded_hero_fixture_is_not_black(self):
         runner = self.runner()
@@ -4172,7 +4153,7 @@ class BlackScreenTests(unittest.TestCase):
 
     def test_black_screen_stops_at_sixty_seconds_without_input_or_recovery(self):
         clock = FakeClock()
-        black = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        black = np.zeros((1080, 1920, 3), dtype=np.uint8)
         clicks = []
         wakes = []
         logs = []
@@ -4200,7 +4181,7 @@ class BlackScreenTests(unittest.TestCase):
 
     def test_recovered_black_time_does_not_trigger_filter_retry(self):
         clock = FakeClock()
-        black = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        black = np.zeros((1080, 1920, 3), dtype=np.uint8)
         screens = iter(
             [fixture("filter_open")] * 2
             + [black] * 10
@@ -4243,7 +4224,9 @@ PC_HERO_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_hero_pc"
 def live_fixture(path: Path):
     raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
     assert raw is not None, f"读不到现场帧 {path}"
-    return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)[:1132, :1982]
+    frame = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
+    require_render_frame(frame)
+    return frame
 
 
 class PcVisibleRatingTests(unittest.TestCase):
@@ -4294,18 +4277,28 @@ class PcVisibleRatingTests(unittest.TestCase):
     ("epic7_hero_pc", "imprint_result_pc_live_20261210"),
 ])
 def test_original_hero_archives_keep_irreversible_gate_evidence(backend, album, name):
-    frame = load_template(str(FIXTURES.parent / album / (name + ".png")))
-    raw = render_view(frame)
+    frame = cv2.cvtColor(cv2.imread(str(FIXTURES.parent / album / (name + ".png"))),cv2.COLOR_BGR2RGB)
+    require_render_frame(frame)
+    from enum import Enum
+    from hashlib import sha256
+
+    expected = json.loads((FIXTURES / "native_gate_expectations.json").read_text(encoding="utf-8"))[f"{backend}/{album}/{name}"]
+    assert sha256(frame.tobytes()).hexdigest() == expected["sha256_pixels"]
+    def normal(value):
+        if isinstance(value,Enum):
+            return value.value
+        if isinstance(value,(list,tuple)):
+            return [normal(x) for x in value]
+        return value
     with matching_backend(backend):
-        legacy = machine()
-        native = HeroSynthStateMachine(legacy.templates, content_pixels=True)
+        native = machine()
         for method in (
             "_classify_current_hero", "_star_grade", "_observe_filter", "_observe_grade_sort",
             "_classify_material_page", "_ordinary_up_rows", "_imprint_filled_slot_count",
             "_transmit_target_card", "_confirm_button", "_transmit_reward_present",
             "_imprint_result_present", "_detail_fingerprint",
         ):
-            assert getattr(native, method)(raw) == getattr(legacy, method)(frame), method
+            assert normal(getattr(native, method)(frame)) == expected[method], method
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
@@ -4315,7 +4308,7 @@ def test_original_hero_sss_material_is_not_clicked(backend):
         native = HeroSynthStateMachine(machine().templates, content_pixels=True)
         native.state = HeroSynthState.IMPRINT_ADD
         native._active_card_observation = "same-card"
-        action = native.next_action(render_view(frame))
+        action = native.next_action(frame)
     assert action is not None
     assert action.name == "abort_imprint_to_transmit"
     assert native.state is HeroSynthState.IMPRINT_ABORTING
@@ -4341,9 +4334,8 @@ def test_transmit_grid_filled_without_target_highlight_reaches_transmit():
 
 
 @pytest.mark.parametrize(("backend", "overseas"), [("pc", False), ("emulator", True)])
-@pytest.mark.parametrize("content_pixels", [False, True])
-def test_transmit_receipt_uses_shared_text_only_for_complete_receipt(backend, overseas, content_pixels):
-    """复用真实 PC 传送回执，验证双端文字域、原图/旧画布与相邻覆盖层。"""
+def test_transmit_receipt_uses_shared_text_only_for_complete_receipt(backend, overseas):
+    """复用真实 PC 传送回执，验证原图双端文字域与相邻覆盖层。"""
     from auto_game_unified.core.matcher import configure_overseas_text, overseas_text_scope
 
     frames = [
@@ -4353,11 +4345,9 @@ def test_transmit_receipt_uses_shared_text_only_for_complete_receipt(backend, ov
         fixture("transmit_confirm"),
         load_template(str(PC_HERO_FIXTURES / "imprint_result_pc_live_20261210.png")),
     ]
-    if content_pixels:
-        frames = [render_view(frame) for frame in frames]
     with matching_backend(backend), overseas_text_scope():
         configure_overseas_text(overseas)
-        m = HeroSynthStateMachine(machine().templates, content_pixels=content_pixels)
+        m = HeroSynthStateMachine(machine().templates)
         assert m._reward_strip_present(frames[0])
         assert m._locate(frames[0], "transmit_reward_title") is not None
         assert m._locate(frames[0], "transmit_reward_close") is not None
@@ -4369,18 +4359,15 @@ def test_transmit_receipt_uses_shared_text_only_for_complete_receipt(backend, ov
             assert not m._transmit_reward_present(frame)
 
 
-@pytest.mark.parametrize("content_pixels", [False, True])
-def test_domestic_transmit_receipt_keeps_raw_matching(content_pixels):
+def test_domestic_transmit_receipt_keeps_raw_matching():
     """国服成功路径保持真实模板的原样匹配，不启用外服公共候选。"""
     from auto_game_unified.core.matcher import configure_overseas_text, overseas_text_scope
 
     with matching_backend("emulator"), overseas_text_scope():
         configure_overseas_text(False)
-        m = HeroSynthStateMachine(machine().templates, content_pixels=content_pixels)
+        m = HeroSynthStateMachine(machine().templates)
         screen = fixture("reward_popup")
         pc = load_template(str(PC_HERO_FIXTURES / "transmit_reward_pc_live_20261203.png"))
-        if content_pixels:
-            screen, pc = render_view(screen), render_view(pc)
         assert m._locate(screen, "transmit_reward_title").score > 0.99
         assert m._locate(screen, "transmit_reward_close").score > 0.99
         assert m._transmit_reward_present(screen)
@@ -4392,6 +4379,6 @@ def test_domestic_transmit_receipt_keeps_raw_matching(content_pixels):
 def test_hero_list_reads_only_visible_pixels(name):
     original = np.zeros((1080, 1920, 3), dtype=np.uint8)
     zone = getattr(HeroSynthStateMachine, name)
-    patch = HeroSynthStateMachine._reference_crop(original, zone)
+    patch = machine()._native_crop(original, zone)
     assert np.shares_memory(patch, original)
     assert patch.shape[1] == original.shape[1] - zone[0]

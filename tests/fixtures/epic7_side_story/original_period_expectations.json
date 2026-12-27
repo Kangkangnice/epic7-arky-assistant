@@ -1,0 +1,1550 @@
+{
+  "pc": [
+    {
+      "frame": "side_story",
+      "action": {
+        "name": "open_sub_story_list",
+        "point": [
+          1712,
+          315
+        ],
+        "source_page": "支线故事",
+        "target_pages": [
+          "支线列表"
+        ],
+        "in_page_evidence": "",
+        "reason": "支线故事页：点右上「支线故事」标签，进可进入列表（不走快速入场）",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "stage",
+        "target_states": [
+          "stage"
+        ]
+      },
+      "state": "stage",
+      "completed": 0
+    },
+    {
+      "frame": "episode_detail",
+      "action": {
+        "name": "enter_adventure",
+        "point": [
+          1650,
+          988
+        ],
+        "source_page": "Episode详情",
+        "target_pages": [
+          "关卡地图"
+        ],
+        "in_page_evidence": "",
+        "reason": "Episode 详情页的冒险按钮已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "stage",
+        "target_states": [
+          "stage"
+        ]
+      },
+      "state": "stage",
+      "completed": 0
+    },
+    {
+      "frame": "map",
+      "action": {
+        "name": "pick_stage",
+        "point": [
+          1180,
+          553
+        ],
+        "source_page": "关卡地图",
+        "target_pages": [
+          "助手选择",
+          "队伍准备",
+          "关卡入口"
+        ],
+        "in_page_evidence": "",
+        "reason": "关卡地图上当前角色的光标已定位（青色菱形下移固定像素）",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "stage",
+        "target_states": [
+          "team",
+          "stage"
+        ]
+      },
+      "state": "stage",
+      "completed": 0
+    },
+    {
+      "frame": "helper_select",
+      "action": {
+        "name": "select_team",
+        "point": [
+          1683,
+          990
+        ],
+        "source_page": "助手选择",
+        "target_pages": [
+          "队伍准备",
+          "快速战斗"
+        ],
+        "in_page_evidence": "",
+        "reason": "助手选择页的确认按钮已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "team"
+        ]
+      },
+      "state": "team",
+      "completed": 0
+    },
+    {
+      "frame": "team",
+      "action": {
+        "name": "start_mission",
+        "point": [
+          1683,
+          992
+        ],
+        "source_page": "队伍准备",
+        "target_pages": [
+          "战斗中",
+          "体力弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "普通战斗开始按钮已识别；队伍放行依据=进场时阵型区没有黄圈（占比 0.29%）",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_battle"
+        ]
+      },
+      "state": "team",
+      "completed": 0
+    },
+    {
+      "frame": "battle_clear",
+      "action": {
+        "name": "dismiss_battle_clear",
+        "point": [
+          1820,
+          698
+        ],
+        "source_page": "通关结算",
+        "target_pages": [
+          "完成故事",
+          "结算确认",
+          "通关提示"
+        ],
+        "in_page_evidence": "",
+        "reason": "战斗关卡的通关结算画面已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_results",
+          "wait_complete"
+        ]
+      },
+      "state": "team",
+      "completed": 0
+    },
+    {
+      "frame": "complete_popup",
+      "action": {
+        "name": "close_complete_popup",
+        "point": [
+          990,
+          738
+        ],
+        "source_page": "完成故事",
+        "target_pages": [
+          "结算确认",
+          "通关提示"
+        ],
+        "in_page_evidence": "",
+        "reason": "完成故事弹窗已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_results",
+          "wait_complete"
+        ]
+      },
+      "state": "team",
+      "completed": 0
+    },
+    {
+      "frame": "results",
+      "action": {
+        "name": "results_confirm",
+        "point": [
+          1746,
+          991
+        ],
+        "source_page": "结算确认",
+        "target_pages": [
+          "剧情播放",
+          "通关提示",
+          "额外奖励",
+          "下一关入口",
+          "剧情关卡入口",
+          "据点场景页",
+          "地狱级场景页",
+          "难度场景页"
+        ],
+        "in_page_evidence": "",
+        "reason": "结算确认按钮位于底部确认区",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_results",
+        "target_states": [
+          "wait_complete",
+          "wait_next_stage",
+          "active",
+          "stage"
+        ]
+      },
+      "state": "wait_results",
+      "completed": 0
+    },
+    {
+      "frame": "scene",
+      "action": {
+        "name": "advance_stage",
+        "point": [
+          1820,
+          698
+        ],
+        "source_page": "下一关入口",
+        "target_pages": [
+          "助手选择",
+          "队伍准备",
+          "关卡地图"
+        ],
+        "in_page_evidence": "",
+        "reason": "场景页的蓝色三箭头已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_next_stage",
+        "target_states": [
+          "team",
+          "stage",
+          "wait_next_stage"
+        ]
+      },
+      "state": "wait_next_stage",
+      "completed": 1
+    },
+    {
+      "frame": "team_direct",
+      "action": {
+        "name": "start_mission",
+        "point": [
+          1675,
+          991
+        ],
+        "source_page": "队伍准备",
+        "target_pages": [
+          "战斗中",
+          "体力弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "普通战斗开始按钮已识别；队伍放行依据=进场时阵型区没有黄圈（占比 0.00%）",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_battle"
+        ]
+      },
+      "state": "team",
+      "completed": 1
+    },
+    {
+      "frame": "story_skip",
+      "action": {
+        "name": "skip",
+        "point": [
+          1821,
+          43
+        ],
+        "source_page": "剧情播放",
+        "target_pages": [
+          "跳过确认",
+          "战斗中",
+          "关卡入口",
+          "剧情关卡入口"
+        ],
+        "in_page_evidence": "",
+        "reason": "剧情右上角跳过按钮已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "active",
+        "target_states": [
+          "wait_skip_confirm",
+          "active",
+          "stage"
+        ]
+      },
+      "state": "active",
+      "completed": 1
+    },
+    {
+      "frame": "skip_confirm",
+      "action": {
+        "name": "skip_confirm",
+        "point": [
+          1131,
+          701
+        ],
+        "source_page": "跳过确认",
+        "target_pages": [
+          "剧情播放",
+          "战斗中",
+          "关卡入口",
+          "剧情关卡入口",
+          "通关提示",
+          "通关结算",
+          "结算确认"
+        ],
+        "in_page_evidence": "",
+        "reason": "跳过确认按钮已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_skip_confirm",
+        "target_states": [
+          "active",
+          "stage",
+          "wait_complete",
+          "wait_results"
+        ]
+      },
+      "state": "wait_skip_confirm",
+      "completed": 1
+    },
+    {
+      "frame": "story_clear",
+      "action": {
+        "name": "dismiss_story_clear",
+        "point": [
+          951,
+          451
+        ],
+        "source_page": "通关结算",
+        "target_pages": [
+          "完成故事",
+          "结算确认",
+          "通关提示"
+        ],
+        "in_page_evidence": "",
+        "reason": "剧情关卡的通关结算画面已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_skip_confirm",
+        "target_states": [
+          "wait_results",
+          "wait_complete"
+        ]
+      },
+      "state": "wait_skip_confirm",
+      "completed": 1
+    },
+    {
+      "frame": "complete_popup",
+      "action": {
+        "name": "close_complete_popup",
+        "point": [
+          990,
+          738
+        ],
+        "source_page": "完成故事",
+        "target_pages": [
+          "结算确认",
+          "通关提示"
+        ],
+        "in_page_evidence": "",
+        "reason": "完成故事弹窗已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_skip_confirm",
+        "target_states": [
+          "wait_results",
+          "wait_complete"
+        ]
+      },
+      "state": "wait_skip_confirm",
+      "completed": 1
+    },
+    {
+      "frame": "results",
+      "action": {
+        "name": "results_confirm",
+        "point": [
+          1746,
+          991
+        ],
+        "source_page": "结算确认",
+        "target_pages": [
+          "剧情播放",
+          "通关提示",
+          "额外奖励",
+          "下一关入口",
+          "剧情关卡入口",
+          "据点场景页",
+          "地狱级场景页",
+          "难度场景页"
+        ],
+        "in_page_evidence": "",
+        "reason": "结算确认按钮位于底部确认区",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_results",
+        "target_states": [
+          "wait_complete",
+          "wait_next_stage",
+          "active",
+          "stage"
+        ]
+      },
+      "state": "wait_results",
+      "completed": 1
+    },
+    {
+      "frame": "scene",
+      "action": {
+        "name": "advance_stage",
+        "point": [
+          1820,
+          698
+        ],
+        "source_page": "下一关入口",
+        "target_pages": [
+          "助手选择",
+          "队伍准备",
+          "关卡地图"
+        ],
+        "in_page_evidence": "",
+        "reason": "场景页的蓝色三箭头已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_next_stage",
+        "target_states": [
+          "team",
+          "stage",
+          "wait_next_stage"
+        ]
+      },
+      "state": "wait_next_stage",
+      "completed": 2
+    },
+    {
+      "frame": "helper_select",
+      "action": {
+        "name": "select_team",
+        "point": [
+          1683,
+          990
+        ],
+        "source_page": "助手选择",
+        "target_pages": [
+          "队伍准备",
+          "快速战斗"
+        ],
+        "in_page_evidence": "",
+        "reason": "助手选择页的确认按钮已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "team"
+        ]
+      },
+      "state": "team",
+      "completed": 2
+    },
+    {
+      "frame": "team",
+      "action": {
+        "name": "start_mission",
+        "point": [
+          1683,
+          992
+        ],
+        "source_page": "队伍准备",
+        "target_pages": [
+          "战斗中",
+          "体力弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "普通战斗开始按钮已识别；队伍放行依据=进场时阵型区没有黄圈（占比 0.29%）",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_battle"
+        ]
+      },
+      "state": "team",
+      "completed": 2
+    },
+    {
+      "frame": "battle_clear",
+      "action": {
+        "name": "dismiss_battle_clear",
+        "point": [
+          1820,
+          698
+        ],
+        "source_page": "通关结算",
+        "target_pages": [
+          "完成故事",
+          "结算确认",
+          "通关提示"
+        ],
+        "in_page_evidence": "",
+        "reason": "战斗关卡的通关结算画面已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_results",
+          "wait_complete"
+        ]
+      },
+      "state": "team",
+      "completed": 2
+    },
+    {
+      "frame": "complete_popup",
+      "action": {
+        "name": "close_complete_popup",
+        "point": [
+          990,
+          738
+        ],
+        "source_page": "完成故事",
+        "target_pages": [
+          "结算确认",
+          "通关提示"
+        ],
+        "in_page_evidence": "",
+        "reason": "完成故事弹窗已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_results",
+          "wait_complete"
+        ]
+      },
+      "state": "team",
+      "completed": 2
+    },
+    {
+      "frame": "results",
+      "action": {
+        "name": "results_confirm",
+        "point": [
+          1746,
+          991
+        ],
+        "source_page": "结算确认",
+        "target_pages": [
+          "剧情播放",
+          "通关提示",
+          "额外奖励",
+          "下一关入口",
+          "剧情关卡入口",
+          "据点场景页",
+          "地狱级场景页",
+          "难度场景页"
+        ],
+        "in_page_evidence": "",
+        "reason": "结算确认按钮位于底部确认区",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_results",
+        "target_states": [
+          "wait_complete",
+          "wait_next_stage",
+          "active",
+          "stage"
+        ]
+      },
+      "state": "wait_results",
+      "completed": 2
+    },
+    {
+      "frame": "scene",
+      "action": {
+        "name": "advance_stage",
+        "point": [
+          1820,
+          698
+        ],
+        "source_page": "下一关入口",
+        "target_pages": [
+          "助手选择",
+          "队伍准备",
+          "关卡地图"
+        ],
+        "in_page_evidence": "",
+        "reason": "场景页的蓝色三箭头已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_next_stage",
+        "target_states": [
+          "team",
+          "stage",
+          "wait_next_stage"
+        ]
+      },
+      "state": "wait_next_stage",
+      "completed": 3
+    },
+    {
+      "frame": "helper_select",
+      "action": {
+        "name": "select_team",
+        "point": [
+          1683,
+          990
+        ],
+        "source_page": "助手选择",
+        "target_pages": [
+          "队伍准备",
+          "快速战斗"
+        ],
+        "in_page_evidence": "",
+        "reason": "助手选择页的确认按钮已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "team"
+        ]
+      },
+      "state": "team",
+      "completed": 3
+    },
+    {
+      "frame": "team",
+      "action": {
+        "name": "start_mission",
+        "point": [
+          1683,
+          992
+        ],
+        "source_page": "队伍准备",
+        "target_pages": [
+          "战斗中",
+          "体力弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "普通战斗开始按钮已识别；队伍放行依据=进场时阵型区没有黄圈（占比 0.29%）",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_battle"
+        ]
+      },
+      "state": "team",
+      "completed": 3
+    },
+    {
+      "frame": "battle_clear",
+      "action": {
+        "name": "dismiss_battle_clear",
+        "point": [
+          1820,
+          698
+        ],
+        "source_page": "通关结算",
+        "target_pages": [
+          "完成故事",
+          "结算确认",
+          "通关提示"
+        ],
+        "in_page_evidence": "",
+        "reason": "战斗关卡的通关结算画面已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_results",
+          "wait_complete"
+        ]
+      },
+      "state": "team",
+      "completed": 3
+    },
+    {
+      "frame": "complete_popup",
+      "action": {
+        "name": "close_complete_popup",
+        "point": [
+          990,
+          738
+        ],
+        "source_page": "完成故事",
+        "target_pages": [
+          "结算确认",
+          "通关提示"
+        ],
+        "in_page_evidence": "",
+        "reason": "完成故事弹窗已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_results",
+          "wait_complete"
+        ]
+      },
+      "state": "team",
+      "completed": 3
+    },
+    {
+      "frame": "results",
+      "action": {
+        "name": "results_confirm",
+        "point": [
+          1746,
+          991
+        ],
+        "source_page": "结算确认",
+        "target_pages": [
+          "剧情播放",
+          "通关提示",
+          "额外奖励",
+          "下一关入口",
+          "剧情关卡入口",
+          "据点场景页",
+          "地狱级场景页",
+          "难度场景页"
+        ],
+        "in_page_evidence": "",
+        "reason": "结算确认按钮位于底部确认区",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_results",
+        "target_states": [
+          "wait_complete",
+          "wait_next_stage",
+          "active",
+          "stage"
+        ]
+      },
+      "state": "wait_results",
+      "completed": 3
+    },
+    {
+      "frame": "scene",
+      "action": {
+        "name": "advance_stage",
+        "point": [
+          1820,
+          698
+        ],
+        "source_page": "下一关入口",
+        "target_pages": [
+          "助手选择",
+          "队伍准备",
+          "关卡地图"
+        ],
+        "in_page_evidence": "",
+        "reason": "场景页的蓝色三箭头已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_next_stage",
+        "target_states": [
+          "team",
+          "stage",
+          "wait_next_stage"
+        ]
+      },
+      "state": "wait_next_stage",
+      "completed": 4
+    }
+  ],
+  "emulator": [
+    {
+      "frame": "side_story",
+      "action": {
+        "name": "open_sub_story_list",
+        "point": [
+          1712,
+          315
+        ],
+        "source_page": "支线故事",
+        "target_pages": [
+          "支线列表"
+        ],
+        "in_page_evidence": "",
+        "reason": "支线故事页：点右上「支线故事」标签，进可进入列表（不走快速入场）",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "stage",
+        "target_states": [
+          "stage"
+        ]
+      },
+      "state": "stage",
+      "completed": 0
+    },
+    {
+      "frame": "episode_detail",
+      "action": {
+        "name": "enter_adventure",
+        "point": [
+          1650,
+          988
+        ],
+        "source_page": "Episode详情",
+        "target_pages": [
+          "关卡地图"
+        ],
+        "in_page_evidence": "",
+        "reason": "Episode 详情页的冒险按钮已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "stage",
+        "target_states": [
+          "stage"
+        ]
+      },
+      "state": "stage",
+      "completed": 0
+    },
+    {
+      "frame": "map",
+      "action": {
+        "name": "pick_stage",
+        "point": [
+          1180,
+          553
+        ],
+        "source_page": "关卡地图",
+        "target_pages": [
+          "助手选择",
+          "队伍准备",
+          "关卡入口"
+        ],
+        "in_page_evidence": "",
+        "reason": "关卡地图上当前角色的光标已定位（青色菱形下移固定像素）",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "stage",
+        "target_states": [
+          "team",
+          "stage"
+        ]
+      },
+      "state": "stage",
+      "completed": 0
+    },
+    {
+      "frame": "helper_select",
+      "action": {
+        "name": "select_team",
+        "point": [
+          1683,
+          990
+        ],
+        "source_page": "助手选择",
+        "target_pages": [
+          "队伍准备",
+          "快速战斗"
+        ],
+        "in_page_evidence": "",
+        "reason": "助手选择页的确认按钮已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "team"
+        ]
+      },
+      "state": "team",
+      "completed": 0
+    },
+    {
+      "frame": "team",
+      "action": {
+        "name": "start_mission",
+        "point": [
+          1683,
+          992
+        ],
+        "source_page": "队伍准备",
+        "target_pages": [
+          "战斗中",
+          "体力弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "普通战斗开始按钮已识别；队伍放行依据=进场时阵型区没有黄圈（占比 0.29%）",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_battle"
+        ]
+      },
+      "state": "team",
+      "completed": 0
+    },
+    {
+      "frame": "battle_clear",
+      "action": {
+        "name": "dismiss_battle_clear",
+        "point": [
+          1820,
+          698
+        ],
+        "source_page": "通关结算",
+        "target_pages": [
+          "完成故事",
+          "结算确认",
+          "通关提示"
+        ],
+        "in_page_evidence": "",
+        "reason": "战斗关卡的通关结算画面已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_results",
+          "wait_complete"
+        ]
+      },
+      "state": "team",
+      "completed": 0
+    },
+    {
+      "frame": "complete_popup",
+      "action": {
+        "name": "close_complete_popup",
+        "point": [
+          990,
+          738
+        ],
+        "source_page": "完成故事",
+        "target_pages": [
+          "结算确认",
+          "通关提示"
+        ],
+        "in_page_evidence": "",
+        "reason": "完成故事弹窗已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_results",
+          "wait_complete"
+        ]
+      },
+      "state": "team",
+      "completed": 0
+    },
+    {
+      "frame": "results",
+      "action": {
+        "name": "results_confirm",
+        "point": [
+          1746,
+          991
+        ],
+        "source_page": "结算确认",
+        "target_pages": [
+          "剧情播放",
+          "通关提示",
+          "额外奖励",
+          "下一关入口",
+          "剧情关卡入口",
+          "据点场景页",
+          "地狱级场景页",
+          "难度场景页"
+        ],
+        "in_page_evidence": "",
+        "reason": "结算确认按钮位于底部确认区",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_results",
+        "target_states": [
+          "wait_complete",
+          "wait_next_stage",
+          "active",
+          "stage"
+        ]
+      },
+      "state": "wait_results",
+      "completed": 0
+    },
+    {
+      "frame": "scene",
+      "action": {
+        "name": "advance_stage",
+        "point": [
+          1820,
+          698
+        ],
+        "source_page": "下一关入口",
+        "target_pages": [
+          "助手选择",
+          "队伍准备",
+          "关卡地图"
+        ],
+        "in_page_evidence": "",
+        "reason": "场景页的蓝色三箭头已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_next_stage",
+        "target_states": [
+          "team",
+          "stage",
+          "wait_next_stage"
+        ]
+      },
+      "state": "wait_next_stage",
+      "completed": 1
+    },
+    {
+      "frame": "team_direct",
+      "action": {
+        "name": "start_mission",
+        "point": [
+          1675,
+          991
+        ],
+        "source_page": "队伍准备",
+        "target_pages": [
+          "战斗中",
+          "体力弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "普通战斗开始按钮已识别；队伍放行依据=进场时阵型区没有黄圈（占比 0.00%）",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_battle"
+        ]
+      },
+      "state": "team",
+      "completed": 1
+    },
+    {
+      "frame": "story_skip",
+      "action": {
+        "name": "skip",
+        "point": [
+          1821,
+          43
+        ],
+        "source_page": "剧情播放",
+        "target_pages": [
+          "跳过确认",
+          "战斗中",
+          "关卡入口",
+          "剧情关卡入口"
+        ],
+        "in_page_evidence": "",
+        "reason": "剧情右上角跳过按钮已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "active",
+        "target_states": [
+          "wait_skip_confirm",
+          "active",
+          "stage"
+        ]
+      },
+      "state": "active",
+      "completed": 1
+    },
+    {
+      "frame": "skip_confirm",
+      "action": {
+        "name": "skip_confirm",
+        "point": [
+          1131,
+          701
+        ],
+        "source_page": "跳过确认",
+        "target_pages": [
+          "剧情播放",
+          "战斗中",
+          "关卡入口",
+          "剧情关卡入口",
+          "通关提示",
+          "通关结算",
+          "结算确认"
+        ],
+        "in_page_evidence": "",
+        "reason": "跳过确认按钮已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_skip_confirm",
+        "target_states": [
+          "active",
+          "stage",
+          "wait_complete",
+          "wait_results"
+        ]
+      },
+      "state": "wait_skip_confirm",
+      "completed": 1
+    },
+    {
+      "frame": "story_clear",
+      "action": {
+        "name": "dismiss_story_clear",
+        "point": [
+          951,
+          451
+        ],
+        "source_page": "通关结算",
+        "target_pages": [
+          "完成故事",
+          "结算确认",
+          "通关提示"
+        ],
+        "in_page_evidence": "",
+        "reason": "剧情关卡的通关结算画面已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_skip_confirm",
+        "target_states": [
+          "wait_results",
+          "wait_complete"
+        ]
+      },
+      "state": "wait_skip_confirm",
+      "completed": 1
+    },
+    {
+      "frame": "complete_popup",
+      "action": {
+        "name": "close_complete_popup",
+        "point": [
+          990,
+          738
+        ],
+        "source_page": "完成故事",
+        "target_pages": [
+          "结算确认",
+          "通关提示"
+        ],
+        "in_page_evidence": "",
+        "reason": "完成故事弹窗已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_skip_confirm",
+        "target_states": [
+          "wait_results",
+          "wait_complete"
+        ]
+      },
+      "state": "wait_skip_confirm",
+      "completed": 1
+    },
+    {
+      "frame": "results",
+      "action": {
+        "name": "results_confirm",
+        "point": [
+          1746,
+          991
+        ],
+        "source_page": "结算确认",
+        "target_pages": [
+          "剧情播放",
+          "通关提示",
+          "额外奖励",
+          "下一关入口",
+          "剧情关卡入口",
+          "据点场景页",
+          "地狱级场景页",
+          "难度场景页"
+        ],
+        "in_page_evidence": "",
+        "reason": "结算确认按钮位于底部确认区",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_results",
+        "target_states": [
+          "wait_complete",
+          "wait_next_stage",
+          "active",
+          "stage"
+        ]
+      },
+      "state": "wait_results",
+      "completed": 1
+    },
+    {
+      "frame": "scene",
+      "action": {
+        "name": "advance_stage",
+        "point": [
+          1820,
+          698
+        ],
+        "source_page": "下一关入口",
+        "target_pages": [
+          "助手选择",
+          "队伍准备",
+          "关卡地图"
+        ],
+        "in_page_evidence": "",
+        "reason": "场景页的蓝色三箭头已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_next_stage",
+        "target_states": [
+          "team",
+          "stage",
+          "wait_next_stage"
+        ]
+      },
+      "state": "wait_next_stage",
+      "completed": 2
+    },
+    {
+      "frame": "helper_select",
+      "action": {
+        "name": "select_team",
+        "point": [
+          1683,
+          990
+        ],
+        "source_page": "助手选择",
+        "target_pages": [
+          "队伍准备",
+          "快速战斗"
+        ],
+        "in_page_evidence": "",
+        "reason": "助手选择页的确认按钮已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "team"
+        ]
+      },
+      "state": "team",
+      "completed": 2
+    },
+    {
+      "frame": "team",
+      "action": {
+        "name": "start_mission",
+        "point": [
+          1683,
+          992
+        ],
+        "source_page": "队伍准备",
+        "target_pages": [
+          "战斗中",
+          "体力弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "普通战斗开始按钮已识别；队伍放行依据=进场时阵型区没有黄圈（占比 0.29%）",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_battle"
+        ]
+      },
+      "state": "team",
+      "completed": 2
+    },
+    {
+      "frame": "battle_clear",
+      "action": {
+        "name": "dismiss_battle_clear",
+        "point": [
+          1820,
+          698
+        ],
+        "source_page": "通关结算",
+        "target_pages": [
+          "完成故事",
+          "结算确认",
+          "通关提示"
+        ],
+        "in_page_evidence": "",
+        "reason": "战斗关卡的通关结算画面已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_results",
+          "wait_complete"
+        ]
+      },
+      "state": "team",
+      "completed": 2
+    },
+    {
+      "frame": "complete_popup",
+      "action": {
+        "name": "close_complete_popup",
+        "point": [
+          990,
+          738
+        ],
+        "source_page": "完成故事",
+        "target_pages": [
+          "结算确认",
+          "通关提示"
+        ],
+        "in_page_evidence": "",
+        "reason": "完成故事弹窗已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_results",
+          "wait_complete"
+        ]
+      },
+      "state": "team",
+      "completed": 2
+    },
+    {
+      "frame": "results",
+      "action": {
+        "name": "results_confirm",
+        "point": [
+          1746,
+          991
+        ],
+        "source_page": "结算确认",
+        "target_pages": [
+          "剧情播放",
+          "通关提示",
+          "额外奖励",
+          "下一关入口",
+          "剧情关卡入口",
+          "据点场景页",
+          "地狱级场景页",
+          "难度场景页"
+        ],
+        "in_page_evidence": "",
+        "reason": "结算确认按钮位于底部确认区",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_results",
+        "target_states": [
+          "wait_complete",
+          "wait_next_stage",
+          "active",
+          "stage"
+        ]
+      },
+      "state": "wait_results",
+      "completed": 2
+    },
+    {
+      "frame": "scene",
+      "action": {
+        "name": "advance_stage",
+        "point": [
+          1820,
+          698
+        ],
+        "source_page": "下一关入口",
+        "target_pages": [
+          "助手选择",
+          "队伍准备",
+          "关卡地图"
+        ],
+        "in_page_evidence": "",
+        "reason": "场景页的蓝色三箭头已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_next_stage",
+        "target_states": [
+          "team",
+          "stage",
+          "wait_next_stage"
+        ]
+      },
+      "state": "wait_next_stage",
+      "completed": 3
+    },
+    {
+      "frame": "helper_select",
+      "action": {
+        "name": "select_team",
+        "point": [
+          1683,
+          990
+        ],
+        "source_page": "助手选择",
+        "target_pages": [
+          "队伍准备",
+          "快速战斗"
+        ],
+        "in_page_evidence": "",
+        "reason": "助手选择页的确认按钮已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "team"
+        ]
+      },
+      "state": "team",
+      "completed": 3
+    },
+    {
+      "frame": "team",
+      "action": {
+        "name": "start_mission",
+        "point": [
+          1683,
+          992
+        ],
+        "source_page": "队伍准备",
+        "target_pages": [
+          "战斗中",
+          "体力弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "普通战斗开始按钮已识别；队伍放行依据=进场时阵型区没有黄圈（占比 0.29%）",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_battle"
+        ]
+      },
+      "state": "team",
+      "completed": 3
+    },
+    {
+      "frame": "battle_clear",
+      "action": {
+        "name": "dismiss_battle_clear",
+        "point": [
+          1820,
+          698
+        ],
+        "source_page": "通关结算",
+        "target_pages": [
+          "完成故事",
+          "结算确认",
+          "通关提示"
+        ],
+        "in_page_evidence": "",
+        "reason": "战斗关卡的通关结算画面已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_results",
+          "wait_complete"
+        ]
+      },
+      "state": "team",
+      "completed": 3
+    },
+    {
+      "frame": "complete_popup",
+      "action": {
+        "name": "close_complete_popup",
+        "point": [
+          990,
+          738
+        ],
+        "source_page": "完成故事",
+        "target_pages": [
+          "结算确认",
+          "通关提示"
+        ],
+        "in_page_evidence": "",
+        "reason": "完成故事弹窗已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "team",
+        "target_states": [
+          "wait_results",
+          "wait_complete"
+        ]
+      },
+      "state": "team",
+      "completed": 3
+    },
+    {
+      "frame": "results",
+      "action": {
+        "name": "results_confirm",
+        "point": [
+          1746,
+          991
+        ],
+        "source_page": "结算确认",
+        "target_pages": [
+          "剧情播放",
+          "通关提示",
+          "额外奖励",
+          "下一关入口",
+          "剧情关卡入口",
+          "据点场景页",
+          "地狱级场景页",
+          "难度场景页"
+        ],
+        "in_page_evidence": "",
+        "reason": "结算确认按钮位于底部确认区",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_results",
+        "target_states": [
+          "wait_complete",
+          "wait_next_stage",
+          "active",
+          "stage"
+        ]
+      },
+      "state": "wait_results",
+      "completed": 3
+    },
+    {
+      "frame": "scene",
+      "action": {
+        "name": "advance_stage",
+        "point": [
+          1820,
+          698
+        ],
+        "source_page": "下一关入口",
+        "target_pages": [
+          "助手选择",
+          "队伍准备",
+          "关卡地图"
+        ],
+        "in_page_evidence": "",
+        "reason": "场景页的蓝色三箭头已识别",
+        "advance_any": false,
+        "starts_battle": false,
+        "source_state": "wait_next_stage",
+        "target_states": [
+          "team",
+          "stage",
+          "wait_next_stage"
+        ]
+      },
+      "state": "wait_next_stage",
+      "completed": 4
+    }
+  ]
+}

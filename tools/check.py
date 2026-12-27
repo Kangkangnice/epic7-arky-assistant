@@ -157,6 +157,10 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tests/fixtures/epic7_global/original_expectations.json": ("global_popup_original_contracts",),
     "tests/fixtures/epic7_shop_refresh/original_expectations.json": ("shop_refresh_original_observer",),
     "tests/fixtures/epic7_moonlight_theater/original_expectations.json": ("moonlight_original_contracts",),
+    "tests/fixtures/epic7_navigation/home_return_original_expectations.json": ("home_return_original_contracts",),
+    "tests/fixtures/epic7_hero/native_gate_expectations.json": ("hero_synthesis",),
+    "tests/fixtures/epic7_hero/fixture_provenance.json": ("hero_fixture_provenance",),
+    "tests/fixtures/epic7_side_story/original_period_expectations.json": ("side_story", "side_activity_story_original"),
     "tests/fixtures/vision_text_mapping.json": (
         "vision_text_mapping", "vision_ocr", "pc_text_transitions",
         "craft_equipment", "moonlight_theater", "expedition", "story",
@@ -444,7 +448,82 @@ GLOBAL_POPUP_CONTRACT_FIXTURES = frozenset(
 )
 
 
+HOME_RETURN_CONTRACT_FIXTURES = frozenset(
+    "tests/fixtures/" + name for name in (
+        "epic7_arena/normal_battle_ready_live_20260826.png",
+        "epic7_arena/ticket_purchase_popup_pc_live_20261101.png",
+        "epic7_arena/weekly_reward_claimed_live_20261117.png",
+        "epic7_global/knights_growth_rank_live_20261030.png",
+        "epic7_labyrinth_stone/battle.png",
+        "epic7_labyrinth_stone/giveup_confirm.png",
+        "epic7_labyrinth_stone/pause_menu.png",
+        "epic7_labyrinth_stone/shop_clipped_bottom_row_live_20261019.png",
+        "epic7_navigation/activity_menu_blue_ui_live_20261030.png",
+        "epic7_navigation/activity_menu_detail_live_20261030.png",
+        "epic7_navigation/activity_menu_live_20261006.png",
+        "epic7_navigation/activity_menu_raised_live_20261018.png",
+        "epic7_navigation/activity_menu_scrolled_live_20261122.png",
+        "epic7_navigation/activity_menu_shifted_live_20261007.png",
+        "epic7_navigation/activity_web_promo_blue_selected_live_20261123.png",
+        "epic7_navigation/activity_web_promo_glow_moved_live_20261007.png",
+        "epic7_navigation/activity_web_promo_live_20261006.png",
+        "epic7_navigation/activity_web_promo_shifted_live_20261007.png",
+        "epic7_navigation/arena_mode_regular_rank_20261005.png",
+        "epic7_navigation/battle_menu_season_tab_glow_live_20261210.png",
+        "epic7_navigation/battle_menu_third_tab_20261012.png",
+        "epic7_navigation/exit_dialog_updated.png",
+        "epic7_navigation/expedition_battle_menu.png",
+        "epic7_navigation/expedition_home.png",
+        "epic7_navigation/expedition_season_menu.png",
+        "epic7_navigation/expedition_season_menu_live_20260917.png",
+        "epic7_navigation/lobby_activity_badge_live_20261208_205934.png",
+        "epic7_navigation/lobby_activity_entry_live_20261006.png",
+        "epic7_navigation/lobby_activity_updated_live_20261105_1909.png",
+        "epic7_navigation/lobby_activity_updated_live_20261105_1942.png",
+        "epic7_navigation/lobby_animated_updated.png",
+        "epic7_navigation/lobby_battle_event_badge_pc_live_20261203.png",
+        "epic7_navigation/lobby_bright_20261212.png",
+        "epic7_navigation/lobby_bright_illustration_live_20261215.png",
+        "epic7_navigation/lobby_dark_portrait_live_20261121.png",
+        "epic7_navigation/lobby_fodder.png",
+        "epic7_navigation/lobby_menu_items_missing_20261121.png",
+        "epic7_navigation/lobby_no_newstory_badge_live_20261122.png",
+        "epic7_navigation/lobby_sanctuary_pc_live_20261203_noon.png",
+        "epic7_navigation/lobby_side_story_current_pc_live_20261203.png",
+        "epic7_navigation/lobby_spectator_live_20261122.png",
+        "epic7_navigation/quick_menu_over_arena_live_20261030.png",
+        "epic7_navigation/quick_menu_over_lobby.png",
+        "epic7_navigation/season_commission_notice_pc_live_20261203.png",
+        "epic7_navigation/season_menu_general_tab_20261004.png",
+        "epic7_navigation/side_story_hub_current_pc_live_20261203.png",
+        "epic7_navigation/story_playing_live_20260813.png",
+        "epic7_navigation/story_watch_ep4.png",
+        "epic7_navigation/web_activity_list_live_20261006.png",
+        "epic7_shop_refresh/shop_bottom_live.png",
+        "epic7_shop_refresh/shop_top_live.png",
+        "epic7_story/complete_story_live_20261122.png",
+        "epic7_story/stage_pc_live_20261101.png",
+    )
+)
+
+HERO_PROVENANCE_FIXTURES = frozenset(
+    "tests/fixtures/epic7_hero/" + name + ".png" for name in (
+        "imprint_up_cards", "imprint_up_cards_no_sss", "imprint_up_one_card",
+        "imprint_up_one_card_no_sss", "list_no_reddot", "list_end_of_cards",
+    )
+)
+
+
 def asset_test_keywords(path: str) -> set[str]:
+    names = _base_asset_test_keywords(path)
+    if path in HOME_RETURN_CONTRACT_FIXTURES:
+        names.add("test_home_return_original_contracts.py")
+    if path in HERO_PROVENANCE_FIXTURES:
+        names.add("test_hero_fixture_provenance.py")
+    return names
+
+
+def _base_asset_test_keywords(path: str) -> set[str]:
     if path in GLOBAL_POPUP_CONTRACT_FIXTURES:
         folder = path.removeprefix("tests/fixtures/epic7_").partition("/")[0]
         normal = set(SHARED_TEMPLATE_TESTS) if folder == "navigation" else route_consumer_tests(folder)

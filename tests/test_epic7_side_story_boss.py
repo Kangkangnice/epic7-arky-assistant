@@ -65,7 +65,7 @@ class BossNodeTemplateTests(unittest.TestCase):
     def test_the_skull_template_is_found_by_locate(self):
         machine = build_side_story_machine(TEMPLATES)
         template = machine.side.boss_node
-        frame = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
         x, y = 700, 300
         frame[y : y + template.shape[0], x : x + template.shape[1]] = template
 
@@ -101,7 +101,7 @@ class BossEntryButtonTests(unittest.TestCase):
         self.assertEqual("boss_open_helper", action.name)
         self.assertEqual("选择难度", action.source_page)
         # 落点是「选择辅助英雄」这颗按钮的中心（同一颗绿胶囊的位置）。
-        self.assertEqual((1621, 1034), action.point)
+        self.assertEqual((1621, 982), action.point)
         # 下一页是助手列表；那一页由主线接（`select_team`），必须写进落点名单。
         self.assertIn("助手选择", action.target_pages)
         self.assertTrue(machine._boss_entered)
@@ -114,7 +114,7 @@ class BossEntryButtonTests(unittest.TestCase):
 
         self.assertIsNotNone(action)
         self.assertEqual("boss_confirm_team", action.name)
-        self.assertEqual((1695, 1070), action.point)
+        self.assertEqual((1695, 1018), action.point)
 
     def test_the_two_labels_do_not_cross_match(self):
         """两种文案互不命中 —— 分开两张模板靠的是文字，不是位置。"""
@@ -185,7 +185,7 @@ class BossSceneTests(unittest.TestCase):
         machine = build_side_story_machine(TEMPLATES, content_pixels=True)
         machine._segment = _SEG_BOSS
         screen = boss_scene()
-        arrow_region = normal_scene()[650:850, 1700:1920]
+        arrow_region = normal_scene()[598:798, 1700:1920]
         screen[598:798, 1700:1920] = (arrow_region * 0.64).astype(np.uint8)
         assert machine._locate(screen, "next_difficulty") is not None
 

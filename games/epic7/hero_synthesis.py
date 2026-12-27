@@ -19,7 +19,7 @@ from typing import Any, Callable, Optional
 import cv2
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import LEGACY_TOP, RENDER_SIZE, point_for_capture, require_render_frame, to_render_point
+from auto_game_unified.core.frame_geometry import is_content_point, require_render_frame
 from auto_game_unified.core.matcher import load_template
 from auto_game_unified.games.epic7.template_paths import is_pc
 from auto_game_unified.core.recovery import RecoveryGate
@@ -49,7 +49,6 @@ from auto_game_unified.games.epic7.hero_transition import (
 from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 from auto_game_unified.games.epic7.evidence.common import EvidenceProfile
 from auto_game_unified.games.epic7.evidence.hero_synthesis import (
-    FILTER_ATTRIBUTE_SMALL_THRESHOLD,
     REGIONS as HERO_REGIONS,
     THRESHOLDS as HERO_THRESHOLDS,
     build_hero_evidence,
@@ -231,7 +230,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
 
     _REGIONS = HERO_REGIONS
     _THRESHOLDS = HERO_THRESHOLDS
-    # 兼容既有测试与诊断脚本；值只引用统一 profile，不再重复定义。
+    # 单一证据画像定义评级、材料及奖励判据。
     _RATING_REGION = HERO_REGIONS["rating_sss"]
     _RATING_SSS_MIN = HERO_THRESHOLDS["rating_sss"]
     _MATERIAL_SSS_REGION = HERO_REGIONS["sss_material"]
@@ -239,43 +238,43 @@ class HeroSynthStateMachine(HeroVisionMixin):
     _REWARD_TITLE_REGION = HERO_REGIONS["transmit_reward_title"]
     _REWARD_CLOSE_REGION = HERO_REGIONS["transmit_reward_close"]
     # 颜色检测区（x, y, w, h）
-    _BUTTON_ZONE = (1000, 900, 250, 200)
-    _BUTTON_TL = (1028, 925)  # 140x140 按钮模板的标准落位左上角
-    _DOT_MASK = (1030, 935, 50, 50)  # 红点角标区（刻印按钮左上角），匹配时双向屏蔽
+    _BUTTON_ZONE = (1000, 848, 250, 200)
+    _BUTTON_TL = (1028, 873)  # 140x140 按钮模板在原图中的左上角
+    _DOT_MASK = (1030, 883, 50, 50)  # 红点角标区（刻印按钮左上角），匹配时双向屏蔽
     _BUTTON_CENTER = BUTTON_CENTER
     _BUTTON_DISC_RADIUS = BUTTON_DISC_RADIUS
     _BUTTON_STRUCT_MIN = 0.50  # 结构匹配下限：确认按钮存在（不限颜色）
-    _REDDOT_ZONE = (1030, 942, 32, 35)  # 模拟器按用户标框收紧的刻印按钮红点区
-    _MATERIAL_CARD_ZONE = (1460, 390, 460, 610)
-    _CARD_BELOW_ZONE = (1450, 537, 470, 83)
-    _DETAIL_CONTENT_ZONE = (150, 350, 550, 300)
+    _REDDOT_ZONE = (1030, 890, 32, 35)
+    _MATERIAL_CARD_ZONE = (1460, 338, 460, 610)
+    _CARD_BELOW_ZONE = (1450, 485, 470, 83)
+    _DETAIL_CONTENT_ZONE = (150, 298, 550, 300)
     _HERO_INFO_TAB_ZONE = HERO_INFO_TAB_ZONE
     _EQUIPMENT_TAB_ZONE = EQUIPMENT_TAB_ZONE
     _IMPRINT_SLOT_ZONES = (
-        (600, 605, 370, 110),
-        (970, 605, 370, 110),
-        (600, 725, 370, 110),
-        (970, 725, 370, 110),
-        (600, 845, 370, 110),
-        (970, 845, 370, 110),
+        (600, 553, 370, 110),
+        (970, 553, 370, 110),
+        (600, 673, 370, 110),
+        (970, 673, 370, 110),
+        (600, 793, 370, 110),
+        (970, 793, 370, 110),
     )
-    _UP_BADGE_ZONE = (1370, 390, 95, 600)
+    _UP_BADGE_ZONE = (1370, 338, 95, 600)
     # 测试仅用此区域构造「右边缘被遮住」的画面；材料定位使用
     # Up 角标行与可见卡片轮廓（``_up_badge_rows`` / ``_find_visible_material_card``）。
-    _UP_STRIP_ZONE = (1880, 380, 50, 620)
-    _IMPRINT_COST_ZONE = (1020, 1025, 75, 50)
-    _GREEN_BTN_ZONE = (900, 1020, 500, 90)
-    _TRANSMIT_GREEN_ZONE = (1000, 1000, 400, 110)
-    _BLUE_BAND_ZONE = (900, 700, 450, 120)
-    _GOLD_BAND_ZONE = (650, 700, 330, 120)
-    _REWARD_STRIP_ZONE = (880, 825, 160, 35)
-    _TRANSMIT_STRIP_ZONE = (1400, 200, 250, 800)
-    _TRANSMIT_GRID_ZONE = (50, 305, 620, 405)
-    _SIMULATOR_DETAIL_FP_ZONE = (150, 180, 550, 170)
-    _LIST_FP_ZONE = (1450, 200, 470, 780)
-    _HERO_IDENTITY_ZONE = (145, 165, 280, 145)
-    # 星级仅框名称及星级行，上沿y230排除属性/职业/星座彩色图标。
-    _STAR_STRIP_ZONE = (130, 230, 660, 55)
+    _UP_STRIP_ZONE = (1880, 328, 40, 620)
+    _IMPRINT_COST_ZONE = (1020, 973, 75, 50)
+    _GREEN_BTN_ZONE = (900, 968, 500, 90)
+    _TRANSMIT_GREEN_ZONE = (1000, 948, 400, 110)
+    _BLUE_BAND_ZONE = (900, 648, 450, 120)
+    _GOLD_BAND_ZONE = (650, 648, 330, 120)
+    _REWARD_STRIP_ZONE = (880, 773, 160, 35)
+    _TRANSMIT_STRIP_ZONE = (1400, 148, 250, 800)
+    _TRANSMIT_GRID_ZONE = (50, 253, 620, 405)
+    _SIMULATOR_DETAIL_FP_ZONE = (150, 128, 550, 170)
+    _LIST_FP_ZONE = (1450, 148, 470, 780)
+    _HERO_IDENTITY_ZONE = (145, 113, 280, 145)
+    # 星级仅框名称及星级行，上沿y178排除属性/职业/星座彩色图标。
+    _STAR_STRIP_ZONE = (130, 178, 660, 55)
     # 星星是高饱和高亮的暖色（三星/四星 H≈22 S≈184 V≈251，六星偏橙红）。
     # 取满色相区间，因为不同品阶的星星颜色会变；靠 S/V 排除白字（名称，S 很低）
     # 和星空背景（V 不够亮）。
@@ -288,7 +287,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
     # 同一颗星被文字间隙切开的容差，以及「是不是同一行」的容差。
     _STAR_RUN_GAP = 6
     _STAR_ROW_TOLERANCE = 12
-    # 星距与单星宽度（参考尺寸实测）：三星 94~96 宽、四星 124、六星 180。
+    # 星距与单星宽度（原图实测）：三星 94~96 宽、四星 124、六星 180。
     # 换算公式为「跨度 = (星数-1) × 星距 + 单星宽」，所以四星与三星差一个星距。
     _STAR_PITCH = 28.5
     _STAR_GLYPH_WIDTH = 30
@@ -297,25 +296,24 @@ class HeroSynthStateMachine(HeroVisionMixin):
     # 这条路线只合成三星英雄（四星及以上是玩家资产，不许拿来当材料）。
     _STAR_REQUIRED_GRADE = 3
 
-    # 点击点（参考尺寸坐标）
-    _FUNNEL_POINT = (1540, 191)
-    _STAR3_POINT = (1110, 636)
+    # 原图点击点
+    _FUNNEL_POINT = (1540, 139)
+    _STAR3_POINT = (1110, 584)
     # 筛选面板右侧「级别（★）」排序项与降序方向开关；位置以对应模板命中中心为基准。
-    # 模板中心到可点击行中部的偏移及到降序方向的偏移按参考画布标定。
+    # 模板中心到可点击行中部及降序方向的像素偏移。
     _GRADE_SORT_CLICK_OFFSET = (110, 2)
     _GRADE_SORT_DESC_OFFSET = (287, -7)
-    # 模拟器截图是 1920x1080 渲染画面上方补 52px 的旧画布；
     # 点击下一张卡的主体区域，不点击战力数字或卡片边界。
-    _NEXT_CARD_POINT = (1800, 591)
-    _IMPRINT_BUTTON_POINT = (1098, 995)  # 刻印按钮硬编码坐标：模板匹配失败时的兜底
+    _NEXT_CARD_POINT = (1800, 539)
+    _IMPRINT_BUTTON_POINT = (1098, 943)  # 刻印按钮的固定原图落点
     _UP_CARD_X = 1710
-    _GREEN_BTN_POINT = (1149, 1078)
-    _CONFIRM_FALLBACK_POINT = (1144, 750)
+    _GREEN_BTN_POINT = (1149, 1026)
+    _CONFIRM_FALLBACK_POINT = (1144, 698)
     _TRANSMIT_CARD_X = 1720
-    _TRANSMIT_GREEN_POINT = (1203, 1057)
-    _REWARD_CLOSE_POINT = (960, 843)
-    _IMPRINT_RESULT_CLOSE_POINT = (991, 850)
-    _TRANSMIT_ENTRY_POINT = (1735, 1060)
+    _TRANSMIT_GREEN_POINT = (1203, 1005)
+    _REWARD_CLOSE_POINT = (960, 791)
+    _IMPRINT_RESULT_CLOSE_POINT = (991, 798)
+    _TRANSMIT_ENTRY_POINT = (1735, 1008)
     _HERO_INFO_TAB_POINT = HERO_INFORMATION_TAB_POINT
     _BACK_OFFSET = (-26, -6)
     _CARD_BELOW_BRIGHT_MIN = 2000
@@ -328,11 +326,10 @@ class HeroSynthStateMachine(HeroVisionMixin):
     # 单原尺寸对小卡仅0.5928，须使用登记的缩小尺度候选。
     _SSS_TEMPLATE_SCALES: tuple[float, ...] = (1.00, 0.95, 0.90, 0.85, 0.80, 0.75)
     _NON_SSS_BUTTON_SATURATION_MIN = 90.0
-    _FILTER_ATTRIBUTE_SMALL_MIN = FILTER_ATTRIBUTE_SMALL_THRESHOLD
     _UP_BADGE_MIN_PIXELS = 300
     _FILLED_SLOT_ORANGE_MIN = 5000
     _NONZERO_COST_YELLOW_MIN = 300
-    _TRANSMIT_HIGHLIGHT_ZONE = (1600, 200, 380, 800)
+    _TRANSMIT_HIGHLIGHT_ZONE = (1600, 148, 320, 800)
     _READINESS_OBSERVATIONS = 2
     # 刻印页「既不能加料也不能合成」连续确认多少次就返回英雄列表换下一个。
     _IMPRINT_ESCAPE_OBSERVATIONS = 3
@@ -340,20 +337,20 @@ class HeroSynthStateMachine(HeroVisionMixin):
     # 来历：`runtime_logs/_hero_build_notice.py` 从 11-08 现场帧裁出（545x66），
     # 正例 29 张全 **1.0000**、反例全库 1483 张最高 **0.4091** ⇒ 阈值 0.80
     # 两侧余量各 0.20 / 0.39。**改这两个数之前先重跑那个脚本。**
-    _MAX_LEVEL_NOTICE_REGION = (688, 1010, 545, 66)
+    _MAX_LEVEL_NOTICE_REGION = (688, 958, 545, 66)
     _MAX_LEVEL_NOTICE_THRESHOLD = 0.80
 
     def _imprint_max_level_notice_present(self, screen: np.ndarray) -> bool:
         """Read the exact maximum-imprint business conclusion in its original ROI."""
         template = self.templates.imprint_max_level_notice
-        if template is not None and self._match_reference(
+        if template is not None and self._match_region(
             screen, template, self._MAX_LEVEL_NOTICE_THRESHOLD,
             self._MAX_LEVEL_NOTICE_REGION,
         ) is not None:
             return True
         return self._exact_text(
             screen, self._MAX_LEVEL_NOTICE_REGION,
-            "已达最高献身技能级别，无法继续刻印记忆。", self._REFERENCE_SIZE,
+            "已达最高献身技能级别，无法继续刻印记忆。",
         ) is not None
 
     @staticmethod
@@ -378,9 +375,10 @@ class HeroSynthStateMachine(HeroVisionMixin):
         templates: HeroTemplates,
         initial_state: HeroSynthState = HeroSynthState.HERO_LIST,
         *,
-        content_pixels: bool = False,
+        content_pixels: bool = True,
     ) -> None:
-        self._content_pixels = content_pixels
+        if content_pixels is not True:
+            raise ValueError("hero synthesis requires original game pixels")
         self.templates = templates
         self.state = initial_state
         # 开跑前先确认判据锚点都在，再拿它建区域表/阈值表。
@@ -396,7 +394,6 @@ class HeroSynthStateMachine(HeroVisionMixin):
         self.prev_card_grey = False
         # 结构匹配下限只有模拟器基线一套；平台差异收敛到图片。
         self._button_struct_min = self._BUTTON_STRUCT_MIN
-        self._filter_attribute_small_min = FILTER_ATTRIBUTE_SMALL_THRESHOLD
         self._button_tl = self._BUTTON_TL
         self._dot_mask = self._DOT_MASK
         self._reddot_zone = self._REDDOT_ZONE
@@ -450,20 +447,16 @@ class HeroSynthStateMachine(HeroVisionMixin):
     def _confirm_page(self, label: str) -> None:
         self._confirmed_page = label
 
-    def _capture_point(self, name: str, point: tuple[int, int]) -> tuple[int, int]:
-        """把参考坐标动作点收口到当前坐标域；原图模式越界即拒绝下发。"""
-        if not self._content_pixels or name == "select_hero_info_tab":
-            return point
-        physical = to_render_point(point)
-        if physical is None:
+    def _capture_point(self, point: tuple[int, int]) -> tuple[int, int]:
+        if not is_content_point(point):
             raise UnrecognizedScreen("英雄合成动作点落在游戏内容之外")
-        return physical
+        return point
 
     def _action(self, name: str, point: tuple[int, int], **kwargs) -> HeroAction:
         return HeroAction(
             name=name,
-            point=self._capture_point(name, point),
-            content_pixels=self._content_pixels,
+            point=self._capture_point(point),
+            content_pixels=True,
             **kwargs,
         )
 
@@ -521,7 +514,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
             self._filter_close_pending = False
             return True, self._action(
                 "select_star3",
-                self._scaled_point(screen, self._STAR3_POINT),
+                self._native_point(screen, self._STAR3_POINT),
                 source_page="筛选面板（三星未选中）",
                 target_pages=("筛选面板（三星已选中）",),
                 reason=(
@@ -577,7 +570,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 self._filter_close_pending = True
                 return True, self._action(
                     "close_filter",
-                    self._scaled_point(screen, self._FUNNEL_POINT),
+                    self._native_point(screen, self._FUNNEL_POINT),
                     source_page="筛选面板（三星已选中）",
                     target_pages=("英雄列表",),
                     reason=(
@@ -602,7 +595,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 self.state = HeroSynthState.FILTER
                 return True, self._action(
                     "open_filter",
-                    self._scaled_point(screen, self._FUNNEL_POINT),
+                    self._native_point(screen, self._FUNNEL_POINT),
                     source_page="英雄列表",
                     target_pages=(
                         "筛选面板（三星已选中）",
@@ -656,10 +649,10 @@ class HeroSynthStateMachine(HeroVisionMixin):
         return hashlib.sha1(b"".join(parts)).hexdigest()[:8]
 
     def _hero_identity_fingerprint(
-        self, screen: np.ndarray, *, content_pixels: bool = False,
+        self, screen: np.ndarray,
     ) -> str:
         """用英雄名称等静态白色文字确认返回后仍是同类英雄。"""
-        hsv = self._zone_hsv(screen, self._HERO_IDENTITY_ZONE, content_pixels=content_pixels)
+        hsv = self._zone_hsv(screen, self._HERO_IDENTITY_ZONE)
         white = cv2.inRange(hsv, (0, 0, 150), (179, 70, 255))
         white = cv2.morphologyEx(
             white,
@@ -687,7 +680,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         self.transmit_continuity_intact = True
         return self._simulator_transition_action(
             "open_transmit_for_current_card",
-            self._scaled_point(screen, self._TRANSMIT_ENTRY_POINT),
+            self._native_point(screen, self._TRANSMIT_ENTRY_POINT),
             source_page="英雄列表",
             target_pages=("传送选择",),
             reason="上一张=SSS，名称指纹同名=是，当前无红点副本；打开传送并复用目标SSS保护",
@@ -777,7 +770,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
             )
         return self._action(
             f"next_card_{sig}",
-            self._scaled_point(
+            self._native_point(
                 screen, self._NEXT_CARD_POINT
             ),
             source_page="英雄列表",
@@ -816,7 +809,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
             self._imprint_empty_observations = 0
             return self._simulator_transition_action(
                 "close_imprint_result",
-                self._scaled_point(screen, self._IMPRINT_RESULT_CLOSE_POINT),
+                self._native_point(screen, self._IMPRINT_RESULT_CLOSE_POINT),
                 source_page="合成结果",
                 target_pages=("合成后刻印页", "英雄列表"),
                 reason="结果标题与关闭控件同时存在",
@@ -838,7 +831,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 self.transmit_phase = TransmitPhase.CONFIRMING
                 return self._simulator_transition_action(
                     "confirm_transmit",
-                    self._scaled_point(screen, confirm),
+                    self._native_point(screen, confirm),
                     source_page="传送确认",
                     target_pages=("传送奖励",),
                     reason="传送确认弹窗的蓝色确认按钮与金色内容带同时存在",
@@ -848,7 +841,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
             self._imprint_empty_observations = 0
             return self._simulator_transition_action(
                 "confirm_synthesis",
-                self._scaled_point(screen, confirm),
+                self._native_point(screen, confirm),
                 source_page="合成确认",
                 target_pages=("合成结果",),
                 reason="蓝色确认按钮带与金色内容带同时存在",
@@ -866,7 +859,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
             self.transmit_phase = TransmitPhase.RETURNING
             return self._simulator_transition_action(
                 "close_reward",
-                self._scaled_point(screen, self._REWARD_CLOSE_POINT),
+                self._native_point(screen, self._REWARD_CLOSE_POINT),
                 source_page="传送奖励",
                 target_pages=("传送选择",),
                 reason="传送奖励层已确认，关闭后只允许返回英雄列表",
@@ -925,7 +918,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 self.state = HeroSynthState.TRANSMIT_CONFIRM
                 return self._simulator_transition_action(
                     "start_transmit",
-                    self._scaled_point(screen, self._TRANSMIT_GREEN_POINT),
+                    self._native_point(screen, self._TRANSMIT_GREEN_POINT),
                     source_page="传送选择",
                     target_pages=("传送确认",),
                     reason="目标已进入传送格且绿色传送按钮存在",
@@ -951,7 +944,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 x, y, tag = card
                 return self._simulator_transition_action(
                     f"select_transmit_card_{tag}",
-                    self._scaled_point(screen, (x, y)),
+                    self._native_point(screen, (x, y)),
                     source_page="传送选择",
                     target_pages=("传送选择",),
                     reason="高亮目标已确认但传送格尚未填入",
@@ -1115,7 +1108,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 )
                 return self._simulator_transition_action(
                     f"add_material_{filled_slots}_{tag}",
-                    self._scaled_point(screen, (x, y)),
+                    self._native_point(screen, (x, y)),
                     source_page="刻印加材料",
                     target_pages=("刻印加材料", "刻印SSS材料"),
                     reason=(
@@ -1139,7 +1132,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
                     x, y, tag = visible_card
                     return self._simulator_transition_action(
                         f"add_material_{filled_slots}_{tag}",
-                        self._scaled_point(screen, (x, y)),
+                        self._native_point(screen, (x, y)),
                         source_page="刻印加材料",
                         target_pages=("刻印加材料", "刻印SSS材料"),
                         reason=(
@@ -1163,7 +1156,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
                 self._imprint_empty_observations = self._READINESS_OBSERVATIONS
                 return self._simulator_transition_action(
                     "start_synthesis",
-                    self._scaled_point(
+                    self._native_point(
                         screen, self._GREEN_BTN_POINT
                     ),
                     source_page="刻印加材料",
@@ -1209,7 +1202,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
             self._confirm_page("英雄装备页")
             return self._action(
                 "select_hero_info_tab",
-                self._scaled_point(screen, point_for_capture(self._HERO_INFO_TAB_POINT, content_pixels=self._content_pixels)),
+                self._native_point(screen, self._HERO_INFO_TAB_POINT),
                 source_page="英雄装备页",
                 target_pages=("英雄列表",),
                 reason="英雄装备标签为蓝色选中，先切回英雄信息页再开始筛选",
@@ -1244,7 +1237,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
             self.transmit_phase = TransmitPhase.OPENING
             return self._simulator_transition_action(
                 "open_transmit_for_current_card",
-                self._scaled_point(screen, self._TRANSMIT_ENTRY_POINT),
+                self._native_point(screen, self._TRANSMIT_ENTRY_POINT),
                 source_page="英雄列表",
                 target_pages=("传送选择",),
                 reason=(
@@ -1272,7 +1265,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
             if not self.filter_verified:
                 return self._action(
                     "open_filter",
-                    self._scaled_point(
+                    self._native_point(
                         screen, self._FUNNEL_POINT
                     ),
                     source_page="英雄列表",
@@ -1308,7 +1301,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         if not self.filter_verified:
             return self._action(
                 "open_filter",
-                self._scaled_point(
+                self._native_point(
                     screen, self._FUNNEL_POINT
                 ),
                 source_page="英雄列表",
@@ -1329,7 +1322,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
             self.prev_card_grey = False
             return self._advance_or_finish(screen, card_rating=hero_class)
         return self._open_imprint_action(
-            screen, self._scaled_point(screen, self._IMPRINT_BUTTON_POINT)
+            screen, self._native_point(screen, self._IMPRINT_BUTTON_POINT)
         )
 
     def preview(self, screen: np.ndarray):
@@ -1450,21 +1443,12 @@ class HeroSynthRunner(ModeRunnerBase):
         self._ALLOW_UNKNOWN_SCREEN_WAKE = False
 
     def _is_black_screen(self, screen: np.ndarray) -> bool:
-        reference_w, reference_h = REFERENCE_SIZE
-        if self.runtime.raw_landscape_capture:
-            require_render_frame(screen)
-            gray = cv2.cvtColor(screen, cv2.COLOR_RGB2GRAY)
-            # Preserve the denominator and black count of the right margin
-            # without adding pixels to the capture.
-            margin = (reference_w - RENDER_SIZE[0]) * RENDER_SIZE[1]
-            pixels = gray.size + margin
-            return (
-                float(gray.sum()) / pixels <= 8.0
-                and (int(np.count_nonzero(gray <= 12)) + margin) / pixels >= 0.985
-            )
-        render = screen[LEGACY_TOP:] if screen.shape[:2] == (reference_h, reference_w) else screen
-        gray = cv2.cvtColor(render, cv2.COLOR_RGB2GRAY)
-        return float(gray.mean()) <= 8.0 and float((gray <= 12).mean()) >= 0.985
+        require_render_frame(screen)
+        gray = cv2.cvtColor(screen, cv2.COLOR_RGB2GRAY)
+        # The two integer thresholds specify the brightness sum and dark-pixel
+        # count for the 1920×1080 native game image.
+        return (int(gray.sum()) <= 17_124_480
+                and int(np.count_nonzero(gray <= 12)) >= 2_041_492)
 
     def _capture_frame(self) -> np.ndarray:
         screen = super()._capture_frame()
@@ -1558,10 +1542,10 @@ class HeroSynthRunner(ModeRunnerBase):
             and now - self._last_hero_subpage_wait_log_at < 10
         ):
             return
-        information, equipment = hero_tab_blue_pixel_counts(screen, content_pixels=self.runtime.raw_landscape_capture)
-        if hero_information_tab_selected(screen, content_pixels=self.runtime.raw_landscape_capture):
+        information, equipment = hero_tab_blue_pixel_counts(screen)
+        if hero_information_tab_selected(screen):
             subpage = "英雄信息"
-        elif hero_equipment_tab_selected(screen, content_pixels=self.runtime.raw_landscape_capture):
+        elif hero_equipment_tab_selected(screen):
             subpage = "英雄装备"
         else:
             subpage = "未确认"
@@ -1705,7 +1689,6 @@ class HeroSynthRunner(ModeRunnerBase):
         )
         observer = CardSwitchMotionObserver(
             self.machine._last_screen,
-            content_pixels=self.runtime.raw_landscape_capture,
         )
         self._card_switch_motion_observer = observer
         self._card_switch_motion_confirmed = False
@@ -1745,7 +1728,7 @@ class HeroSynthRunner(ModeRunnerBase):
 
         final_observation = (
             self.machine._hero_identity_fingerprint(
-                observer.last_screen, content_pixels=observer.content_pixels,
+                observer.last_screen,
             )
             if observer.last_screen is not None
             else ""

@@ -7,7 +7,7 @@
 
 _ActionVerifier 以页面身份验证动作结果；同页连续两次无效的点击停用，
 页面身份变化后重新评估。ESC 不因验收无效而立即重复发送。
-无页面观察器时明确记录验收降级。返回预算为 8 次 ESC、120 秒，
+无页面观察器时拒绝发送输入。返回预算为 8 次 ESC、120 秒，
 实际参数以本模块常量为准。
 
 调用资格由入口与路线终点契约决定；人工停止、回执不明等保护性异常不得盲目恢复。
@@ -25,7 +25,7 @@ import numpy as np
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.recognition_trace import trace_content_search
 from auto_game_unified.games.epic7.lobby_text_evidence import LOBBY_CONTENT_REGIONS
-from auto_game_unified.core.battle_supervisor import valid_game_frame, valid_game_frame_content
+from auto_game_unified.core.battle_supervisor import valid_game_frame_content
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
     MATCH_MODE_WHITE_MASK,
@@ -53,19 +53,18 @@ __all__ = [
 # ---- 判据 ------------------------------------------------------------------------
 # 需要回大厅的路线统一使用 return_home_v2；导航入口复用同一实现。
 #
-# 未迁移的回放仍使用参考区域。原图入口直接复用迷宫的游戏内坐标。
-REFERENCE_SIZE = frame_geometry.REFERENCE_SIZE
+REFERENCE_SIZE = frame_geometry.RENDER_SIZE
 _REGIONS = {
-    "lobby_story": (1450, 220, 480, 200),       # navigation，不在迷宫 REGIONS 里
-    "lobby_story_tight_white": (1450, 220, 480, 200),  # 同区域，白字口径
-    "lobby_arena": (1600, 520, 330, 220),
-    "lobby_battle": (1650, 430, 332, 220),
-    "quick_menu_button": (1790, 45, 130, 110),
-    "quick_menu_tavern": (1590, 860, 230, 200),
-    "pause_icon": (1780, 40, 140, 110),
-    "pause_title": (850, 270, 240, 130),
-    "giveup_button": (700, 400, 500, 140),
-    "giveup_dialog_finish": (940, 660, 360, 140),
+    "lobby_story": LOBBY_CONTENT_REGIONS["lobby_story"].rect,
+    "lobby_story_tight_white": LOBBY_CONTENT_REGIONS["lobby_story_tight_white"].rect,
+    "lobby_arena": LOBBY_CONTENT_REGIONS["lobby_arena"].rect,
+    "lobby_battle": LOBBY_CONTENT_REGIONS["lobby_battle"].rect,
+    "quick_menu_button": LABYRINTH_REGIONS["quick_menu_button"],
+    "quick_menu_tavern": LABYRINTH_REGIONS["quick_menu_tavern"],
+    "pause_icon": LABYRINTH_REGIONS["pause_icon"],
+    "pause_title": LABYRINTH_REGIONS["pause_title"],
+    "giveup_button": LABYRINTH_REGIONS["giveup_button"],
+    "giveup_dialog_finish": LABYRINTH_REGIONS["giveup_dialog_finish"],
 }
 
 # 阈值：全部沿用迷宫那套（一律 0.82），**一个都没重调**。
@@ -191,9 +190,7 @@ def return_home_v2(
     1. 动作验收 —— 动作前记身份、动作后等身份变了才放行（见模块 docstring）；
     2. 按 ESC 判「无效」时，能说清「我按完还停在哪个页面上」。
 
-    ⚠️ **它是可选参数，但传与不传行为不同**：不传时退化为整帧比对 + 固定等待，
-    并记一行「验收降级」日志。``main.HomeReturn`` 一定会传（它手上有 navigator），
-    可选是为了让没导航器的场景（以及老测试）还能用。
+    页面观察器必须存在，否则停止发送任何输入。
 
     ``dismiss`` 是「清路障」钩子：给一张画面，返回 True 表示**刚刚处理掉一个挡路的
     东西**（系统弹窗 / 退出确认框 / 剧情演出），本帧就此打住、重新观察。
@@ -222,31 +219,20 @@ def return_home_v2(
     started_at = runtime.now()
     stable = StableObservation(required=2)
     verifier = _ActionVerifier(runtime, observe, sleep, poll_seconds)
-    content_pixels = getattr(runtime, "raw_landscape_capture", False) is True
-    click_options = {"content_pixels": True} if content_pixels else {}
-    valid_frame = valid_game_frame_content if content_pixels else valid_game_frame
-    if content_pixels and observe is None:
+    if observe is None:
         raise SceneEvidenceUnconfirmed("原图回大厅未接入页面识别，未发送返回操作")
 
     def locate(screen: np.ndarray, template: np.ndarray, name: str) -> Match | None:
-        return _locate(screen, template, name, content_pixels=content_pixels)
+        return _locate(screen, template, name)
 
     def _observe_page(screen: np.ndarray) -> str:
-        """取页面身份字符串（与导航层 ``observe`` 同一套口径）。
-
-        有 ``observe`` 时直接用它的页面名；没有（降级场景）时用模板 ``_at_lobby``
-        认大厅、其余记为非大厅；两种情况均使用页面名连续两帧稳定约定。
-        """
-        if observe is None:
-            return "lobby" if _at_lobby(screen, templates, content_pixels=content_pixels) else "unknown"
+        """取页面身份字符串，与导航层同一套口径。"""
         try:
             return observe(screen) or ""
         except SceneEvidenceUnconfirmed:
             raise
         except Exception as error:
-            if content_pixels:
-                raise SceneEvidenceUnconfirmed("原图回大厅页面判据异常，未发送返回操作") from error
-            return ""
+            raise SceneEvidenceUnconfirmed("原图回大厅页面判据异常，未发送返回操作") from error
 
     while True:
         if runtime.now() - started_at >= _OBSERVATION_SECONDS:
@@ -269,7 +255,7 @@ def return_home_v2(
 
         # 无效游戏帧只等，不执行返回动作；持续无效时退出并保留诊断。
         # 帧有效性与导航层共用，每个有效帧只进行一次判页。
-        if not valid_frame(screen):
+        if not valid_game_frame_content(screen):
             if stop_probe is not None:
                 stable.reset()
             invalid_count += 1
@@ -285,7 +271,7 @@ def return_home_v2(
         invalid_count = 0
 
         observed = _observe_page(screen)
-        if content_pixels and not observed:
+        if not observed:
             raise SceneEvidenceUnconfirmed("原图回大厅没有页面观测，未发送返回操作")
         last_observed = observed
         is_stable = stable.update(observed)
@@ -306,7 +292,7 @@ def return_home_v2(
         #
         # ⚠️ 稳定判据已**统一到全局的** ``StableObservation(required=2)``（**按页面名**
         # 两帧），与导航层 ``_wait_for_page`` / ``_transition`` 同一套 —— 不再用像素比对
-        # （旧 ``_StableTwo`` 那种）。动画大厅页名永远是「大厅」⇒ 秒稳、不慢；
+        # 动画大厅页名仍是「大厅」，不因动画帧变化而重新计数；
         # 且「过渡大厅帧」交给导航层方案 A 兜底（认不到 ``lobby_shop_entry`` 就重等稳定来源页）。
         # 「回家」全程只有这一处稳定判据，和全项目口径一致，好维护、好扩展。
         if not is_stable:
@@ -354,7 +340,7 @@ def return_home_v2(
             )
             verifier.act(
                 "点酒馆",
-                lambda: runtime.click(tavern.center, "go-tavern", **click_options),  # noqa: B023
+                lambda: runtime.click(tavern.center, "go-tavern", content_pixels=True),  # noqa: B023
                 screen,
             )
             stable.reset()
@@ -395,7 +381,7 @@ def return_home_v2(
             )
             verifier.act(
                 "放弃战斗",
-                lambda: runtime.click(give_up.center, "give-up", **click_options),  # noqa: B023
+                lambda: runtime.click(give_up.center, "give-up", content_pixels=True),  # noqa: B023
                 screen,
             )
             stable.reset()
@@ -415,7 +401,7 @@ def return_home_v2(
             )
             verifier.act(
                 "结束（放弃战斗）",
-                lambda: runtime.click(finish.center, "confirm-give-up", **click_options),  # noqa: B023
+                lambda: runtime.click(finish.center, "confirm-give-up", content_pixels=True),  # noqa: B023
                 screen,
             )
             stable.reset()
@@ -423,7 +409,7 @@ def return_home_v2(
             continue
 
         # 「骑士团活动」整屏页 ⇒ 点底部「✕ 点击关闭」（PC 专属，模拟器整段跳过）。
-        activity_close = _activity_close_point(screen, templates, content_pixels=content_pixels)
+        activity_close = _activity_close_point(screen, templates)
         if activity_close is not None and not verifier.is_retired("关闭骑士团活动", observed):
             runtime.log(
                 f"模式=导航 流程=v2 页面=骑士团活动 动作=点击关闭 "
@@ -432,7 +418,7 @@ def return_home_v2(
             verifier.act(
                 "关闭骑士团活动",
                 lambda center=activity_close.center: runtime.click(
-                    center, "close-knights-activity", **click_options
+                    center, "close-knights-activity", content_pixels=True
                 ),
                 screen,
             )
@@ -442,7 +428,7 @@ def return_home_v2(
 
         # 未知整屏通知的关闭控件；按 is_retired 限制重复输入。
         notice = (
-            _notice_close_point(screen, templates, content_pixels=content_pixels)
+            _notice_close_point(screen, templates)
             if observed == "unknown" else None
         )
         if notice is not None and not verifier.is_retired("关闭整屏提示", observed):
@@ -452,7 +438,7 @@ def return_home_v2(
             )
             verifier.act(
                 "关闭整屏提示",
-                lambda center=notice.center: runtime.click(center, "close-notice", **click_options),
+                lambda center=notice.center: runtime.click(center, "close-notice", content_pixels=True),
                 screen,
             )
             stable.reset()
@@ -464,7 +450,7 @@ def return_home_v2(
             "打开快捷菜单", observed
         ):
             blue_grid = _visible_quick_menu_button(
-                screen, templates.quick_menu_button, content_pixels=content_pixels,
+                screen, templates.quick_menu_button,
             )
             if blue_grid is not None:
                 runtime.log(
@@ -473,7 +459,7 @@ def return_home_v2(
                 )
                 verifier.act(
                     "打开快捷菜单",
-                    lambda center=blue_grid.center: runtime.click(center, "open-quick-menu", **click_options),
+                    lambda center=blue_grid.center: runtime.click(center, "open-quick-menu", content_pixels=True),
                     screen,
                 )
                 stable.reset()
@@ -487,14 +473,13 @@ def return_home_v2(
             and not verifier.is_retired("打开快捷菜单", observed)
             and not runtime.dry_run
         ):
-            center = LobbySpectatorWake.CENTER
-            point = center if content_pixels else frame_geometry.to_legacy_point(center)
-            if point is None:
+            point = LobbySpectatorWake.CENTER
+            if not frame_geometry.is_content_point(point):
                 raise SceneEvidenceUnconfirmed("开局接力探测点超出游戏内容")
             waiting_resume = True
             runtime.log("模式=导航 流程=v2 动作=探测未知画面 次数=1/1 状态=待确认接力")
             with operation_basis(runtime, screen):
-                runtime.click(point, "opening-resume-probe", content_pixels=content_pixels)
+                runtime.click(point, "opening-resume-probe", content_pixels=True)
             stable.reset()
             sleep(poll_seconds)
             continue
@@ -508,7 +493,7 @@ class _ActionVerifier:
     """验收动作是否改变页面身份，并维护无效点击与 ESC 账本。
 
     同页动画 frac_gt8 可达0.9004，真实换页最低0.7840，像素差不能单独证明换页。
-    缺少有效页面身份时显式记录降级，并以画面变化粗判。
+    缺少有效页面身份时停止后续输入。
     """
 
     def __init__(
@@ -519,12 +504,9 @@ class _ActionVerifier:
         poll_seconds: float,
     ) -> None:
         self._runtime = runtime
-        self._content_pixels = getattr(runtime, "raw_landscape_capture", False) is True
         self._observe = observe
         self._sleep = sleep
         self._poll_seconds = poll_seconds
-        # 降级日志只记一次：每次动作都刷屏会把真正的日志淹掉。
-        self._downgrade_logged = False
         # 「按了 ESC 但页面没动」的连续次数：用来给重复按止损。
         self._esc_ineffective = 0
         # 「点了按钮但页面没动」的连续次数，按动作名分开记。
@@ -544,7 +526,7 @@ class _ActionVerifier:
         """做一个动作，然后验收。返回「这一下生效了吗」。
 
         ``before_screen`` 是**动作前**那一帧（调用方刚截的）。
-        生效判「页面身份变了」；降级时判「画面明显变了」。
+        生效只按页面身份变化确认。
 
         ⚠️ ``return_home_v2`` 里有 4 处 ``verifier.act(..., lambda: ...)`` 带
         ``# noqa: B023``：那些 lambda 定义在 ``while`` 循环里、引用当轮才赋值的局部
@@ -554,14 +536,14 @@ class _ActionVerifier:
         ``lambda x=x:`` 把值绑进闭包）。
         """
         before = self._page_of(before_screen)
-        if self._content_pixels and not before:
+        if not before:
             raise SceneEvidenceUnconfirmed("原图回大厅动作来源未确认，未发送输入")
         self._runtime.log(
             f"模式=导航 流程=v2 动作={action} 状态=已发出 动作前页面={before or '未知'}"
         )
         with operation_basis(self._runtime, before_screen):
             perform()
-        changed = self._wait_for_change(action, before, before_screen)
+        changed = self._wait_for_change(action, before)
         self._record_click_verdict(action, changed, before)
         return changed
 
@@ -615,7 +597,7 @@ class _ActionVerifier:
         重算只是白调一次识别；而且「点击验收」的判据对「识别被调了几次」是敏感的
         （``test_the_verdict_follows_the_page_identity_not_the_pixels`` 就靠这个钉死）。
         「按之前 vs 按之后」的页面名对比在 ``_wait_for_change`` 里做（那是**不同**的两帧，
-        必须各认一次）。``before_screen`` 只留给降级分支做像素比对，正常路径不用它。
+        必须各认一次）。``before_screen`` 用于绑定当次输入证据。
 
         ⚠️ **验收判「无效」时，不重复按同一个 ESC** —— 那正是本次要修的 bug。
         无效时把控制权交回主循环（它下一轮会重新识别当前页面，该走别的分支就走），
@@ -642,10 +624,12 @@ class _ActionVerifier:
             f"次数={back_count}/{_MAX_BACKS}"
         )
         before = before_page
+        if not before:
+            raise SceneEvidenceUnconfirmed("原图回大厅返回来源未确认，未发送输入")
         with operation_basis(self._runtime, before_screen):
             self._runtime.back("受控返回大厅")
         self._sleep(_ESC_SETTLE_SECONDS)
-        if self._wait_for_change("按ESC", before, before_screen):
+        if self._wait_for_change("按ESC", before):
             retry_recovered(self._runtime, "回大厅动作无效")
             self._esc_ineffective = 0
             return back_count
@@ -673,35 +657,31 @@ class _ActionVerifier:
     # ---- 内部 ----------------------------------------------------------------
 
     def _wait_for_change(
-        self, action: str, before: str, before_screen: np.ndarray
+        self, action: str, before: str,
     ) -> bool:
         """等页面身份确实变了才放行；超时就判「没生效」。"""
-        if self._observe is not None and before:
-            started = self._runtime.now()
-            while True:
-                screen = self._runtime.capture()
-                if self._runtime.diagnostic_dir is not None:
-                    self._runtime.save_current_frame(screen)
-                current = self._page_of(screen)
-                if current and current != before:
-                    self._runtime.log(
-                        f"模式=导航 流程=v2 动作={action} 点击验收=生效 "
-                        f"从={before} 到={current} "
-                        f"耗时={self._runtime.now() - started:.1f}秒"
-                    )
-                    return True
-                if self._runtime.now() - started >= _VERIFY_TIMEOUT_SECONDS:
-                    self._runtime.log(
-                        f"模式=导航 流程=v2 动作={action} 点击验收=无效 "
-                        f"页面={before} 已等={_VERIFY_TIMEOUT_SECONDS:.0f}秒"
-                    )
-                    return False
-                self._sleep(self._poll_seconds)
-
-        if self._content_pixels:
+        if self._observe is None or not before:
             raise SceneEvidenceUnconfirmed("原图回大厅未接入页面验收")
-        self._log_downgrade_once()
-        return _StableTwo.sees_change(before_screen, self._runtime.capture())
+        started = self._runtime.now()
+        while True:
+            screen = self._runtime.capture()
+            if self._runtime.diagnostic_dir is not None:
+                self._runtime.save_current_frame(screen)
+            current = self._page_of(screen)
+            if current and current != before:
+                self._runtime.log(
+                    f"模式=导航 流程=v2 动作={action} 点击验收=生效 "
+                    f"从={before} 到={current} "
+                    f"耗时={self._runtime.now() - started:.1f}秒"
+                )
+                return True
+            if self._runtime.now() - started >= _VERIFY_TIMEOUT_SECONDS:
+                self._runtime.log(
+                    f"模式=导航 流程=v2 动作={action} 点击验收=无效 "
+                    f"页面={before} 已等={_VERIFY_TIMEOUT_SECONDS:.0f}秒"
+                )
+                return False
+            self._sleep(self._poll_seconds)
 
     def _page_of(self, screen: np.ndarray) -> str:
         observe = self._observe
@@ -709,30 +689,12 @@ class _ActionVerifier:
             return ""
         try:
             return observe(screen) or ""
-        except Exception as error:  # noqa: BLE001 —— 认不出不等于流程该崩
-            if self._content_pixels:
-                raise SceneEvidenceUnconfirmed("原图回大厅页面验收异常，停止后续输入") from error
-            # ``observe`` 认不出来时会返回 ``unknown``/``invalid``，正常；
-            # 真抛异常说明识别链路本身坏了 —— 不该让回家流程跟着崩，
-            # 但**必须留痕**，否则又是「悄悄降级」。
-            self._runtime.log(
-                f"模式=导航 流程=v2 状态=页面识别异常 错误={error!r} 验收=降级"
-            )
-            return ""
-
-    def _log_downgrade_once(self) -> None:
-        if self._downgrade_logged:
-            return
-        self._downgrade_logged = True
-        self._runtime.log(
-            "模式=导航 流程=v2 状态=验收降级 "
-            "原因=没有页面识别能力(observe 未接入) "
-            "替代判据=整帧比对 说明=这不是正常路径，只是不让老调用方崩掉"
-        )
+        except Exception as error:
+            raise SceneEvidenceUnconfirmed("原图回大厅页面验收异常，停止后续输入") from error
 
 
 def _at_lobby(
-    screen: np.ndarray, templates: HomeReturnTemplates, *, content_pixels: bool = False,
+    screen: np.ndarray, templates: HomeReturnTemplates,
 ) -> bool:
     """大厅判定：**双锚点组合**，与 ``navigation.observe()`` 同一套口径。
 
@@ -740,8 +702,8 @@ def _at_lobby(
     要求「主线入口」与（「竞技场」或「战斗」）**同时**命中，取两者的低分。
     """
     # 与 navigation.observe() 同构：原模板或抗背景白字模板任一命中即可。
-    story = _locate(screen, templates.lobby_story, "lobby_story", content_pixels=content_pixels) or _locate(
-        screen, templates.lobby_story_tight_white, "lobby_story_tight_white", content_pixels=content_pixels,
+    story = _locate(screen, templates.lobby_story, "lobby_story") or _locate(
+        screen, templates.lobby_story_tight_white, "lobby_story_tight_white",
     )
     if story is None:
         return False
@@ -749,7 +711,7 @@ def _at_lobby(
         template = getattr(templates, name, None)
         if template is None:
             continue
-        secondary = _locate(screen, template, name, content_pixels=content_pixels)
+        secondary = _locate(screen, template, name)
         if secondary is not None:
             return True
     return False
@@ -757,20 +719,20 @@ def _at_lobby(
 
 # 「骑士团活动」整屏页（PC 专属）。区域照那两张图的实测包围盒留余量：
 # 标题 bbox (103,152) 215x42；「点击关闭」bbox (933,1082) 92x21。
-_ACTIVITY_TITLE_REGION = (60, 120, 340, 110)
-_ACTIVITY_CLOSE_REGION = (820, 1040, 400, 80)
+_ACTIVITY_TITLE_REGION = (60, 68, 340, 110)
+_ACTIVITY_CLOSE_REGION = (820, 988, 400, 80)
 _ACTIVITY_TITLE_THRESHOLD = 0.82
 _ACTIVITY_CLOSE_THRESHOLD = 0.85
 # 「点击关闭」这一行字的搜索区，与主线 ``story._COMPLETE_CLOSE_REGION`` 必须一致：
 # 同一张图、同一个控件，框换了就会两边各自漂移。
-_NOTICE_CLOSE_REGION = (820, 700, 270, 140)
+_NOTICE_CLOSE_REGION = (820, 648, 270, 140)
 # 章节完成帧0.9553；远征胜利/等级提升/首领支援奖励反例0.9528/0.9145/0.8402。
 # 仅在回大厅路径且 observed=unknown 时作为关闭位置。
 _NOTICE_CLOSE_THRESHOLD = 0.85
 
 
 def _activity_close_point(
-    screen: np.ndarray, templates: "HomeReturnTemplates", *, content_pixels: bool = False,
+    screen: np.ndarray, templates: "HomeReturnTemplates",
 ) -> Optional[Match]:
     """「骑士团活动」页底部「点击关闭」。
 
@@ -784,73 +746,51 @@ def _activity_close_point(
         return None
     title = _home_match(
         screen, templates.knights_activity_title, "knights_activity_title",
-        _ACTIVITY_TITLE_REGION, _ACTIVITY_TITLE_THRESHOLD, content_pixels=content_pixels,
+        _ACTIVITY_TITLE_REGION, _ACTIVITY_TITLE_THRESHOLD,
     )
     if title is None:
         return None
     return _home_match(
         screen, templates.knights_activity_close, "knights_activity_close",
-        _ACTIVITY_CLOSE_REGION, _ACTIVITY_CLOSE_THRESHOLD, content_pixels=content_pixels,
+        _ACTIVITY_CLOSE_REGION, _ACTIVITY_CLOSE_THRESHOLD,
     )
 
 
 def _notice_close_point(
-    screen: np.ndarray, templates: HomeReturnTemplates, *, content_pixels: bool = False,
+    screen: np.ndarray, templates: HomeReturnTemplates,
 ) -> Match | None:
     """定位整屏通知的关闭控件，不作为页面身份判据；调用方须限定 observed=unknown。"""
     if templates.notice_close is None:
         return None
     return _home_match(
         screen, templates.notice_close, "notice_close",
-        _NOTICE_CLOSE_REGION, _NOTICE_CLOSE_THRESHOLD, content_pixels=content_pixels,
+        _NOTICE_CLOSE_REGION, _NOTICE_CLOSE_THRESHOLD,
     )
-
-
-_CONTENT_REGIONS = {
-    **LOBBY_CONTENT_REGIONS,
-    "quick_menu_button": frame_geometry.ContentSearchRegion(LABYRINTH_REGIONS["quick_menu_button"]),
-    "quick_menu_tavern": frame_geometry.ContentSearchRegion(LABYRINTH_REGIONS["quick_menu_tavern"]),
-    "pause_icon": frame_geometry.ContentSearchRegion(LABYRINTH_REGIONS["pause_icon"]),
-    "pause_title": frame_geometry.ContentSearchRegion(LABYRINTH_REGIONS["pause_title"]),
-    "giveup_button": frame_geometry.ContentSearchRegion(LABYRINTH_REGIONS["giveup_button"]),
-    "giveup_dialog_finish": frame_geometry.ContentSearchRegion(LABYRINTH_REGIONS["giveup_dialog_finish"]),
-    "knights_activity_title": frame_geometry.ContentSearchRegion((60, 68, 340, 110)),
-    "knights_activity_close": frame_geometry.ContentSearchRegion((820, 988, 400, 80)),
-    "notice_close": frame_geometry.ContentSearchRegion((820, 648, 270, 140)),
-}
 
 
 @contextmanager
 def _home_window(
-    screen: np.ndarray, name: str, region: tuple[int, int, int, int], *, content_pixels: bool,
+    screen: np.ndarray, region: tuple[int, int, int, int],
 ) -> Iterator[tuple[np.ndarray, tuple[int, int, int, int], tuple[int, int], tuple[int, int]]]:
-    if not content_pixels:
-        yield screen, region, REFERENCE_SIZE, (0, 0)
-        return
-    search = _CONTENT_REGIONS[name]
+    search = frame_geometry.ContentSearchRegion(region)
     with trace_content_search(screen, search) as patch:
         size = search.rect[2:]
         yield patch, (0, 0, *size), size, search.rect[:2]
 
 
 def _visible_quick_menu_button(
-    screen: np.ndarray, template: np.ndarray, *, content_pixels: bool = False,
+    screen: np.ndarray, template: np.ndarray,
 ) -> Match | None:
-    match = _locate(screen, template, "quick_menu_button", content_pixels=content_pixels)
+    match = _locate(screen, template, "quick_menu_button")
     if match is None:
         return None
 
-    if content_pixels:
-        screen_width, screen_height = REFERENCE_SIZE
-    else:
-        screen_height, screen_width = screen.shape[:2]
-    width = round(template.shape[1] * match.scale * screen_width / REFERENCE_SIZE[0])
-    height = round(template.shape[0] * match.scale * screen_height / REFERENCE_SIZE[1])
+    width = round(template.shape[1] * match.scale)
+    height = round(template.shape[0] * match.scale)
     x, y = match.center
     region = (x - width // 2, y - height // 2, width, height)
-    size = frame_geometry.RENDER_SIZE if content_pixels else (screen_width, screen_height)
     bright_blue = hsv_fraction(
-        screen, region, size, lower=(90, 75, 175), upper=(125, 255, 255),
+        screen, region, REFERENCE_SIZE, lower=(90, 75, 175), upper=(125, 255, 255),
     )
     # 实拍的正常按钮约 31%～36% 为亮蓝，商店和购旗遮罩下为 0%。
     return match if bright_blue is not None and bright_blue >= 0.15 else None
@@ -858,9 +798,9 @@ def _visible_quick_menu_button(
 
 def _home_match(
     screen: np.ndarray, template: np.ndarray, name: str, region: tuple[int, int, int, int],
-    threshold: float, *, content_pixels: bool,
+    threshold: float,
 ) -> Match | None:
-    with _home_window(screen, name, region, content_pixels=content_pixels) as (pixels, box, size, origin):
+    with _home_window(screen, region) as (pixels, box, size, origin):
         match = locate_with_fallback(
             name, pixels, template, threshold, region=box, reference_size=size,
             mode=MATCH_MODE_WHITE_MASK if name == "lobby_story_tight_white" else MATCH_MODE_RAW,
@@ -875,55 +815,12 @@ def _home_match(
 
 
 def _locate(
-    screen: np.ndarray, template: np.ndarray, name: str, *, content_pixels: bool = False,
+    screen: np.ndarray, template: np.ndarray, name: str,
 ) -> Match | None:
-    # 内容窗口与旧搜索窗口共用同一模板、原样优先和共享兜底；原图直接返回物理落点。
-    return _home_match(screen, template, name, _REGIONS[name], _THRESHOLDS[name],
-                       content_pixels=content_pixels)
+    return _home_match(screen, template, name, _REGIONS[name], _THRESHOLDS[name])
 
 
 def _save(runtime: Runtime, label: str) -> str:
     if runtime.diagnostic_dir is None:
         return "not-configured"
     return runtime.save_diagnostic(label)
-
-
-class _StableTwo:
-    """画面级变化比较仅用于缺少页面身份的降级验收。
-
-    回大厅主循环使用按页面名的 StableObservation；_ActionVerifier 仅调用 sees_change。
-    update/reset 保留为兼容接口。
-    """
-
-    _TOLERANCE = 3.0
-
-    def __init__(self) -> None:
-        self._previous: Optional[np.ndarray] = None
-
-    def update(self, screen: np.ndarray) -> bool:
-        previous = self._previous
-        self._previous = screen
-        if previous is None or previous.shape != screen.shape:
-            return False
-        difference = np.abs(
-            screen.astype(np.int16) - previous.astype(np.int16)
-        )
-        return float(difference.mean()) <= self._TOLERANCE
-
-    def reset(self) -> None:
-        self._previous = None
-
-    @classmethod
-    def sees_change(cls, before: np.ndarray, after: np.ndarray) -> bool:
-        """两帧「差得够明显吗」—— **只用于没有页面识别时的降级判据**。
-
-        ⚠️ 别拿它当正常的验收判据：真帧实测同一页自己动也能差很多
-        （``frac_gt8`` 到 0.9004），它会漏掉「页面没换但画面在动」，
-        也会把「转场动画」误判成生效。正常路径一律走页面身份。
-        """
-        if before.shape != after.shape:
-            return True
-        difference = np.abs(
-            after.astype(np.int16) - before.astype(np.int16)
-        )
-        return float(difference.mean()) > cls._TOLERANCE

@@ -14,7 +14,7 @@ def test_story_profile_uses_current_templates_and_regions():
     assert validate_profile(profile, TEMPLATES) == []
     assert profile.atom("skip").threshold == 0.65
     assert profile.atom("select_team").threshold == 0.75
-    assert profile.atom("skip").region == (1700, 0, 240, 200)
+    assert profile.atom("skip").region == (1700, 0, 220, 148)
     assert profile.page("story.team").required == ("select_team",)
 
 

@@ -28,7 +28,7 @@ FIXTURES = ROOT / "tests" / "fixtures" / "epic7_side_story"
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "side_story"
 
 def list_page() -> np.ndarray:
-    """支线列表：两条活动有剩余天数标记，顶部普通条目入口约(1842,767)。"""
+    """支线列表：两条活动有剩余天数标记，普通条目入口约(1842,715)。"""
 
     return _load(FIXTURES / "sub_story_list_live_20261112.png")
 
@@ -398,7 +398,7 @@ def test_missing_badge_reads_as_used_not_as_yesterday_s_value():
     """
 
     blank = story_hub_page().copy()
-    blank[400:500, 1520:1660] = blank[500:600, 1520:1660]
+    blank[348:448, 1520:1660] = blank[448:548, 1520:1660]
     machine = _machine()
     machine.next_action(blank)
 
@@ -417,56 +417,47 @@ def test_moonlight_free_stays_unknown_when_the_card_was_never_seen():
     assert machine.moonlight_free is None
 
 
-@pytest.mark.parametrize("content_pixels", [False, True])
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
 @pytest.mark.parametrize("countdown_only", [False, True])
 def test_single_normal_card_ignores_green_art_outside_card_text(
-    content_pixels, countdown_only,
+    backend, countdown_only,
 ):
     # Reuse the existing ordinary card at row 1 on the list, with a green
     # background fragment beside the header and unrelated green art on the left.
     frame = list_page().copy()
-    frame[277:521, 1385:1885] = frame[547:791, 1385:1885].copy()
-    frame[547:791, 1385:1885] = 0
-    frame[159:171, 1867:1877] = (0, 230, 0)
-    frame[485:505, 1300:1310] = (0, 230, 0)
-    if content_pixels:
-        frame = frame[52:1132, :1920].copy()
-    machine = build_side_story_machine(
-        TEMPLATES, countdown_only=countdown_only, content_pixels=content_pixels,
-    )
-    action = machine.next_action(frame)
+    frame[225:469, 1385:1885] = frame[495:739, 1385:1885].copy()
+    frame[495:739, 1385:1885] = 0
+    frame[107:119, 1867:1877] = (0, 230, 0)
+    frame[433:453, 1300:1310] = (0, 230, 0)
+    from auto_game_unified.core.matcher import matching_backend
+    with matching_backend(backend):
+        machine = build_side_story_machine(TEMPLATES, countdown_only=countdown_only)
+        action = machine.next_action(frame)
     assert action is not None and action.name == "enter_normal_sub_story"
-    from auto_game_unified.core import frame_geometry
-
-    expected_y = (
-        frame_geometry.to_render_point((0, 497))[1] if content_pixels else 497
-    )
-    assert action.point[1] == expected_y and 1825 <= action.point[0] <= 1850
+    assert action.point[1] == 445 and 1825 <= action.point[0] <= 1850
 
 
-@pytest.mark.parametrize("content_pixels", [False, True])
-def test_no_normal_card_does_not_click_green_art_outside_card_text(content_pixels):
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_no_normal_card_does_not_click_green_art_outside_card_text(backend):
     frame = list_page().copy()
     # Keep only the activity row; there is no ordinary entry in the second row.
-    frame[547:791, 1385:1885] = 0
-    frame[159:171, 1867:1877] = (0, 230, 0)
-    if content_pixels:
-        frame = frame[52:1132, :1920].copy()
-    machine = build_side_story_machine(
-        TEMPLATES, countdown_only=True, content_pixels=content_pixels,
-    )
-    assert machine._pick_normal_sub_story(frame) is None
+    frame[495:739, 1385:1885] = 0
+    frame[107:119, 1867:1877] = (0, 230, 0)
+    from auto_game_unified.core.matcher import matching_backend
+    with matching_backend(backend):
+        machine = build_side_story_machine(TEMPLATES, countdown_only=True)
+        assert machine._pick_normal_sub_story(frame) is None
 
 
 def test_normal_entry_point_ignores_the_small_decoration_on_the_button_edge():
-    """入口点击落在文字而非小绿装饰；标定文字面积250、装饰43，目标约(1842,767)。"""
+    """入口点击落在文字而非小绿装饰；标定文字面积250、装饰43，目标约(1842,715)。"""
 
     screen = _load(FIXTURES / "sub_story_list_entry_decoration_20261127.png")
     point = _machine()._pick_normal_sub_story(screen)
 
     assert point is not None
     x, y = point
-    assert y == 767
+    assert y == 715
     assert 1825 <= x <= 1850, f"点击点 {point} 落在「入场」按钮之外"
 
 
@@ -479,7 +470,7 @@ def test_normal_entry_point_still_picks_the_plain_entry_on_the_old_list():
 
     assert point is not None
     x, y = point
-    assert y == 767
+    assert y == 715
     assert 1825 <= x <= 1850
 
 
@@ -585,7 +576,8 @@ class _ReplayRuntime:
             return self.frames.pop(0)
         return self.frames[0]
 
-    def click(self, point, action=""):
+    def click(self, point, action="", *, content_pixels=True):
+        assert content_pixels is True
         self.clicks.append(point)
 
     def log(self, message):
@@ -647,7 +639,7 @@ def _inspect_with_payload(monkeypatch, tmp_path, payload):
     from auto_game_unified.core import countdown
 
     monkeypatch.setenv("EPIC7_DATA_DIR", str(tmp_path))
-    probe = _ReplayRuntime([np.zeros((1132, 1982, 3), dtype=np.uint8)])
+    probe = _ReplayRuntime([np.zeros((1080, 1920, 3), dtype=np.uint8)])
     monkeypatch.setattr(main_module, "_build_daily_probe", lambda **kw: (probe, None))
     # 本用例仅验账本、落盘和返回；替代账号OCR避免初始化无关引擎。
     # 标定峰值内存831MB，替代后243MB；真实账号OCR另有边界测试。
@@ -660,7 +652,7 @@ def _inspect_with_payload(monkeypatch, tmp_path, payload):
 
     monkeypatch.setattr(main_module, "run_mode", fake_run_mode)
     return main_module.inspect_side_story_countdown(
-        window_backend="emulator", stop_file=None, raw_landscape_capture=False
+        window_backend="emulator", stop_file=None, raw_landscape_capture=True
     ), countdown
 
 
@@ -754,48 +746,48 @@ def test_countdown_inspection_never_confirms_a_battle_popup(monkeypatch, backend
     monkeypatch.setattr(main, "_enter_mode", capture_at_entry)
 
     with pytest.raises(EndOfRecording):
-        main.inspect_side_story_countdown(window_backend=backend, stop_file=None, raw_landscape_capture=False)
+        main.inspect_side_story_countdown(window_backend=backend, stop_file=None, raw_landscape_capture=True)
 
     assert clicks == []
 
 
-@pytest.mark.parametrize("name", [
-    "side_story.png", "event_home_hub.png", "sub_story_list_live_20261112.png",
-    "sub_story_list_entry_decoration_20261127.png", "pc_watch_story_list_live_20261129.png",
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+@pytest.mark.parametrize(("name", "action_name", "point"), [
+    ("side_story.png", "open_sub_story_list", (1712, 315)),
+    ("event_home_hub.png", "open_sub_story_list", (1712, 315)),
+    ("sub_story_list_live_20261112.png", "enter_normal_sub_story", (1842, 715)),
+    ("sub_story_list_entry_decoration_20261127.png", "enter_normal_sub_story", (1842, 715)),
+    ("pc_watch_story_list_live_20261129.png", None, None),
 ])
-def test_original_countdown_clicks_match_exact_legacy_positions(name):
-    from auto_game_unified.core import frame_geometry
+def test_original_countdown_clicks_match_exact_recorded_positions(backend, name, action_name, point):
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
-    archive = _load(FIXTURES / name)
-    original = frame_geometry.render_view(archive).copy()
-    legacy = build_side_story_machine(TEMPLATES, countdown_only=True)
-    raw = build_side_story_machine(TEMPLATES, countdown_only=True, content_pixels=True)
-    prior = legacy.next_action(archive)
-    current = raw.next_action(original)
-    if prior is None:
+    if backend == "emulator" and name == "event_home_hub.png":
+        point = (1739, 319)
+    with matching_backend(backend):
+        machine = build_side_story_machine(resolve_template_dir(TEMPLATES, backend), countdown_only=True)
+        current = machine.next_action(_load(FIXTURES / name))
+    if action_name is None:
         assert current is None
     else:
         assert current is not None
-        assert current.name == prior.name
-        assert current.point == frame_geometry.to_render_point(prior.point)
-        assert current.content_pixels is True
-        assert frame_geometry.is_content_point(current.point)
+        assert (current.name, current.point) == (action_name, point)
 
 
 @_NEEDS_OCR
 @pytest.mark.parametrize("archive", [episode_page, minutes_page])
 def test_original_countdown_read_and_closeout_require_current_episode(archive, countdown_ocr_model):
-    from auto_game_unified.core import frame_geometry
-
-    before = archive()
-    original = frame_geometry.render_view(before).copy()
-    legacy_value = read_period_countdown(before)
-    now = read_period_countdown(original, content_pixels=True)
-    assert now is not None and now == legacy_value
+    original = archive()
+    now = read_period_countdown(original)
+    assert now is not None
+    assert (now["days"], now.get("hours"), now.get("minutes")) == (
+        (13, 12, None) if archive is episode_page else (11, None, 51)
+    )
     machine = build_side_story_machine(TEMPLATES, countdown_only=True, content_pixels=True)
     assert machine.countdown_exit_page(original) is None
     with pytest.raises(SideStoryCountdownRead):
         machine.next_action(original)
     assert machine.countdown_exit_page(original) == "fodder_episode_detail"
     for different in (story_hub_page(), list_page(), pc_watch_story_page()):
-        assert machine.countdown_exit_page(frame_geometry.render_view(different)) is None
+        assert machine.countdown_exit_page(different) is None

@@ -28,7 +28,7 @@ from auto_game_unified.core.battle_supervisor import (
 )
 from auto_game_unified.games.epic7.battle_controls import probe_partial_battle_ui
 from auto_game_unified.core.frame_geometry import (
-    ContentSearchRegion, require_render_frame, to_render_point,
+    ContentSearchRegion, is_content_point, require_render_frame,
 )
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
@@ -36,7 +36,7 @@ from auto_game_unified.core.matcher import (
     find_template,
     load_template,
 )
-from auto_game_unified.core.recognition_trace import trace_reference_window
+from auto_game_unified.core.recognition_trace import trace_content_search
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.games.epic7.shared_text import confirm_text_template
@@ -73,21 +73,21 @@ class ActivityStoryProgressUnconfirmed(ActivityStoryCleared):
 
 # ── 观看故事页 ────────────────────────────────────────────────────────────────
 # 左上角标题。区域刻意只罩住那一行：主线的关卡入口也有一颗白字「观看故事」按钮，
-# 但它在右下角 (1450,930,470,202)，两边靠区域互不打扰。
-_TITLE_REGION = (60, 55, 420, 90)
+# 但它在右下角 (1450,878,470,202)，两边靠区域互不打扰。
+_TITLE_REGION = (60, 3, 420, 90)
 
 # 右下角那颗按钮（票券徽章 + 票数 + 观看/战斗）。整块用来做「点完有没有消耗」的指纹。
 #
-# ⚠️ 区域必须**盖住票数**（实测数字在 x≈1525~1615、y≈1032~1062）：票数减 1 是
+# ⚠️ 区域必须**盖住票数**（实测数字在 x≈1525~1615、y≈980~1010）：票数减 1 是
 # 「这一下真的消耗了票」的唯一直接物证。
-_BUTTON_REGION = (1450, 995, 420, 108)
-# 按钮中心。实测胶囊横跨 x≈1452~1860、y≈1000~1095，取中间偏左一点，
+_BUTTON_REGION = (1450, 943, 420, 108)
+# 按钮中心。实测胶囊横跨 x≈1452~1860、y≈948~1043，取中间偏左一点，
 # 避开右侧「观看」二字的字形（点哪都有效，这里只是让日志里的坐标有出处）。
-_BUTTON_POINT = (1656, 1047)
+_BUTTON_POINT = (1656, 995)
 
 # 进度比较取按钮区和故事列表区的较大变化值。
 # 观看剧情可不扣票，连续观看按钮外观相同；列表高亮移动及绿勾才是进度证据。
-_LIST_REGION = (1400, 140, 520, 800)
+_LIST_REGION = (1400, 88, 520, 800)
 # 实测（2026-10-31 19:30，同一页连截 3 帧）：按钮区 **0**、列表区 **0~473**。
 # 阈值取 2000：离静止噪声 4 倍余量，而换一段故事时高亮块+文字至少几千像素。
 _PROGRESS_CHANGED_PIXELS = 2000
@@ -107,7 +107,7 @@ _ACTIVITY_TEMPLATE_NAMES = ("watch_story_title", "ticket_cost", "ticket_free", "
 # 直接复用支线模板作为唯一素材来源。
 _CLEAR_TEMPLATE = ("side_story", "battle_clear.png")
 # 搜索区与口径照抄支线：判断「CLEAR 字标带」在不在，不看发光、不看底图。
-_CLEAR_REGION = (400, 200, 1000, 500)
+_CLEAR_REGION = (400, 148, 1000, 500)
 _CLEAR_THRESHOLD = 0.80
 # 打完这一屏可能去哪：先结算 / 直接回观看故事页，两种都算正常落点。
 # 少写一个，主循环就判「转场没完成」并把动作整个丢掉（支线 10-15 的死法）。
@@ -116,7 +116,7 @@ _CLEAR_TARGET_PAGES = ("结算确认", "通关提示", "奖励结算", _SELECT_P
 _ACTIVITY_REGIONS = {
     "watch_story_title": _TITLE_REGION,
     "ticket_cost": _BUTTON_REGION,
-    "ticket_free": (1455, 1010, 132, 84),
+    "ticket_free": (1455, 958, 132, 84),
     "battle_clear": _CLEAR_REGION,
 }
 
@@ -228,9 +228,11 @@ class ActivityStoryStateMachine(StoryStateMachine):
         templates: ActivityStoryTemplates,
         initial_state: StoryState = StoryState.STAGE,
         *,
-        content_pixels: bool = False,
+        content_pixels: bool = True,
     ) -> None:
-        super().__init__(templates.story, initial_state=initial_state, content_pixels=content_pixels)
+        if content_pixels is not True:
+            raise ValueError("activity story requires original game pixels")
+        super().__init__(templates.story, initial_state=initial_state, content_pixels=True)
         self.activity = templates
         # 主线 `__init__` 会把这两张表换成实例属性（按证据画像重建）—— 类属性上
         # 合并进来的三条在实例上根本看不见，不在这里再合并一次就会 KeyError。
@@ -270,15 +272,13 @@ class ActivityStoryStateMachine(StoryStateMachine):
                     )
                 return match
 
-            if not self._content_pixels:
-                return read(screen, region, self._REFERENCE_SIZE)
             x, y, width, height = region
-            with trace_reference_window(screen, screen, region) as pixels:
+            with trace_content_search(screen, ContentSearchRegion(region)) as pixels:
                 match = read(pixels, (0, 0, width, height), (width, height))
             if match is None:
                 return None
             point = match.center[0] + x, match.center[1] + y
-            return replace(match, center=point) if to_render_point(point) is not None else None
+            return replace(match, center=point) if is_content_point(point) else None
         # ⚠️ 主线的 ``_locate`` 签名是 ``(screen, name)``，**没有** threshold 形参。
         # 多传一个会 TypeError，而那些帧正好是队伍 / 剧情 / 结算这些委托给主线的页面。
         return super()._locate(screen, name)
@@ -305,17 +305,9 @@ class ActivityStoryStateMachine(StoryStateMachine):
     def _region_crop(
         self, screen: np.ndarray, region: tuple[int, int, int, int]
     ) -> np.ndarray:
-        if self._content_pixels:
-            require_render_frame(screen)
-            x, y, width, height = ContentSearchRegion.from_legacy(region).rect
-            return screen[y:y + height, x:x + width]
-        scale_x = screen.shape[1] / self._REFERENCE_SIZE[0]
-        scale_y = screen.shape[0] / self._REFERENCE_SIZE[1]
-        x, y, width, height = region
-        return screen[
-            round(y * scale_y) : round((y + height) * scale_y),
-            round(x * scale_x) : round((x + width) * scale_x),
-        ]
+        require_render_frame(screen)
+        x, y, width, height = ContentSearchRegion(region).rect
+        return screen[y:y + height, x:x + width]
 
     def _progress_snapshot(
         self, screen: np.ndarray
@@ -459,7 +451,7 @@ class ActivityStoryStateMachine(StoryStateMachine):
         self.state = StoryState.STAGE
         return True, self._action(
             "start_activity_story",
-            self._scaled_point(screen, _BUTTON_POINT),
+            _BUTTON_POINT,
             source_page=_SELECT_PAGE,
             target_pages=_START_TARGET_PAGES,
             reason="观看故事页的「观看 / 战斗」按钮已识别",
@@ -575,7 +567,7 @@ def build_activity_story_machine(
     template_dir: Path,
     state: str = StoryState.STAGE.value,
     *,
-    content_pixels: bool = False,
+    content_pixels: bool = True,
 ) -> ActivityStoryStateMachine:
     """装配入口：``template_dir`` 是 ``templates/activity_story``。"""
 

@@ -22,9 +22,7 @@ import cv2
 import numpy as np
 import pytest
 
-from auto_game_unified.core.frame_geometry import render_view
-
-from auto_game_unified.tests.legacy_frame_archive import embed_render_frame
+from auto_game_unified.core.frame_geometry import RENDER_SIZE
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
     find_best_template,
@@ -160,24 +158,23 @@ def templates():
 
 
 def fixture(name: str) -> np.ndarray:
-    return read_rgb_fixture(FIXTURES / f"{name}.png", crop_to_reference=False)
+    return read_rgb_fixture(FIXTURES / f"{name}.png")
 
 
-@pytest.mark.parametrize("use_recorded_padding", [False, True])
-def test_arrow_crop_preserves_the_legacy_mask_at_the_render_edge(use_recorded_padding):
-    # A component at the content edge tests the morphology boundary. Extra
-    # pixels in a historical capture must not be silently replaced with zeros.
+def test_arrow_crop_preserves_the_original_mask_at_the_render_edge():
+    # The real right edge terminates the detected component.
     content = np.zeros((1080, 1920, 3), dtype=np.uint8)
     cyan = (70, 232, 250)
     content[680:700, 1900:] = cyan
-    frame = embed_render_frame(content)
-    right = render_view(frame).shape[1]
-    if use_recorded_padding:
-        frame[732:752, right:right + 5] = cyan
+    matches = _cyan_components(content, _ARROW_REGION, _ARROW_LO, _ARROW_HI, 1)
+    assert matches == [(400, (1909, 689), (1900, 680, 20, 20))]
 
-    matches = _cyan_components(frame, _ARROW_REGION, _ARROW_LO, _ARROW_HI, 1)
-    width = 25 if use_recorded_padding else 20
-    assert matches == [(width * 20, (1900 + (width - 1) // 2, 741), (1900, 732, width, 20))]
+
+def test_arrow_crop_rejects_non_game_dimensions():
+    frame = np.zeros((1080, 1925, 3), dtype=np.uint8)
+    frame[680:700, 1900:] = (70, 232, 250)
+    with pytest.raises(ValueError):
+        _cyan_components(frame, _ARROW_REGION, _ARROW_LO, _ARROW_HI, 1)
 
 
 class SideStoryPeriodTests(unittest.TestCase):
@@ -198,7 +195,7 @@ class SideStoryPeriodTests(unittest.TestCase):
 
         # 实测四张场景页（16 / 25 / 33 / 41）的箭头都在同一带，点它的中心。
         points = [action.point for action in actions if action.name == "advance_stage"]
-        self.assertEqual([(1820, 750)] * 4, points)
+        self.assertEqual([(1820, 698)] * 4, points)
 
         side_actions = [action for action in actions if action.name in SIDE_ACTIONS]
         self.assertEqual(set(SIDE_ACTIONS), {action.name for action in side_actions})
@@ -214,8 +211,8 @@ class SideStoryPeriodTests(unittest.TestCase):
         action = machine.next_action(fixture("map"))
 
         self.assertEqual("pick_stage", action.name)
-        # 实测 06_map_wait.png：菱形中心 (1180,489)、紫剑中心 (1182,605)。
-        self.assertEqual((1180, 605), action.point)
+        # 地图菱形中心与紫剑中心纵向相隔116像素。
+        self.assertEqual((1180, 553), action.point)
 
     def test_staying_on_the_scene_page_does_not_double_count_the_cycle(self):
         machine = SideStoryStateMachine(templates())
@@ -247,9 +244,9 @@ class SideStoryClearVariantTests(unittest.TestCase):
         # 但动作是这条路自己的 —— 因为契约要含「完成故事」这个中间落点。
         self.assertEqual("dismiss_story_clear", story.name)
         self.assertIn(story.name, SIDE_ACTIONS)
-        # 两者点的是同一个位置：命中中心（实测 (951,503)）。
+        # 战斗关点场景操作区，剧情关点通关字标。
         self.assertEqual(battle.point[0], 1820)
-        self.assertEqual(story.point, (951, 503))
+        self.assertEqual(story.point, (951, 451))
 
     def test_both_clear_actions_declare_the_complete_popup_as_a_landing_page(self):
         """⚠️ 实跑回归（2026-10-15）：漏了这一个落点，整条路线会在第一关挂死。
@@ -359,7 +356,7 @@ class SideStoryBattleObservationTests(unittest.TestCase):
         """反向护栏：真实战斗画面绝不能被判成「战斗结束」。
 
         误判的代价比原故障更大 —— 监督会在**战斗中途**收手，状态机随即在战斗
-        画面上点 (1820,750)。
+        画面上点 (1820,698)。
 
         ⚠️ 除了「都不是 True」，还要把**分数有多低**钉住：只看 False 的话，把阈值
         抬到 0.99 也能全绿 —— 那是拿漏判换误判，正是 0.92 那次的错法。
@@ -368,7 +365,7 @@ class SideStoryBattleObservationTests(unittest.TestCase):
         machine = SideStoryStateMachine(templates())
         kwargs = {
             "region": machine._REGIONS["battle_clear"],
-            "reference_size": machine._REFERENCE_SIZE,
+            "reference_size": RENDER_SIZE,
         }
         scores: dict[str, float] = {}
 
@@ -471,13 +468,13 @@ class SideStoryClearRulerTests(unittest.TestCase):
     #: 两张真 CLEAR 在新尺子上的实测分。
     FAILURE_SCORE = 0.9794
     DIM_PHASE_SCORE = 0.9754
-    #: 新模板的命中点（字标带中心）。旧模板是 (830,410)，两者不同 —— 这也是
+    #: 字标带中心与对照发光区中心 (830,358) 不同，这也是
     #: `_LOCATE_MIN_X` 仍然拦得住旧口径旁命中的原因之一。
-    CLEAR_CENTER = (967, 480)
+    CLEAR_CENTER = (967, 428)
     #: 剧情关 CLEAR 在新尺子上的实测分（旧尺子 0.9531）。
     STORY_CLEAR_SCORE = 0.2138
-    #: 旧模板 = 从 `battle_clear` 夹具上裁下来的那团**发光**，330x100 @(665,360)。
-    GLOW_CROP = (665, 360, 995, 460)  # (x0, y0, x1, y1)
+    #: 对照发光区直接取自 `battle_clear` 原图，330x100 @(665,308)。
+    GLOW_CROP = (665, 308, 995, 408)  # (x0, y0, x1, y1)
     #: 旧尺子的两个数（白掩膜口径）：真 CLEAR / 剧情 CLEAR，只差 0.0444。
     OLD_REAL_SCORE = 0.9975
     OLD_STORY_SCORE = 0.9531
@@ -542,7 +539,7 @@ class SideStoryClearRulerTests(unittest.TestCase):
         screen = fixture(self.FAILURE)
         kwargs = {
             "region": machine._REGIONS["battle_clear"],
-            "reference_size": machine._REFERENCE_SIZE,
+            "reference_size": RENDER_SIZE,
         }
 
         route = machine._locate(screen, "battle_clear")
@@ -570,7 +567,7 @@ class SideStoryClearRulerTests(unittest.TestCase):
         | 帧 | 实测 |
         |---|---|
         | 真·战斗关 CLEAR（第三次实跑那张） | 0.9975 |
-        | **剧情关 CLEAR**（必须挡住） | **0.9531 @(716,633)** |
+        | **剧情关 CLEAR**（必须挡住） | **0.9531 @(716,581)** |
 
         只差 **0.044**，而且那处命中在 x=716 —— **`_LOCATE_MIN_X` 也拦不住**。
         ⇒ 任何 ≤0.9531 的阈值都会把剧情关 CLEAR 判成战斗关 CLEAR（决策顺序里
@@ -581,7 +578,7 @@ class SideStoryClearRulerTests(unittest.TestCase):
         old_template = np.ascontiguousarray(fixture("battle_clear")[y0:y1, x0:x1])
         kwargs = {
             "region": machine._REGIONS["battle_clear"],
-            "reference_size": machine._REFERENCE_SIZE,
+            "reference_size": RENDER_SIZE,
         }
 
         real = find_template(
@@ -630,7 +627,7 @@ class SideStoryClearRulerTests(unittest.TestCase):
         里那一档 —— 别只把断言改绿。
         """
         x0, x1 = 795, 1140
-        y0, y1 = 440, 520
+        y0, y1 = 388, 468
         expected = np.ascontiguousarray(fixture("battle_clear")[y0:y1, x0:x1])
 
         template = SideStoryStateMachine(templates()).side.battle_clear
@@ -672,7 +669,7 @@ class SideStoryTerminalTests(unittest.TestCase):
         """场景页**抹掉右下三箭头**后的帧（`scene_without_arrow.png`，**合成图**）。
 
         合成方式：拿 `33_after_confirm3.png`（= `scene.png`），把右下箭头那块区域
-        `[600:940, 1600:1982]` 用同场景的地面 `[260:600, 1600:1982]` 覆盖掉
+        `[548:888, 1600:1920]` 用同场景的地面 `[208:548, 1600:1920]` 覆盖掉
         （整块上移 340 像素，接缝落在场景地面渐变里，其余像素一字未动）。
 
         它只用来验证**纯逻辑**（「看不见箭头」这条判据怎么收尾），**不代表真实的
@@ -688,6 +685,15 @@ class SideStoryTerminalTests(unittest.TestCase):
             machine._arrow_pixels(fixture("scene")), _ARROW_PIXELS_MIN
         )
         return frame
+
+    def test_arrowless_control_preserves_every_pixel_outside_declared_patch(self):
+        scene = fixture("scene")
+        control = fixture("scene_without_arrow")
+        assert scene.shape == control.shape == (1080, 1920, 3)
+        np.testing.assert_array_equal(control[:548], scene[:548])
+        np.testing.assert_array_equal(control[888:], scene[888:])
+        np.testing.assert_array_equal(control[548:888, :1600], scene[548:888, :1600])
+        np.testing.assert_array_equal(control[548:888, 1600:], scene[208:548, 1600:])
 
     def test_a_single_arrowless_frame_is_not_a_conclusion(self):
         """箭头是**闪烁**的 ⇒ 单帧看不见只当「等一下」，绝不收工、也绝不报「认不出」。"""
@@ -755,7 +761,7 @@ class SideStoryTerminalTests(unittest.TestCase):
 
         `_confirmed_page` 是主循环判断「上一个动作落没落地」的唯一依据。留在旧值上，
         45 秒后的补点就会把上一个页面的坐标原样再点一次 —— 那个坐标在这张场景页上
-        正落在「重新进行」按钮里（2026-11-27 实跑，坐标 (1746,1043)）。
+        正落在「重新进行」按钮区域内。
         """
 
         machine = SideStoryStateMachine(templates())
@@ -798,7 +804,7 @@ class SideStoryTerminalTests(unittest.TestCase):
 
         machine = SideStoryStateMachine(templates())
         frame = self.terminal_frame().copy()
-        frame[960:1132, 0:400] = 0  # 抹掉左下角「离开」按钮
+        frame[908:1080, 0:400] = 0  # 抹掉左下角「离开」按钮
 
         for _ in range(_ARROW_MISS_LIMIT):
             self.assertIsNone(machine.next_action(frame))
@@ -824,21 +830,21 @@ class SideStoryTerminalTests(unittest.TestCase):
             with self.subTest(brightness=brightness):
                 machine = SideStoryStateMachine(templates())
                 screen = fixture("scene")
-                region = screen[650:850, 1700:1920]
+                region = screen[598:798, 1700:1920]
                 region[:] = (region * brightness).astype(np.uint8)
                 assert machine._arrow_pixels(screen) < _ARROW_PIXELS_MIN
 
                 for _ in range(_ARROW_MISS_LIMIT):
                     action = machine.next_action(screen)
                     assert action is not None and action.name == "advance_stage"
-                    assert action.point == (1820, 750)
+                    assert action.point == (1820, 698)
                 assert machine._arrow_misses == 0
 
     def test_dim_blue_rectangles_do_not_count_as_next_stage_arrows(self):
         machine = SideStoryStateMachine(templates())
         screen = self.terminal_frame()
-        screen[681:821, 1729:1786] = (40, 150, 158)
-        screen[681:821, 1796:1853] = (40, 150, 158)
+        screen[629:769, 1729:1786] = (40, 150, 158)
+        screen[629:769, 1796:1853] = (40, 150, 158)
         for _ in range(_ARROW_MISS_LIMIT - 1):
             assert machine.next_action(screen) is None
         assert machine.next_action(screen).name == "scene_leave"
@@ -847,7 +853,7 @@ class SideStoryTerminalTests(unittest.TestCase):
         machine = SideStoryStateMachine(templates())
         screen = self.terminal_frame()
         for x in (1758, 1825):
-            cv2.ellipse(screen, (x, 750), (28, 70), 0, 0, 360, (40, 150, 158), -1)
+            cv2.ellipse(screen, (x, 698), (28, 70), 0, 0, 360, (40, 150, 158), -1)
         assert machine.next_action(screen) is None
 
 
@@ -874,7 +880,7 @@ class SideStoryIdleLogTests(unittest.TestCase):
         clock = [100.0]
         lines: list[str] = []
         machine, runner = self.runner_with_clock(clock, lines)
-        screen = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
 
         machine._arrow_misses = 3
         runner._log_idle_wait(screen, 95.0)
@@ -932,7 +938,7 @@ class SideStoryJudgementTests(unittest.TestCase):
     | 判据 | 唯一的非目标命中 | 为什么无害 |
     |---|---|---|
     | `_arrow_pixels` | 支线故事列表页 1190 像素（阈值 3500 的 1/3） | 它只在**「重新进行」命中**时才被读（`_scene_action`） |
-    | `_cursor_point` | 场景页能选出个 (366,892) | 它只在**关卡地图面板命中**时才被读 |
+    | `_cursor_point` | 场景页也可能出现相似颜色 | 它只在**关卡地图面板命中**时才被读 |
 
     所以真正的护栏是「`replay` / `map_panel` 两个页面锚点各自排他」＋「决策顺序
     先判 `replay` 再判 `map_panel`」。下面就把这两条钉住 —— 只断言「处处为 0」
@@ -1001,13 +1007,13 @@ class SideStoryJudgementTests(unittest.TestCase):
     def test_the_cursor_judgement_lands_below_the_current_node(self):
         """用户口径：认的是**黄色外圈 + 中间蓝色闪光的光标**，点它**下方**。
 
-        实测 06_map_wait.png：青色菱形中心 (1180,489)、紫剑 (1182,605) ——
+        原图中青色菱形中心 (1180,437)、紫剑 (1182,553) ——
         往下固定像素，**不依赖紫色图标是否存在**（用户 2026-10-15 明确要求忽略它）。
         """
 
         machine = SideStoryStateMachine(templates())
 
-        self.assertEqual((1180, 605), machine._cursor_point(fixture("map")))
+        self.assertEqual((1180, 553), machine._cursor_point(fixture("map")))
 
     def test_the_arrow_judgement_only_fires_off_the_clean_scene_page(self):
         machine = SideStoryStateMachine(templates())
@@ -1029,7 +1035,7 @@ class SideStoryJudgementTests(unittest.TestCase):
 
     def test_an_unrelated_screen_is_still_reported_as_unrecognized(self):
         machine = SideStoryStateMachine(templates())
-        black = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        black = np.zeros((1080, 1920, 3), dtype=np.uint8)
 
         with self.assertRaisesRegex(UnrecognizedScreen, "支线故事画面"):
             machine.next_action(black)
@@ -1040,6 +1046,12 @@ class SideStoryContractTests(unittest.TestCase):
 
     def test_the_runner_opens_the_transition_contract_switch(self):
         self.assertTrue(SideStoryRunner._REQUIRE_TRANSITION_CONTRACT)
+
+    def test_map_panel_template_contains_only_visible_game_pixels(self):
+        panel = templates().map_panel
+        self.assertEqual((290, 130), panel.shape[:2])
+        machine = SideStoryStateMachine(templates())
+        self.assertIsNotNone(machine._locate(fixture("map"), "map_panel"))
 
     def test_the_route_is_registered_with_its_own_runner_and_no_cycle_picker(self):
         spec = MODE_SPECS["side_story"]
@@ -1081,7 +1093,6 @@ class SideStoryPcLiveTests(unittest.TestCase):
     def test_pc_live_list_frame_is_recognized_as_the_list_page(self):
         screen = read_rgb_fixture(
             FIXTURES / "sub_story_list_pc_live_20261204.png",
-            crop_to_reference=False,
         )
 
         with matching_backend("pc"):

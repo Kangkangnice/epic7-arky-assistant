@@ -101,6 +101,10 @@ FILES = {
     "tests/fixtures/epic7_global/original_expectations.json": "global_popup_original_contracts",
     "tests/fixtures/epic7_shop_refresh/original_expectations.json": "shop_refresh_original_observer",
     "tests/fixtures/epic7_moonlight_theater/original_expectations.json": "moonlight_original_contracts",
+    "tests/fixtures/epic7_navigation/home_return_original_expectations.json": "home_return_original_contracts",
+    "tests/fixtures/epic7_hero/native_gate_expectations.json": "hero_synthesis",
+    "tests/fixtures/epic7_hero/fixture_provenance.json": "hero_fixture_provenance",
+    "tests/fixtures/epic7_side_story/original_period_expectations.json": ROUTES["side_story"],
     "tests/fixtures/vision_text_mapping.json": (
         "vision_text_mapping vision_ocr pc_text_transitions "
         + " ".join(ROUTES[route] for route in ("craft_equipment", "moonlight_theater", "expedition", "story"))
@@ -211,7 +215,7 @@ GLOBAL = {
     "core/supervisor.py": ("F3", "can_retry record_retry admit update observe", "supervisor conclusion_gate"),
     "games/epic7/navigation.py": ("F3", "_observe_page observe navigate _transition _wait_for_page", "navigation"),
     "games/epic7/daily_tasks.py": ("F3", "ensure_at_lobby run_daily_tasks", "daily_tasks shared_pc_daily_combo"),
-    "games/epic7/home_return.py": ("F3", "return_home_v2 _at_lobby", "finish_at_home home_return_failure"),
+    "games/epic7/home_return.py": ("F3", "return_home_v2 _at_lobby", "finish_at_home home_return_failure home_return_original_contracts"),
     "main.py": ("F3", "_run_daily_scoped _build_runtime",
                 "daily_tasks main_story manual_stop_propagation shared_pc_business_replay pc_window_background window_capture community default_input_guards global_popup_original_contracts"),
 }
@@ -435,7 +439,7 @@ def _module(result, path, symbols):
     elif path in {"games/epic7/global_popups.py", "games/epic7/global_popups_pc.py"}:
         result.add("global_popups global_popup_original_contracts navigation shared_pc_safety_gates")
     elif path == "games/epic7/home_return.py":
-        result.add("home_return_failure finish_at_home navigation")
+        result.add("home_return_failure finish_at_home navigation home_return_original_contracts")
     elif path == "core/visual_evidence.py":
         result.add(" ".join(check.VISUAL_EVIDENCE_TESTS))
     elif path == "core/supervisor.py":
@@ -459,6 +463,10 @@ def _asset(result, path):
     folder = parts[2].removeprefix("epic7_") if path.startswith("tests/") else parts[3]
     stem = PurePosixPath(path).stem
     result.add("project_layout template_paths")
+    if path in check.HOME_RETURN_CONTRACT_FIXTURES:
+        result.add("home_return_original_contracts")
+    if path in check.HERO_PROVENANCE_FIXTURES:
+        result.add("hero_fixture_provenance")
     if path in check.GLOBAL_POPUP_CONTRACT_FIXTURES:
         result.add("global_popup_original_contracts")
     if path in check.PET_NAVIGATION_FIXTURE_TESTS:

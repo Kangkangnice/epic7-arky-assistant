@@ -85,7 +85,7 @@ PUBLIC_FLOW_VERIFICATION = {
         mechanism=(
             "return_home_v2 通过 observe 回调确认页面身份变化；"
             "点击经 _ActionVerifier 验收，无效达到上限的动作停用，换路或报错。"
-            "没有有效来源身份时记录降级，并通过 _StableTwo 比对画面。"
+            "没有有效来源身份时拒绝下发动作。"
         ),
         actions="return_home_v2: verifier.act / verifier.press_esc",
     ),

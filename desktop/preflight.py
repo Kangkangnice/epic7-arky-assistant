@@ -30,6 +30,7 @@ from auto_game_unified.games.epic7.template_paths import (
 class PreflightStatus(str, Enum):
     PASS = "通过"
     BLOCK = "阻止"
+    DISCOVERED = "发现目标"
 
 
 @dataclass(frozen=True)
@@ -358,26 +359,31 @@ def run_preflight(
     pc_manual_check: bool | None = None,
     platform_name: str | None = None,
     adb_connection: AdbConnection | None = None,
+    discovered_window: Epic7Window | Epic7PcWindow | None = None,
 ) -> PreflightReport:
-    """Report the same native game dimensions used by capture and input."""
-    stage("system")
-    system = platform_name or platform.system()
-    bits = struct.calcsize("P") * 8
-    note("system", platform=system, bits=bits)
-    if system != "Windows" or bits != 64:
-        return _blocked("当前仅支持 64 位 Windows", "ENV-SYS-001")
-    finish_stage()
+    """Report native game dimensions; reuse any admitted discovery object."""
+    if discovered_window is None:
+        stage("system")
+        system = platform_name or platform.system()
+        bits = struct.calcsize("P") * 8
+        note("system", platform=system, bits=bits)
+        if system != "Windows" or bits != 64:
+            return _blocked("当前仅支持 64 位 Windows", "ENV-SYS-001")
+        finish_stage()
 
     if window_backend not in {"pc", "emulator"}:
         return _blocked(f"不支持的游戏设备：{window_backend}", "ENV-CAP-004")
 
     if window_backend == "pc":
-        stage("pc_initialization")
-        try:
-            window = pc_window_factory()
-        except Exception as error:
-            return _blocked(str(error), "ENV-PC-INIT", error)
-        finish_stage()
+        if discovered_window is None:
+            stage("pc_initialization")
+            try:
+                window = pc_window_factory()
+            except Exception as error:
+                return _blocked(str(error), "ENV-PC-INIT", error)
+            finish_stage()
+        else:
+            window = discovered_window
         try:
             if pc_input_mode != PC_INPUT_BACKGROUND:
                 window.set_input_mode(pc_input_mode)
@@ -387,15 +393,18 @@ def run_preflight(
             if close is not None:
                 close()
 
-    stage("emulator_discovery")
-    try:
-        probe = (Epic7Window(connection=adb_connection)
-                 if adb_connection is not None and window_factory is Epic7Window else window_factory())
-    except Exception as error:
-        if isinstance(error, ProbeError):
-            return _blocked(str(error), error.code, error)
-        return _blocked(f"模拟器连接初始化失败（{type(error).__name__}）：{error}", "ENV-ADB-INIT", error)
-    finish_stage(package=getattr(probe, "game_package", ""))
+    if discovered_window is None:
+        stage("emulator_discovery")
+        try:
+            probe = (Epic7Window(connection=adb_connection)
+                     if adb_connection is not None and window_factory is Epic7Window else window_factory())
+        except Exception as error:
+            if isinstance(error, ProbeError):
+                return _blocked(str(error), error.code, error)
+            return _blocked(f"模拟器连接初始化失败（{type(error).__name__}）：{error}", "ENV-ADB-INIT", error)
+        finish_stage(package=getattr(probe, "game_package", ""))
+    else:
+        probe = discovered_window
     stage("display_density")
     try:
         density = probe.display_density()

@@ -76,6 +76,13 @@ def desktop_window(tmp_path, monkeypatch, request):
         app.processEvents()
 
 
+def _admit_backend(window, backend):
+    """通过实际检测完成回调更新环境，不模拟已经取消的事前选择控件。"""
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    window._on_check_done((backend, PreflightReport(PreflightStatus.PASS, "检测通过")))
+
+
 def test_card_list_and_selection_filter_share_the_actual_run_plan(desktop_window):
     window = desktop_window
     window._route_checks["arena"].click()
@@ -184,7 +191,7 @@ def test_community_disappears_from_the_pc_cards_list_details_and_plan(desktop_wi
     assert window._route_checks["community"].accessibleName() == "社区签到（国服）"
     window._route_checks["community"].click()
     assert "社区签到（国服）" in window.detail_title.text()
-    window.backend_combo.setCurrentIndex(window.backend_combo.findData("pc"))
+    _admit_backend(window, "pc")
     assert not card.isVisible()
     assert "社区签到" not in window.detail_title.text()
     assert "社区签到" not in window.detail_body.text()
@@ -194,7 +201,7 @@ def test_community_disappears_from_the_pc_cards_list_details_and_plan(desktop_wi
     assert window._group_checks["每日"].isChecked()
     window.layout_button.click()
     assert not card.isVisible()
-    window.backend_combo.setCurrentIndex(window.backend_combo.findData("emulator"))
+    _admit_backend(window, "emulator")
     assert card.isVisible()
     assert not window._route_checks["community"].isChecked()
     # 切换后端时，隐藏过的路线详情会退回分组说明；分组说明不再罗列路线名。
@@ -206,7 +213,7 @@ def test_unavailable_selected_route_keeps_order_and_skip_reason(desktop_window):
     from auto_game_unified.desktop.catalog import route_by_name, unavailable_note
 
     window = desktop_window
-    window.backend_combo.setCurrentIndex(window.backend_combo.findData("pc"))
+    _admit_backend(window, "pc")
     window._group_checks["每日"].click()
     skipped = [mode for mode in window.controller.selection if unavailable_note(mode, "pc")]
     if not skipped:
@@ -609,11 +616,13 @@ def test_environment_bar_is_one_line_and_preserves_failure_hint(desktop_window, 
     window._set_environment_status("error", "运行环境复检失败", "完整失败原因")
     QApplication.processEvents()
     panel = window.environment_panel
-    controls = (window.backend_combo, window.status_icon, window.status_label,
+    controls = (window.backend_label, window.status_icon, window.status_label,
                 window.check_button, window.hint_label)
     rects = [QRect(w.mapTo(panel, QPoint()), w.size()) for w in controls]
     assert panel.height() == 44
     assert not hasattr(window, "adb_settings_button")
+    assert not hasattr(window, "backend_combo")
+    assert window.backend_label.text() == "自动识别"
     assert not window.hint_label.icon().isNull()
     assert window.hint_label.width() >= 32
     assert window.hint_label.iconSize().width() >= 18
@@ -700,7 +709,7 @@ def test_pc_mode_option_is_gone_and_ui_stays_background(desktop_window):
     window = desktop_window
     assert not any(widget.accessibleName() == "前台模式" for widget in window.findChildren(QWidget))
     assert not hasattr(window, "foreground_check")
-    window.backend_combo.setCurrentIndex(window.backend_combo.findData("pc"))
+    _admit_backend(window, "pc")
     assert window.controller.pc_input_mode == "background"
 
 
@@ -709,6 +718,7 @@ def test_saved_foreground_mode_is_ignored_by_ui(desktop_window):
     window = desktop_window
     assert window.controller.selected_backend == "pc"
     assert window.controller.pc_input_mode == "background"
+    assert window.backend_label.text() == "自动识别"
 
 
 def test_task_environment_uses_simple_select_all(desktop_window):
@@ -717,7 +727,7 @@ def test_task_environment_uses_simple_select_all(desktop_window):
     window = desktop_window
     assert not any(widget.accessibleName() == "不占用前台" for widget in window.findChildren(QWidget))
     assert {box.text() for box in window._group_checks.values()} == {"全选"}
-    window.backend_combo.setCurrentIndex(window.backend_combo.findData("pc"))
+    _admit_backend(window, "pc")
     assert "以管理员身份启动本助手" not in window.hint_label.toolTip()
 
 
@@ -1009,7 +1019,7 @@ def test_auto_detected_pc_updates_selected_backend(desktop_window):
 
     window = desktop_window
     window._on_check_done(("pc", PreflightReport(PreflightStatus.PASS, "ok")))
-    assert window.backend_combo.currentData() == "pc"
+    assert window.backend_label.text() == "PC 客户端"
     assert window.controller.selected_backend == "pc"
     assert window.controller.preflight_report.can_start
 
@@ -1599,3 +1609,245 @@ def test_background_clicker_requires_bound_game_and_hotkey_cannot_start_foregrou
     dialog.close()
     tool._start(from_hotkey=True)
     assert len(starts) == 1
+
+
+def _environment_candidate(backend, *, available=True, error_code=None):
+    from types import SimpleNamespace
+
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    return SimpleNamespace(
+        backend=backend,
+        available=available,
+        report=PreflightReport(
+            PreflightStatus.DISCOVERED if available else PreflightStatus.BLOCK,
+            f"{backend} {'已发现游戏' if available else '未发现唯一游戏'}",
+            error_code=error_code,
+            detection_id=f"{backend}-detection",
+        ),
+    )
+
+
+def _inline_check_threads(monkeypatch):
+    from auto_game_unified.desktop_qt import app as module
+
+    class InlineThread:
+        def __init__(self, *, target, **_kwargs):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    monkeypatch.setattr(module.threading, "Thread", InlineThread)
+    return module
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_detection_auto_admits_only_available_backend(desktop_window, monkeypatch, backend):
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    window = desktop_window
+    module = _inline_check_threads(monkeypatch)
+    chosen = _environment_candidate(backend)
+    unavailable = _environment_candidate(
+        "emulator" if backend == "pc" else "pc",
+        available=False, error_code="ENV-GAME-001",
+    )
+    calls = []
+
+    def discover(root, connection, **kwargs):
+        calls.append(("discover", root, connection))
+        assert window.controller.preflight_report is None
+        assert not window.start_button.isEnabled()
+        return chosen, unavailable
+
+    def verify(root, candidate, **kwargs):
+        calls.append(("verify", root, candidate))
+        assert candidate is chosen
+        assert not window.controller.can_start
+        assert not window.start_button.isEnabled()
+        assert kwargs["pc_input_mode"] == "background"
+        return PreflightReport(PreflightStatus.PASS, "检测通过", detection_id=chosen.report.detection_id)
+
+    monkeypatch.setattr(module, "discover_environment_targets", discover)
+    monkeypatch.setattr(module, "verify_environment_target", verify)
+    monkeypatch.setattr(window, "_choose_environment", lambda *_: pytest.fail("单候选不得弹窗"))
+    window.consented = True
+    window._route_checks["arena"].click()
+    _admit_backend(window, "emulator" if backend == "pc" else "pc")
+    window.check_button.click()
+    assert [call[0] for call in calls] == ["discover", "verify"]
+    assert window.controller.selected_backend == backend
+    assert window.controller.can_start
+    assert window.start_button.isEnabled()
+    assert window.backend_label.text() == module.BACKEND_LABELS[backend]
+    assert not window._checking
+
+
+@pytest.mark.parametrize("selection", ["pc", "emulator", None])
+def test_dual_environment_uses_real_modal_choice_and_cancel_clears_pass(
+    desktop_window, monkeypatch, selection,
+):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    window = desktop_window
+    module = _inline_check_threads(monkeypatch)
+    candidates = _environment_candidate("emulator"), _environment_candidate("pc")
+    verified = []
+    modal_seen = []
+
+    def verify(_root, candidate, **_kwargs):
+        verified.append(candidate)
+        assert not window.controller.can_start
+        return PreflightReport(PreflightStatus.PASS, "检测通过", detection_id=candidate.report.detection_id)
+
+    monkeypatch.setattr(module, "discover_environment_targets", lambda *_a, **_k: candidates)
+    monkeypatch.setattr(module, "verify_environment_target", verify)
+    window.consented = True
+    window._route_checks["arena"].click()
+    _admit_backend(window, "emulator")
+    assert window.start_button.isEnabled()
+
+    def click_choice():
+        dialog = QApplication.activeModalWidget()
+        if not isinstance(dialog, QMessageBox):
+            modal_seen.append(None)
+            if dialog is not None:
+                dialog.close()
+            return
+        modal_seen.append((window._checking, window.controller.can_start, window.start_button.isEnabled()))
+        caption = module.BACKEND_LABELS[selection] if selection else "取消"
+        button = next((item for item in dialog.buttons() if item.text() == caption), None)
+        if button is None:
+            dialog.close()
+        else:
+            button.click()
+
+    QTimer.singleShot(0, click_choice)
+    window.check_button.click()
+    assert modal_seen == [(True, False, False)]
+    if selection is None:
+        assert verified == []
+        assert window.controller.preflight_report is None
+        assert window.controller.selected_backend == "emulator"
+        assert not window.start_button.isEnabled()
+        assert window.backend_label.text() == "自动识别"
+    else:
+        assert verified == [next(item for item in candidates if item.backend == selection)]
+        assert window.controller.selected_backend == selection
+        assert window.start_button.isEnabled()
+    assert not window._checking
+
+
+@pytest.mark.parametrize("multi_open", [False, True])
+def test_discovery_failure_and_multiple_instances_do_not_verify_or_open_choice(
+    desktop_window, monkeypatch, multi_open,
+):
+    window = desktop_window
+    module = _inline_check_threads(monkeypatch)
+    emulator = _environment_candidate(
+        "emulator", available=False, error_code="ENV-GAME-003" if multi_open else "ENV-ADB-001",
+    )
+    pc = _environment_candidate("pc", available=multi_open, error_code=None if multi_open else "ENV-PC-001")
+    monkeypatch.setattr(module, "discover_environment_targets", lambda *_a, **_k: (emulator, pc))
+    monkeypatch.setattr(module, "verify_environment_target", lambda *_a, **_k: pytest.fail("不得启动正式检测"))
+    monkeypatch.setattr(window, "_choose_environment", lambda *_: pytest.fail("不得弹选择窗"))
+    window.consented = True
+    window._route_checks["arena"].click()
+    _admit_backend(window, "pc")
+    window.check_button.click()
+    report = window.controller.preflight_report
+    assert not report.can_start
+    assert not window.start_button.isEnabled()
+    assert window.backend_label.text() == "自动识别"
+    if multi_open:
+        assert report.error_code == "ENV-GAME-003"
+        assert report.detection_id == emulator.report.detection_id
+    else:
+        assert report.error_code == "ENV-PC-001"
+        assert "ENV-ADB-001" in report.message
+        assert emulator.report.detection_id in report.message
+    assert not window._checking
+
+
+def test_start_recheck_keeps_selected_device_without_discovery_or_choice(desktop_window, monkeypatch):
+    from auto_game_unified.core.adb_connection import AdbConnection
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    window = desktop_window
+    module = _inline_check_threads(monkeypatch)
+    connection = AdbConnection.manual(str(window.data_root / "adb.exe"), "127.0.0.1:5555")
+    window.consented = True
+    window._route_checks["arena"].click()
+    window._on_check_done(("emulator", PreflightReport(
+        PreflightStatus.PASS, "检测通过", adb_connection=connection,
+    )))
+    requests = []
+    monkeypatch.setattr(module, "discover_environment_targets", lambda *_a, **_k: pytest.fail("复检不得重新发现"))
+    monkeypatch.setattr(window, "_choose_environment", lambda *_: pytest.fail("复检不得再次选择"))
+    monkeypatch.setattr(module, "recorded_preflight", lambda _root, _backend, _kind, probe: probe())
+
+    def run_preflight(**kwargs):
+        requests.append(kwargs)
+        return PreflightReport(PreflightStatus.BLOCK, "所选设备已退出", error_code="ENV-GAME-001")
+
+    monkeypatch.setattr(module, "run_preflight", run_preflight)
+    window.start_button.click()
+    assert len(requests) == 1
+    assert requests[0]["window_backend"] == "emulator"
+    assert requests[0]["adb_connection"] is connection
+    assert requests[0]["pc_manual_check"] is False
+    assert not window.controller.can_start
+
+
+def test_environment_workers_emit_back_to_the_qt_main_thread(desktop_window, monkeypatch):
+    import threading
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+    from auto_game_unified.desktop_qt import app as module
+
+    window = desktop_window
+    candidate = _environment_candidate("emulator")
+    main_thread = threading.get_ident()
+    discover_threads = []
+    verify_threads = []
+    apply_threads = []
+
+    def discover(*_args, **_kwargs):
+        discover_threads.append(threading.get_ident())
+        return (candidate,)
+
+    def verify(_root, chosen, **_kwargs):
+        assert chosen is candidate
+        verify_threads.append(threading.get_ident())
+        return PreflightReport(PreflightStatus.PASS, "检测通过")
+
+    show_result = window._show_preflight_result
+
+    def apply_result(*args, **kwargs):
+        apply_threads.append(threading.get_ident())
+        return show_result(*args, **kwargs)
+
+    monkeypatch.setattr(module, "discover_environment_targets", discover)
+    monkeypatch.setattr(module, "verify_environment_target", verify)
+    monkeypatch.setattr(window, "_show_preflight_result", apply_result)
+    monkeypatch.setattr(window, "_choose_environment", lambda *_: pytest.fail("单候选不得弹窗"))
+    window.check_button.click()
+    assert window._checking
+    assert not window.controller.can_start
+    deadline = time.monotonic() + 5
+    while window._checking and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert not window._checking
+    assert len(discover_threads) == len(verify_threads) == 1
+    assert discover_threads[0] != main_thread and verify_threads[0] != main_thread
+    assert apply_threads == [main_thread]
+    assert window.backend_label.text() == "安卓模拟器"
+    assert window.controller.preflight_report.can_start

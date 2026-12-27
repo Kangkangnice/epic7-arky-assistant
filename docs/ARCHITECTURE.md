@@ -8,7 +8,7 @@
 
 ```mermaid
 flowchart TD
-    A["玩家选择任务、客户端与资源设置"] --> B{"桌面预检允许启动？"}
+    A["玩家检测环境、配置任务与资源设置"] --> B{"桌面预检允许启动？"}
     B -- "否" --> X["显示原因，等待调整"]
     B -- "是" --> Y{"本轮任务设置有效？"}
     Y -- "否" --> X
@@ -34,7 +34,7 @@ flowchart TD
     H -- "无" --> R["满足巡检条件时巡检，汇总结果"]
 ```
 
-- [桌面控制器](../desktop/controller.py)负责预检和请求，[工作进程](../desktop/worker.py)启动选定计划并接收停止请求。[任务入口](../main.py)组装运行通道、导航和路线，调用[每日编排](../games/epic7/daily_tasks.py)。
+- [桌面控制器](../desktop/controller.py)负责预检和请求。桌面检测自动发现两端实例，仅在 PC 与模拟器各有唯一实例时要求用户选择；同端多实例不放行。选定端执行完整检测，任务启动前复检同一已绑定实例。[工作进程](../desktop/worker.py)启动选定计划并接收停止请求。[任务入口](../main.py)组装运行通道、导航和路线，调用[每日编排](../games/epic7/daily_tasks.py)。
 - [路线注册表](../games/epic7/modes.py)决定入口和接力范围，路线根据游戏画面决定动作与完成条件，共享执行器和 [Runtime](../core/runtime.py)负责输入、转场、停止和日志。[路线终点与回大厅](maintenance/route_finish_points.md)
 - [任务入口](../main.py)把业务量与收尾告警分别放进结果。收尾时收到停止请求，编排先登记已有完成量再结束整轮。常规收尾失败后，下一项只有在段间检查确认大厅时才能执行。购买或兑换抛出交易回执不明时，编排只结束这一条并标为待确认，其余任务照常执行。单路线和每日编排用结构化结果保留「待确认」及对账原因，退出码沿用 1。刷书签当前把回执超时报作普通故障，走图中「其他故障」。[刷书签异常处置](maintenance/shop_refresh.md#异常与收尾)
 - 回归入口为[桌面启动与停止](../tests/test_desktop_controller.py)、[段间准入和结果保留](../tests/test_daily_tasks.py)、[收尾失败](../tests/test_home_return_failure.py)与[社区交易](../tests/test_community_redeem_receipt.py)。

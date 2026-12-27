@@ -23,6 +23,19 @@ _OPEN = Image.open
 ARCHIVED_BATTLE_CONTROLS = (1400, 940, 520, 192)
 
 
+def story_fixture(name: str) -> np.ndarray:
+    """主线通关与结算复用已有的无模拟器工具栏截图。"""
+    root = Path(__file__).parent / "fixtures"
+    stem = Path(name).stem
+    if stem == "clear":
+        path = root / "epic7_repeat/main_story_clear.png"
+    elif stem == "results":
+        path = root / "epic7_side_story/results.png"
+    else:
+        path = root / "epic7_story" / f"{stem}.png"
+    return np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+
+
 def png_fixtures_of_size(root: Path, size: tuple[int, int]) -> Iterator[Path]:
     """Select PNGs by their capture dimensions without decoding their pixels."""
     for path in sorted(root.rglob("*.png")):

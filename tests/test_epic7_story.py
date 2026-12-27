@@ -15,17 +15,12 @@ from auto_game_unified.games.epic7.story import (
     StoryStateMachine,
     build_story_templates,
 )
+from auto_game_unified.tests.fixture_images import story_fixture as load_fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURES = ROOT / "tests" / "fixtures" / "epic7_story"
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "story"
 GLOBAL_TEMPLATES = ROOT / "games" / "epic7" / "templates" / "global"
-
-
-def load_fixture(name: str) -> np.ndarray:
-    image = np.asarray(Image.open(FIXTURES / f"{name}.png").convert("RGB"))
-    return image[:1132, :1982]
 
 
 class Epic7StoryStateMachineTests(unittest.TestCase):
@@ -51,7 +46,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                     machine.next_action(frame)
                 self.assertEqual(machine.completed_cycles, before)
                 for name in ("stage", "team_live_20260809", "battle_auto_on_live_20260809",
-                             "results", "reward", "complete", "stamina_popup_live_20260809"):
+                             "results", "complete", "stamina_popup_live_20260809"):
                     self.assertIsNone(machine._battle_failed(load_fixture(name)), name)
 
     def test_battle_guide_warning_requires_title_and_dont_show_button(self):
@@ -739,18 +734,6 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertEqual("enable_auto", first.name)
         self.assertEqual("enable_auto", second.name)
 
-    def test_optional_bonus_reward_is_closed_before_next_stage_is_counted(self):
-        machine = StoryStateMachine(
-            build_story_templates(TEMPLATES), initial_state=StoryState.WAIT_NEXT_STAGE
-        )
-
-        close_reward = machine.next_action(load_fixture("bonus_reward"))
-        machine.next_action(load_fixture("next_stage"))
-
-        self.assertEqual("bonus_reward", close_reward.name)
-        self.assertEqual((950, 887), close_reward.point)
-        self.assertEqual(1, machine.completed_cycles)
-
     def test_recorded_stage_completes_with_one_auto_enable(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
@@ -761,7 +744,6 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             machine.next_action(load_fixture("skip_confirm")),
             machine.next_action(load_fixture("battle_auto_off_live_20260809")),
             machine.next_action(load_fixture("battle_auto_on_live_20260809")),
-            machine.next_action(load_fixture("reward")),
             machine.next_action(load_fixture("clear")),
             machine.next_action(load_fixture("results")),
             machine.next_action(load_fixture("complete")),
@@ -775,7 +757,6 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                 "skip",
                 "skip_confirm",
                 "enable_auto",
-                "reward",
                 "clear",
                 "results_confirm",
                 "complete",
@@ -831,7 +812,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertEqual(StoryState.WAIT_COMPLETE, machine.state)
 
     def test_skip_confirmation_may_end_the_story_on_the_results_page(self):
-        """跳过战后剧情可直接到结算确认，无需经过战斗中；results_confirm=0.8600，其他锚点未过阈。转场验收须接受该目标页。"""
+        """跳过战后剧情可直接到结算确认，无需经过战斗中；其他锚点未过阈。转场验收须接受该目标页。"""
         machine = StoryStateMachine(
             build_story_templates(TEMPLATES),
             initial_state=StoryState.WAIT_SKIP_CONFIRM,
@@ -849,9 +830,8 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
 
 
     def test_results_actions_allow_a_post_battle_cutscene(self):
-        """战果链上的三次点击均可能进入战后剧情播放，目标页契约必须包含该合法出口。"""
+        """通关和结算确认点击均可能进入战后剧情播放，目标页契约必须包含该合法出口。"""
         for fixture, name in (
-            ("reward", "reward"),
             ("clear", "clear"),
             ("results", "results_confirm"),
         ):

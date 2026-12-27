@@ -64,10 +64,6 @@ def _screen(group: str, name: str) -> np.ndarray:
     """夹具读成 RGB，并裁到基准尺寸。
 
     - **RGB**：模板是 ``load_template`` 解出来的 RGB，色序必须一致。
-    - **裁到基准**：``epic7_story/bonus_reward.png`` 是 3200×2000 的老夹具，
-      宽高比 1.600 与基准 1.751 不符，原样丢给匹配层会抛
-      「画面宽高比与模板基准不一致」。项目里复核夹具的探针脚本都是这么裁的
-      （见 `.workbuddy/memory/topics/resume.md`）。
     """
     bgr = cv2.imread(str(FIXTURES / group / f"{name}.png"), cv2.IMREAD_COLOR)
     assert bgr is not None, f"夹具不存在：{group}/{name}.png"
@@ -163,7 +159,6 @@ def test_the_reward_popup_is_refused_because_its_evidence_is_not_exclusive():
     for group, name in (
         ("epic7_knights_donation", "reward_popup"),
         ("epic7_hero", "reward_popup"),
-        ("epic7_story", "bonus_reward"),
     ):
         found = detect_resume_point(_machine(), _screen(group, name))
 

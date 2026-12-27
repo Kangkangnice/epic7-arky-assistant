@@ -176,10 +176,6 @@ class ProjectLayoutTests(unittest.TestCase):
             "battle_manual_skill_variant_live_20260815.png",
             "skill_animation_live_20260813.png",
             "friend_request.png",
-            "reward.png",
-            "clear.png",
-            "bonus_reward.png",
-            "results.png",
             "complete.png",
             "next_stage.png",
             # 完成故事弹窗；关闭落点为底部关闭控件，ESC 不足以退出。

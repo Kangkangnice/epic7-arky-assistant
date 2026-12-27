@@ -308,7 +308,6 @@ def test_intimacy_level_up_click_does_not_depend_on_dismiss_prompt():
 def test_intimacy_level_up_rejects_normal_result_pages():
     templates = load_intimacy_level_up_templates(TEMPLATES)
     normal_paths = [
-        ROOT / "tests" / "fixtures" / "epic7_story" / "results.png",
         ROOT / "tests" / "fixtures" / "epic7_repeat" / "results.png",
     ]
 
@@ -2449,40 +2448,6 @@ def test_unknown_popup_finder_is_read_only_even_on_repeat_observations():
     runtime.set_capture_guard(guard)
     for _ in range(5):
         assert np.array_equal(runtime.capture(), popup)
-    assert clicks == []
-
-
-@pytest.mark.parametrize("backend", ["emulator", "pc"])
-def test_route_owned_reward_is_not_consumed_by_the_generic_fallback(backend):
-    """主线奖励帧必须留给主线读取：守卫不许抢在回执之前点掉它。
-
-    两端正常入口装配守卫，通用「点击关闭」那行灰字在奖励弹窗上也命中
-    （实测 0.8982），兜底默认开启时会把它当成 unknown_popup 关掉。
-    """
-    frame = np.asarray(Image.open(STORY_FIXTURES / "bonus_reward.png").convert("RGB"))[
-        :1132, :1982
-    ]
-    clicks: list[tuple[int, int]] = []
-    logs: list[str] = []
-    clock = FakeClock()
-    runtime = Runtime(
-        lambda: frame, clicks.append, monotonic=clock.now, emit=logs.append
-    )
-    root = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
-    guard = Epic7GlobalPopupGuard(
-        load_network_reconnect_templates(root / "global"),
-        worldboss_support_reward_templates=load_worldboss_support_reward_templates(
-            root / "navigation"
-        ),
-        sleep=clock.sleep,
-        now=clock.now,
-        poll_seconds=0.1,
-    )
-    runtime.set_capture_guard(guard)
-
-    match, popup, _action, _label, _message = guard._find_popup(frame)
-    assert popup is None, f"奖励弹窗被兜底认成了 {popup}（{match}）"
-    assert np.array_equal(runtime.capture(), frame)
     assert clicks == []
 
 

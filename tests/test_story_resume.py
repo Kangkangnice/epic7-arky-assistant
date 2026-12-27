@@ -51,10 +51,10 @@ from auto_game_unified.games.epic7.story import (
     build_story_templates,
     detect_resume_point,
 )
+from auto_game_unified.tests.fixture_images import story_fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
-STORY_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_story"
 NAVIGATION_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_navigation"
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
 STORY_TEMPLATES = TEMPLATES / "story"
@@ -70,14 +70,12 @@ EXPECTED_RESUME_POINTS: dict[str, tuple[str, StoryState] | None] = {
     "battle_guide_warning_live_20260815.png": None,
     "battle_manual_skill_variant_live_20260815.png": ("战斗中", StoryState.WAIT_BATTLE),
     "battle_variant.png": None,
-    "bonus_reward.png": ("额外奖励", StoryState.WAIT_NEXT_STAGE),
     "clear.png": ("通关结算", StoryState.WAIT_RESULTS),
     "complete.png": ("通关提示", StoryState.WAIT_COMPLETE),
     "friend_request.png": None,
     "friendship_points_popup.png": None,
     "next_stage.png": ("关卡入口", StoryState.STAGE),
     "results.png": ("结算确认", StoryState.WAIT_RESULTS),
-    "reward.png": ("奖励结算", StoryState.WAIT_RESULTS),
     "skill_animation_live_20260813.png": None,
     "skip_confirm.png": ("跳过确认", StoryState.WAIT_SKIP_CONFIRM),
     "skip_confirm_persisted_live_20260813.png": ("跳过确认", StoryState.WAIT_SKIP_CONFIRM),
@@ -100,12 +98,10 @@ EXPECTED_RESUME_POINTS: dict[str, tuple[str, StoryState] | None] = {
 # 接力后第一帧必须有动作的页面（局内走战斗监督，不走 next_action）。
 EXPECTED_FIRST_ACTION = {
     "assistant_live_20260809.png": "select_team",
-    "bonus_reward.png": "bonus_reward",
     "clear.png": "clear",
     "complete.png": "complete",
     "next_stage.png": "prepare_battle",
     "results.png": "results_confirm",
-    "reward.png": "reward",
     "skip_confirm.png": "skip_confirm",
     "stage.png": "prepare_battle",
     "story.png": "skip",
@@ -121,10 +117,6 @@ def _load(directory: Path, name: str) -> np.ndarray:
         Image.open(directory / f"{Path(name).stem}.png").convert("RGB")
     )
     return image[:1132, :1982]
-
-
-def story_fixture(name: str) -> np.ndarray:
-    return _load(STORY_FIXTURES, name)
 
 
 def navigation_fixture(name: str) -> np.ndarray:
@@ -185,7 +177,7 @@ class StoryResumeDetectionTests(unittest.TestCase):
                 self.assertEqual(STORY_ENTRY_PAGE, point.entry)
 
     def test_steps_past_the_entry_page_need_no_navigation(self):
-        for name in ("team_live_20260809", "results", "reward", "complete"):
+        for name in ("team_live_20260809", "results", "complete"):
             with self.subTest(fixture=name):
                 point = detect_resume_point(self.machine(), story_fixture(name))
 
@@ -283,9 +275,9 @@ class StoryResumeProbeTests(unittest.TestCase):
         """导航器缺席时不该崩：锚点那部分自己就能认。"""
         machine = new_machine()
 
-        point = get_mode("story").resume_probe(machine, story_fixture("reward"), None)
+        point = get_mode("story").resume_probe(machine, story_fixture("clear"), None)
 
-        self.assertEqual("奖励结算", point.page)
+        self.assertEqual("通关结算", point.page)
 
     def test_resumed_cycle_is_not_counted_before_it_actually_finishes(self):
         machine = new_machine()

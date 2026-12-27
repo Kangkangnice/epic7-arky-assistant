@@ -1149,7 +1149,7 @@ def test_confirmed_battle_observes_real_hudless_animation_without_input(backend,
     active = frame("epic7_story", "battle_auto_on_live_20260809.png")
     animation = frame("epic7_story", "skill_animation_live_20260813.png")
     spectator = frame("epic7_navigation", "lobby_spectator_live_20261122.png")
-    result = frame("epic7_story", "results.png")
+    result = frame("epic7_side_story", "results.png")
     popup = frame("epic7_story", "stamina_popup_after_start_live_20260815.png")
     # At startup even a changing no-HUD image is not proof of battle. The same
     # real animation becomes a candidate only after two recognized HUD frames.

@@ -11,7 +11,7 @@ from auto_game_unified.games.epic7.modes import get_mode
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULT_FIXTURES = {
-    "story": "tests/fixtures/epic7_story/results.png",
+    "story": "tests/fixtures/epic7_side_story/results.png",
     "arena": "tests/fixtures/epic7_arena/result.png",
     "expedition": "tests/fixtures/epic7_expedition/result.png",
     "repeat": "tests/fixtures/epic7_repeat/results.png",
@@ -601,7 +601,7 @@ def test_story_resume_closes_authorization_if_supervisor_starts_a_battle(backend
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
     team = _load_battle_matrix_fixture("epic7_story", "team_live_20260917")
-    result = _load_battle_matrix_fixture("epic7_story", "results")
+    result = _load_battle_matrix_fixture("epic7_side_story", "results")
     frames = iter([team, team, result, result])
     clicks = []
     runtime = Runtime(lambda: next(frames), clicks.append, emit=lambda _line: None)

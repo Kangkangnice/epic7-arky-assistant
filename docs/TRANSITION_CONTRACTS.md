@@ -597,7 +597,7 @@ class NewRouteRunner(ModeRunnerBase):
 ### ③ 判据必须真认得准
 
 **光看代码判断不出判据准不准。** 本项目实测到的例子：骑士团捐赠「获得奖励」那一页的判据，
-在 `epic7_hero/reward_popup.png` 与 `epic7_story/bonus_reward.png` 上**同样成立** ——
+在 `epic7_hero/reward_popup.png` 上**同样成立** ——
 别的路线的弹窗能骗过它。这种毛病读代码看不出来，只有拿全库夹具跑一遍才现形。
 
 所以要求：

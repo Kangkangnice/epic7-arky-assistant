@@ -273,12 +273,10 @@ RESUME_WITNESSES = {
     'story': (
         ('assistant.png', 'team', '助手选择'),
         ('battle.png', 'wait_battle', '战斗中'),
-        ('bonus_reward.png', 'wait_next_stage', '额外奖励'),
-        ('clear.png', 'wait_results', '通关结算'),
+        ('../epic7_repeat/main_story_clear.png', 'wait_results', '通关结算'),
         ('complete.png', 'wait_complete', '通关提示'),
         ('friend_request_pc_live_20261101.png', 'wait_results', '结算确认'),
         ('next_stage.png', 'stage', '关卡入口'),
-        ('reward.png', 'wait_results', '奖励结算'),
         ('skip_confirm.png', 'wait_skip_confirm', '跳过确认'),
         ('stamina_popup_pc_live_20261101.png', 'team', '队伍准备'),
         ('story.png', 'active', '剧情播放'),

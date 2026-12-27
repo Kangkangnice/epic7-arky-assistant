@@ -5,23 +5,17 @@ from unittest.mock import patch
 from unittest.mock import MagicMock
 
 import numpy as np
-from PIL import Image
 
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.matcher import Match
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.story import StoryAction, StoryRunner, StoryState, StoryStateMachine, build_story_templates
 from auto_game_unified.tests.fixture_images import iter_named_frames
+from auto_game_unified.tests.fixture_images import story_fixture as fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURES = ROOT / "tests" / "fixtures" / "epic7_story"
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "story"
-
-
-def fixture(name: str) -> np.ndarray:
-    image = np.asarray(Image.open(FIXTURES / f"{name}.png").convert("RGB"))
-    return image[:1132, :1982]
 
 
 class StoryRunnerTests(unittest.TestCase):
@@ -150,7 +144,7 @@ class StoryRunnerTests(unittest.TestCase):
         after_stage = (
             "assistant", "team", "story", "skip_confirm",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
-            "reward", "clear", "results", "complete", "next_stage",
+            "clear", "results", "complete", "next_stage",
         )
         screens = iter_named_frames(fixture, (("stage", 8), *((name, 2) for name in after_stage)))
         logs: list[str] = []
@@ -178,7 +172,7 @@ class StoryRunnerTests(unittest.TestCase):
         names = [
             "assistant", "team", "story", "skip_confirm",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
-            "reward", "clear", "results", "complete", "next_stage",
+            "clear", "results", "complete", "next_stage",
         ]
         screens = iter(
             [fixture("stage")] * 6
@@ -228,13 +222,13 @@ class StoryRunnerTests(unittest.TestCase):
             "stage", "assistant", "team", "story", "skip_confirm",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
             "story", "skip_confirm", "battle_auto_on_live_20260809",
-            "reward", "clear", "results", "complete", "next_stage",
+            "clear", "results", "complete", "next_stage",
             "stage", "team", "story", "skip_confirm",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
-            "reward", "clear", "results", "complete", "bonus_reward", "story_watch_next_ep4",
+            "clear", "results", "complete", "story_watch_next_ep4",
         ]
         screens = iter_named_frames(
-            fixture, ((name, 4 if name == "reward" else 2) for name in names)
+            fixture, ((name, 4 if name == "clear" else 2) for name in names)
         )
         clicks: list[tuple[int, int]] = []
         logs: list[str] = []
@@ -250,9 +244,9 @@ class StoryRunnerTests(unittest.TestCase):
             2,
             sum("发起点击 动作=enable-auto-battle 坐标=" in event for event in logs),
         )
-        self.assertEqual(2, sum("发起点击 动作=reward 坐标=" in event for event in logs))
+        self.assertEqual(2, sum("发起点击 动作=clear 坐标=" in event for event in logs))
         self.assertEqual(2, sum("状态=自动战斗已开启" in event for event in logs))
-        self.assertEqual(22, len(clicks))
+        self.assertEqual(19, len(clicks))
 
     def test_story_next_stage_at_target_is_counted_without_clicking_it(self):
         screens = iter(

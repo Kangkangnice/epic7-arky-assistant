@@ -69,7 +69,10 @@ RESOURCE_ROUTES = (
 
 BLACK = np.zeros((1132, 1982, 3), dtype=np.uint8)
 NATIVE_BLACK = np.zeros((1080, 1920, 3), dtype=np.uint8)
-NATIVE_ROUTES = frozenset({"penguin_purchase", "blacksmith", "craft_equipment", "knights_donation"})
+NATIVE_ROUTES = frozenset({
+    "penguin_purchase", "blacksmith", "craft_equipment", "knights_donation",
+    "pet_adoption", "labyrinth_stone",
+})
 
 
 @pytest.mark.parametrize("mode", RESOURCE_ROUTES)

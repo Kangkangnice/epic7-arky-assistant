@@ -150,6 +150,15 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/moonlight_theater.py": ("moonlight_theater", "unicode_paths"),
     # 测试共用的夹具读图与缓存（不是 ``test_*.py``，按 prefixes 规则映射不到）。
     "tests/fixture_images.py": ("fixture_images", "unicode_paths"),
+    "tests/fixtures/epic7_world_boss/original_expectations.json": ("world_boss",),
+    "tests/fixtures/vision_text_mapping.json": (
+        "vision_text_mapping", "vision_ocr", "pc_text_transitions",
+        "craft_equipment", "moonlight_theater", "expedition", "story",
+    ),
+    "tests/fixtures/vision_text_mapping_transfer.json": (
+        "vision_text_mapping", "vision_ocr", "pc_text_transitions",
+        "pet_adoption", "knights_donation", "labyrinth_stone",
+    ),
     "tools/check.py": ("check_gate",),
     ".github/workflows/cnb-release-mirror.yml": ("cnb_release_mirror", "cloud_scope"),
     "tools/cnb_mirror_release.mjs": ("cnb_release_mirror", "cloud_scope"),

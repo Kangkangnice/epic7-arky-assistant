@@ -140,6 +140,38 @@ def test_arena_and_lobby_include_actual_failure():
     assert not result.full and not result.unknown
 
 
+@pytest.mark.parametrize(("path", "consumers"), [
+    ("tests/fixtures/epic7_world_boss/original_expectations.json",
+     {"world_boss_content_team", "world_boss_evidence", "world_boss_runner"}),
+    ("tests/fixtures/vision_text_mapping.json",
+     {"vision_text_mapping", "vision_ocr", "pc_text_transitions",
+      "epic7_craft_equipment", "moonlight_theater", "expedition_runner", "story_runner"}),
+    ("tests/fixtures/vision_text_mapping_transfer.json",
+     {"vision_text_mapping", "vision_ocr", "pc_text_transitions",
+      "pet_adoption", "knights_donation", "labyrinth_stone"}),
+])
+def test_explicit_original_evidence_manifests_select_actual_consumers(path, consumers):
+    result = scope.select([path])
+    assert consumers <= result.tests
+    assert not result.unknown and not result.full
+    assert ci.decision(result, "submit") == "targeted"
+    picked, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert {f"test_{name}.py" for name in consumers} <= set(picked)
+    assert not warnings
+
+
+def test_world_boss_source_maps_to_original_evidence_expectations():
+    result = source("games/epic7/world_boss.py", "test_value = 0", "test_value = 1")
+    assert "world_boss_content_team" in result.tests
+    assert not result.unknown and not result.full
+
+
+def test_unknown_fixture_manifest_still_blocks():
+    result = scope.select(["tests/fixtures/epic7_world_boss/unregistered.json"])
+    assert result.unknown and not result.full
+    assert ci.decision(result, "submit") == "blocked"
+
+
 def test_unknown_does_not_erase_known_work_or_start_full():
     result = scope.select(["README.md", "tools/unmapped.py"])
     assert "docs_index" in result.tests and result.unknown and not result.full

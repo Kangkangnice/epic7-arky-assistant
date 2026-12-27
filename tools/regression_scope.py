@@ -33,7 +33,7 @@ ROUTES = {
     "activity_story": "epic7_activity_story side_activity_story_original",
     "hero_synthesis": "hero_synthesis hero_evidence hero_layering hero_profile_runtime",
     "knights_donation": "knights_donation knights_donation_ocr_reading knights_donation_resume knights_support_digits",
-    "world_boss": "world_boss_evidence world_boss_resume world_boss_runner",
+    "world_boss": "world_boss_evidence world_boss_resume world_boss_runner world_boss_content_team",
     "shop_refresh": "shop_refresh_evidence shop_refresh_runner shop_refresh_resume shop_refresh_original_observer",
     "sanctuary": "sanctuary",
     "labyrinth_stone": "labyrinth_stone",
@@ -95,6 +95,15 @@ FILES = {
     "tools/doc_review.py": "doc_review governance_selfcheck",
     "tools/check_evidence.py": "evidence_diagnostics",
     "tools/regression_scope.py": GATE,
+    "tests/fixtures/epic7_world_boss/original_expectations.json": ROUTES["world_boss"],
+    "tests/fixtures/vision_text_mapping.json": (
+        "vision_text_mapping vision_ocr pc_text_transitions "
+        + " ".join(ROUTES[route] for route in ("craft_equipment", "moonlight_theater", "expedition", "story"))
+    ),
+    "tests/fixtures/vision_text_mapping_transfer.json": (
+        "vision_text_mapping vision_ocr pc_text_transitions "
+        + " ".join(ROUTES[route] for route in ("pet_adoption", "knights_donation", "labyrinth_stone"))
+    ),
     "tools/test_timing/per_file_seconds.json": "check_gate full_regression_shards",
     "tools/content_click_replay.py": "content_click_replay frame_geometry_check",
     "tools/vision_policy_replay.py": "vision_policy vision_class_transfer",

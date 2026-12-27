@@ -195,7 +195,7 @@ def test_global_usage_copy_matches_the_confirmed_copy():
     )
     assert catalog.NOTICE_ITEMS == (
         ("助手不负责阵容搭配，也不保证战斗胜利", False),
-        ("运行期间不要手动操作游戏或最小化游戏窗口", True),
+        ("运行期间不要手动操作游戏；模拟器窗口可最小化，PC 游戏窗口不要最小化", True),
     )
 
 

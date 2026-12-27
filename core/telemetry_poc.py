@@ -1,4 +1,4 @@
-"""Opt-in maintainer-only SLS prototype; never enables telemetry by default."""
+"""Structured anonymous telemetry through an operator-provisioned isolated deployment."""
 from __future__ import annotations
 
 import json
@@ -22,7 +22,7 @@ ROUTES = frozenset("arena story expedition tower repeat side_story moonlight_the
 BRANDS = frozenset("mumu ldplayer bluestacks nox memu androws avd".split())
 PC_CLIENTS = frozenset({"steam", "stove"})
 SERVER_GROUPS = frozenset({"cn", "overseas"})
-CONTEXT_ENV = "ARKY_TELEMETRY_TEST_CONTEXT"
+CONTEXT_ENV = "ARKY_TELEMETRY_CONTEXT"
 ENV_CODE = re.compile(r"ENV-(?:ADB|CAP|DPI|GAME|PC|SYS)-\d{3}|ENV-(?:ADB|PC)-INIT|ENV-UNKNOWN")
 MAX_ROWS = 256
 MAX_BATCH = 32
@@ -67,14 +67,39 @@ def _post(endpoint: str, body: bytes) -> bool:
         connection.close()
 
 
-def _config() -> tuple[str, str] | None:
-    if os.environ.get("ARKY_TELEMETRY_TEST") != "1":
+def _config(root: Path | None = None) -> tuple[str, str] | None:
+    """Read the operator-provisioned deployment profile for ordinary app startup.
+
+    The profile is not user-entered configuration. Absent or invalid profiles
+    never start the queue; an isolated deployment expires automatically.
+    """
+    if root is None:
+        from auto_game_unified.core.data_paths import data_root
+        root = data_root()
+    profile = root / "telemetry-test" / "deployment.json"
+    try:
+        if profile.stat().st_size > 4096:
+            return None
+        payload = json.loads(profile.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict) or not payload.keys() <= {
+            "schema", "enabled", "endpoint", "deployment_id", "expires_at"
+        }:
+            return None
+        if payload.get("schema") != 1 or payload.get("enabled", True) is not True:
+            return None
+        endpoint = payload["endpoint"]
+        deployment_id = payload["deployment_id"]
+        expiry = datetime.fromisoformat(payload["expires_at"])
+        now = datetime.now(timezone.utc)
+        if expiry.tzinfo is None or not now < expiry <= now + timedelta(days=1):
+            return None
+        if not isinstance(endpoint, str) or not isinstance(deployment_id, str):
+            return None
+        if not URL_RE.fullmatch(endpoint) or not ID_RE.fullmatch(deployment_id):
+            return None
+        return endpoint, deployment_id
+    except (OSError, ValueError, KeyError, TypeError):
         return None
-    endpoint = os.environ.get("ARKY_TELEMETRY_TEST_ENDPOINT", "")
-    poc_id = os.environ.get("ARKY_TELEMETRY_TEST_ID", "")
-    if not URL_RE.fullmatch(endpoint) or not ID_RE.fullmatch(poc_id):
-        return None
-    return endpoint, poc_id
 
 
 def _dimensions(backend: str, values: dict[str, str]) -> dict[str, str]:
@@ -89,9 +114,9 @@ def _dimensions(backend: str, values: dict[str, str]) -> dict[str, str]:
     }
 
 
-def request_context(backend: str, report: Any) -> dict[str, str]:
+def request_context(backend: str, report: Any, *, root: Path | None = None) -> dict[str, str]:
     """Read already-confirmed preflight metadata without discovering or probing again."""
-    if _config() is None or report is None:
+    if _config(root) is None or report is None:
         return {}
     return _dimensions(backend, {
         "brand": getattr(report, "brand", ""),
@@ -188,6 +213,8 @@ class Session:
             except queue.Empty:
                 break
             try:
+                if _config(self.path.parent.parent) != (self.endpoint, self.poc_id):
+                    continue
                 row["install_id"] = install
                 with c:
                     count = c.execute("SELECT COUNT(*) FROM pending").fetchone()[0]
@@ -198,6 +225,12 @@ class Session:
                 self.queue.task_done()
 
     def _send(self, c: sqlite3.Connection) -> bool:
+        # The operator may close or expire a deployment while the app is open.
+        # Do not send queued rows for a revoked or replaced profile.
+        if _config(self.path.parent.parent) != (self.endpoint, self.poc_id):
+            with c:
+                c.execute("DELETE FROM pending")
+            return True
         expiry = (datetime.now(CN).date() - timedelta(days=29)).isoformat()
         with c:
             c.execute("DELETE FROM pending WHERE day<?", (expiry,))
@@ -259,7 +292,7 @@ class Session:
 
 def _session(data_root: Path, version: str) -> Session | None:
     global _SESSION
-    config = _config()
+    config = _config(data_root)
     if config is None:
         return None
     try:

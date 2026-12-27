@@ -57,13 +57,10 @@ python -m auto_game_unified.main --daily --daily-tasks story:2,arena:1 --live --
 
 ## 维护者匿名统计试验（#308）
 
-仅维护者显式启用的隔离试验，不是正式遥测。默认关闭；只有在启动助手之前，同时给当前进程设置
-`ARKY_TELEMETRY_TEST=1`、`ARKY_TELEMETRY_TEST_ENDPOINT`（专用 arky-poc 项目
-的 telemetry-poc WebTracking URL）、`ARKY_TELEMETRY_TEST_ID`（32位小写十六进制
-随机试验编号）才启用。不得提交实际地址、账号或密钥，不授权正式玩家匿名入口。
-运行正常助手即可验证真实环境检测与路线起止；干跑不上传。
-测试完成退出助手并移除三个测试环境变量，关闭试验入口。正式收集需另行批准和验证防刷、
-账单、保留、隐私及用户关闭流程。
+维护者按普通用户方式启动并运行路线；不需要环境变量、脚本、额外工具或特殊启动按钮。
+部署人员在验收前为普通数据目录配置独立的短期接收地址，确认 SLS 入口开启；该隔离部署默认启用，
+未配置、关闭、过期或配置无效时均不上报。实际接收地址及部署编号不提交到公共仓库或公开安装包。
+试点完成后关闭 SLS 入口并撤销部署配置。正式发布须验证安全接收、预算、保留、隐私告知及用户关闭流程。
 
 数据由现有 GUI 和路线结构化结果产生，不读取账号、截图、原始日志、设备指纹或错误详情；
 随机安装 ID、事件 ID、日期、平台及固定枚举为试验最小字段。未确认的品牌/客户端/服务器填 unknown。
@@ -77,17 +74,7 @@ python -m auto_game_unified.main --daily --daily-tasks story:2,arena:1 --live --
 SLS 为追加日志，重发保留 event_id，查询按 event_id 去重。测试队列独立于现有日志/诊断；
 关闭试验后可删除数据根目录下的 telemetry-test/，不能把试验队列恢复为生产数据。
 
-Windows 测试版可从同一个 PowerShell 窗口启动，实际专用地址与试验编号仅私下传递：
-
-~~~powershell
-$env:ARKY_TELEMETRY_TEST = '1'
-$env:ARKY_TELEMETRY_TEST_ENDPOINT = '<专用测试WebTracking地址>'
-$env:ARKY_TELEMETRY_TEST_ID = '<32位试验编号>'
-# 已打包则启动 ArkyAssistant.exe；源码版从仓库父目录：
-python -m auto_game_unified.desktop_qt
-~~~
-
 正常选择实际游戏、完成环境检测、运行任一路线，无须启动其他演示或模拟路线。
 验证时以试验编号过滤 SLS，并以 event_id 去重；route_start 和 route_end
 用同一个 execution_id 关联。未送达保留在同一 test ID 的本地队列，恢复连接可重启
-同配置助手续传；退出最长等待5秒仅用于显式测试模式，不保证每条事件送达。
+正常助手续传；仅启用采集时退出最长等待5秒，不保证每条事件送达。

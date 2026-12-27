@@ -9,18 +9,36 @@ import sys
 import tempfile
 import threading
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
 from auto_game_unified.core import telemetry_poc as t
 
-TEST_ENV = {
-    "ARKY_TELEMETRY_TEST": "1",
-    "ARKY_TELEMETRY_TEST_ENDPOINT": "https://arky-poc-test-only.cn-hangzhou.log.aliyuncs.com/logstores/telemetry-poc/track",
-    "ARKY_TELEMETRY_TEST_ID": "a" * 32,
-}
+TEST_ENDPOINT = "https://arky-poc-test-only.cn-hangzhou.log.aliyuncs.com/logstores/telemetry-poc/track"
+
+
+@contextmanager
+def deployment(root, *, endpoint=TEST_ENDPOINT, trial="a" * 32, enabled=True, expires=None):
+    profile = root / "telemetry-test" / "deployment.json"
+    profile.parent.mkdir(parents=True, exist_ok=True)
+    previous = profile.read_bytes() if profile.exists() else None
+    # No developer startup variables. A normal installation reads the provisioned profile.
+    payload = {"schema": 1, "endpoint": endpoint, "deployment_id": trial,
+               "expires_at": (expires or datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}
+    if not enabled:
+        payload["enabled"] = False
+    profile.write_text(json.dumps(payload), encoding="utf-8")
+    try:
+        yield
+    finally:
+        if previous is None:
+            profile.unlink(missing_ok=True)
+        else:
+            profile.write_bytes(previous)
+
 
 
 class TelemetryTest(unittest.TestCase):
@@ -57,13 +75,25 @@ class TelemetryTest(unittest.TestCase):
             self.assertIsNone(t.route_session(self.root, "0.1.7", "pc", True))
             t.environment_result(self.root, "0.1.7", "pc", passed=True,
                                  error_code=None, brand="", recheck=False)
-        with patch.dict(os.environ, TEST_ENV | {"ARKY_TELEMETRY_TEST_ENDPOINT": "https://example.invalid"}):
+        with deployment(self.root, endpoint="https://example.invalid"):
             self.assertIsNone(t.route_session(self.root, "0.1.7", "pc", True))
-        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertEqual(list(self.root.rglob("*.sqlite")), [])
         self.assertEqual(self.rows, [])
 
+    def test_ordinary_start_defaults_on_and_expired_deployment_stays_off(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(t, "_post", self.receive):
+            for kwargs in ({"enabled": False}, {"expires": datetime.now(timezone.utc) - timedelta(seconds=1)}):
+                with deployment(self.root, **kwargs):
+                    t.app_started(self.root, "0.1.7")
+                    self.assertIsNone(t.route_session(self.root, "0.1.7", "pc", True))
+            self.assertEqual(self.rows, [])
+            with deployment(self.root):
+                t.app_started(self.root, "0.1.7")
+                t.close()
+        self.assertEqual([row["event_kind"] for row in self.rows], ["app_start"])
+
     def test_app_environment_events_and_local_queue_retry(self):
-        with patch.dict(os.environ, TEST_ENV), patch.object(t, "_post", return_value=False):
+        with deployment(self.root), patch.object(t, "_post", return_value=False):
             t.app_started(self.root, "0.1.7")
             t.environment_result(self.root, "0.1.7", "emulator", passed=False,
                                  error_code="ENV-ADB-003", brand="ldplayer", recheck=True)
@@ -72,7 +102,7 @@ class TelemetryTest(unittest.TestCase):
         with closing(sqlite3.connect(db)) as c:
             pending = [json.loads(row) for (row,) in c.execute("SELECT row FROM pending")]
         self.assertEqual(len(pending), 2)
-        with patch.dict(os.environ, TEST_ENV), patch.object(t, "_post", self.receive):
+        with deployment(self.root), patch.object(t, "_post", self.receive):
             t.app_started(self.root, "0.1.7")
             t.close()
         recovered = {r["event_id"] for r in self.rows}
@@ -86,7 +116,7 @@ class TelemetryTest(unittest.TestCase):
                                   natural_end=False, closeout_warning=None, reached_target=lambda: True)
         for root, trial in [(self.root / "A", "a"), (self.root / "A", "b"),
                             (self.root / "B", "a")]:
-            with patch.dict(os.environ, TEST_ENV | {"ARKY_TELEMETRY_TEST_ID": trial * 32}), \
+            with deployment(root, trial=trial * 32), \
                  patch.object(t, "_post", self.receive):
                 telemetry = t.route_session(root, "0.1.7", "emulator", True)
                 assert telemetry is not None
@@ -111,11 +141,11 @@ class TelemetryTest(unittest.TestCase):
         from types import SimpleNamespace
         report = SimpleNamespace(brand="mumu", pc_client="steam", emulator_region="overseas",
                                  emulator_package="private-package", adb_connection="private")
-        with patch.dict(os.environ, TEST_ENV):
-            context = t.request_context("emulator", report)
+        with deployment(self.root):
+            context = t.request_context("emulator", report, root=self.root)
             self.assertEqual(context, {"brand": "mumu", "pc_client": "unknown",
                                        "server_group": "overseas"})
-        with patch.dict(os.environ, TEST_ENV | {t.CONTEXT_ENV: json.dumps(context | {"account": "private"})}), \
+        with deployment(self.root), patch.dict(os.environ, {t.CONTEXT_ENV: json.dumps(context | {"account": "private"})}), \
              patch.object(t, "_post", self.receive):
             t.environment_result(self.root, "0.1.7", "emulator", passed=True,
                                  error_code=None, brand="mumu", recheck=False, server_group="overseas")
@@ -134,12 +164,12 @@ class TelemetryTest(unittest.TestCase):
         def commit_but_lose_ack(endpoint, body):
             self.receive(endpoint, body)
             return False
-        with patch.dict(os.environ, TEST_ENV), patch.object(t, "_post", commit_but_lose_ack):
+        with deployment(self.root), patch.object(t, "_post", commit_but_lose_ack):
             t.app_started(self.root, "0.1.7")
             t.close()
         before = {r["event_id"] for r in self.rows}
         self.assertEqual(len(before), 1)
-        with patch.dict(os.environ, TEST_ENV), patch.object(t, "_post", self.receive):
+        with deployment(self.root), patch.object(t, "_post", self.receive):
             s = t._session(self.root, "0.1.7")
             assert s is not None
             t.close()
@@ -147,7 +177,7 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual({r["event_id"] for r in self.rows}, before)
 
     def test_gui_worker_share_installation_and_recover_across_processes(self):
-        env = os.environ.copy() | TEST_ENV | {"TEST_ROOT": str(self.root)}
+        env = os.environ.copy() | {"TEST_ROOT": str(self.root)}
         parent = str(Path(__file__).resolve().parents[2])
         preamble = (
             "from auto_game_unified.core import telemetry_poc as t;"
@@ -166,7 +196,8 @@ class TelemetryTest(unittest.TestCase):
             "x.finish(SimpleNamespace(mode='shop_refresh',status='completed',"
             "natural_end=False,closeout_warning=None,reached_target=lambda:True));t.close()"
         )
-        with subprocess.Popen([sys.executable, "-c", gui], cwd=parent, env=env) as a, \
+        with deployment(self.root), \
+             subprocess.Popen([sys.executable, "-c", gui], cwd=parent, env=env) as a, \
              subprocess.Popen([sys.executable, "-c", worker], cwd=parent, env=env) as b:
             self.assertEqual(a.wait(timeout=15), 0)
             self.assertEqual(b.wait(timeout=15), 0)
@@ -181,9 +212,10 @@ class TelemetryTest(unittest.TestCase):
             preamble + "t._post=lambda ep,body:(print(body.decode(),flush=True) or True);"
             "t._session(p,'0.1.7');t.close()"
         )
-        received = subprocess.run([sys.executable, "-c", recover], cwd=parent, env=env,
-                                  capture_output=True, text=True, encoding="utf-8",
-                                  timeout=15, check=True)
+        with deployment(self.root):
+            received = subprocess.run([sys.executable, "-c", recover], cwd=parent, env=env,
+                                      capture_output=True, text=True, encoding="utf-8",
+                                      timeout=15, check=True)
         rows = [row for line in received.stdout.splitlines()
                 for row in json.loads(line)["__logs__"]]
         self.assertEqual({row["event_id"] for row in rows},
@@ -219,7 +251,7 @@ class TelemetryTest(unittest.TestCase):
             thread.join()
 
     def test_private_free_text_is_rejected(self):
-        with patch.dict(os.environ, TEST_ENV), patch.object(t, "_post", self.receive):
+        with deployment(self.root), patch.object(t, "_post", self.receive):
             s = t._session(self.root, "0.1.7")
             assert s is not None
             self.assertFalse(s.offer("app_start", "pc", account="private"))
@@ -245,7 +277,7 @@ class TelemetryTest(unittest.TestCase):
                     if isinstance(result, Exception):
                         raise result
                     return result
-                with patch.dict(os.environ, TEST_ENV), patch.object(t, "_post", self.receive), \
+                with deployment(self.root), patch.object(t, "_post", self.receive), \
                      patch.object(main, "DATA_ROOT", self.root), patch.object(main, "run_mode", run_mode), \
                      patch.object(main, "_notify_daily"), patch.object(main, "_build_daily_probe_reading_account", return_value=None):
                     rc = main.main(["--daily", "--daily-tasks", "shop_refresh:1", "--live", "--confirm", "RUN",
@@ -262,11 +294,11 @@ class TelemetryTest(unittest.TestCase):
 
     def test_user_entry_single_dry_run_never_reports(self):
         from auto_game_unified import main
-        with patch.dict(os.environ, TEST_ENV), patch.object(t, "_post", self.receive), \
+        with deployment(self.root), patch.object(t, "_post", self.receive), \
              patch.object(main, "DATA_ROOT", self.root), patch.object(main, "run_mode", return_value=main.RunResult(1)):
             main.main(["--mode", "shop_refresh", "--window-backend", "emulator"])
         self.assertEqual(self.rows, [])
-        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertEqual(list(self.root.rglob("*.sqlite")), [])
 
 
 if __name__ == "__main__":

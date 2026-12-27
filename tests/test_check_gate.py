@@ -213,6 +213,15 @@ class TargetedSelectionTests(unittest.TestCase):
 
 
 class TestLayerSelection(unittest.TestCase):
+    def test_knights_manual_review_selects_support_and_rejects_unknown_routes(self):
+        from auto_game_unified.tools.regression_scope import select
+
+        review = select(["docs/manual_review/knights_donation/02_resource_support.png"])
+        self.assertFalse(review.unknown)
+        self.assertIn("knights_support_digits", review.tests)
+        self.assertIn("knights_donation_ocr_reading", review.tests)
+        self.assertTrue(select(["docs/manual_review/unmapped/02_resource_support.png"]).unknown)
+
     def test_shared_frame_geometry_selects_both_platform_consumers(self):
         from auto_game_unified.tools.regression_scope import select
 

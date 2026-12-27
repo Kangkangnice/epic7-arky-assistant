@@ -619,6 +619,8 @@ def select(files, contents=None, deleted_files=()):
             path.startswith("desktop_qt/assets/") and p.suffix == ".png"
         ):
             result.add("desktop_v65_assets desktop_qt_arky v65_desktop_window ui_c1_rendering arky_packaging")
+        elif p.parent == PurePosixPath("docs/manual_review/knights_donation") and p.suffix == ".png":
+            _routes(result, "knights_donation")
         elif path.startswith(("docs/images/", "docs/flowcharts/")) and p.suffix in {".png", ".svg", ".mjs"}:
             result.add("docs_index governance_selfcheck")
         elif p.parent == PurePosixPath("tests") and p.match("test_*.py"):

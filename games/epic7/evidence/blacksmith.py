@@ -23,10 +23,7 @@ LEVEL 分值、银币金币、箱数、狂热百分比、锻造进度、挑战�
 
 ## 跨端
 
-全部锚点声明 ``reference_size=(1982, 1132)``；文字类锚点进 ``text_fallback``，
-PC 上局部尺寸变化时走受限多尺度档位（``matcher.TEXT_FALLBACK_SCALES``），
-沿用各自阈值。完全在内容区内的锚点用内容视图取像素，测量结果回到现行画布坐标。
-主页标题跨顶部补边，只有局部重建与原搜索区逐像素一致时才使用内容视图。路线内不自行缩放、不设第二套阈值。
+所有锚点直接使用游戏原图坐标。PC 文字锚点沿用受限多尺度匹配及原阈值。
 
 ## 已知缺口
 
@@ -43,24 +40,24 @@ from auto_game_unified.games.epic7.evidence.common import (
     PageEvidence,
 )
 
-REFERENCE_SIZE = (1982, 1132)
+REFERENCE_SIZE = (1920, 1080)
 DEFAULT_THRESHOLD = 0.85
 
 REGIONS: dict[str, tuple[int, int, int, int]] = {
     # 左上「阿蒂娜的铁匠之路」。
-    "home_title": (60, 30, 460, 120),
+    "home_title": (60, 0, 460, 98),
     # 主页「挑战」按钮本体，**不含下方 4 个菱形**。
-    "challenge_bar": (700, 180, 540, 120),
+    "challenge_bar": (700, 128, 540, 120),
     # 只取面板内「升级」二字，排除上方仍可见的炉砖。
-    "skill_panel_title": (860, 425, 200, 115),
+    "skill_panel_title": (860, 373, 200, 115),
     # 升级挑战面板「升级奖励」。
-    "challenge_panel_reward": (660, 200, 680, 150),
+    "challenge_panel_reward": (660, 148, 680, 150),
     # 成功弹窗顶部的红发人物，避开下方标题。
-    "challenge_win_portrait": (890, 160, 256, 190),
+    "challenge_win_portrait": (890, 108, 256, 190),
     # 保管箱底部「一键出售」。避开上方 1.72M 与下方「轻触后关闭」。
-    "storage_sell_all": (700, 880, 540, 150),
+    "storage_sell_all": (700, 828, 540, 150),
     # 挑战界面左下「重新挑战」圆钮与文字。**只作页面证据，不作点击目标**。
-    "battle_retry_button": (60, 920, 250, 210),
+    "battle_retry_button": (60, 868, 250, 210),
 }
 
 THRESHOLDS = {key: DEFAULT_THRESHOLD for key in REGIONS}
@@ -153,7 +150,6 @@ def build_blacksmith_evidence(template_dir: Path) -> EvidenceProfile:
             reference_size=REFERENCE_SIZE,
             visual_kind=_VISUAL_KINDS[key],
             text_fallback=key in _TEXT_FALLBACK_ATOMS,
-            prefer_content_view=True,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

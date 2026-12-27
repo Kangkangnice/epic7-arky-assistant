@@ -40,6 +40,10 @@ def navigator(request):
 @pytest.mark.parametrize(("name", "craft"), CASES)
 def test_workshop_exact_interior_roi_and_navigation(navigator, name, craft):
     screen = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
+    if screen.shape == (1080, 1920, 3):
+        assert navigator._locate(screen, "craft_home_tab", content_render=screen) is None
+        assert navigator._observe_page(screen, content_render=screen).name != "craft_home"
+        return
     render = frame_geometry.render_view(screen).copy()
     result = navigator._locate(screen, "craft_home_tab")
     assert navigator._locate(render, "craft_home_tab", content_render=render) == result

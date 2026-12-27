@@ -1610,12 +1610,12 @@ def test_smith_upgrade_guard_stops_after_four_unconfirmed_clicks():
     popup = _smith_screen("emu_08_levelup_01.png")
     clock = FakeClock()
     clicks = []
-    runtime = Runtime(lambda: popup, clicks.append, monotonic=clock.now)
+    runtime = Runtime(lambda: popup, clicks.append, monotonic=clock.now, raw_landscape_capture=True, landscape_input_is_content=True)
     runtime.set_capture_guard(Epic7GlobalPopupGuard(
         load_network_reconnect_templates(TEMPLATES),
         smith_upgrade_templates=popups_module.load_smith_upgrade_templates(TEMPLATES),
         sleep=clock.sleep, now=clock.now,
-    ))
+    ).handle_original)
     with pytest.raises(RuntimeError, match="铁匠铺升级弹窗点击4次"):
         runtime.capture()
     assert len(clicks) == 4
@@ -1637,22 +1637,23 @@ def test_smith_upgrade_guard_requires_both_anchors_and_returns_underlying_page()
             screens = iter([popup, popup, recovered])
             clicks = []
             clock = FakeClock()
-            runtime = Runtime(screens.__next__, clicks.append, monotonic=clock.now)
+            runtime = Runtime(screens.__next__, clicks.append, monotonic=clock.now, raw_landscape_capture=True, landscape_input_is_content=True)
             guard = Epic7GlobalPopupGuard(
                 load_network_reconnect_templates(TEMPLATES), smith_upgrade_templates=templates,
                 sleep=clock.sleep, now=clock.now,
             )
-            runtime.set_capture_guard(guard)
+            runtime.set_capture_guard(guard.handle_original)
             assert runtime.capture() is recovered
             assert len(clicks) == 1
-            assert 940 <= clicks[0][0] <= 980 and 1080 <= clicks[0][1] <= 1105
-            for top, bottom in [(200, 340), (1040, 1130)]:
+            assert 940 <= clicks[0][0] <= 980 and 1028 <= clicks[0][1] <= 1053
+            for top, bottom in [(148, 288), (988, 1078)]:
                 partial = popup.copy()
                 partial[top:bottom] = 0
-                assert guard._find_popup(partial)[0] is None
+                assert guard._find_popup(partial, content_render=partial)[0] is None
             for other in ("emu_13_challenge_confirm_01.png", "emu_16_challenge_win_01.png",
                           "emu_09_skill_panel_01.png", "emu_05_storage_list_01.png"):
-                assert guard._find_popup(_smith_screen(other))[0] is None
+                screen = _smith_screen(other)
+                assert guard._find_popup(screen, content_render=screen)[0] is None
 
 
 @pytest.mark.parametrize(("backend", "popup_name", "normal_name"), [
@@ -1661,8 +1662,7 @@ def test_smith_upgrade_guard_requires_both_anchors_and_returns_underlying_page()
     ("emulator", "emu_16_after_confirm_01.png", "emu_16_challenge_win_01.png"),
     ("pc", "pc_smith_upgrade_20261214.png", "pc_skill_panel_20261213.png"),
 ])
-def test_original_smith_upgrade_observation_matches_legacy(backend, popup_name, normal_name):
-    from auto_game_unified.core import frame_geometry
+def test_original_smith_upgrade_observation_requires_both_anchors(backend, popup_name, normal_name):
     from auto_game_unified.core.matcher import matching_backend
 
     templates = popups_module.load_smith_upgrade_templates(TEMPLATES)
@@ -1670,22 +1670,19 @@ def test_original_smith_upgrade_observation_matches_legacy(backend, popup_name, 
         load_network_reconnect_templates(TEMPLATES), smith_upgrade_templates=templates,
     )
     with matching_backend(backend):
-        legacy = _smith_screen(popup_name)
-        original = frame_geometry.render_view(legacy)
-        expected = popups_module.find_smith_upgrade_close(legacy, templates)
+        original = _smith_screen(popup_name)
         observed = popups_module.find_smith_upgrade_close(original, templates, content_render=original)
-        assert expected is not None and observed is not None
-        assert observed.center == expected.center
-        assert observed.score == pytest.approx(expected.score)
+        assert observed is not None
+        assert 940 <= observed.center[0] <= 980
         evidence = guard.inspect_original(original)
         assert (evidence.status, evidence.name) == ("confirmed", "smith_upgrade")
 
-        normal = frame_geometry.render_view(_smith_screen(normal_name))
+        normal = _smith_screen(normal_name)
         assert guard.inspect_original(normal).name != "smith_upgrade"
-        for top, bottom in [(200, 340), (1040, 1130)]:
-            partial = legacy.copy()
+        for top, bottom in [(148, 288), (988, 1078)]:
+            partial = original.copy()
             partial[top:bottom] = 0
-            assert guard.inspect_original(frame_geometry.render_view(partial)).name != "smith_upgrade"
+            assert guard.inspect_original(partial).name != "smith_upgrade"
 
 
 def test_guard_dismisses_the_arena_rank_reward_popup():

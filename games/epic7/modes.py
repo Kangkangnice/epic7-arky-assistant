@@ -331,10 +331,10 @@ def _build_activity_story(
 
 
 def _build_blacksmith(
-    template_root: Path, state: str, *, content_pixels: bool = False,
+    template_root: Path, state: str,
 ) -> BlacksmithStateMachine:
     # 本路线自带模板目录：页面判据全部来自 templates/blacksmith，不跨路线复用。
-    return build_blacksmith_machine(template_root / "blacksmith", state, content_pixels=content_pixels)
+    return build_blacksmith_machine(template_root / "blacksmith", state)
 
 
 def _parse_blacksmith_hours(raw: object) -> Optional[float]:
@@ -1262,7 +1262,7 @@ MODE_SPECS = {
         default_state=BlacksmithState.HOME.value,
         states=frozenset(state.value for state in BlacksmithState),
         build_machine=_build_blacksmith,
-        build_content_machine=partial(_build_blacksmith, content_pixels=True),
+        build_content_machine=_build_blacksmith,
         runner_type=BlacksmithRunner,
         # 路线按运行时长跑，没有「打几轮」的概念：completed_cycles 只在整轮业务收尾时
         # 增加，本路线没有整轮终点（靠到时或人工停止收工）⇒ 给 1 并禁止编辑，

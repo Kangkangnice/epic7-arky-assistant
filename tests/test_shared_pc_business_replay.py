@@ -260,11 +260,14 @@ def _run_replay(
         # Replace only the device boundary. Archive frames are cropped to
         # physical pixels, as supplied by real PC and emulator backends.
         window = Mock()
-        window.capture_content.side_effect = lambda: frame_geometry.render_view(capture())
+        native_frames = all(stage.frame.shape == (1080, 1920, 3) for stage in stages)
+        window.capture_content.side_effect = capture if native_frames else lambda: frame_geometry.render_view(capture())
         window.capture.side_effect = AssertionError("route requested legacy backend capture")
         # The fixture assertions describe the same controls in their archival
         # coordinates; invert only at the test boundary, never inside a route.
         def reference(point):
+            if native_frames:
+                return point
             projected = frame_geometry.to_legacy_point(point)
             assert projected is not None
             return projected
@@ -1616,16 +1619,16 @@ def _replay_blacksmith(monkeypatch, tmp_path, backend, *, raw, scenario):
         _forbid_original_replay_canvas(monkeypatch)
     if scenario == "sale":
         stages = (
-            Stage("full_home", frames["full_home"], (_click("open_storage", (1350, 995, 1350, 995)),)),
-            Stage("storage", frames["storage"], (_click("sell_all", (780, 880, 1130, 1030)),)),
+            Stage("full_home", frames["full_home"], (_click("open_storage", (1350, 943, 1350, 943)),)),
+            Stage("storage", frames["storage"], (_click("sell_all", (780, 828, 1130, 978)),)),
         )
     else:
         stages = (
-            Stage("challenge_ready", frames["home"], (_click("open_challenge", (700, 180, 1240, 300)),)),
-            Stage("challenge_panel", frames["challenge_panel"], (_click("start_challenge", (960, 1000, 960, 1000)),)),
+            Stage("challenge_ready", frames["home"], (_click("open_challenge", (700, 128, 1240, 248)),)),
+            Stage("challenge_panel", frames["challenge_panel"], (_click("start_challenge", (960, 948, 960, 948)),)),
             Stage("battle", frames["battle"], wait_captures=6),
-            Stage("win", frames["challenge_win"], (_click("confirm_challenge_win", (960, 827, 960, 827)),)),
-            Stage("smith_upgrade", frames["smith_upgrade"], (_click("dismiss-smith-upgrade", (940, 1080, 980, 1105)),)),
+            Stage("win", frames["challenge_win"], (_click("confirm_challenge_win", (960, 775, 960, 775)),)),
+            Stage("smith_upgrade", frames["smith_upgrade"], (_click("dismiss-smith-upgrade", (940, 1028, 980, 1053)),)),
         )
     result, _, observed, _ = _run_replay(
         monkeypatch, tmp_path, "blacksmith", stages + (Stage("idle_after_action", frames["idle"]),),

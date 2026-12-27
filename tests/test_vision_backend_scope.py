@@ -214,7 +214,7 @@ def test_overseas_maze_exact_text_uses_pc_predicate_but_retains_emulator_backend
         with vision_execution(backend):
             matcher.configure_overseas_text(overseas)
             machine = labyrinth_stone.LabyrinthStoneStateMachine(
-                resolve_template_dir(templates, backend), content_pixels=True,
+                resolve_template_dir(templates, backend),
             )
             seen.clear()
             result = machine._locate(screen, "select_team_button")

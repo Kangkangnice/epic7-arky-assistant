@@ -457,13 +457,12 @@ def _build_world_boss(
 
 
 def _build_labyrinth_stone(
-    template_root: Path, state: str, *, content_pixels: bool = False,
+    template_root: Path, state: str,
 ) -> LabyrinthStoneStateMachine:
     # 模板子目录是 templates/labyrinth_stone；工厂必须把它当根，不能当 templates 根。
     return LabyrinthStoneStateMachine(
         template_root / "labyrinth_stone",
         initial_state=LabyrinthStoneState(state),
-        content_pixels=content_pixels,
     )
 
 
@@ -1432,7 +1431,7 @@ MODE_SPECS = {
             if state is not LabyrinthStoneState.FINISHED
         ),
         build_machine=_build_labyrinth_stone,
-        build_content_machine=partial(_build_labyrinth_stone, content_pixels=True),
+        build_content_machine=_build_labyrinth_stone,
         runner_type=LabyrinthStoneRunner,
         # 迷宫采购一天一次，跑一遍就结束 ⇒ 不给用户选。
         cycles_editable=False,

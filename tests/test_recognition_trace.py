@@ -81,7 +81,7 @@ def test_original_shop_trace_records_the_visible_row_on_the_capture():
     with recognition_scope():
         note_frame(frame)
         _record_shop("shop_row", "combined", "quota_unavailable", frame=frame,
-                     details={"row_y": 312}, content_pixels=True)
+                     details={"row_y": 260})
         event = recognition_snapshot()[0]
         assert event["coordinate_space"] == "game_content_px"
         assert event["details"] == {"row_y": 260, "row_coordinate_space": "game_content_px"}

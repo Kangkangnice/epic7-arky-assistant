@@ -11,6 +11,7 @@ import pytest
 from PIL import Image
 
 from auto_game_unified import main as main_module
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core.matcher import find_template, load_template
 from auto_game_unified.core.runtime import (
@@ -123,17 +124,20 @@ def _sequence_runtime(
     ],
 )
 def test_home_return_skips_the_dimmed_quick_menu_button(directory, fixture):
+    lobby = frame_geometry.render_view(LOBBY_FRAME)
     blocked = np.asarray(
         Image.open(ROOT / "tests" / "fixtures" / directory / fixture).convert("RGB")
     )[:1132, :1982]
     templates = home_return_module.build_home_return_templates(
         TEMPLATES, build_navigation_templates(TEMPLATES)
     )
+    if blocked.shape != (1080, 1920, 3):
+        blocked = frame_geometry.render_view(blocked)
     # These frames still contain the button shape, despite the foreground overlay.
     assert find_template(
         blocked, templates.quick_menu_button, 0.82,
-        region=home_return_module._REGIONS["quick_menu_button"],
-        reference_size=home_return_module.REFERENCE_SIZE,
+        region=home_return_module._CONTENT_REGIONS["quick_menu_button"].rect,
+        reference_size=frame_geometry.RENDER_SIZE,
     ) is not None
 
     current = blocked
@@ -143,31 +147,33 @@ def test_home_return_skips_the_dimmed_quick_menu_button(directory, fixture):
     def back():
         nonlocal current
         backs.append(True)
-        current = LOBBY_FRAME
+        current = lobby
 
     runtime = Runtime(
         lambda: current, clicks.append, back=back,
-        monotonic=clock, emit=lambda _: None,
+        raw_landscape_capture=True, landscape_input_is_content=True, monotonic=clock, emit=lambda _: None,
     )
     result = home_return_module.return_home_v2(
         templates=templates, runtime=runtime, sleep=clock.advance, poll_seconds=0.5,
-        observe=lambda frame: "lobby" if frame is LOBBY_FRAME else "unknown",
+        observe=lambda frame: "lobby" if frame is lobby else "unknown",
     )
 
-    assert result is LOBBY_FRAME
+    assert result is lobby
     assert clicks == []
     assert backs == [True]
 
 
 @pytest.mark.parametrize("dialog_leaves", [True, False])
 def test_home_return_prioritizes_the_give_up_dialog_over_a_bright_quick_menu(dialog_leaves):
+    lobby = frame_geometry.render_view(LOBBY_FRAME)
     dialog = np.asarray(Image.open(
         ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone" / "giveup_confirm.png"
     ).convert("RGB")).copy()
     active = np.asarray(Image.open(
         NAVIGATION_FIXTURES / "arena_mode_regular_rank_20261005.png"
     ).convert("RGB"))
-    x, y, width, height = home_return_module._REGIONS["quick_menu_button"]
+    active = frame_geometry.render_view(active)
+    x, y, width, height = home_return_module._CONTENT_REGIONS["quick_menu_button"].rect
     dialog[y:y + height, x:x + width] = active[y:y + height, x:x + width]
     templates = home_return_module.build_home_return_templates(
         TEMPLATES, build_navigation_templates(TEMPLATES)
@@ -178,24 +184,24 @@ def test_home_return_prioritizes_the_give_up_dialog_over_a_bright_quick_menu(dia
 
     def back():
         nonlocal current
-        current = LOBBY_FRAME
+        current = lobby
 
     def click(point):
         clicks.append(point)
         if dialog_leaves:
             back()
 
-    runtime = Runtime(lambda: current, click, back=back, monotonic=clock, emit=lambda _: None)
+    runtime = Runtime(lambda: current, click, back=back, raw_landscape_capture=True, landscape_input_is_content=True, monotonic=clock, emit=lambda _: None)
     result = home_return_module.return_home_v2(
         templates=templates, runtime=runtime, sleep=clock.advance, poll_seconds=0.5,
-        observe=lambda frame: "lobby" if frame is LOBBY_FRAME else "unknown",
+        observe=lambda frame: "lobby" if frame is lobby else "unknown",
     )
 
     expected = home_return_module._locate(
-        dialog, templates.giveup_dialog_finish, "giveup_dialog_finish",
+        dialog, templates.giveup_dialog_finish, "giveup_dialog_finish", content_pixels=True,
     )
     assert expected is not None
-    assert result is LOBBY_FRAME
+    assert result is lobby
     assert clicks == [expected.center] * (1 if dialog_leaves else 2)
 
 
@@ -204,36 +210,37 @@ def test_pause_recovery_rechecks_a_late_give_up_button(next_page):
     import cv2
 
     fixtures = ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone"
+    lobby = frame_geometry.render_view(LOBBY_FRAME)
     pause = np.asarray(Image.open(fixtures / "pause_menu.png").convert("RGB"))
     confirm = np.asarray(Image.open(fixtures / "giveup_confirm.png").convert("RGB"))
     missing = pause.copy()
-    missing[400:540, 700:1200] = 0
+    missing[348:488, 700:1200] = 0
     softened = pause.copy()
-    button = softened[400:540, 700:1200]
+    button = softened[348:488, 700:1200]
     button[:] = cv2.GaussianBlur(button, (0, 0), 3)
     clicks = []
     backs = []
     clock = _FakeClock()
     initial = iter((missing, missing))
-    after_pause = {"button": softened, "still_missing": missing, "lobby": LOBBY_FRAME}
+    after_pause = {"button": softened, "still_missing": missing, "lobby": lobby}
 
     def capture():
         if not clicks:
             return next(initial, after_pause[next_page])
         if len(clicks) == 1:
             return confirm
-        return LOBBY_FRAME
+        return lobby
 
     runtime = Runtime(
         capture, clicks.append, back=lambda: backs.append(1),
-        monotonic=clock, emit=lambda _line: None,
+        raw_landscape_capture=True, landscape_input_is_content=True, monotonic=clock, emit=lambda _line: None,
     )
     templates = home_return_module.build_home_return_templates(
         TEMPLATES, build_navigation_templates(TEMPLATES),
     )
 
     def observe(frame):
-        if frame is LOBBY_FRAME:
+        if frame is lobby:
             return "lobby"
         return "giveup-confirm" if frame is confirm else "pause"
 
@@ -243,15 +250,15 @@ def test_pause_recovery_rechecks_a_late_give_up_button(next_page):
         )
 
     if next_page == "button":
-        assert go_home() is LOBBY_FRAME
+        assert go_home() is lobby
         assert len(clicks) == 2
-        assert 890 <= clicks[0][0] <= 1030 and 430 <= clicks[0][1] <= 500
+        assert 890 <= clicks[0][0] <= 1030 and 378 <= clicks[0][1] <= 448
     elif next_page == "still_missing":
         with pytest.raises(RuntimeError, match="找不到「放弃战斗」"):
             go_home()
         assert clicks == []
     else:
-        assert go_home() is LOBBY_FRAME
+        assert go_home() is lobby
         assert clicks == []
     assert backs == []
 
@@ -710,20 +717,12 @@ class RealWiringTests(unittest.TestCase):
             "停用动作必须留下日志 —— 不许悄悄换招",
         )
 
-    def test_without_observe_the_downgrade_is_announced(self):
-        """没接 ``observe`` 时必须**留下一行降级日志** —— 不许悄悄跳过。
-
-        降级本身是允许的（老调用方、没导航器的场景），
-        但「悄悄降级」等于「没测到」冒充「没问题」。
-        所以降级必须**看得见**。
-        """
-        logs: list[str] = []
-        navigator = _real_navigator(INDOOR_FRAME, logs=logs)
-
+    def test_original_without_observe_refuses_input(self):
+        navigator = _real_navigator(INDOOR_FRAME)
         templates = home_return_module.build_home_return_templates(
             TEMPLATES, navigator.templates
         )
-        try:
+        with self.assertRaisesRegex(SceneEvidenceUnconfirmed, "未接入页面识别"):
             home_return_module.return_home_v2(
                 templates=templates,
                 runtime=navigator.runtime,
@@ -731,16 +730,8 @@ class RealWiringTests(unittest.TestCase):
                 sleep=navigator.sleep,
                 poll_seconds=navigator.poll_seconds,
             )
-        except RuntimeError:
-            pass
-
-        # 这一帧会一直走「按 ESC」，验收每次都会降级 —— 只要记过一次就够。
-        self.assertIn(
-            "验收降级",
-            "\n".join(logs),
-            "没接页面识别时必须明确记一行「验收降级」，不能悄悄跳过。"
-            f"日志：\n{chr(10).join(logs)}",
-        )
+        self.assertEqual(navigator.runtime.clicks, [])
+        self.assertEqual(navigator.runtime.backs, [])
 
 
 def _real_navigator(
@@ -773,6 +764,7 @@ def _real_navigator(
         lambda: frame,
         clicks.append,
         back=lambda: backs.append(1),
+        raw_landscape_capture=frame is INDOOR_FRAME, landscape_input_is_content=frame is INDOOR_FRAME,
         emit=(logs.append if logs is not None else lambda _message: None),
         monotonic=clock,
     )
@@ -856,6 +848,13 @@ def test_bounded_home_return_readers_equal_canonical_legacy_archives(backend, mo
     with matching_backend(backend):
         for path in cases:
             capture = np.asarray(Image.open(fixture_root / path).convert("RGB"))
+            if capture.shape == (1080, 1920, 3):
+                original = read_all(capture, content_pixels=True)
+                if path.endswith("giveup_confirm.png"):
+                    assert original[0]["giveup_dialog_finish"] is not None
+                if path.endswith("shop_clipped_bottom_row_live_20261019.png"):
+                    assert original[-1] is None
+                continue
             raw = frame_geometry.render_view(capture[:1132, :1982]).copy()
             legacy = legacy_frame_archive.embed_render_frame(raw)
             with monkeypatch.context() as context:

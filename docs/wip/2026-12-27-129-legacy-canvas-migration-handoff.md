@@ -3,7 +3,7 @@ route: "#129 全量测试提速 · 旧画布逐模块退役与坐标迁移"
 status: in-progress
 owner: WorkBuddy（接手自上一云端执行器）
 started: 2026-12-27
-next_step: 从宠物领养和共享商店行识别继续，导航与全局弹窗仍需统一坐标。
+next_step: 宠物领养、迷宫及共享商品行已迁移，导航与全局弹窗仍需统一坐标。
 ---
 
 # 交接单：#129 旧画布逐模块退役与测试提速（perf/129-resume）
@@ -25,7 +25,7 @@ next_step: 从宠物领养和共享商店行识别继续，导航与全局弹窗
 ## 一、现在做到哪一步
 
 - 专项分支 `perf/129-resume` 的骑士团回放修复已推送至 `258b7f6b`。
-- 复查 tests/fixtures 下的 PNG，583 张旧画布中已无损迁移 86 张，删除 4 张，还剩 493 张，其中 457 张为纯黑边。
+- 复查 tests/fixtures 下的 PNG，583 张旧画布中已无损迁移 135 张，删除 4 张，还剩 444 张，其中 408 张为纯黑边。
 - 已完整迁移 4 个模块并推送：企鹅购买/圣所复核图（`711d5514`）、装备制作（`270adcab`，另 `30eb3599` 修结果页 OCR 兜底）、骑士团（`58648bac`）。
   每块均做素材逐像素无损裁切核验（`canonical_render_view` 与原图逐像素一致；400 组、304 组、323 组模板/区域对照零差异）。
 - `258b7f6b` 修复下表涉及的五个测试文件。本地 58 项和 25 个子测试通过。[云端定向验证](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/52069384569) 四组测试通过，汇总因 10 张骑士团人工复核图未登记而阻塞。已为这些图补充骑士团选测规则及未登记目录反例。正式全量 A/B 与 PR 尚未开始。
@@ -54,15 +54,14 @@ next_step: 从宠物领养和共享商店行识别继续，导航与全局弹窗
 
 - [x] 骑士团行识别与周结算改用原图验证，捐赠走默认入口。共享回放仍兼容旧导航素材，待导航迁移后删除转换。
 - [ ] 剩余模块逐块迁移（仍声明 `REFERENCE_SIZE=(1982,1132)` 的模块）：
-  `pet_adoption`（19 张素材已验证纯黑边可无损裁；依赖共享 `evidence/shop_purchase.py` 的 `ShopRow/read_shop_row` 层，需与共享层同批改）、
-  `expedition`、`labyrinth_stone`、`sanctuary`、`shop_refresh`、`side_story`、`tower`、`world_boss`、`hero_synthesis`、`moonlight_theater`、`story`、`repeat`、`arena`、`navigation`、`account_profile`、`pre_battle`（与 arena 共用）。
+  `expedition`、`sanctuary`、`shop_refresh`、`side_story`、`tower`、`world_boss`、`hero_synthesis`、`moonlight_theater`、`story`、`repeat`、`arena`、`navigation`、`account_profile`、`pre_battle`（与 arena 共用）。
 - [ ] 36 张黑边含非黑像素的旧素材（主线 16、竞技场 10、导航 6、英雄 3、月光剧场 1，见 issue 清单）：不能补边凑 1920，需从可信原图或实机补证；已按用户要求删除主线带映射的 `bonus_reward/reward/clear/results`，这四张不计入待补清单。竞技场普通胜利结算仍需核实。
 - [ ] 删除 `tests/legacy_frame_archive.py` 及全部引用；删除 `core/frame_geometry.py` 的旧 API（`render_view`、`to_render_point`、`to_legacy_point`、`clip_legacy_region_to_render`、`compatible_render_roi` 等）；生产代码旧尺寸/旧 API 引用清零（保留非法尺寸拒绝反例）。
 - [ ] 全量 A/B：同机同依赖，A=main `790bef13` 基线，B=`perf/129-resume`；刷新 `tools/test_timing/per_file_seconds.json` 后四组预演与实测；零旧画布解码/构造/补边/回缩；通过后建正式 PR。
 
 ## 四、继续迁移
 
-宠物领养的 19 张图需连同共享商店行识别、导航回放和校准用例一起验证。
+宠物领养（19 张）与迷宫（30 张）已使用原图，商品名称、价格、配额和扣减回执共用原图坐标。迷宫 3 张商店图的 14 个商品行已在 PC 和模拟器回放中逐行核对。回大厅原图入口直接复用迷宫的六个定位区；未迁移回放仍依赖参考坐标。
 
 坐标迁移的最小范式（已验证）：素材用 `frame_geometry.canonical_render_view` 逐像素核验后无损裁切；
 证据 REGIONS 统一 y-52（顶边越界时裁到 y=0 并减 h）；右缘超过 1920 的 ROI 裁到 1920；
@@ -78,4 +77,3 @@ next_step: 从宠物领养和共享商店行识别继续，导航与全局弹窗
 - 按后台 Bash/heredoc 传 `\n` 的字符串替换易被写成 `/n` 导致 AssertionError；多行改动优先用 Edit 工具逐处改。
 - 云端 `tests` workflow 对同一分支 push 会取消在跑的旧 run（concurrency）；一次推送后等约 10~20 分钟出结果再推下一块。
 - 提交钩子强制 Python 3.13.14（`AUTO_GAME_PYTHON` 指向 `D:\AI\codex\auto_game\.venv\Scripts\python.exe`），且提交信息必须有 `Doc-reviewed:` 行。
-- 交接前已尝试并回退的半成品：`pet_adoption` 素材/evidence 曾改过又 `git restore` 回退，工作区已干净；该模块下一步需连同共享 `shop_purchase` 层一起改。

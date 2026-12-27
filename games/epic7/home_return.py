@@ -40,7 +40,6 @@ from auto_game_unified.core.visual_geometry import hsv_fraction
 from auto_game_unified.games.epic7.shared_text import confirm_text_template
 from auto_game_unified.games.epic7.unknown_screen import LobbySpectatorWake
 from auto_game_unified.games.epic7.evidence.labyrinth_stone import (
-    REFERENCE_SIZE,
     REGIONS as LABYRINTH_REGIONS,
 )
 
@@ -54,19 +53,19 @@ __all__ = [
 # ---- 判据 ------------------------------------------------------------------------
 # 需要回大厅的路线统一使用 return_home_v2；导航入口复用同一实现。
 #
-# 模板名 -> 判定区。区域全部**照抄** ``evidence/labyrinth_stone.py::REGIONS``
-# （用 ``LABYRINTH_REGIONS[...]`` 取值，不写字面量），理由见模块 docstring。
+# 未迁移的回放仍使用参考区域。原图入口直接复用迷宫的游戏内坐标。
+REFERENCE_SIZE = frame_geometry.REFERENCE_SIZE
 _REGIONS = {
     "lobby_story": (1450, 220, 480, 200),       # navigation，不在迷宫 REGIONS 里
     "lobby_story_tight_white": (1450, 220, 480, 200),  # 同区域，白字口径
     "lobby_arena": (1600, 520, 330, 220),
     "lobby_battle": (1650, 430, 332, 220),
-    "quick_menu_button": LABYRINTH_REGIONS["quick_menu_button"],
-    "quick_menu_tavern": LABYRINTH_REGIONS["quick_menu_tavern"],
-    "pause_icon": LABYRINTH_REGIONS["pause_icon"],
-    "pause_title": LABYRINTH_REGIONS["pause_title"],
-    "giveup_button": LABYRINTH_REGIONS["giveup_button"],
-    "giveup_dialog_finish": LABYRINTH_REGIONS["giveup_dialog_finish"],
+    "quick_menu_button": (1790, 45, 130, 110),
+    "quick_menu_tavern": (1590, 860, 230, 200),
+    "pause_icon": (1780, 40, 140, 110),
+    "pause_title": (850, 270, 240, 130),
+    "giveup_button": (700, 400, 500, 140),
+    "giveup_dialog_finish": (940, 660, 360, 140),
 }
 
 # 阈值：全部沿用迷宫那套（一律 0.82），**一个都没重调**。
@@ -809,12 +808,12 @@ def _notice_close_point(
 
 _CONTENT_REGIONS = {
     **LOBBY_CONTENT_REGIONS,
-    "quick_menu_button": frame_geometry.ContentSearchRegion((1790, 0, 130, 103)),
-    "quick_menu_tavern": frame_geometry.ContentSearchRegion((1590, 808, 230, 200)),
-    "pause_icon": frame_geometry.ContentSearchRegion((1780, 0, 140, 98)),
-    "pause_title": frame_geometry.ContentSearchRegion((850, 218, 240, 130)),
-    "giveup_button": frame_geometry.ContentSearchRegion((700, 348, 500, 140)),
-    "giveup_dialog_finish": frame_geometry.ContentSearchRegion((940, 608, 360, 140)),
+    "quick_menu_button": frame_geometry.ContentSearchRegion(LABYRINTH_REGIONS["quick_menu_button"]),
+    "quick_menu_tavern": frame_geometry.ContentSearchRegion(LABYRINTH_REGIONS["quick_menu_tavern"]),
+    "pause_icon": frame_geometry.ContentSearchRegion(LABYRINTH_REGIONS["pause_icon"]),
+    "pause_title": frame_geometry.ContentSearchRegion(LABYRINTH_REGIONS["pause_title"]),
+    "giveup_button": frame_geometry.ContentSearchRegion(LABYRINTH_REGIONS["giveup_button"]),
+    "giveup_dialog_finish": frame_geometry.ContentSearchRegion(LABYRINTH_REGIONS["giveup_dialog_finish"]),
     "knights_activity_title": frame_geometry.ContentSearchRegion((60, 68, 340, 110)),
     "knights_activity_close": frame_geometry.ContentSearchRegion((820, 988, 400, 80)),
     "notice_close": frame_geometry.ContentSearchRegion((820, 648, 270, 140)),

@@ -501,7 +501,7 @@ def test_maze_local_window_matches_each_static_list_without_claiming_movement(na
     # Independent real pages can verify per-frame equality, not a swipe transition.
     frame = _list_frame("epic7_labyrinth_stone", name)
     assert LabyrinthStoneStateMachine._shop_list_fingerprint(frame) == list_fingerprint(
-        frame, (833, 120, 447, 940),
+        frame, (833, 68, 447, 940),
     )
 
 
@@ -512,9 +512,8 @@ def test_noncanonical_legacy_frames_preserve_old_list_crop():
     shop = _list_frame("epic7_shop_refresh", "shop_scroll_bottom_live_20260914_a")[:1060, :1900]
     maze = _list_frame("epic7_labyrinth_stone", "shop")[:1000, :1250]
     assert ShopRefreshObserver._fingerprint(shop) == list_fingerprint(shop, (650, 140, 1270, 992))
-    assert LabyrinthStoneStateMachine._shop_list_fingerprint(maze) == list_fingerprint(
-        maze, (833, 120, 447, 940),
-    )
+    with pytest.raises(ValueError):
+        LabyrinthStoneStateMachine._shop_list_fingerprint(maze)
 
 @pytest.mark.parametrize("truncate", [False, True])
 def test_shop_fixed_content_windows_preserve_legacy_pixels_and_origins(truncate):

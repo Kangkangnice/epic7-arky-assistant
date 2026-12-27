@@ -44,6 +44,11 @@ def navigator(request):
 @pytest.mark.parametrize(("name", "page", "center"), CASES)
 def test_archived_expedition_entry_is_distinct_from_season_page(navigator, name, page, center, monkeypatch):
     legacy = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
+    if legacy.shape == (1080, 1920, 3):
+        navigator.runtime.raw_landscape_capture = True
+        assert navigator.observe(legacy).name == page
+        assert navigator._locate(legacy, "expedition_entry", content_render=legacy) is None
+        return
     raw = frame_geometry.render_view(legacy).copy()
     monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
     assert navigator.observe(legacy).name == page

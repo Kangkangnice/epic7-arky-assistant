@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.emulator_adb import GAME_PACKAGES, AdbDeviceSpec, AdbEmulatorClient
 from auto_game_unified.core.image_io import imread
@@ -34,9 +33,9 @@ FIXTURES = {
 def assets():
     screens, pngs = {}, {}
     for name, (directory, filename) in FIXTURES.items():
-        legacy = imread(ROOT / "tests/fixtures" / directory / filename)
-        assert legacy is not None
-        content = frame_geometry.render_view(legacy)
+        frame = imread(ROOT / "tests/fixtures" / directory / filename)
+        assert frame is not None
+        content = frame if directory == "epic7_labyrinth_stone" else frame_geometry.render_view(frame)
         success, png = cv2.imencode(".png", content)
         assert success
         pngs[name] = png.tobytes()
@@ -56,10 +55,6 @@ class _Replay:
 
     def __init__(self, assets, *, return_result, use_old_frame=False, stop_after=None):
         self.screens, self.pngs = assets
-        self.legacy_screens = {
-            phase: legacy_frame_archive.embed_render_frame(content)
-            for phase, content in self.screens.items()
-        }
         self.return_result = return_result
         self.use_old_frame = use_old_frame
         self.stop_after = stop_after
@@ -82,6 +77,7 @@ class _Replay:
             self.capture,
             self.click,
             back=self.back,
+            raw_landscape_capture=True, landscape_input_is_content=True,
             emit=self.logs.append,
             stop_requested=lambda: self.stop_after is not None and len(self.captures) >= self.stop_after,
             monotonic=lambda: self.time,
@@ -137,10 +133,8 @@ class _Replay:
         ticket = self.window.capture_bound_content()
         name, _ = self.captures[-1]
         self.captures[-1] = (name, ticket)
-        # Existing HomeReturn still checks legacy page ROIs. This test adapter
-        # gives it the same pixels from the bound capture, in that expected domain.
         assert np.array_equal(ticket.rgb, self.screens[name])
-        return self.legacy_screens[name]
+        return ticket.rgb
 
     def back(self):
         name, ticket = self.captures[0 if self.use_old_frame else -1]
@@ -153,7 +147,7 @@ class _Replay:
                       "quick_menu": "lobby"}[self.phase]
 
     def matches(self, name, screen):
-        return np.array_equal(frame_geometry.render_view(screen), self.screens[name])
+        return np.array_equal(screen, self.screens[name])
 
     def announced_home(self):
         return any("页面=大厅 状态=已确认" in log for log in self.logs)

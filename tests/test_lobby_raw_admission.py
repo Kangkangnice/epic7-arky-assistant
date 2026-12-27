@@ -26,7 +26,8 @@ NORMAL_LOBBY = "epic7_navigation/lobby.png"
 def _original(archive):
     screenshot = imread(ROOT / archive)
     assert screenshot is not None
-    return frame_geometry.render_view(cv2.cvtColor(screenshot, cv2.COLOR_BGR2RGB))
+    frame = cv2.cvtColor(screenshot, cv2.COLOR_BGR2RGB)
+    return frame if frame.shape == (1080, 1920, 3) else frame_geometry.render_view(frame)
 
 
 def _pair(first, second):

@@ -194,9 +194,8 @@ def test_raw_labyrinth_list_fingerprint_static_archive_only():
     path = ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone" / "shop_clipped_bottom_row_live_20261019.png"
     bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
     assert bgr is not None
-    legacy = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    raw = render_view(legacy)
-    assert raw_list_fingerprint(raw, labyrinth_region) == LabyrinthStoneStateMachine._shop_list_fingerprint(legacy)
+    raw = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    assert raw_list_fingerprint(raw, labyrinth_region) == LabyrinthStoneStateMachine._shop_list_fingerprint(raw)
 
 
 def test_fingerprint_keeps_sold_row_in_the_same_batch_as_unchanged():

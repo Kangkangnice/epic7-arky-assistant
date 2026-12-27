@@ -1471,22 +1471,22 @@ def test_labyrinth_default_entry_refuses_unconfirmed_map_title(
     # Keep the prepare page and its enabled start button intact. Paint out
     # only the title line, or substitute pixels from a real other-map detail
     # screen. The latter is a composite, not an archived team-screen negative.
-    team[225:283, 1384:1642] = team[229, 1600]
+    team[173:231, 1384:1642] = team[177, 1600]
     if title_state == "other-map":
         detail = _frame("epic7_labyrinth_stone_pc", "region1_completed_pc_20261104")
-        team[225:274, 1384:1642] = detail[219:268, 1507:1765]
+        team[173:222, 1384:1642] = detail[167:216, 1507:1765]
 
     stages = ()
     if not resumed:
         stages = (
-            Stage("lobby", _frame("epic7_navigation", "lobby"),
-                  (_click("进入战斗菜单", (1790, 500, 1850, 580)),)),
+            Stage("lobby", frame_geometry.render_view(_frame("epic7_navigation", "lobby")),
+                  (_click("进入战斗菜单", (1790, 448, 1850, 528)),)),
             Stage("battle_menu", _frame(group, "battle_menu"),
-                  (_click("open-labyrinth", (1035, 320, 1090, 380)),)),
+                  (_click("open-labyrinth", (1035, 268, 1090, 328)),)),
             Stage("labyrinth_list", _frame(group, "labyrinth_list"),
-                  (_click("open-labyrinth-entry", (1640, 450, 1690, 520)),)),
+                  (_click("open-labyrinth-entry", (1640, 398, 1690, 468)),)),
             Stage("labyrinth_detail", _frame(group, "labyrinth_detail"),
-                  (_click("open-team", (1590, 1015, 1660, 1100)),)),
+                  (_click("open-team", (1590, 963, 1660, 1048)),)),
         )
     # An unexpected start (or any other device input at this stage) fails the
     # replay before the intended exception assertion can succeed.
@@ -1519,9 +1519,9 @@ def _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, *, raw, receipt, 
     # Preserve the actual purchase dialog and final shelf. Composite
     # intervening shelf frames isolate one eligible stone and its receipt.
     shop = frame("shop")
-    for y in (299, 516, 951):
+    for y in (247, 464, 899):
         shop = sold_row(shop, y)
-    sold = sold_row(shop, 734)
+    sold = sold_row(shop, 682)
     map_drag = InputEvent(
         "swipe", "labyrinth-map-pan", start=maze.MAP_PAN_START, end=maze.MAP_PAN_END,
         duration_ms=maze.MAP_PAN_DURATION_MS,
@@ -1532,22 +1532,22 @@ def _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, *, raw, receipt, 
     )
     stages = (
         Stage(
-            "lobby", _frame("epic7_navigation", "lobby"),
-            (_click("进入战斗菜单", (1790, 500, 1850, 580)),),
+            "lobby", frame_geometry.render_view(_frame("epic7_navigation", "lobby")),
+            (_click("进入战斗菜单", (1790, 448, 1850, 528)),),
         ),
-        stage("battle_menu", "open-labyrinth", (1035, 320, 1090, 380)),
-        stage("labyrinth_list", "open-labyrinth-entry", (1640, 450, 1690, 520)),
-        stage("labyrinth_detail", "open-team", (1590, 1015, 1660, 1100)),
-        stage("team_ready", "start-battle", (1590, 1015, 1660, 1100)),
-        stage("story", "skip-story", (1780, 80, 1850, 135)),
-        stage("room", "open-map", (75, 100, 125, 160)),
+        stage("battle_menu", "open-labyrinth", (1035, 268, 1090, 328)),
+        stage("labyrinth_list", "open-labyrinth-entry", (1640, 398, 1690, 468)),
+        stage("labyrinth_detail", "open-team", (1590, 963, 1660, 1048)),
+        stage("team_ready", "start-battle", (1590, 963, 1660, 1048)),
+        stage("story", "skip-story", (1780, 28, 1850, 83)),
+        stage("room", "open-map", (75, 48, 125, 108)),
         Stage("map", frame("map"), (map_drag,)),
-        stage("map_pinned", "use-exit-pin", (675, 105, 725, 155)),
-        stage("teleport_confirm", "confirm-teleport", (1080, 750, 1160, 845)),
-        stage("room_west", "walk-west", (145, 805, 200, 875)),
-        stage("merchant_room", "open-shop", (910, 580, 1005, 640)),
-        Stage("shop", shop, (_click("buy-stone", (1775, 715, 1810, 752)),)),
-        stage("buy_confirm", "confirm-buy", (1090, 790, 1160, 855)),
+        stage("map_pinned", "use-exit-pin", (675, 53, 725, 103)),
+        stage("teleport_confirm", "confirm-teleport", (1080, 698, 1160, 793)),
+        stage("room_west", "walk-west", (145, 753, 200, 823)),
+        stage("merchant_room", "open-shop", (910, 528, 1005, 588)),
+        Stage("shop", shop, (_click("buy-stone", (1775, 663, 1810, 700)),)),
+        stage("buy_confirm", "confirm-buy", (1090, 738, 1160, 803)),
     )
     if resumed:
         stages = stages[4:]
@@ -1565,13 +1565,13 @@ def _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, *, raw, receipt, 
 
     stages += (
         Stage("shop_receipt", sold, (shop_drag,)),
-        stage("shop_mostly_bought", "leave-shop", (45, 75, 110, 140)),
-        Stage("merchant_room_return", frame("merchant_room"), (_click("open-pause", (1810, 65, 1880, 120)),)),
-        stage("pause_menu", "give-up", (925, 420, 1000, 500)),
-        stage("giveup_confirm", "confirm-give-up", (1090, 705, 1160, 775)),
-        stage("detail_after_giveup", "open-quick-menu", (1810, 75, 1890, 135)),
-        stage("quick_menu", "go-tavern", (1640, 900, 1740, 1000)),
-        Stage("lobby_done", _frame("epic7_navigation", "lobby")),
+        stage("shop_mostly_bought", "leave-shop", (45, 23, 110, 88)),
+        Stage("merchant_room_return", frame("merchant_room"), (_click("open-pause", (1810, 13, 1880, 68)),)),
+        stage("pause_menu", "give-up", (925, 368, 1000, 448)),
+        stage("giveup_confirm", "confirm-give-up", (1090, 653, 1160, 723)),
+        stage("detail_after_giveup", "open-quick-menu", (1810, 23, 1890, 83)),
+        stage("quick_menu", "go-tavern", (1640, 848, 1740, 948)),
+        Stage("lobby_done", frame_geometry.render_view(_frame("epic7_navigation", "lobby"))),
     )
     result, _, observed, _ = _run_replay(
         monkeypatch, tmp_path, "labyrinth_stone", stages, backend=backend,

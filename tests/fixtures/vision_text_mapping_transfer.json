@@ -145,14 +145,14 @@
       "id": "labyrinth-entry-live",
       "route": "labyrinth_stone",
       "frame": "epic7_labyrinth_stone_pc/labyrinth_list_pc_20261106_live.png",
-      "sha256": "c80df7b325e6434185bb56f5fd7740e0ed87e3325e53ada665c0dccda17bb388",
+      "sha256": "c7b1115e56faf0ccc26bd4dcfd57729c5fe6e6da8b427a8dab0128be2a57ce7e",
       "source_backend": "pc",
       "atom": "labyrinth_entry",
       "literal": "混乱的提雷尔城",
       "role": "label",
       "expected_bounds": [
         1550,
-        445,
+        393,
         275,
         85
       ]
@@ -161,14 +161,14 @@
       "id": "labyrinth-entry-toast",
       "route": "labyrinth_stone",
       "frame": "epic7_labyrinth_stone_pc/labyrinth_list_pc_20261104_toast.png",
-      "sha256": "5bb666f9ae29ddf6fc99902e820c3192d3b5f25c88e19e83e86b6562a51e62b7",
+      "sha256": "fd9dd0e6ca69dfa5163668a597d5f8d27579a093e071cbd3d3610c22e1a83568",
       "source_backend": "pc",
       "atom": "labyrinth_entry",
       "literal": "混乱的提雷尔城",
       "role": "label",
       "expected_bounds": [
         1540,
-        445,
+        393,
         270,
         88
       ]
@@ -177,14 +177,14 @@
       "id": "labyrinth-zone-one",
       "route": "labyrinth_stone",
       "frame": "epic7_labyrinth_stone_pc/region1_completed_pc_20261104.png",
-      "sha256": "c3c6a8ad04c398f51fcdbb532d7a18cf59b7a43cfd35266cde31e2a79af67f6d",
+      "sha256": "aa6b30ffd1de92eac751adaf886e77708fc0a18adf3f747488fb3bde39d956c8",
       "source_backend": "pc",
       "atom": "region_row1_label",
       "literal": "1区域",
       "role": "label",
       "expected_bounds": [
         1013,
-        439,
+        387,
         119,
         63
       ]
@@ -193,7 +193,7 @@
       "id": "labyrinth-season-not-list",
       "route": "labyrinth_stone",
       "frame": "epic7_labyrinth_stone_pc/season_menu_pc_20261104.png",
-      "sha256": "d4891017bf144f1703f71a34b5d7cbc9e75902476b53034de4909668c37aee7c",
+      "sha256": "9287e3f299b2f47689f84568a021a21a465ca3c275c096a3370b91b10decae85",
       "source_backend": "pc",
       "atom": "labyrinth_entry",
       "literal": "混乱的提雷尔城",
@@ -204,14 +204,14 @@
       "id": "labyrinth-archived-entry",
       "route": "labyrinth_stone",
       "frame": "epic7_labyrinth_stone/labyrinth_list.png",
-      "sha256": "458613bee6fb1cdd24b1a92da2f8d4263a060f3f689aae32daf15c56fc031e6b",
+      "sha256": "3cc5630cace9a23988ff0bc7a9d10f47fea89a7beae4daadbe0b6fe2960449da",
       "source_backend": "unknown",
       "atom": "labyrinth_entry",
       "literal": "混乱的提雷尔城",
       "role": "label",
       "expected_bounds": [
         1550,
-        445,
+        393,
         275,
         85
       ]

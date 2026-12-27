@@ -262,7 +262,7 @@ def test_sanctuary_stops_when_a_claim_row_identity_is_unconfirmed(monkeypatch):
     image = frame_of(SANCTUARY_FIXTURES, "forest_two_claimable_00")
     template = load_template(str(TEMPLATE_ROOT / "sanctuary" / "claim_text.png"))
     unconfirmed = scan_repeated_templates(
-        image, template, 0.80, region=(1470, 418, 430, 400),
+        image, template, 0.80, region=(1470, 366, 430, 400),
         reference_size=image.shape[1::-1], min_gap=60,
     ).matches
     monkeypatch.setattr(
@@ -383,11 +383,8 @@ def test_row_family_reads_content_without_changing_identity_or_trace(
     monkeypatch.setattr(frame_geometry, "render_view", read_content)
     actual = observe()
     assert len(actual[1]) >= 2
-    if route in {"knights", "pet"}:
-        frame_geometry.require_render_frame(screen)
-        assert not used
-    else:
-        assert used == [True] * len(actual[1])
+    frame_geometry.require_render_frame(screen)
+    assert not used
     monkeypatch.setattr(frame_geometry, "render_view", disable_content)
     assert actual == observe()
     assert all(event["frame"] == 1 for event in actual[1])

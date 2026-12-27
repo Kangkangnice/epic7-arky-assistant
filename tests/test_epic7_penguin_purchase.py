@@ -161,7 +161,7 @@ def test_penguin_reuses_the_sanctuary_forest_title_evidence(templates):
         "forest_title"
     )
     assert sanctuary_atom is SANCTUARY_FOREST_TITLE
-    assert penguin_atom.region == frame_geometry.ContentSearchRegion.from_legacy(sanctuary_atom.region).rect
+    assert penguin_atom.region == sanctuary_atom.region
     assert penguin_atom.threshold == sanctuary_atom.threshold
     assert penguin_atom.reference_size == frame_geometry.RENDER_SIZE
     assert penguin_atom.visual_kind is sanctuary_atom.visual_kind

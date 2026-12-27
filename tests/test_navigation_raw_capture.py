@@ -33,11 +33,12 @@ def _navigator(templates, capture, *, raw):
 def test_archived_sanctuary_navigation_keeps_click_and_trace(templates, monkeypatch):
     lobby = _sanctuary("lobby_entry")
     target = _sanctuary("home")
-    legacy, _ = _navigator(templates, lambda: lobby, raw=False)
-    expected = legacy._locate(lobby, "lobby_sanctuary", lobby_text_fallback=True)
+    legacy_lobby = legacy_frame_archive.embed_render_frame(lobby)
+    legacy, _ = _navigator(templates, lambda: legacy_lobby, raw=False)
+    expected = legacy._locate(legacy_lobby, "lobby_sanctuary", lobby_text_fallback=True)
     assert expected is not None
-    raw_lobby = frame_geometry.render_view(lobby).copy()
-    raw_target = frame_geometry.render_view(target).copy()
+    raw_lobby = lobby.copy()
+    raw_target = target.copy()
     navigator, click = _navigator(templates, lambda: raw_lobby if not click.called else raw_target.copy(), raw=True)
 
     def reject(_):

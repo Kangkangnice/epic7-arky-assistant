@@ -53,7 +53,7 @@ def test_archived_arrival(navigator, path, monkeypatch):
 @pytest.mark.parametrize("offset", [0, 120, None])
 def test_literal_requires_visual_agreement(navigator, monkeypatch, offset):
     full = read_rgb_fixture(FIXTURES / "epic7_sanctuary/home.png", crop_to_reference=False)
-    raw = frame_geometry.render_view(full).copy()
+    raw = full.copy()
     template = navigator.templates.sanctuary_forest_row
     read = shared_text.read_profile_atom
 
@@ -79,17 +79,17 @@ def test_synthetic_straddling_row_is_not_fully_visible(navigator):
     full = read_rgb_fixture(FIXTURES / "epic7_sanctuary/lobby_entry.png", crop_to_reference=False).copy()
     template = navigator.templates.sanctuary_forest_row
     height, width = template.shape[:2]
-    full[300:300 + height, 1930 - width:1930] = template
+    full[248:248 + height, 1930 - width:] = template[:, :-10]
     assert navigator.observe(full).name != "sanctuary_home"
-    assert sanctuary_home_score_content(frame_geometry.render_view(full).copy(), template) is None
+    assert sanctuary_home_score_content(full, template) is None
 
 
 def test_default_sanctuary_arrival_retains_archive_decision_and_trace(navigator, monkeypatch):
     from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
 
     archived = read_rgb_fixture(FIXTURES / "epic7_sanctuary/home.png", crop_to_reference=False)
-    render = frame_geometry.render_view(archived).copy()
-    canvas = legacy_frame_archive.embed_render_frame(render)
+    monkeypatch.setattr(navigator.runtime, "raw_landscape_capture", True)
+    canvas = archived
 
     def observe():
         with recognition_scope() as trace:

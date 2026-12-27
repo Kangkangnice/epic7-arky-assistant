@@ -373,9 +373,10 @@ def test_first_hop_raw_and_legacy_agree_across_lobby_entries(
 
     def run(raw):
         clicks = []
-        a, b = (frame_geometry.render_view(frame).copy() for frame in (lobby, destination)) if raw else (
-            lobby, destination,
-        )
+        a, b = (
+            frame.copy() if frame.shape[:2] == (1080, 1920) else frame_geometry.render_view(frame).copy()
+            for frame in (lobby, destination)
+        ) if raw else (lobby, destination)
         runtime = Runtime(lambda: (b if clicks else a).copy(), clicks.append,
                           raw_landscape_capture=raw, landscape_input_is_content=raw)
         with matching_backend(backend):

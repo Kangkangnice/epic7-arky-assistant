@@ -100,7 +100,7 @@ def _runtime(monkeypatch, tmp_path, backend, raw):
 
 
 def test_default_landscape_publishes_unchanged_game_pixels(monkeypatch, tmp_path, backend):
-    raw = frame_geometry.render_view(_frame("epic7_sanctuary", "home")).copy()
+    raw = _frame("epic7_sanctuary", "home").copy()
     _forbid_full_canvas(monkeypatch)
     runtime, window = _runtime(monkeypatch, tmp_path, backend, raw)
     seen = []
@@ -133,7 +133,7 @@ def test_archived_route_completes_receipts_and_return_without_old_canvas(
 def test_community_portrait_untouched_and_return_uses_plain_landscape(monkeypatch, tmp_path):
     portrait_pixels = np.zeros((1920, 1080, 3), dtype=np.uint8)
     portrait_pixels[1900, 110] = (175, 8, 30)
-    raw = frame_geometry.render_view(_frame("epic7_sanctuary", "lobby_entry")).copy()
+    raw = _frame("epic7_sanctuary", "lobby_entry").copy()
     _forbid_full_canvas(monkeypatch, allow_portrait=True)
     runtime, window = _runtime(monkeypatch, tmp_path, "emulator", raw)
     portrait = Mock()
@@ -328,7 +328,7 @@ def test_top_edge_readers_use_only_game_pixels(monkeypatch, reader):
 
 
 def test_default_raw_runtime_rejects_undeclared_reference_point(monkeypatch, tmp_path, backend):
-    raw = frame_geometry.render_view(_frame("epic7_sanctuary", "home")).copy()
+    raw = _frame("epic7_sanctuary", "home").copy()
     _forbid_full_canvas(monkeypatch)
     runtime, window = _runtime(monkeypatch, tmp_path, backend, raw)
     runtime.capture()

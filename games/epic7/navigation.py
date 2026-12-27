@@ -98,7 +98,6 @@ from auto_game_unified.games.epic7.evidence.world_boss import (
     build_world_boss_evidence,
 )
 from auto_game_unified.games.epic7.evidence.sanctuary import (
-    REGIONS as SANCTUARY_REGIONS,
     SANCTUARY_FOREST_ROW,
     build_sanctuary_evidence,
     sanctuary_home_score_content,
@@ -897,7 +896,7 @@ class Epic7Navigator:
         "lobby_worldboss_select_team": WORLD_BOSS_REGIONS["select_team_button"],
         # 圣域主页右侧第一行「精灵之森」：**只给 ``observe()`` 判页用**，不是点击目标
         # （点它是 ``sanctuary.py`` 状态机的事）。复用 evidence 那边的区域定义。
-        "sanctuary_forest_row": SANCTUARY_REGIONS["forest_row"],
+        "sanctuary_forest_row": (1650, 280, 270, 70),
         "tower_home": TOWER_REGIONS["home_enter"],
         # ---- 社区签到路线 ----
         # 活动骨架搜索带 y66~187 同时覆盖两版：380×45 @(0,130)、330×60 @(15,72)。
@@ -1689,12 +1688,17 @@ class Epic7Navigator:
         # ``observation.name in targets``）。少了它，「大厅 → 进入圣域」那条转场
         # 会一路等到 92 秒超时、重试 4 次然后报错 —— 表现是「这条路线的导航永远进不去」。
         # 判据本体与实测见 ``evidence/sanctuary.py``。
-        if reference_render is None:
+        if screen.shape == (frame_geometry.RENDER_SIZE[1], frame_geometry.RENDER_SIZE[0], 3):
             sanctuary_home = read_text_backed_atom(
                 screen, SANCTUARY_FOREST_ROW, self.templates.sanctuary_forest_row,
             ).candidate
+        elif reference_render is None:
+            sanctuary_home = read_text_backed_atom(
+                screen, replace(SANCTUARY_FOREST_ROW, region=self._REGIONS["sanctuary_forest_row"],
+                                reference_size=frame_geometry.REFERENCE_SIZE), self.templates.sanctuary_forest_row,
+            ).candidate
         else:
-            with trace_reference_window(reference_source, reference_render, SANCTUARY_FOREST_ROW.region) as window:
+            with trace_reference_window(reference_source, reference_render, self._REGIONS["sanctuary_forest_row"]) as window:
                 size = (window.shape[1], window.shape[0])
                 forest_row = replace(
                     SANCTUARY_FOREST_ROW, region=(0, 0, *size),

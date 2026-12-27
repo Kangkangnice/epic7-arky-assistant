@@ -476,13 +476,12 @@ def _build_knights_donation(
 
 
 def _build_sanctuary(
-    template_root: Path, state: str, *, content_pixels: bool = False,
+    template_root: Path, state: str,
 ) -> SanctuaryStateMachine:
     # 模板子目录是 templates/sanctuary；工厂必须把它当根，不能当 templates 根。
     return SanctuaryStateMachine(
         template_root / "sanctuary",
         initial_state=SanctuaryState(state),
-        content_pixels=content_pixels,
     )
 
 
@@ -1495,7 +1494,7 @@ MODE_SPECS = {
             if state is not SanctuaryState.FINISHED
         ),
         build_machine=_build_sanctuary,
-        build_content_machine=partial(_build_sanctuary, content_pixels=True),
+        build_content_machine=_build_sanctuary,
         runner_type=SanctuaryRunner,
         # 每天跑一遍就够：圣域材料按天刷新，收完就没有可领的了 ⇒ 不给用户选。
         cycles_editable=False,

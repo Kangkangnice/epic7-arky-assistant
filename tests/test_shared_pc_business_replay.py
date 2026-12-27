@@ -401,7 +401,7 @@ def _run_replay(
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_explicit_original_runtime_excludes_padding_and_rejects_wrong_domain(monkeypatch, tmp_path, backend):
-    original = frame_geometry.render_view(_frame("epic7_sanctuary", "home")).copy()
+    original = _frame("epic7_sanctuary", "home").copy()
 
     def reject_embed(_frame):
         pytest.fail("explicit original Runtime allocated a full padded canvas")
@@ -557,7 +557,7 @@ def test_sanctuary_default_claim_receipts_and_closeout(monkeypatch, tmp_path, ba
     _replay_sanctuary(monkeypatch, tmp_path, backend)
 
 
-def _replay_sanctuary(monkeypatch, tmp_path, backend, *, raw_landscape_capture=False):
+def _replay_sanctuary(monkeypatch, tmp_path, backend, *, raw_landscape_capture=None):
     stages = _lobby_entry(
         Stage(
             "sanctuary_home",

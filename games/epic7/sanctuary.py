@@ -21,9 +21,11 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
+
 from auto_game_unified.core.matcher import InvalidVisualMeasurement, Match, load_template
 from auto_game_unified.core.vision_session import NativeAtomReading
-from auto_game_unified.games.epic7.shared_text import read_text_backed_atom, read_text_backed_atom_content
+from auto_game_unified.games.epic7.shared_text import read_text_backed_atom
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
@@ -34,7 +36,6 @@ from auto_game_unified.games.epic7.evidence.sanctuary import (
     claim_row_label,
     claimable_rows,
     probe_care,
-    probe_care_content,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page_probe
 from auto_game_unified.games.epic7.route_action import RouteAction
@@ -146,7 +147,6 @@ class SanctuaryStateMachine:
         templates: SanctuaryTemplates | Path,
         *,
         initial_state: SanctuaryState = SanctuaryState.HOME,
-        content_pixels: bool = False,
     ) -> None:
         self.templates = (
             build_sanctuary_templates(templates)
@@ -154,7 +154,6 @@ class SanctuaryStateMachine:
             else templates
         )
         self.state = initial_state
-        self._content_pixels = content_pixels
         self.completed_cycles = 0
         # 收工理由（写进运行日志的「结论=」）。
         self.finish_reason = ""
@@ -167,8 +166,8 @@ class SanctuaryStateMachine:
     # ---- 视觉判据 ----
 
     def _read_atom(self, screen: np.ndarray, name: str) -> NativeAtomReading:
-        read = read_text_backed_atom_content if self._content_pixels else read_text_backed_atom
-        return read(screen, self.templates.evidence.atom(name), getattr(self.templates, name))
+        frame_geometry.require_render_frame(screen)
+        return read_text_backed_atom(screen, self.templates.evidence.atom(name), getattr(self.templates, name))
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         return self._read_atom(screen, name).candidate
@@ -200,12 +199,9 @@ class SanctuaryStateMachine:
             screen,
             self.templates.claim_text,
             reference_size=self._REFERENCE_SIZE,
-            content_pixels=self._content_pixels,
         )
 
     def _care(self, screen: np.ndarray) -> CareProbe:
-        if self._content_pixels:
-            return probe_care_content(screen, self.templates.care_text)
         return probe_care(
             screen,
             self.templates.care_text,
@@ -237,7 +233,7 @@ class SanctuaryStateMachine:
         return SanctuaryAction(
             name=name,
             point=point,
-            content_pixels=self._content_pixels,
+            content_pixels=True,
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
@@ -268,14 +264,14 @@ class SanctuaryStateMachine:
             # ⚠️ 从上到下取第一行（``claimable_rows`` 已按 y 排序）：凭分数挑会在
             # 两行之间来回跳 —— 实测两行的分数只差 0.001~0.01 且帧间会互相反超。
             target = rows[0]
-            others = "、".join(claim_row_label(m.center[1], content_pixels=self._content_pixels) for m in rows[1:]) or "无"
+            others = "、".join(claim_row_label(m.center[1]) for m in rows[1:]) or "无"
             return self._action(
                 "claim-row",
                 point=target.center,
                 source_page=state_label(SanctuaryState.FOREST),
                 target_pages=(state_label(SanctuaryState.CLAIM_POPUP),),
                 reason=(
-                    f"可领 {len(rows)} 行，先点最上面那行（{claim_row_label(target.center[1], content_pixels=self._content_pixels)}"
+                    f"可领 {len(rows)} 行，先点最上面那行（{claim_row_label(target.center[1])}"
                     f"@{target.center} 得分 {target.score:.4f}）；其余待领={others}"
                 ),
             )
@@ -436,7 +432,7 @@ class SanctuaryRunner(ModeRunnerBase):
     ) -> str:
         # 公共执行器只在点击已通过目标页验收后调用；不按尝试点击记账。
         if not self.runtime.dry_run and previous_action.name == "claim-row":
-            source = claim_row_label(previous_action.point[1], content_pixels=previous_action.content_pixels).partition("·")[2]
+            source = claim_row_label(previous_action.point[1]).partition("·")[2]
             self._claimed_sources.append(source)
         return super()._transition_success_detail(previous_action, current_action)
 

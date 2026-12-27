@@ -3048,7 +3048,7 @@ def main() -> int:
     window._sync_from_controller()
     window.show()
     telemetry_poc.app_started(DATA_ROOT, PRODUCT_VERSION)
-    QTimer.singleShot(400, window._start_update_check)
+    QTimer.singleShot(400, window, window._start_update_check)
     if os.environ.get("ARKY_UPDATE_READY"):
         window.setEnabled(False)
 

@@ -879,6 +879,35 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             self.assertEqual(1, machine.completed_cycles)
             self.assertIs(StoryState.STAGE, machine.state)
 
+    def test_independent_live_star_bonus_retains_route_owned_receipt(self):
+        # A separate genuine 2026-11-22 scene, not the missing historical
+        # reward screenshot: reward contents and story background differ.
+        source = ROOT / "tests/fixtures/epic7_global/unregistered_click_close_with_arrow_second_live_20261122.png"
+        frame = np.asarray(Image.open(source).convert("RGB"))
+        frame_geometry.require_render_frame(frame)
+        for backend in ("emulator", "pc"):
+            with self.subTest(backend=backend), matching_backend(backend):
+                root = resolve_template_dir(TEMPLATES.parent, backend)
+                machine = StoryStateMachine(
+                    build_story_templates(root / "story"), StoryState.WAIT_NEXT_STAGE,
+                    pc_rules=(backend == "pc"),
+                )
+                match = machine._locate(frame, "bonus_reward")
+                self.assertIsNotNone(match)
+                self.assertEqual((951, 526), match.center)
+                self.assertGreaterEqual(match.score, .80)
+                point = story_module.detect_resume_point(machine, frame)
+                self.assertIsNotNone(point)
+                self.assertEqual(("额外奖励", StoryState.WAIT_NEXT_STAGE), (point.page, point.state))
+                action = machine.next_action(frame)
+                self.assertIsNotNone(action)
+                self.assertEqual(("bonus_reward", (951, 838), "额外奖励"),
+                                 (action.name, action.point, action.source_page))
+                self.assertEqual(("下一关入口", "关卡入口", "剧情关卡入口"), action.target_pages)
+                self.assertEqual((1920, 1080), action.frame_size)
+                self.assertFalse(action.starts_battle)
+                self.assertEqual(0, machine.completed_cycles)
+
     def test_authentic_original_reward_and_bonus_reward_frames_remain_required(self):
         # Historical captures removed in df9d1f1f, exact archived source commit
         # 790bef13ecf653a50d4d32e5ea19188417c90a78. Both were desktop-contaminated

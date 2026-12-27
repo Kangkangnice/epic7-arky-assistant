@@ -629,7 +629,7 @@ class ParseWmDensityTests(unittest.TestCase):
 
 
 class UnifiedWindowTests(unittest.TestCase):
-    """Epic7Window 就是统一后端：抓图返回原图，输入保留旧坐标兼容换算。"""
+    """Epic7Window 使用原图取图和同一物理坐标的输入。"""
 
     def setUp(self):
         self.device = AdbDeviceSpec(

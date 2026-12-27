@@ -203,23 +203,23 @@ class NavigationTests(unittest.TestCase):
         region = (400, 728, 650, 352)
         threshold = 0.82
 
-        def best(image) -> float:
-            return find_best_template(
-                image, regular, region=region, reference_size=REFERENCE_SIZE
-            ).score
-
-        # 上半截：城堡图标 +「全新赛季已开启」（用户 2026-10-05 00:42 截图）
-        season_start = best(fixture("arena_mode_regular_20261005"))
-        # 上半截：段位徽章 +「挑战者V」（同日 15:02 真机帧，就是那次失败的现场）
-        rank_shown = best(fixture("arena_mode_regular_rank_20261005"))
-
-        self.assertGreaterEqual(season_start, threshold)
-        self.assertGreaterEqual(rank_shown, threshold)
-        self.assertLess(
-            abs(season_start - rank_shown),
-            0.05,
-            "模板不该依赖按钮上半截——两种长相上的分数必须基本一致",
-        )
+        scores = {}
+        for name in ("arena_mode_regular_rank_20261005", "arena_mode_regular_20261005"):
+            with self.subTest(frame=name):
+                image = fixture(name)
+                self.assertEqual((1080, 1920, 3), image.shape, f"缺少该季节外观的真实原图：{name}")
+                match = find_best_template(
+                    image, regular, region=region, reference_size=REFERENCE_SIZE
+                )
+                self.assertIsNotNone(match)
+                self.assertGreaterEqual(match.score, threshold)
+                scores[name] = match.score
+        if len(scores) == 2:
+            self.assertLess(
+                abs(scores["arena_mode_regular_20261005"] - scores["arena_mode_regular_rank_20261005"]),
+                0.05,
+                "模板不该依赖按钮上半截——两种长相上的分数必须基本一致",
+            )
 
     def test_arena_novice_entry_candidate_still_matches_the_novice_look(self):
         """新手期那张候选模板不能因为改版而失效（账号一旦回到新手期还得认）。
@@ -228,13 +228,15 @@ class NavigationTests(unittest.TestCase):
         这**无害** —— 同一颗按钮、同一个点击目标；这里只钉住旧候选本身还成立。
         """
         novice, _regular = build_navigation_templates(TEMPLATES).novice_arena
-        score = find_best_template(
-            fixture("arena_mode"),
-            novice,
+        image = fixture("arena_mode")
+        self.assertEqual((1080, 1920, 3), image.shape, "缺少新手竞技场的真实原图")
+        match = find_best_template(
+            image, novice,
             region=(400, 728, 650, 352),
             reference_size=REFERENCE_SIZE,
-        ).score
-        self.assertGreaterEqual(score, 0.82)
+        )
+        self.assertIsNotNone(match)
+        self.assertGreaterEqual(match.score, 0.82)
 
     def test_battle_entry_ignores_the_event_badge_hanging_over_another_row(self):
         """战斗入口 EVENT 角标可出现在不同入口。含角标模板（165x87，角标 y=1~24）在 lobby_battle_badge_on_arena_live_20261019 上为 0.6749（阈值 0.82）；固定文字候选在两种角标位置均须过阈且分数接近，模板不得含蓝色角标。"""
@@ -364,7 +366,7 @@ class NavigationTests(unittest.TestCase):
         wrong_tab = arena_fixture("arena_other_tab_live_20261124")
         listed = arena_fixture("list")
 
-        for source, expected in (("player", (1661, 228)), ("npc", (1661, 378))):
+        for source, expected in (("player", (1661, 176)), ("npc", (1661, 326))):
             with self.subTest(source=source):
                 clicks: list[tuple[int, int]] = []
                 logs: list[str] = []
@@ -3773,7 +3775,7 @@ def test_bright_illustration_lobby_is_recognized_and_negatives_stay_out():
 
 
 @pytest.mark.parametrize(("anchor", "targets", "arrival", "label", "expected_click"), [
-    ("lobby_arena", ("arena_mode",), "arena_mode", "进入竞技场", (1793, 584)),
+    ("lobby_arena", ("arena_mode",), "arena_mode_regular_rank_20261005", "进入竞技场", (1793, 584)),
     (
         "lobby_battle",
         ("battle_menu", "season_menu", "battle_other_menu"),

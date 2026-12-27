@@ -18,7 +18,7 @@ FIXTURES = ROOT / "tests" / "fixtures"
 
 
 def _forbidden(*args, **kwargs):
-    pytest.fail("原图判页不得抓帧、输入或补边")
+    pytest.fail("原图判页只读取现有画面，不得重新抓帧、发输入或改动像素")
 
 
 @pytest.fixture(scope="module", params=["pc", "emulator"])

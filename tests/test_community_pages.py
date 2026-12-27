@@ -27,7 +27,7 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates" / "community"
 
 # 夹具 -> 这一帧**肉眼看到**的是哪一页（含叠层：帧名说的是当前顶层）。
 #
-# ⚠️ **只收 1080x1920 的标准竖屏帧**（= ``core.portrait.PORTRAIT_CANVAS``，也就是
+# ⚠️ **只收 1080x1920 的标准竖屏帧**（= ``core.portrait.PORTRAIT_SIZE``，也就是
 # ``adb screencap`` 出来的那一套坐标）。刻意**不收** ``tasks_fresh_live_20261006.png``：
 # 它是 1103x1899 的**窗口客户区**截图（另一个采集通道、带雷电自己的边框），
 # 与本判据的坐标系不同口径 —— 拿它对分数没有意义（memory：「比几何前先确认两样本同口径」）。
@@ -163,7 +163,7 @@ class CommunityPageTests(unittest.TestCase):
         bad = cp.PageAnchor("bogus", (1000, 1900, 200, 200), "越界")
         with unittest.mock.patch.object(cp, "ANCHORS", (*cp.ANCHORS, bad)):
             with self.assertRaises(ValueError) as ctx:
-                cp.assert_anchor_regions_inside_canvas()
+                cp.assert_anchor_regions_inside_frame()
         self.assertIn("bogus", str(ctx.exception))
 
     def test_landscape_frame_is_rejected(self):
@@ -444,7 +444,7 @@ class CommunityPageTests(unittest.TestCase):
                 image = fixture(name)
                 self.assertEqual(
                     (image.shape[1], image.shape[0]),
-                    (cp.PORTRAIT_CANVAS[0], cp.PORTRAIT_CANVAS[1]),
+                    (cp.PORTRAIT_SIZE[0], cp.PORTRAIT_SIZE[1]),
                     f"{name} 不是标准竖屏画布，不能用来对判据分数",
                 )
 
@@ -520,7 +520,7 @@ class CommunityPageTests(unittest.TestCase):
         后果是**在那个页面上按返回键**（把用户正常的页面退掉）。
         """
         scanned = 0
-        for path in png_fixtures_of_size(FIXTURES.parent, cp.PORTRAIT_CANVAS):
+        for path in png_fixtures_of_size(FIXTURES.parent, cp.PORTRAIT_SIZE):
             scanned += 1
             if path.stem == "image_viewer_live_20261008":
                 continue
@@ -560,7 +560,7 @@ class CommunityPageTests(unittest.TestCase):
         top, bottom = frame.band
         self.assertLess(top, frame.center[1])
         self.assertGreater(bottom, frame.center[1])
-        self.assertEqual(frame.center[0], cp.PORTRAIT_CANVAS[0] // 2)
+        self.assertEqual(frame.center[0], cp.PORTRAIT_SIZE[0] // 2)
 
     def test_image_viewer_is_flagged_as_a_global_overlay(self):
         """它盖在整屏上，层序必须在 ``network_error`` 之上（先收查看器再谈别的）。"""

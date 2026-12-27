@@ -159,7 +159,7 @@ def _project_event(
     width, height = projection.size
     patch_height, patch_width = projection.patch.shape[:2]
 
-    def canvas_point(point):
+    def original_point(point):
         if point is None:
             return None
         x, y = point
@@ -168,13 +168,13 @@ def _project_event(
         x, y = x + dx, y + dy
         return (x, y) if 0 <= x < width and 0 <= y < height else None
 
-    old_region = event["region"] or (0, 0, patch_width, patch_height)
-    x, y, w, h = old_region
+    local_region = event["region"] or (0, 0, patch_width, patch_height)
+    x, y, w, h = local_region
     x0, y0 = max(0, x + dx), max(0, y + dy)
     x1 = min(width, dx + patch_width, x + dx + w)
     y1 = min(height, dy + patch_height, y + dy + h)
     event["frame"] = identity
-    event["center"] = canvas_point(event["center"])
+    event["center"] = original_point(event["center"])
     event["region"] = (x0, y0, x1 - x0, y1 - y0) if x1 > x0 and y1 > y0 else None
     event["coordinate_space"] = CONTENT_PIXELS if projection.size == RENDER_SIZE else PORTRAIT_PIXELS
     event["frame_size"] = projection.size
@@ -184,10 +184,10 @@ def _project_event(
         if "reference_size" in details:
             details["reference_size"] = projection.size
         if "candidate" in details:
-            details["candidate"] = canvas_point(details["candidate"])
+            details["candidate"] = original_point(details["candidate"])
         if event["name"] == "literal_text" and isinstance(lines := details.get("lines"), list):
             details["lines"] = [
-                {**line, "center": canvas_point(line.get("center"))}
+                {**line, "center": original_point(line.get("center"))}
                 for line in lines
             ]
         event["details"] = details

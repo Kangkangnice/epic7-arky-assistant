@@ -2441,12 +2441,15 @@ def test_unknown_popup_finder_is_read_only_even_on_repeat_observations():
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
-def test_route_owned_reward_is_not_consumed_by_the_generic_fallback(backend):
+@pytest.mark.parametrize("path", [
+    STORY_FIXTURES / "bonus_reward.png",
+    FIXTURES / "unregistered_click_close_with_arrow_second_live_20261122.png",
+])
+def test_route_owned_reward_is_not_consumed_by_the_generic_fallback(backend, path):
     """Keep a route-owned reward receipt available despite a visible generic close label."""
     from auto_game_unified.core.frame_geometry import require_render_frame
     from auto_game_unified.core.matcher import matching_backend
 
-    path = STORY_FIXTURES / "bonus_reward.png"
     assert path.is_file(), "真实额外奖励原图未补采：通用弹窗不得抢先消费路线回执"
     frame = np.asarray(Image.open(path).convert("RGB"))
     require_render_frame(frame)
@@ -2462,6 +2465,9 @@ def test_route_owned_reward_is_not_consumed_by_the_generic_fallback(backend):
             sleep=clock.sleep, now=clock.now, poll_seconds=0.1,
         )
         runtime.set_capture_guard(guard)
+        # The generic label can be located, but the capture guard must not
+        # consume a reward page owned by the route.
+        assert guard.find_unknown_close(frame) is not None
         match, popup, _action, _label, _message = guard._find_popup(frame)
         assert popup is None, f"奖励弹窗被兜底认成了 {popup}（{match}）"
         assert np.array_equal(runtime.capture(), frame)

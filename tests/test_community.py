@@ -1516,7 +1516,7 @@ class CommunityStateMachineTests(unittest.TestCase):
             ("tasks_all_done_live_20261006", cm.CommunityState.FEED),
             ("network_error_live_20261006", cm.CommunityState.FEED),
         ]
-        width, height = cp.PORTRAIT_CANVAS
+        width, height = cp.PORTRAIT_SIZE
         for frame_name, state in frames:
             with self.subTest(frame=frame_name):
                 machine = self.machine(state=state)

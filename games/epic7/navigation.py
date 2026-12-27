@@ -890,7 +890,6 @@ class Epic7Navigator:
         transition_frames: int = 90,
         template_root: Path | None = None,
         arena_opponent_source: str = "player",
-        battle_content_pilot: bool = True,
     ) -> None:
         self.templates = templates
         # 进竞技场时若游戏记住了上次页签、落在非对战页上，按这个选项切回：

@@ -356,7 +356,7 @@ def test_the_probe_misses_on_a_foreign_page():
     assert (
         get_mode("world_boss").resume_probe(
             _machine(),
-            _screen("epic7_navigation", "lobby"),
+            _screen("epic7_navigation", "lobby_activity_updated_live_20261105_1909"),
             None,
         )
         is None

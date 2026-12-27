@@ -516,8 +516,38 @@ HERO_PROVENANCE_FIXTURES = frozenset(
 )
 
 
+# Explicit consumers of independent cross-route original frames.
+CROSS_ROUTE_ORIGINAL_FIXTURE_TESTS = {
+    "tests/fixtures/epic7_global/unregistered_click_close_with_arrow_second_live_20261122.png": (
+        "epic7_story", "global_popups",
+    ),
+    "tests/fixtures/epic7_world_boss/lobby_with_knights.png": (
+        "navigation_original_regions",
+    ),
+    "tests/fixtures/epic7_story/stage_battle_ready_updated.png": (
+        "navigation_lobby_content_anchors",
+    ),
+    "tests/fixtures/epic7_navigation/quick_menu_over_lobby.png": (
+        "shared_pc_scenarios",
+    ),
+    "tests/fixtures/epic7_side_story/episode_countdown_live_20261112.png": (
+        "shared_pc_scenarios",
+    ),
+    "tests/fixtures/epic7_side_story/episode_countdown_ended_live_20261126.png": (
+        "shared_pc_scenarios",
+    ),
+    "tests/fixtures/epic7_side_story/episode_countdown_minutes_live_20261129.png": (
+        "shared_pc_scenarios",
+    ),
+    "tests/fixtures/epic7_navigation/lobby_activity_updated_live_20261105_1909.png": (
+        "shared_pc_scenarios",
+    ),
+}
+
+
 def asset_test_keywords(path: str) -> set[str]:
     names = _base_asset_test_keywords(path)
+    names.update(f"test_{name}.py" for name in CROSS_ROUTE_ORIGINAL_FIXTURE_TESTS.get(path, ()))
     if path in HOME_RETURN_CONTRACT_FIXTURES:
         names.add("test_home_return_original_contracts.py")
     if path in HERO_PROVENANCE_FIXTURES:

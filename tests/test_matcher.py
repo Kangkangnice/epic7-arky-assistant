@@ -742,3 +742,51 @@ def test_full_frame_repeated_match_rejects_non_native_shape_before_scoring():
         raw[30:50, 40:60] = template
         assert [m.center for m in find_all_templates(raw, template, 0.99,
                     reference_size=size, region=(20, 20, 80, 80))] == [(50, 40)]
+
+
+def test_declared_full_game_images_require_original_rgb_before_scoring_or_cache():
+    for size in ((1920, 1080), (1080, 1920)):
+        for channels, dtype in (((), np.uint8), ((1,), np.uint8),
+                                ((4,), np.uint8), ((3,), np.float32)):
+            shape = (*size[::-1], *channels)
+            frame = np.zeros(shape, dtype=dtype)
+            template = np.arange(30 * 30 * (channels[0] if channels else 1)).astype(dtype).reshape(
+                (30, 30, *channels)
+            )
+            region = (20, 20, 80, 80)
+            with mock.patch.object(cv2, "matchTemplate", side_effect=AssertionError("invalid original scored")):
+                assert find_best_template(frame, template, region, size) is None
+                assert find_template(frame, template, 0.8, region, size) is None
+                assert matcher.scan_unique_template(frame, template, 0.8, region, size).rejection == "invalid_image"
+                assert matcher.scan_repeated_templates(
+                    frame, template, 0.8, region=region, reference_size=size,
+                ).rejection == "invalid_image"
+                assert find_all_templates(frame, template, 0.8, region=region, reference_size=size) == []
+
+
+def test_local_grayscale_measurement_still_uses_exact_local_pixels():
+    frame = np.random.default_rng(101).integers(0, 256, (70, 80), dtype=np.uint8)
+    template = frame[14:24, 26:42].copy()
+    assert find_best_template(frame, template, (0, 0, 80, 70), (80, 70)).center == (34, 19)
+    assert matcher.scan_unique_template(frame, template, 0.99, (0, 0, 80, 70), (80, 70)).best.center == (34, 19)
+
+
+def test_invalid_original_cannot_be_resolved_by_optional_measurement_cache(monkeypatch):
+    size = (1920, 1080)
+    rgb_float = np.zeros((1080, 1920, 3), dtype=np.float32)
+    template = np.arange(27, dtype=np.float32).reshape(3, 3, 3)
+
+    def forbidden(*_args):
+        raise AssertionError("malformed full frame reached an optional measurement resolver")
+
+    monkeypatch.setattr(matcher, "MATCH_CACHE_ENABLED", True)
+    source = matcher._SOURCE_MATCH_RESOLVER.set(forbidden)
+    strict = matcher._STRICT_SCAN_RESOLVER.set(forbidden)
+    try:
+        assert find_best_template(rgb_float, template, (0, 0, 30, 30), size) is None
+        assert matcher.scan_unique_template(
+            rgb_float, template, 0.99, (0, 0, 30, 30), size,
+        ).rejection == "invalid_image"
+    finally:
+        matcher._SOURCE_MATCH_RESOLVER.reset(source)
+        matcher._STRICT_SCAN_RESOLVER.reset(strict)

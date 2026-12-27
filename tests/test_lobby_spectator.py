@@ -73,9 +73,10 @@ def test_is_lobby_spectator_rejects_black_and_static():
 
 def test_is_lobby_spectator_rejects_normal_lobby_and_battle():
     """正常大厅（UI 齐全、几乎静止）与战斗页都不能被当成观赏模式。"""
-    lobby = fixture("lobby")
+    lobby = fixture("lobby_activity_entry_live_20261006")
     assert is_lobby_spectator(lobby, lobby) is False
-    battle = fixture("battle_auto_on_live_20260809", "epic7_story")
+    # Genuine active story battle; old HUD-specific witness is tested separately.
+    battle = fixture("battle_auto_skill_cooldown_live_20260818", "epic7_story")
     moved = battle.copy()
     moved[200:900, 300:1500] = np.roll(battle[200:900, 300:1500], 8, axis=1)
     assert is_lobby_spectator(moved, battle) is False
@@ -159,7 +160,9 @@ def test_reset_restores_attempt_budget():
 # ---- 导航层集成：等大厅时从「干等超时」变成「点中心后恢复」------------------------
 
 
-@pytest.mark.parametrize("lobby_name", ["lobby", "lobby_activity_updated_live_20261105_1909"])
+@pytest.mark.parametrize("lobby_name", [
+    "lobby_activity_entry_live_20261006", "lobby_activity_updated_live_20261105_1909",
+])
 def test_wait_for_lobby_clicks_center_then_proceeds_on_recovery(lobby_name):
     """真机观赏模式帧：等大厅时点一次中心，画面恢复大厅后导航继续，不超时。"""
     clicks: list[tuple[int, int]] = []
@@ -265,7 +268,9 @@ class _FakeClock:
         self.time += seconds
 
 
-@pytest.mark.parametrize("lobby_name", ["lobby", "lobby_activity_updated_live_20261105_1909"])
+@pytest.mark.parametrize("lobby_name", [
+    "lobby_activity_entry_live_20261006", "lobby_activity_updated_live_20261105_1909",
+])
 def test_transition_from_lobby_wakes_spectator_then_retries(lobby_name):
     """点秘密商店后落入观赏模式：转场等待中唤醒恢复大厅，再重试进店。"""
     from auto_game_unified.core.matcher import matching_backend
@@ -333,18 +338,26 @@ def test_transition_from_other_page_never_wakes_spectator():
     templates = ROOT / "games" / "epic7" / "templates"
     clicks: list[tuple[int, int]] = []
     clock = _FakeClock()
-    runtime = Runtime(
-        lambda: moving_frame(1), clicks.append, monotonic=clock,
-    )
+    source = fixture("arena_mode_regular_rank_20261005")
+    first = [source]
+
+    def capture():
+        return first.pop() if first else moving_frame(1)
+
+    runtime = Runtime(capture, clicks.append, monotonic=clock)
     with matching_backend("emulator"):
         nav = Epic7Navigator(
             build_navigation_templates(templates), runtime,
             sleep=clock.advance, transition_frames=4, template_root=templates,
         )
+        # The explicitly supplied source is a frame actually admitted by Runtime.
+        assert nav.observe(source).name == "arena_mode"
+        captured = runtime.capture()
+        assert captured is source
         with pytest.raises(RuntimeError):
             nav._transition(
                 "arena_mode", ("shop_refresh",), "lobby_shop_entry", "进入秘密商店",
-                source_screen=fixture("arena_mode"),
+                source_screen=captured,
             )
     assert LobbySpectatorWake.CENTER not in clicks
 

@@ -180,6 +180,26 @@ def test_explicit_original_evidence_manifests_select_actual_consumers(path, cons
     assert not warnings
 
 
+@pytest.mark.parametrize(("path", "consumers"), [
+    ("tests/fixtures/epic7_global/unregistered_click_close_with_arrow_second_live_20261122.png",
+     {"epic7_story", "global_popups"}),
+    ("tests/fixtures/epic7_world_boss/lobby_with_knights.png", {"navigation_original_regions"}),
+    ("tests/fixtures/epic7_story/stage_battle_ready_updated.png", {"navigation_lobby_content_anchors"}),
+    ("tests/fixtures/epic7_navigation/quick_menu_over_lobby.png", {"shared_pc_scenarios"}),
+    ("tests/fixtures/epic7_side_story/episode_countdown_live_20261112.png", {"shared_pc_scenarios"}),
+    ("tests/fixtures/epic7_side_story/episode_countdown_ended_live_20261126.png", {"shared_pc_scenarios"}),
+    ("tests/fixtures/epic7_side_story/episode_countdown_minutes_live_20261129.png", {"shared_pc_scenarios"}),
+    ("tests/fixtures/epic7_navigation/lobby_activity_updated_live_20261105_1909.png", {"shared_pc_scenarios"}),
+])
+def test_cross_route_original_fixture_selects_explicit_consumers(path, consumers):
+    result = scope.select([path])
+    assert consumers <= result.tests
+    assert not result.unknown
+    picked, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert {f"test_{name}.py" for name in consumers} <= set(picked)
+    assert not warnings
+
+
 @pytest.mark.parametrize("path", sorted(scope.check.NAVIGATION_ORIGINAL_FIXTURES))
 def test_navigation_original_fixture_maps_to_actual_replay(path):
     result = scope.select([path])
@@ -242,8 +262,11 @@ def test_invalid_diff_cannot_run_the_directory(monkeypatch):
 
 
 def test_default_raw_cutover_gate_is_collected_and_selected():
-    result = scope.select(["tests/default_raw_cutover_gate.py", "tests/test_default_raw_cutover_gate.py"])
+    result = scope.select(["tests/test_default_raw_cutover_gate.py"])
     assert result.tests == {"default_raw_cutover_gate"}
+    deletion = scope.select(["tests/legacy_frame_archive.py"])
+    assert deletion.tests == {"default_raw_cutover_gate", "frame_geometry", "frame_geometry_check"}
+    assert not deletion.unknown and not deletion.full
     assert "test_default_raw_cutover_gate.py" in scope._suite()
     assert not result.unknown and not result.full
     assert ci.decision(result, "develop") == "targeted"

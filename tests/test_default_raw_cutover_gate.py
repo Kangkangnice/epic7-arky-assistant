@@ -46,7 +46,7 @@ from auto_game_unified.tests.test_shared_pc_remaining_routes import replay_hero_
 from auto_game_unified.tests.test_shared_pc_scenarios import _replay_achievement_business_completion
 
 
-def _forbid_full_canvas(monkeypatch, *, allow_portrait=False):
+def _require_original_frame(monkeypatch, *, allow_portrait=False):
     allowed = {(1080, 1920, 3)}
     if allow_portrait:
         allowed.add((1920, 1080, 3))
@@ -84,7 +84,7 @@ def _runtime(monkeypatch, tmp_path, backend, raw):
 
 def test_default_landscape_publishes_unchanged_game_pixels(monkeypatch, tmp_path, backend):
     raw = _frame("epic7_sanctuary", "home").copy()
-    _forbid_full_canvas(monkeypatch)
+    _require_original_frame(monkeypatch)
     runtime, window = _runtime(monkeypatch, tmp_path, backend, raw)
     seen = []
     def remember(_runtime, frame):
@@ -104,10 +104,10 @@ def test_default_landscape_publishes_unchanged_game_pixels(monkeypatch, tmp_path
     "replay", [_replay_sanctuary, _replay_world_boss, _replay_penguin_purchase],
     ids=["sanctuary", "worldboss", "penguin"],
 )
-def test_archived_route_completes_receipts_and_return_without_old_canvas(
+def test_archived_route_completes_receipts_and_return_in_original_pixels(
     monkeypatch, tmp_path, backend, replay,
 ):
-    _forbid_full_canvas(monkeypatch)
+    _require_original_frame(monkeypatch)
     # Replay follows the real factory and route entry point, and checks the
     # observed inputs, route receipts and the actual return-to-lobby.
     replay(monkeypatch, tmp_path, backend)
@@ -117,7 +117,7 @@ def test_community_portrait_untouched_and_return_uses_plain_landscape(monkeypatc
     portrait_pixels = np.zeros((1920, 1080, 3), dtype=np.uint8)
     portrait_pixels[1900, 110] = (175, 8, 30)
     raw = _frame("epic7_sanctuary", "lobby_entry").copy()
-    _forbid_full_canvas(monkeypatch, allow_portrait=True)
+    _require_original_frame(monkeypatch, allow_portrait=True)
     runtime, window = _runtime(monkeypatch, tmp_path, "emulator", raw)
     portrait = Mock()
     portrait.capture.return_value = portrait_pixels
@@ -139,18 +139,18 @@ def test_community_portrait_untouched_and_return_uses_plain_landscape(monkeypatc
     portrait.capture.assert_called_once_with()
 
 
-def test_default_shop_drag_and_return_without_old_canvas(monkeypatch, tmp_path, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_shop_drag_and_return_in_original_pixels(monkeypatch, tmp_path, backend):
+    _require_original_frame(monkeypatch)
     _replay_shop(monkeypatch, tmp_path, backend, start="lobby")
 
 
-def test_default_craft_sells_and_returns_without_old_canvas(monkeypatch, tmp_path, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_craft_sells_and_returns_in_original_pixels(monkeypatch, tmp_path, backend):
+    _require_original_frame(monkeypatch)
     _replay_craft_original(monkeypatch, tmp_path, backend, "sell")
 
 
-def test_default_daily_combo_without_old_canvas(monkeypatch, tmp_path, capfd, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_daily_combo_in_original_pixels(monkeypatch, tmp_path, capfd, backend):
+    _require_original_frame(monkeypatch)
     _replay_combo(monkeypatch, tmp_path, capfd, backend, False, "on")
 
 
@@ -163,89 +163,89 @@ def test_selectable_routes_have_original_frame_factories():
     assert not missing, f"Selectable routes lack an original-frame machine: {', '.join(missing)}"
 
 
-def test_default_pet_shop_drag_and_receipt_without_old_canvas(monkeypatch, tmp_path, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_pet_shop_drag_and_receipt_in_original_pixels(monkeypatch, tmp_path, backend):
+    _require_original_frame(monkeypatch)
     _replay_pet_adoption(monkeypatch, tmp_path, backend, buy_food=True)
 
 
-def test_default_knights_donation_route_without_old_canvas(monkeypatch, tmp_path, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_knights_donation_route_in_original_pixels(monkeypatch, tmp_path, backend):
+    _require_original_frame(monkeypatch)
     _replay_knights_donation(monkeypatch, tmp_path, backend)
 
 
-def test_default_expedition_receipts_and_return_without_old_canvas(monkeypatch, tmp_path, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_expedition_receipts_and_return_in_original_pixels(monkeypatch, tmp_path, backend):
+    _require_original_frame(monkeypatch)
     _replay_expedition_battle_receipt(monkeypatch, tmp_path, backend)
 
 
-def test_default_expedition_from_activity_tab_without_old_canvas(monkeypatch, tmp_path, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_expedition_from_activity_tab_in_original_pixels(monkeypatch, tmp_path, backend):
+    _require_original_frame(monkeypatch)
     _replay_expedition_empty_posters(monkeypatch, tmp_path, backend)
 
 
-def test_default_labyrinth_purchase_scroll_and_return_without_old_canvas(monkeypatch, tmp_path, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_labyrinth_purchase_scroll_and_return_in_original_pixels(monkeypatch, tmp_path, backend):
+    _require_original_frame(monkeypatch)
     _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, receipt=True)
 
 
-def test_default_repeat_battle_receipt_without_old_canvas(monkeypatch, tmp_path, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_repeat_battle_receipt_in_original_pixels(monkeypatch, tmp_path, backend):
+    _require_original_frame(monkeypatch)
     _replay_repeat_battle(monkeypatch, tmp_path, backend)
 
 
-def test_default_blacksmith_sale_without_old_canvas(monkeypatch, tmp_path, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_blacksmith_sale_in_original_pixels(monkeypatch, tmp_path, backend):
+    _require_original_frame(monkeypatch)
     _replay_blacksmith(monkeypatch, tmp_path, backend, scenario="sale")
 
 
-def test_default_story_battle_receipt_without_old_canvas(monkeypatch, tmp_path, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_story_battle_receipt_in_original_pixels(monkeypatch, tmp_path, backend):
+    _require_original_frame(monkeypatch)
     _replay_story_battle(monkeypatch, tmp_path, backend)
 
 
-def test_default_activity_manual_selector_without_old_canvas(monkeypatch, tmp_path, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_activity_manual_selector_in_original_pixels(monkeypatch, tmp_path, backend):
+    _require_original_frame(monkeypatch)
     replay_activity_manual_selector(monkeypatch, tmp_path, backend)
 
 
-def test_default_side_story_exhausted_closeout_without_old_canvas(monkeypatch, tmp_path, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_side_story_exhausted_closeout_in_original_pixels(monkeypatch, tmp_path, backend):
+    _require_original_frame(monkeypatch)
     replay_side_story_exhausted(monkeypatch, tmp_path, backend)
 
 
-def test_default_hero_synthesis_receipt_without_old_canvas(monkeypatch, tmp_path, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_hero_synthesis_receipt_in_original_pixels(monkeypatch, tmp_path, backend):
+    _require_original_frame(monkeypatch)
     replay_hero_synthesis(monkeypatch, tmp_path, backend, synthesize=True)
 
 
-def test_default_community_runs_landscape_and_portrait_with_no_old_canvas(monkeypatch, tmp_path):
-    _forbid_full_canvas(monkeypatch, allow_portrait=True)
+def test_default_community_runs_landscape_and_portrait_in_original_pixels(monkeypatch, tmp_path):
+    _require_original_frame(monkeypatch, allow_portrait=True)
     _replay_community_original(monkeypatch, tmp_path)
 
 
-def test_default_tower_card_receipt_without_old_canvas(monkeypatch, tmp_path, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_tower_card_receipt_in_original_pixels(monkeypatch, tmp_path, backend):
+    _require_original_frame(monkeypatch)
     _replay_tower_receipt(monkeypatch, tmp_path, backend)
 
 
-def test_default_moonlight_theater_owned_receipt_without_old_canvas(monkeypatch, tmp_path, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_moonlight_theater_owned_receipt_in_original_pixels(monkeypatch, tmp_path, backend):
+    _require_original_frame(monkeypatch)
     _replay_moonlight(monkeypatch, tmp_path, backend)
 
 
 @pytest.mark.parametrize("quick", [False, True])
-def test_default_arena_battle_and_receipt_without_old_canvas(monkeypatch, tmp_path, backend, quick):
-    _forbid_full_canvas(monkeypatch)
+def test_default_arena_battle_and_receipt_in_original_pixels(monkeypatch, tmp_path, backend, quick):
+    _require_original_frame(monkeypatch)
     replay_original_arena(monkeypatch, tmp_path, backend, quick, "list", candidate_default=True)
 
 
-def test_default_achievement_claim_and_exit_without_old_canvas(monkeypatch, tmp_path, backend):
-    _forbid_full_canvas(monkeypatch)
+def test_default_achievement_claim_and_exit_in_original_pixels(monkeypatch, tmp_path, backend):
+    _require_original_frame(monkeypatch)
     _replay_achievement_business_completion(monkeypatch, tmp_path, backend, from_lobby=True)
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-def test_old_canvas_cannot_be_requested_from_live_runtime(monkeypatch, backend):
+def test_unsupported_capture_option_never_reaches_live_runtime(monkeypatch, backend):
     def no_device():
         pytest.fail("An obsolete capture option touched the live device")
 
@@ -309,7 +309,7 @@ def test_top_edge_readers_use_only_game_pixels(monkeypatch, reader):
 
 def test_runtime_rejects_points_outside_original_game(monkeypatch, tmp_path, backend):
     raw = _frame("epic7_sanctuary", "home").copy()
-    _forbid_full_canvas(monkeypatch)
+    _require_original_frame(monkeypatch)
     runtime, window = _runtime(monkeypatch, tmp_path, backend, raw)
     runtime.capture()
     with pytest.raises(SceneEvidenceUnconfirmed, match="游戏内容外"):

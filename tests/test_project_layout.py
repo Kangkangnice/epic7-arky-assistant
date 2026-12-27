@@ -251,10 +251,10 @@ class ProjectLayoutTests(unittest.TestCase):
             # 靠 battle_controls.battle_scene_visible（右上控制区 + 左侧行动顺序）
             # 判。这张图是「战斗画面已出现」的正例，用来守住「看到战斗画面才移交监督」。
             "battle.png",
-            # 真实首领战布局；1920x1080 按 (0,+52) 还原生产画布。跳过控件正常帧与技能动画隐藏 UI 帧成对。
+            # 1920×1080 真实首领战原图。跳过控件正常帧与技能动画隐藏 UI 帧成对。
             "battle_live_skip.png",
             "battle_skill_anim.png",
-            # 0/2 时仍有可领宝箱；1920x1080 按 (0,+52) 还原画布，验证先领奖再判次数。
+            # 0/2 时仍有可领宝箱，原图验证先领奖再判次数。
             "worldboss_home_chest_claimable.png",
             # 领取后的绿色对勾态；可领模板分数参考 0.7085。
             "worldboss_home_chest_claimed.png",

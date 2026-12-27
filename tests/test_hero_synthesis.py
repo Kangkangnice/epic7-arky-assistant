@@ -431,16 +431,19 @@ def test_card_switch_content_replays_same_observer_and_identity(backend):
                     val=val.value
                 if isinstance(val,float):
                     tolerance = 1e-5
-                    # phaseCorrelate uses float32 FFTs. Windows/OpenCV differs
-                    # by 2.95e-5 px in the low-response simulator frame.
-                    # At response below the motion gate, dx/dy are diagnostic
-                    # only; 1e-4 px is on the order of float32 epsilon × the
-                    # 638-pixel observation height. Keep all decision fields exact.
+                    # phaseCorrelate uses float32 FFTs. The low-response
+                    # simulator source measured Windows/Linux differences of
+                    # 2.95e-5 px (dx) and 1.30e-4 px (dy). Reserve at most
+                    # 0.001 px for the low-response diagnostic displacement:
+                    # roughly float32 epsilon × observation height × FFT stages,
+                    # and < 0.07% of the 1.5 px physical motion threshold.
+                    # The response, direction, decisions and state stay exact
+                    # under their original checks; no business threshold changes.
                     if (key in {"dx", "dy"}
                             and got.response < native.min_phase_response
                             and reference["response"] < native.min_phase_response
                             and not got.vertical and not reference["vertical"]):
-                        tolerance = 1e-4
+                        tolerance = 1e-3
                     assert val == pytest.approx(reference[key], abs=tolerance)
                 else:
                     assert val==reference[key]

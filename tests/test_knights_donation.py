@@ -1542,7 +1542,7 @@ class KnightsDonationRunnerTests(unittest.TestCase):
             ],
             runtime.actions,
         )
-        # 每一次点击都落在基准画布内 —— 坐标不是从屏外来的。
+        # 每一次点击都落在原图范围内 —— 坐标不是从屏外来的。
         self.assertEqual(len(runtime.actions), len(clicks))
         for point in clicks:
             self.assertGreaterEqual(point[0], 0)

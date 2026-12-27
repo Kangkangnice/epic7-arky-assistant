@@ -69,10 +69,11 @@ class CommunityNumberTests(unittest.TestCase):
         self.assertGreaterEqual(cn.GLYPH_CANVAS[1], 30)
 
     def test_portrait_size_matches_the_capture_channel(self):
-        """本模块的基准画布必须和竖屏截图通道一致，不然所有区域坐标都是错的。"""
-        from auto_game_unified.core.portrait import PORTRAIT_CANVAS
+        """本模块、页面判据与竖屏取图必须引用唯一真实原图尺寸。"""
+        from auto_game_unified.core.frame_geometry import PORTRAIT_SIZE
 
-        self.assertEqual(cn.PORTRAIT_SIZE, PORTRAIT_CANVAS)
+        self.assertEqual(PORTRAIT_SIZE, (1080, 1920))
+        self.assertIs(cn.PORTRAIT_SIZE, PORTRAIT_SIZE)
 
     # ---- 读数 ----
 

@@ -1251,7 +1251,7 @@ class NpcTabTests(unittest.TestCase):
         action = machine.next_action(fixture("npc_list"))
 
         self.assertEqual("switch-to-challenge-tab", action.name)
-        # 交战对手页签实测落点 (1661,228)。
+        # 交战对手页签实测落点 (1661,176)。
         self.assertEqual((1661, 176), action.point)
         # 目标仍写列表：NPC 页也满足这条判据 ⇒ 点不动时转场照样成立，不报超时。
         self.assertEqual((ArenaState.LIST,), action.target_states)
@@ -1317,7 +1317,7 @@ class NpcTabTests(unittest.TestCase):
         action = machine.next_action(fixture("list"))
 
         self.assertEqual("switch-to-npc-tab", action.name)
-        # npc_list.png 标定 NPC 页签落点 (1661,378)。
+        # npc_list.png 标定 NPC 页签落点 (1661,326)。
         self.assertEqual((1661, 326), action.point)
         self.assertEqual((ArenaState.LIST,), action.target_states)
 

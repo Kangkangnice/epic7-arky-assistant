@@ -304,8 +304,8 @@ RESUME_WITNESSES = {
 }
 
 
-def _reference_frames(mode: str, names: tuple[str, ...]) -> Iterator[np.ndarray]:
-    """Load only the nominated real frames, cropping to the existing reference canvas."""
+def _original_frames(mode: str, names: tuple[str, ...]) -> Iterator[np.ndarray]:
+    """Decode only the nominated complete RGB original frames, without resizing."""
     suffix = "_pc" if mode in PC_ONLY_ROUTES else ""
     group = FIXTURES / f"epic7_{mode}{suffix}"
     for name in names:
@@ -318,12 +318,12 @@ def _reference_frames(mode: str, names: tuple[str, ...]) -> Iterator[np.ndarray]
         yield frame
 
 
-def test_reference_frames_only_decode_the_frame_being_tested(tmp_path, monkeypatch):
+def test_original_frames_only_decode_the_frame_being_tested(tmp_path, monkeypatch):
     group = tmp_path / "epic7_stream"
     group.mkdir()
     for name in ("extra.png", "first.png", "second.png"):
         (group / name).touch()
-    monkeypatch.setitem(_reference_frames.__globals__, "FIXTURES", tmp_path)
+    monkeypatch.setitem(_original_frames.__globals__, "FIXTURES", tmp_path)
     decoded = []
 
     def read(path, flags):
@@ -331,7 +331,7 @@ def test_reference_frames_only_decode_the_frame_being_tested(tmp_path, monkeypat
         return np.zeros((REFERENCE_HEIGHT, REFERENCE_WIDTH, 3), dtype=np.uint8)
 
     monkeypatch.setattr(cv2, "imread", read)
-    frames = iter(_reference_frames("stream", ("first.png", "second.png")))
+    frames = iter(_original_frames("stream", ("first.png", "second.png")))
     assert not decoded
     next(frames)
     assert decoded == ["first.png"]
@@ -355,7 +355,7 @@ def test_the_registered_probe_adopts_each_witness_state(name: str):
     machine = spec.build_machine(root, spec.default_state)
     witnesses = RESUME_WITNESSES[name]
     assert witnesses
-    frames = _reference_frames(name, tuple(filename for filename, _, _ in witnesses))
+    frames = _original_frames(name, tuple(filename for filename, _, _ in witnesses))
 
     for (filename, expected_state, expected_page), frame in zip(witnesses, frames, strict=True):
         point = spec.resume_probe(machine, frame, None)

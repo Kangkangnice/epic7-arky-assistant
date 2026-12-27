@@ -363,6 +363,25 @@ def test_row_family_reads_content_without_changing_identity_or_trace(
             if region is not None:
                 assert (x, y) == region[:2]
             sampled.append((x, y, w, h))
+        elif route == "pet" and result is not None:
+            # Pet's repeated scanner receives the explicit physical ROI
+            # view, not the whole frame. Prove the precise outer crop and
+            # the actual local matcher crop rather than requiring object identity.
+            outer_x, outer_y, outer_w, outer_h = pet_evidence.REGIONS["shop_cooldown"]
+            assert reference_size == (outer_w, outer_h)
+            assert value.shape == (outer_h, outer_w, 3)
+            assert np.shares_memory(value, screen)
+            np.testing.assert_array_equal(
+                value, screen[outer_y:outer_y+outer_h, outer_x:outer_x+outer_w]
+            )
+            patch, _prepared_template, x, y = result
+            h, w = patch.shape[:2]
+            assert region is not None and (x, y) == region[:2]
+            assert np.shares_memory(patch, value)
+            np.testing.assert_array_equal(
+                patch, screen[outer_y+y:outer_y+y+h, outer_x+x:outer_x+x+w]
+            )
+            sampled.append((outer_x+x, outer_y+y, w, h))
         return result
 
     def read():

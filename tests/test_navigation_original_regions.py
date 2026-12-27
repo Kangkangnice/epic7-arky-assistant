@@ -141,3 +141,47 @@ def test_non_original_navigation_history_is_retained_as_invalid_geometry(name):
                                Runtime(lambda: pixels, lambda _: pytest.fail("invalid geometry")))
     with pytest.raises(ValueError):
         navigator.observe(pixels)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_original_quick_menu_badge_and_story_standard_anchor(backend, monkeypatch):
+    """Two independent original frames prove the quick-menu badge and raw Story anchor.
+
+    The 10-06 capture contains a visible orange unread dot at the upper left of
+    the four-square icon; the world-boss lobby does not. Neither is an altered
+    image. This supplements, rather than replaces, the complete older lobby
+    identity witness awaiting a certified original.
+    """
+    from auto_game_unified.core.matcher import find_best_template
+    from auto_game_unified.games.epic7 import navigation
+
+    clean = frame("epic7_world_boss", "lobby_with_knights")
+    badged = frame("epic7_navigation", "lobby_activity_entry_live_20261006")
+
+    def orange_dot_pixels(pixels):
+        # Color count corroborates sample identity only, never authorizes input.
+        crop = pixels[6:42, 1815:1855]
+        red, green, blue = crop.transpose(2, 0, 1)
+        return np.count_nonzero((red > 180) & (green > 40) & (green < 140) & (blue < 80))
+
+    assert orange_dot_pixels(clean) == 0
+    assert orange_dot_pixels(badged) >= 150
+
+    def forbid(*_args, **_kwargs):
+        pytest.fail("high-confidence original template branch must not capture, input or invoke OCR")
+
+    for name in ("find_exact_text", "corroborate_text_candidate", "confirm_text_template"):
+        monkeypatch.setattr(navigation, name, forbid)
+    with matching_backend(backend):
+        templates = build_navigation_templates(resolve_template_dir(TEMPLATES, backend))
+        navigator = Epic7Navigator(templates, Runtime(forbid, forbid, back=forbid))
+        for pixels in (clean, badged):
+            button = navigator._locate(pixels, "lobby_quick_menu_button")
+            assert button is not None and button.center == (1862, 54) and button.score >= 0.95
+        raw_story = find_best_template(
+            badged, templates.lobby_story, navigator._REGIONS["lobby_story"], frame_geometry.RENDER_SIZE,
+        )
+        production = navigator._locate(badged, "lobby_story")
+        assert raw_story is not None and raw_story.center == (1744, 289) and raw_story.score >= 0.99
+        assert production is not None and production.center == raw_story.center
+        assert production.score == pytest.approx(raw_story.score, abs=1e-6)

@@ -1,4 +1,4 @@
-"""社区竖屏数字读数：1080x1920 画布，业务统一使用逐字字形模板。
+"""社区竖屏数字读数：1080x1920 竖屏原图，业务统一使用逐字字形模板。
 
 积分余额读取非负整数；任务进度和每日限购用 read_pair 读取 x/y。
 读数失败返回 None，不猜数或据未知值提交兑换。
@@ -17,13 +17,10 @@ from typing import Optional
 import cv2
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import PORTRAIT_SIZE as PORTRAIT_SIZE
 from auto_game_unified.core.matcher import best_match, load_template
 from auto_game_unified.core.recognition_trace import record_observation
 
-# 竖屏原图尺寸（宽, 高）—— 与 ``core.portrait.PORTRAIT_CANVAS`` 同值。
-# 不直接 import 是为了让本模块能脱离模拟器环境单独测试；改一处要改两处，
-# 所以下面有一条守卫测试钉着等值关系。
-PORTRAIT_SIZE = (1080, 1920)
 
 # 字形归一化画布（宽, 高）。与 ``knights_support_digits.GLYPH_CANVAS`` 规格不同，
 # 但**不能共用模板文件**：两边字体不同（游戏内 vs 网页），实测跨用分数极低。

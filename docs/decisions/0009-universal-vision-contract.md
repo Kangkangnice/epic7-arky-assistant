@@ -15,7 +15,7 @@ superseded_by:
 ## 背景
 
 当前项目已经把大多数业务路径统一为“窗口截图 → 视觉证据 → 状态机 → 动作 →
-转场验收”。PC 客户端与模拟器也已经共享基准画布、绝大多数坐标和路线状态机。
+转场验收”。PC 客户端与模拟器共享同一张规范 RGB 原图的物理坐标和路线状态机。
 
 但视觉层仍把两端的渲染差异表示为 PC 覆盖图、局部的 PC 条件分支，以及少量逐锚点的
 模糊/缩放兜底。它解决了已知现场，却意味着每出现一个新的渲染变体，就可能需要再采一张
@@ -134,7 +134,7 @@ PcAdapter / EmulatorAdapter
         │ capture() → 原始帧，click/swipe/back() → 平台输入
         ▼
 ViewportCalibrator
-        │ 画布、补边、窗口偏移、局部 UI 尺度（数字化会话 profile）
+        │ 原图方向、完整客户区、局部 UI 尺度（数字化会话 profile）
         ▼
 VisualNormalizer
         │ 原图、笔画掩膜、边缘/形状、颜色/几何、受限 OCR
@@ -149,7 +149,7 @@ VisualMatcher + ScreenContract
 
 以每次 `run_mode()` 创建的 `VisionSession` 替代进程级后端开关。它持有：
 
-- `ViewportProfile`：客户端内容区、画布映射、可信的局部 UI 尺度范围；
+- `ViewportProfile`：原图尺寸及可信的局部 UI 尺度范围；
 - `VisualMatcher`：共享模板、匹配策略与诊断出口；
 - `ScreenContract`：页面、动作、来源/目标/完成证据；
 - `BackendCapabilities`：只描述 I/O 能力，例如是否支持后台点击和拖拽。
@@ -160,7 +160,7 @@ VisualMatcher + ScreenContract
 
 #### `ViewportCalibrator`：先量尺度，再匹配
 
-它在启动和画面明显变化时，用多个稳定且非危险的共享锚点估计画布位置与局部 UI 尺度。结果
+它在启动和画面明显变化时，用多个稳定且非危险的共享锚点估计局部 UI 尺度。横屏和竖屏输入分别遵守已登记的完整物理尺寸；标定不承担图像坐标转换。结果
 需要至少两个互不重叠的锚点支持，取稳健统计值；不足则标定失败、停止在预检阶段。
 
 匹配时先尝试原始尺度，失败后只在该会话可信范围内做局部多尺度搜索。搜索区域可扩张少量

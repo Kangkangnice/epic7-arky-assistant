@@ -179,11 +179,15 @@ class TowerResumeDetectionTests(unittest.TestCase):
                 )
 
     def test_foreign_pages_are_not_resume_points(self):
-        for name in ("lobby", "arena_list", "story_stage"):
+        # These checks exercise foreign page exclusion, not a particular old lobby layout.
+        for group, name in (
+            ("epic7_navigation", "lobby_activity_updated_live_20261105_1909"),
+            ("epic7_arena", "npc_list"),
+            ("epic7_story", "stage_battle_ready_updated"),
+        ):
             with self.subTest(fixture=name):
-                self.assertIsNone(
-                    detect_resume_point(new_machine(), navigation_fixture(name))
-                )
+                frame = _load(ROOT / "tests" / "fixtures" / group, name)
+                self.assertIsNone(detect_resume_point(new_machine(), frame))
 
     def test_tower_home_carries_the_navigation_entry_point(self):
         point = detect_resume_point(new_machine(), tower_fixture("home"))
@@ -301,7 +305,7 @@ class TowerResumeProbeTests(unittest.TestCase):
 
         self.assertIsNone(
             get_mode("tower").resume_probe(
-                machine, navigation_fixture("lobby"), self.navigator
+                machine, navigation_fixture("lobby_activity_updated_live_20261105_1909"), self.navigator
             )
         )
 
@@ -521,7 +525,7 @@ class TowerResumeEntryTests(unittest.TestCase):
         self.assertIs(TowerState.RESULT, machine.state)
 
     def test_lobby_still_returns_home_and_navigates(self):
-        lobby = navigation_fixture("lobby")
+        lobby = navigation_fixture("lobby_activity_updated_live_20261105_1909")
 
         _result, navigator, machine, runtime = self.run_tower([lobby])
 
@@ -538,7 +542,7 @@ class TowerResumeEntryTests(unittest.TestCase):
         """
         _result, navigator, machine, _runtime = self.run_tower(
             [
-                navigation_fixture("arena_list"),
+                _load(ROOT / "tests" / "fixtures" / "epic7_arena", "npc_list"),
                 tower_fixture("team"),
             ]
         )

@@ -346,7 +346,10 @@ def test_lobby_comparison_rejects_default_raw_false_positive_page(backend, monke
         ("sanctuary", "lobby_bright_20261212", "epic7_sanctuary", "home", (84, 288)),
         ("shop_refresh", "lobby_bright_20261212", "epic7_shop_refresh", "shop_top_live", (82, 469)),
         ("community", "lobby_bright_20261212", "epic7_navigation", "activity_menu_live_20261006", (85, 744)),
-        ("story", "lobby_dark_portrait_live_20261121", "epic7_navigation", "story_stage", (1789, 275)),
+        # The dark-lobby incident is about the source anchor and first click.
+        # Use the independently recorded current battle-ready destination; the
+        # older stage identity witness remains separately required by navigation.
+        ("story", "lobby_dark_portrait_live_20261121", "epic7_story", "stage_battle_ready_updated", (1789, 275)),
         ("hero_synthesis", "lobby_bright_20261212", "epic7_navigation", "quick_menu_over_lobby", (1862, 54)),
     ],
 )

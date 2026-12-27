@@ -513,6 +513,26 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
 
         self.assertEqual("purchase-friendship-ticket", action.name)
 
+    def test_independent_original_no_friendship_offer_is_prebattle_and_rejects_purchase(self):
+        from auto_game_unified.core.matcher import matching_backend
+        from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+        # Separate real screenshot: friendship is on cooldown and the 30
+        # sky-stone offer is selected. Keep the older screenshot tests below.
+        frame = load_fixture("ticket_exhausted_popup")
+        for backend in ("emulator", "pc"):
+            with self.subTest(backend=backend), matching_backend(backend):
+                machine = ArenaStateMachine(
+                    build_templates(resolve_template_dir(TEMPLATES, backend)),
+                    initial_state=ArenaState.BATTLE,
+                )
+                observation = machine.observe_battle(frame, None)
+                self.assertTrue(observation.pre_battle_business_visible)
+                self.assertEqual(AutoBattleState.UNKNOWN, observation.auto_state)
+                self.assertIsNone(observation.auto_point)
+                with self.assertRaisesRegex(TicketExhausted, "旗帜已用尽：未识别到可购买的友情点报价"):
+                    machine.next_action(frame)
+
     def test_ticket_purchase_rejects_selected_sky_stone_offer(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.BATTLE)
 

@@ -285,7 +285,15 @@ def test_countdown_normal_entry_reads_and_returns_home(
     )
     from auto_game_unified.tests.test_navigation import fixture as navigation_fixture
     lobby = navigation_fixture("lobby_activity_updated_live_20261105_1909")
-    stages = [lobby, story_hub_page(), list_page(), target, lobby]
+    # Hours/ended retain a visibly active blue quick-menu control on the
+    # Episode page (both ends: center 1858,51; scores .93699/.84519).
+    # Minutes does not have this control. Replay the real public home-return
+    # path for each frame: open menu -> tavern, or Back if no menu is visible.
+    via_menu = "minutes" not in reading
+    stages = [lobby, story_hub_page(), list_page(), target]
+    if via_menu:
+        stages.append(navigation_fixture("quick_menu_over_lobby"))
+    stages.append(lobby)
     stage = 0
     repeats = 0
     clicks = []
@@ -306,12 +314,16 @@ def test_countdown_normal_entry_reads_and_returns_home(
         repeats = 0
 
     def click(point):
-        assert stage < 3, f"只读巡检在详情或回大厅时点击：{point}"
+        if stage >= 3:
+            # These two exact existing shared home-return controls are the
+            # only legal clicks after the reading, never a combat action.
+            permitted = {3: (1858, 51), 4: (1689, 893)} if via_menu else {}
+            assert permitted.get(stage) == point, f"只读巡检非法收尾点击：阶段={stage} {point}"
         clicks.append((stage, point))
         advance()
 
     def back():
-        assert stage == 3, f"非预期返回，阶段={stage}"
+        assert not via_menu and stage == 3, f"非预期返回，阶段={stage}"
         clicks.append((stage, "back"))
         advance()
 
@@ -341,7 +353,9 @@ def test_countdown_normal_entry_reads_and_returns_home(
     assert [item[0] for item in clicks][:3] == [0, 1, 2]
     assert not any("发起点击 动作=start" in line for line in logs)
     (tmp_path / "countdown.log").write_text("\n".join(logs), encoding="utf-8")
-    assert any("收尾=已回到首页" in line for line in logs), (tmp_path / "countdown.log")
+    assert clicks[3:] == ([(3, (1858, 51)), (4, (1689, 893))] if via_menu else [(3, "back")]), (stage, clicks, logs[-15:])
+    assert stage == len(stages) - 1, (stage, clicks, logs[-15:])
+    assert any("收尾=已回到首页" in line for line in logs), (stage, clicks, logs[-15:])
     stored = countdown.load_countdown()
     if reading.get("ended"):
         assert stored["ended"] is True

@@ -117,9 +117,7 @@ FILES = {
     "tools/test_timing/per_file_seconds.json": "check_gate full_regression_shards",
     "tools/content_click_replay.py": "content_click_replay frame_geometry_check",
     "tools/vision_policy_replay.py": "vision_policy vision_class_transfer",
-    # The old explicit path can appear as a deletion while migrating the gate.
-    "tests/default_raw_cutover_gate.py": "default_raw_cutover_gate",
-    "tools/legacy_frame_archive.py": "default_raw_cutover_gate frame_geometry frame_geometry_check",
+    # This deleted test helper remains in the main-to-candidate diff.
     "tests/legacy_frame_archive.py": "default_raw_cutover_gate frame_geometry frame_geometry_check",
     "tools/_verify_pc_input_elevated.py": "pc_window pc_window_background execution_safety",
     "tools/_verify_hero_tab_elevated.py": "pc_window pc_window_background execution_safety",
@@ -467,6 +465,8 @@ def _asset(result, path):
     if path == "tests/fixtures/_probe_wb_chest/wb_chest_live_probe.png":
         result.add(ROUTES["world_boss"])
         return
+    if path in check.CROSS_ROUTE_ORIGINAL_FIXTURE_TESTS:
+        result.add(" ".join(check.CROSS_ROUTE_ORIGINAL_FIXTURE_TESTS[path]))
     if path in check.HOME_RETURN_CONTRACT_FIXTURES:
         result.add("home_return_original_contracts")
     if path in check.HERO_PROVENANCE_FIXTURES:

@@ -817,6 +817,25 @@ def load_template(path: str) -> np.ndarray:
     return image
 
 
+def _declared_original_rejection(
+    screen: np.ndarray, reference_size: tuple[int, int] | None,
+) -> str | None:
+    """Full game observations must be the declared RGB original.
+
+    A local crop can intentionally be grayscale or float32; this is not a
+    second full-frame input format.
+    """
+    if reference_size is None or reference_size not in (frame_geometry.RENDER_SIZE, frame_geometry.PORTRAIT_SIZE):
+        return None
+    if not isinstance(screen, np.ndarray):
+        return "invalid_image"
+    if screen.shape[:2] != reference_size[::-1]:
+        return "viewport_mismatch"
+    if screen.shape != (*reference_size[::-1], 3) or screen.dtype != np.uint8:
+        return "invalid_image"
+    return None
+
+
 def _template_search(
     screen: np.ndarray,
     template: np.ndarray,
@@ -827,8 +846,7 @@ def _template_search(
     """Prepare the same scaled ROI and template for both observation APIs."""
     scale_x = scale_y = float(template_scale)
     if reference_size is not None:
-        if (reference_size in (frame_geometry.RENDER_SIZE, frame_geometry.PORTRAIT_SIZE)
-                and screen.shape[:2] != reference_size[::-1]):
+        if _declared_original_rejection(screen, reference_size) is not None:
             return None
         canvas_x = screen.shape[1] / reference_size[0]
         canvas_y = screen.shape[0] / reference_size[1]
@@ -893,6 +911,8 @@ def find_best_template(
     _note_match_entry("find_best_template")
     resolver = _SOURCE_MATCH_RESOLVER.get()
     if resolver is not None and MATCH_CACHE_ENABLED:
+        if _declared_original_rejection(screen, reference_size) is not None:
+            return None
         handled, match = resolver(screen, template, region, reference_size, mode, template_scale)
         if handled:
             return match
@@ -971,10 +991,12 @@ def _strict_scan_response(
         raise ValueError("Invalid search region")
     if not _strict_image_pair_valid(screen, template):
         return None, "invalid_image"
+    original_rejection = _declared_original_rejection(screen, reference_size)
+    if original_rejection is not None:
+        return None, original_rejection
     if reference_size is not None:
         sx, sy = screen.shape[1] / reference_size[0], screen.shape[0] / reference_size[1]
-        if ((reference_size in (frame_geometry.RENDER_SIZE, frame_geometry.PORTRAIT_SIZE)
-             and screen.shape[:2] != reference_size[::-1]) or abs(sx - sy) > 0.02):
+        if abs(sx - sy) > 0.02:
             return None, "viewport_mismatch"
     try:
         prepared = _template_search(screen, template, region, reference_size, template_scale)
@@ -1017,6 +1039,10 @@ def scan_unique_template(
         raise ValueError("Invalid unique-template threshold")
     resolver = _STRICT_SCAN_RESOLVER.get()
     if resolver is not None:
+        original_rejection = _declared_original_rejection(screen, reference_size)
+        if original_rejection is not None:
+            # Keep malformed input classification ahead of any optional resolver.
+            return CandidateScan(best=None, rejection=original_rejection)
         resolved = resolver(screen, template, threshold, region, reference_size, mode, template_scale)
         if resolved is not None:
             return resolved
@@ -1401,9 +1427,8 @@ def find_all_templates(
     实例的间距、大于模板自身尺寸**，否则会把相邻的两个真实实例误当同一个。
     """
     _note_match_entry("find_all_templates")
-    if reference_size in (frame_geometry.RENDER_SIZE, frame_geometry.PORTRAIT_SIZE):
-        if screen.shape != (*reference_size[::-1], 3) or screen.dtype != np.uint8:
-            return []
+    if _declared_original_rejection(screen, reference_size) is not None:
+        return []
     if reference_size is not None:
         scale_x = screen.shape[1] / reference_size[0]
         scale_y = screen.shape[0] / reference_size[1]

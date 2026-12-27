@@ -1,6 +1,6 @@
 # 亚卡助手使用手册
 
-本手册对应 v0.1.8。面向玩家的新版手册：[PC 端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/RJSywG3M0iL9UVkFf8HcOSiKn0f)　·　[模拟器端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/AqF9wl2LZieKePkaIJBcWClWnSc)。以下保留仓库内的技术说明及既有章节链接。
+本手册对应 v0.1.9。面向玩家的新版手册：[PC 端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/RJSywG3M0iL9UVkFf8HcOSiKn0f)　·　[模拟器端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/AqF9wl2LZieKePkaIJBcWClWnSc)。以下保留仓库内的技术说明及既有章节链接。
 
 ## 一、使用前准备
 

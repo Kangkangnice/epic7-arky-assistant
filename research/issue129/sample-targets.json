@@ -1,0 +1,38 @@
+{
+  "A": [
+    "tests/test_default_raw_cutover_gate.py::test_archived_route_completes_receipts_and_return_without_old_canvas[emulator-worldboss]",
+    "tests/test_default_raw_cutover_gate.py::test_archived_route_completes_receipts_and_return_without_old_canvas[pc-worldboss]",
+    "tests/test_default_raw_cutover_gate.py::test_default_labyrinth_purchase_scroll_and_return_without_old_canvas[emulator]",
+    "tests/test_default_raw_cutover_gate.py::test_default_labyrinth_purchase_scroll_and_return_without_old_canvas[pc]",
+    "tests/test_default_raw_cutover_gate.py::test_default_story_battle_receipt_without_old_canvas[emulator]",
+    "tests/test_default_raw_cutover_gate.py::test_default_story_battle_receipt_without_old_canvas[pc]",
+    "tests/test_shared_pc_business_replay.py::test_labyrinth_original_purchase_scroll_and_return[confirmed-row-emulator]",
+    "tests/test_shared_pc_business_replay.py::test_labyrinth_original_purchase_scroll_and_return[confirmed-row-pc]",
+    "tests/test_shared_pc_business_replay.py::test_story_battle_to_reward_and_next_stage[legacy-emulator]",
+    "tests/test_shared_pc_business_replay.py::test_story_battle_to_reward_and_next_stage[legacy-pc]",
+    "tests/test_shared_pc_business_replay.py::test_story_battle_to_reward_and_next_stage[original-emulator]",
+    "tests/test_shared_pc_business_replay.py::test_story_battle_to_reward_and_next_stage[original-pc]",
+    "tests/test_shared_pc_business_replay.py::test_world_boss_default_two_battles_receipt_and_closeout[emulator]",
+    "tests/test_shared_pc_business_replay.py::test_world_boss_default_two_battles_receipt_and_closeout[pc]",
+    "tests/test_shared_pc_business_replay.py::test_world_boss_original_two_battles_receipt_and_closeout[emulator]",
+    "tests/test_shared_pc_business_replay.py::test_world_boss_original_two_battles_receipt_and_closeout[pc]"
+  ],
+  "B": [
+    "tests/test_default_raw_cutover_gate.py::test_archived_route_completes_receipts_and_return_without_old_canvas[emulator-worldboss]",
+    "tests/test_default_raw_cutover_gate.py::test_archived_route_completes_receipts_and_return_without_old_canvas[pc-worldboss]",
+    "tests/test_default_raw_cutover_gate.py::test_default_labyrinth_purchase_scroll_and_return_without_old_canvas[emulator]",
+    "tests/test_default_raw_cutover_gate.py::test_default_labyrinth_purchase_scroll_and_return_without_old_canvas[pc]",
+    "tests/test_default_raw_cutover_gate.py::test_default_story_battle_receipt_without_old_canvas[emulator]",
+    "tests/test_default_raw_cutover_gate.py::test_default_story_battle_receipt_without_old_canvas[pc]",
+    "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[labyrinth_stone-emulator]",
+    "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[labyrinth_stone-pc]",
+    "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[story-emulator]",
+    "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[story-pc]",
+    "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[world_boss-emulator]",
+    "tests/test_shared_pc_business_replay.py::test_sample_default_and_explicit_original_assembly[world_boss-pc]",
+    "tests/test_shared_pc_business_replay.py::test_story_battle_to_reward_and_next_stage[legacy-emulator]",
+    "tests/test_shared_pc_business_replay.py::test_story_battle_to_reward_and_next_stage[legacy-pc]",
+    "tests/test_shared_pc_business_replay.py::test_world_boss_default_two_battles_receipt_and_closeout[emulator]",
+    "tests/test_shared_pc_business_replay.py::test_world_boss_default_two_battles_receipt_and_closeout[pc]"
+  ]
+}

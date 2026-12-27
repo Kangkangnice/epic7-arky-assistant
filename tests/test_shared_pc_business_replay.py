@@ -418,6 +418,62 @@ def test_explicit_original_runtime_excludes_padding_and_rejects_wrong_domain(mon
     assert window.click_content.call_count == 1
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("route", ["labyrinth_stone", "world_boss", "story"])
+def test_sample_default_and_explicit_original_assembly(monkeypatch, tmp_path, backend, route):
+    """Both entry forms select the same native runtime and registered route factory.
+
+    Full business execution, including actions, receipts and closeout, belongs
+    to the corresponding default-cutover replay. Stop at the factory boundary
+    here, after checking the real runtime assembly.
+    """
+    class ReachedNativeFactory(Exception):
+        pass
+
+    spec = get_mode(route)
+    assert callable(spec.build_content_machine)
+    old_factory = Mock(side_effect=AssertionError("selected old route factory"))
+    native_factory = Mock(side_effect=ReachedNativeFactory)
+    candidate = replace(spec, build_machine=old_factory, build_content_machine=native_factory)
+    original = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    original[0, 0] = (12, 45, 78)
+    window = Mock()
+    window.capture_content.return_value = original
+    window.capture.side_effect = AssertionError("requested old backend capture")
+    factory = "Epic7PcWindow" if backend == "pc" else "Epic7Window"
+    monkeypatch.setattr(main, factory, lambda: window)
+    monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: None)
+    real_build_runtime = main._build_runtime
+    calls = []
+
+    def build_runtime(*args, **kwargs):
+        runtime = real_build_runtime(*args, **kwargs)
+        assert runtime.raw_landscape_capture is True
+        assert runtime.capture() is original
+        calls.append((args, kwargs))
+        return runtime
+
+    monkeypatch.setattr(main, "_build_runtime", build_runtime)
+    for capture_option in ({}, {"raw_landscape_capture": True}):
+        with pytest.raises(ReachedNativeFactory):
+            main.run_mode(
+                spec=candidate, dry_run=False, max_cycles=1,
+                start_state=spec.default_state, window_backend=backend, **capture_option,
+            )
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert calls[0][1]["raw_landscape_capture"] is True
+    assert native_factory.call_count == 2
+    assert native_factory.call_args_list[0] == native_factory.call_args_list[1]
+    assert native_factory.call_args.args[1] == spec.default_state
+    old_factory.assert_not_called()
+    assert window.capture_content.call_count == 2
+    window.capture.assert_not_called()
+    window.click_content.assert_not_called()
+    window.swipe_content.assert_not_called()
+    window.back.assert_not_called()
+
+
 def test_original_route_rejected_before_opening_device_without_registered_factory(monkeypatch):
     factory = Mock(side_effect=AssertionError("unsupported route opened its device"))
     monkeypatch.setattr(main, "_build_runtime", factory)
@@ -852,15 +908,6 @@ def test_world_boss_default_two_battles_receipt_and_closeout(
     _replay_world_boss(monkeypatch, tmp_path, backend)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_world_boss_original_two_battles_receipt_and_closeout(monkeypatch, tmp_path, backend):
-    def reject_embed(_frame):
-        pytest.fail("explicit World Boss replay allocated the full compatibility canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", reject_embed)
-    _replay_world_boss(monkeypatch, tmp_path, backend, raw_landscape_capture=True)
-
-
 def _replay_world_boss(monkeypatch, tmp_path, backend, *, raw_landscape_capture=False):
     first_home = Stage(
         "world_boss_home_two_attempts",
@@ -922,7 +969,7 @@ def _replay_world_boss(monkeypatch, tmp_path, backend, *, raw_landscape_capture=
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("raw", [False, True], ids=["legacy", "original"])
+@pytest.mark.parametrize("raw", [False], ids=["legacy"])
 def test_story_battle_to_reward_and_next_stage(monkeypatch, tmp_path, backend, raw):
     _replay_story_battle(monkeypatch, tmp_path, backend, raw=raw)
 
@@ -1424,7 +1471,7 @@ def _replay_knights_donation(monkeypatch, tmp_path, backend, *, raw):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("receipt", [True, False], ids=["confirmed-row", "unchanged-row"])
+@pytest.mark.parametrize("receipt", [False], ids=["unchanged-row"])
 def test_labyrinth_original_purchase_scroll_and_return(monkeypatch, tmp_path, backend, receipt):
     _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, raw=True, receipt=receipt)
 

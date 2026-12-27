@@ -1,0 +1,81 @@
+name: issue129-research-sample
+on:
+  push:
+    branches: ["research/129-native-sample"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paired:
+    name: Same Windows machine sample ABBA and independent audit
+    runs-on: windows-latest
+    timeout-minutes: 100
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      BASE_REV: 639699605565b3e37316d529361eac9c3b5b52f7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13.14"
+      - name: Install exact #289 Windows dependencies
+        run: |
+          python -m pip install --upgrade pip==26.3.1
+          python -m pip install -r auto_game_unified/requirements-dev.txt -c auto_game_unified/research/issue129/windows-lock.txt
+          python -m pip check
+      - name: Sample timing ABBA, fresh processes on one machine
+        run: |
+          python auto_game_unified/research/issue129/bench129.py --repo auto_game_unified --a $env:BASE_REV --b $env:GITHUB_SHA --rounds ABBA --targets-json auto_game_unified/research/issue129/sample-targets.json --output "$env:RUNNER_TEMP/arky129-sample" --work "$env:RUNNER_TEMP/arky129-sample-work"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue129-sample-abba-timing
+          path: |
+            ${{ runner.temp }}/arky129-sample/environment.json
+            ${{ runner.temp }}/arky129-sample/dependencies.txt
+            ${{ runner.temp }}/arky129-sample/summary.json
+            ${{ runner.temp }}/arky129-sample/*/collected.json
+            ${{ runner.temp }}/arky129-sample/*/protocol.json
+            ${{ runner.temp }}/arky129-sample/*/reports.jsonl
+            ${{ runner.temp }}/arky129-sample/*/session.json
+            ${{ runner.temp }}/arky129-sample/*/summary.json
+            ${{ runner.temp }}/arky129-sample/*/process.json
+            ${{ runner.temp }}/arky129-sample/*/stdout.txt
+            ${{ runner.temp }}/arky129-sample/*/junit.xml
+            ${{ runner.temp }}/arky129-sample/*/command.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Independently audit A and B business evidence and picture dimensions
+        run: |
+          python auto_game_unified/research/issue129/bench129.py --repo auto_game_unified --a $env:BASE_REV --b $env:GITHUB_SHA --rounds AB --targets-json auto_game_unified/research/issue129/sample-targets.json --pictures --replay-audit --output "$env:RUNNER_TEMP/arky129-sample-audit" --work "$env:RUNNER_TEMP/arky129-sample-audit-work"
+      - name: Compare receipt, actions, capture and route state evidence
+        run: |
+          python auto_game_unified/research/issue129/PR129_compare_sample.py "$env:RUNNER_TEMP/arky129-sample-audit/01-A/replay-audit.json" "$env:RUNNER_TEMP/arky129-sample-audit/02-B/replay-audit.json" 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/arky129-sample-audit/comparison.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue129-sample-independent-audit
+          path: |
+            ${{ runner.temp }}/arky129-sample-audit/environment.json
+            ${{ runner.temp }}/arky129-sample-audit/dependencies.txt
+            ${{ runner.temp }}/arky129-sample-audit/summary.json
+            ${{ runner.temp }}/arky129-sample-audit/comparison.txt
+            ${{ runner.temp }}/arky129-sample-audit/*/collected.json
+            ${{ runner.temp }}/arky129-sample-audit/*/protocol.json
+            ${{ runner.temp }}/arky129-sample-audit/*/reports.jsonl
+            ${{ runner.temp }}/arky129-sample-audit/*/pictures.json
+            ${{ runner.temp }}/arky129-sample-audit/*/session.json
+            ${{ runner.temp }}/arky129-sample-audit/*/summary.json
+            ${{ runner.temp }}/arky129-sample-audit/*/process.json
+            ${{ runner.temp }}/arky129-sample-audit/*/stdout.txt
+            ${{ runner.temp }}/arky129-sample-audit/*/junit.xml
+            ${{ runner.temp }}/arky129-sample-audit/*/command.json
+            ${{ runner.temp }}/arky129-sample-audit/*/replay-audit.json
+          if-no-files-found: error
+          retention-days: 14

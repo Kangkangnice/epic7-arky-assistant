@@ -25,6 +25,9 @@ def point(x, native):
 def pytest_runtest_call(item):
     from auto_game_unified.tests import test_shared_pc_business_replay as business
     from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.games.epic7.evidence.shop_purchase import _digit_glyphs
+    _digit_glyphs.cache_clear()
+    assert _digit_glyphs.cache_info().currsize == 0
     original = business._run_replay
     capture = Runtime.capture_unguarded
     operation = Runtime._record_operation
@@ -43,7 +46,7 @@ def pytest_runtest_call(item):
                         "original_shape": list(s.frame.shape),
                         "events": [asdict(e) for e in s.events], "wait_captures": s.wait_captures}
                        for s in stages],
-            "captures": [], "actual_input": [],
+            "captures": [], "actual_input": [], "digit_cache_before": _digit_glyphs.cache_info()._asdict(),
         }
         RECORDS.append(record)
         def record_capture(runtime):

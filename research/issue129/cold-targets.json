@@ -1,0 +1,9 @@
+{
+  "A": [
+    "tests/test_default_raw_cutover_gate.py::test_default_labyrinth_purchase_scroll_and_return_without_old_canvas[emulator]",
+    "tests/test_shared_pc_business_replay.py::test_labyrinth_original_purchase_scroll_and_return[confirmed-row-emulator]"
+  ],
+  "B": [
+    "tests/test_default_raw_cutover_gate.py::test_default_labyrinth_purchase_scroll_and_return_without_old_canvas[emulator]"
+  ]
+}

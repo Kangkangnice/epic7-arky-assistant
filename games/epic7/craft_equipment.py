@@ -48,7 +48,7 @@ from auto_game_unified.core.frame_geometry import (
     ContentSearchRegion, is_content_point, require_render_frame,
 )
 from auto_game_unified.core.matcher import Match, find_all_templates, load_template, locate_with_fallback
-from auto_game_unified.core.recognition_trace import trace_content_search, trace_reference_window
+from auto_game_unified.core.recognition_trace import trace_content_search
 from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_foreground_white_text
 from auto_game_unified.games.epic7.evidence.common import EvidenceProfile, EvidenceState
 from auto_game_unified.games.epic7.evidence.craft_equipment import (
@@ -441,7 +441,8 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
         title = self.templates.evidence.atom("result_title")
         # The OCR region stays unchanged; brightness reads pixels on both sides of its center.
         x, y, w, h = title.region
-        with trace_reference_window(screen, screen, (x - 32, y - 12, w + 64, h + 24)) as pixels:
+        window = (x - 32, y - 12, w + 64, h + 24)
+        with trace_content_search(screen, ContentSearchRegion(window)) as pixels:
             return find_foreground_white_text(
                 pixels, (32, 12, w, h), title.title_literal, (w + 64, h + 24),
             ) is not None

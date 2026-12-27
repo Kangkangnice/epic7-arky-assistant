@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import cv2
+import pytest
 
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.visual_evidence import VisualKind
@@ -15,6 +16,7 @@ from auto_game_unified.games.epic7.craft_equipment import (
 from auto_game_unified.games.epic7.expedition import ExpeditionState, ExpeditionStateMachine
 from auto_game_unified.games.epic7.shared_text import find_foreground_white_text
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 from auto_game_unified.games.epic7.world_boss import WorldBossState, WorldBossStateMachine
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,11 +65,13 @@ def test_craft_retries_confirm_while_dialog_remains_and_counts_only_after_result
         confirmation = frame("epic7_craft_equipment", "confirm_from_result")
         result = frame("epic7_craft_equipment", "result_pc_live_20261205")
         assert machine.observe_page(confirmation) is CraftPage.CONFIRM
+        assert machine.next_action(frame("epic7_craft_equipment", "qty_10")).name == "open-confirm"
         action = machine.next_action(confirmation)
         assert action.name == "confirm-craft"
         # 确认框还挂着 = 这一下没生效，按公共口径同名补点。
         assert machine.next_action(confirmation).name == "confirm-craft"
-        assert machine.next_action(frame("epic7_craft_equipment", "tidy")) is None
+        with pytest.raises(UnrecognizedScreen, match="没有本次运行的制作回执"):
+            machine.next_action(frame("epic7_craft_equipment", "tidy"))
         assert machine.completed_cycles == 0
         assert machine.observe_page(result) is CraftPage.RESULT
         assert machine.next_action(result).name == "again"

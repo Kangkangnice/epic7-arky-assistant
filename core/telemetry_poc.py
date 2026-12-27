@@ -7,7 +7,6 @@ import queue
 import re
 import sqlite3
 import threading
-import time
 from functools import wraps
 import uuid
 from contextlib import closing
@@ -305,9 +304,7 @@ class Session:
         self.wake.set()
         # Give the local journal a short chance to persist the final row. Never wait
         # for the cloud: the daemon sender may finish or the next process can retry.
-        deadline = time.monotonic() + MAX_CLOSE_WAIT
         self.writer.join(timeout=MAX_CLOSE_WAIT)
-        self.sender.join(timeout=max(0.0, deadline - time.monotonic()))
 
 
 def _session(data_root: Path, version: str) -> Session | None:

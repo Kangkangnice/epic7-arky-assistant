@@ -42,6 +42,20 @@ def deployment(root, *, endpoint=TEST_ENDPOINT, trial="a" * 32, enabled=True, ex
 
 
 
+# Tests that assert asynchronously delivered data must wait for the background
+# worker explicitly, rather than imposing network waits on production close().
+_ORIGINAL_CLOSE = t.close
+
+
+def close_and_join():
+    session = t._SESSION
+    _ORIGINAL_CLOSE()
+    if session is not None:
+        session.writer.join(timeout=5)
+        session.sender.join(timeout=8)
+        assert not session.writer.is_alive() and not session.sender.is_alive()
+
+
 class TelemetryTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -49,7 +63,7 @@ class TelemetryTest(unittest.TestCase):
         self.rows: list[dict[str, str]] = []
 
     def tearDown(self):
-        t.close()
+        close_and_join()
         self.temp.cleanup()
 
     def receive(self, _endpoint, body):
@@ -90,7 +104,7 @@ class TelemetryTest(unittest.TestCase):
             self.assertEqual(self.rows, [])
             with deployment(self.root):
                 t.app_started(self.root, "0.1.7")
-                t.close()
+                close_and_join()
         self.assertEqual([row["event_kind"] for row in self.rows], ["app_start"])
 
     def test_failures_are_invisible_at_all_business_entrypoints(self):
@@ -110,7 +124,7 @@ class TelemetryTest(unittest.TestCase):
                 self.assertIsNotNone(route)
                 route.start("shop_refresh")
                 route.finish(SimpleNamespace(mode="shop_refresh"))
-            t.close()
+            close_and_join()
 
     def test_cloud_failure_never_delays_exit(self):
         entered = threading.Event()
@@ -143,14 +157,14 @@ class TelemetryTest(unittest.TestCase):
             t.app_started(self.root, "0.1.7")
             t.environment_result(self.root, "0.1.7", "emulator", passed=False,
                                  error_code="ENV-ADB-003", brand="ldplayer", recheck=True)
-            t.close()
+            close_and_join()
         db = self.root / "telemetry-test" / ("a" * 32 + ".sqlite")
         with closing(sqlite3.connect(db)) as c:
             pending = [json.loads(row) for (row,) in c.execute("SELECT row FROM pending")]
         self.assertEqual(len(pending), 2)
         with deployment(self.root), patch.object(t, "_post", self.receive):
             t.app_started(self.root, "0.1.7")
-            t.close()
+            close_and_join()
         recovered = {r["event_id"] for r in self.rows}
         self.assertTrue({r["event_id"] for r in pending} <= recovered)
         self.assertEqual(len({r["install_id"] for r in self.rows}), 1)
@@ -168,7 +182,7 @@ class TelemetryTest(unittest.TestCase):
                 assert telemetry is not None
                 telemetry.start("shop_refresh")
                 telemetry.finish(outcome)
-                t.close()
+                close_and_join()
         unique = {row["event_id"]: row for row in self.rows}
         starts = [row for row in unique.values() if row["event_kind"] == "route_start"]
         ends = [row for row in unique.values() if row["event_kind"] == "route_end"]
@@ -200,7 +214,7 @@ class TelemetryTest(unittest.TestCase):
             x.start("shop_refresh")
             x.finish(SimpleNamespace(mode="shop_refresh", status="completed", natural_end=False,
                                      closeout_warning=None, reached_target=lambda: True))
-            t.close()
+            close_and_join()
         self.assertEqual(len(self.rows), 3)
         self.assertTrue(all(row["brand"] == "mumu" and row["server_group"] == "overseas"
                             for row in self.rows))
@@ -212,13 +226,13 @@ class TelemetryTest(unittest.TestCase):
             return False
         with deployment(self.root), patch.object(t, "_post", commit_but_lose_ack):
             t.app_started(self.root, "0.1.7")
-            t.close()
+            close_and_join()
         before = {r["event_id"] for r in self.rows}
         self.assertEqual(len(before), 1)
         with deployment(self.root), patch.object(t, "_post", self.receive):
             s = t._session(self.root, "0.1.7")
             assert s is not None
-            t.close()
+            close_and_join()
         self.assertGreaterEqual(len(self.rows), 2)
         self.assertEqual({r["event_id"] for r in self.rows}, before)
 
@@ -227,6 +241,7 @@ class TelemetryTest(unittest.TestCase):
         parent = str(Path(__file__).resolve().parents[2])
         preamble = (
             "from auto_game_unified.core import telemetry_poc as t;"
+            "from auto_game_unified.tests.test_telemetry_poc import close_and_join;"
             "from pathlib import Path;import os;"
             "p=Path(os.environ['TEST_ROOT']);"
             "t._post=lambda *args:False;"
@@ -234,13 +249,13 @@ class TelemetryTest(unittest.TestCase):
         gui = (
             preamble + "t.app_started(p,'0.1.7');"
             "t.environment_result(p,'0.1.7','emulator',passed=True,"
-            "error_code=None,brand='mumu',recheck=False);t.close()"
+            "error_code=None,brand='mumu',recheck=False);close_and_join()"
         )
         worker = (
             preamble + "from types import SimpleNamespace;"
             "x=t.route_session(p,'0.1.7','emulator',True);x.start('shop_refresh');"
             "x.finish(SimpleNamespace(mode='shop_refresh',status='completed',"
-            "natural_end=False,closeout_warning=None,reached_target=lambda:True));t.close()"
+            "natural_end=False,closeout_warning=None,reached_target=lambda:True));close_and_join()"
         )
         with deployment(self.root), \
              subprocess.Popen([sys.executable, "-c", gui], cwd=parent, env=env) as a, \
@@ -256,7 +271,7 @@ class TelemetryTest(unittest.TestCase):
                          {"app_start", "environment_check", "route_start", "route_end"})
         recover = (
             preamble + "t._post=lambda ep,body:(print(body.decode(),flush=True) or True);"
-            "t._session(p,'0.1.7');t.close()"
+            "t._session(p,'0.1.7');close_and_join()"
         )
         with deployment(self.root):
             received = subprocess.run([sys.executable, "-c", recover], cwd=parent, env=env,
@@ -304,7 +319,7 @@ class TelemetryTest(unittest.TestCase):
             self.assertFalse(s.offer("route_start", "pc", route_id="arbitrary string"))
             self.assertFalse(s.offer("environment_check", "pc", error_category="secret raw exception"))
             self.assertTrue(s.offer("app_start", "pc"))
-            t.close()
+            close_and_join()
         self.assertEqual(len({r["event_id"] for r in self.rows}), 1)
         self.assertNotIn("account", self.rows[0])
 
@@ -324,6 +339,7 @@ class TelemetryTest(unittest.TestCase):
                         raise result
                     return result
                 with deployment(self.root), patch.object(t, "_post", self.receive), \
+                     patch.object(t, "close", close_and_join), \
                      patch.object(main, "DATA_ROOT", self.root), patch.object(main, "run_mode", run_mode), \
                      patch.object(main, "_notify_daily"), patch.object(main, "_build_daily_probe_reading_account", return_value=None):
                     rc = main.main(["--daily", "--daily-tasks", "shop_refresh:1", "--live", "--confirm", "RUN",

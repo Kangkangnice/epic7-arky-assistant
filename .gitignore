@@ -52,3 +52,6 @@ docs/manual_review/arena/
 
 # Maintainer-private telemetry test queue (never checked in)
 telemetry-test/
+
+# Local release telemetry queue and random installation ID
+/telemetry/

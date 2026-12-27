@@ -1415,6 +1415,9 @@ class QtDesktopWindow(FluentWindow):
         )
         license_note.setWordWrap(True)
         project_layout.addWidget(license_note)
+        privacy = BodyLabel("为持续优化亚卡助手，我们会以匿名方式统计任务使用情况及运行结果，不收集游戏账号或个人身份信息。", project)
+        privacy.setWordWrap(True)
+        project_layout.addWidget(privacy)
         project_layout.addWidget(self._about_links(project, (
             ("开源协议", "/blob/main/LICENSE"),
             ("素材声明", "/blob/main/NOTICE.md"),

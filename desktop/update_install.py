@@ -139,7 +139,8 @@ class _CnbRedirect(HTTPRedirectHandler):
 def _open_cnb(url: str):
     if not _trusted_url(url, CNB_HOSTS):
         raise UpdateError("CNB 下载地址不受信任。")
-    return build_opener(_CnbRedirect()).open(
+    open_response = build_opener(_CnbRedirect()).open  # HTTP response, not a text file.
+    return open_response(
         Request(url, headers={
             "User-Agent": "ArkyAssistant-Updater",
             "Accept": "application/octet-stream",

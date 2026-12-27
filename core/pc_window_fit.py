@@ -54,7 +54,7 @@ def fitted_rect(monitor: Rect) -> Rect:
 
 
 def can_convert_window(state: WindowState) -> bool:
-    """Require at least one measured saturated monitor axis; the other may be clamped smaller."""
+    """Prove the native decorated client cannot fit on at least one monitor axis."""
     outer_w, outer_h = state.outer.size
     client_w, client_h = state.client.size
     if not (
@@ -73,9 +73,9 @@ def can_convert_window(state: WindowState) -> bool:
     limited = tuple(min(needed, available)
                     for needed, available in zip(requested, state.monitor.size, strict=True))
     return all(actual <= limit for actual, limit in zip(state.outer.size, limited, strict=True)) and any(
-        actual == available and needed > available and client < native
-        for actual, needed, available, client, native in zip(
-            state.outer.size, requested, state.monitor.size, state.client.size, RENDER_SIZE, strict=True
+        needed > available and client < native
+        for needed, available, client, native in zip(
+            requested, state.monitor.size, state.client.size, RENDER_SIZE, strict=True
         )
     )
 

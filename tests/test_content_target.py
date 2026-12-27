@@ -318,12 +318,14 @@ def test_adb_generated_remote_guard_checks_boot_window_session_and_foreground_be
         "pidof": 'exit 99',
         "dumpsys": (
             'if [ "$1" = "window" ]; then '
-            'printf "mTopFocusedDisplayId=%s\n" "$TEST_DISPLAY"; '
-            'printf "mCurrentFocus=Window{%s u0 %s/.Activity}\n" "$TEST_WIN" "$TEST_FOCUS"; '
+            'if [ "$TEST_DISPLAY" != missing ]; then printf "mTopFocusedDisplayId=%s\n" "$TEST_DISPLAY"; fi; '
+            'if [ "$TEST_FOCUS" != missing ]; then '
+            'printf "mCurrentFocus=Window{%s u0 %s/.Activity}\n" "$TEST_WIN" "$TEST_FOCUS"; fi; '
             'if [ "$TEST_MULTI" = 1 ]; then printf "mCurrentFocus=Window{f9 u0 other/.Activity}\n"; fi; '
             'if [ "$TEST_KEEP_WINDOW" = 1 ]; then '
             'printf "  Window #0 Window{%s u0 %s/.Activity}:\n" "$TEST_WIN" "$TEST_FOCUS"; '
-            'printf "    mDisplayId=0 mSession=Session{%s %s:u0a10178} mClient=test\n" "$TEST_SESSION" "$TEST_OWNER_PID"; '
+            'printf "    mDisplayId=%s mSession=Session{%s %s:u0a10178} mClient=test\n" '
+            '"$TEST_WINDOW_DISPLAY" "$TEST_SESSION" "$TEST_OWNER_PID"; '
             'printf "    mOwnerUid=10178 package=%s appop=NONE\n" "$TEST_OWNER_PKG"; fi; '
             'else printf "Viewport INTERNAL: displayId=0, uniqueId=local:%s, port=0, orientation=%s, " "$TEST_PHYSICAL" "$TEST_ROTATION"; '
             'printf "logicalFrame=[0, 0, 1920, 1080], physicalFrame=[0, 0, 1920, 1080], deviceSize=[1920, 1080]\n"; fi'
@@ -336,18 +338,37 @@ def test_adb_generated_remote_guard_checks_boot_window_session_and_foreground_be
         path.chmod(0o700)
 
     def run(pid="4321", focus=GAME_PACKAGES[0], display="0", rotation="0", multi="0", physical="518",
-            session="a11", win="ab12", keep_window="1", owner_pkg=GAME_PACKAGES[0]):
+            session="a11", win="ab12", keep_window="1", owner_pkg=GAME_PACKAGES[0],
+            window_display="0"):
         return subprocess.run(
             ["/bin/sh", "-c", script],
             env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
                  "TEST_OWNER_PID": pid, "TEST_FOCUS": focus, "TEST_DISPLAY": display,
                  "TEST_ROTATION": rotation, "TEST_MULTI": multi, "TEST_PHYSICAL": physical,
                  "TEST_SESSION": session, "TEST_WIN": win, "TEST_KEEP_WINDOW": keep_window,
-                 "TEST_OWNER_PKG": owner_pkg},
+                 "TEST_OWNER_PKG": owner_pkg,
+                 "TEST_WINDOW_DISPLAY": window_display},
             capture_output=True, text=True, check=False,
         )
 
     good = run()
+    legacy = run(display="missing")
+    assert (legacy.returncode, legacy.stdout) == (good.returncode, good.stdout)
+    for kwargs, code in (
+        ({"display": ""}, 44),
+        ({"display": "unknown"}, 44),
+        ({"display": "2"}, 44),
+        ({"display": "0\nmTopFocusedDisplayId=1"}, 44),
+        ({"display": "missing", "focus": "com.other"}, 44),
+        ({"display": "missing", "focus": "missing"}, 44),
+        ({"display": "missing", "multi": "1"}, 44),
+        ({"display": "missing", "window_display": "1"}, 46),
+        ({"display": "missing", "keep_window": "0"}, 46),
+        ({"display": "missing", "owner_pkg": "com.other"}, 46),
+        ({"display": "missing", "rotation": "2"}, 45),
+    ):
+        rejected = run(**kwargs)
+        assert (rejected.returncode, rejected.stdout) == (code, f"ARKY_GUARD_{code}\n")
     if action == "read":
         assert (good.returncode, good.stdout) == (0, "518|a11:4321:u0a10178\nSIM_PNG")
         # The first read learns the actual owner, independent of discovery order.

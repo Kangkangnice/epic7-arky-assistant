@@ -23,6 +23,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleSupervisor,
     valid_game_frame,
 )
+from auto_game_unified.games.epic7.battle_controls import probe_partial_battle_ui
 from auto_game_unified.games.epic7.evidence.diagnostics import (
     save_runtime_evidence_diagnostic,
 )
@@ -142,6 +143,7 @@ class TransactionalRunnerBase:
             self._battle_config(),
             now=self.now,
             sleep=sleep,
+            partial_ui_probe=probe_partial_battle_ui,
         )
 
     # ---- 子类钩子（差异点） ----

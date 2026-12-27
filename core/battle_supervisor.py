@@ -18,6 +18,22 @@ class AutoBattleState(Enum):
     UNKNOWN = "unknown"
 
 
+class BattleUiPresence(Enum):
+    """Independent known UI observation; no claim about arbitrary scene pixels."""
+
+    PRESENT = "present"
+    NOT_RECOGNIZED = "not_recognized"
+    UNAVAILABLE = "unavailable"
+
+
+class BattleScreenState(Enum):
+    RECOGNIZED = "recognized"
+    INVALID = "invalid"
+    UNRECOGNIZED = "unrecognized"
+    PARTIAL_UI = "partial_ui"
+    SKILL_ANIMATION_OBSERVATION = "skill_animation_observation"
+
+
 class BattleOutcome(Enum):
     RESULT_REACHED = "result_reached"
     PRE_BATTLE_BUSINESS = "pre_battle_business"
@@ -139,13 +155,40 @@ class BattleSupervisor:
         *,
         now: Callable[[], float] = monotonic,
         sleep: Callable[[float], None] = default_sleep,
+        partial_ui_probe: Callable[[np.ndarray, bool], BattleUiPresence] | None = None,
     ) -> None:
+        self.partial_ui_probe = partial_ui_probe
         self.runtime = runtime
         self.gate = gate
         self.config = config
         self.label = config.mode_label or config.mode
         self.now = now
         self.sleep = sleep
+
+    def _screen_state(
+        self, screen: np.ndarray, observation: BattleObservation, *,
+        entry_confirmed: bool, recognized: bool, moving: bool,
+    ) -> BattleScreenState:
+        if not observation.frame_valid:
+            return BattleScreenState.INVALID
+        if recognized:
+            return BattleScreenState.RECOGNIZED
+        # A committed start click grants popup ownership, not proof of entry.
+        # Only the supervisor's confirmed battle establishes the context.
+        if (
+            not entry_confirmed or self.partial_ui_probe is None or not moving
+            or observation.auto_state is not AutoBattleState.UNKNOWN
+            or observation.auto_point is not None
+        ):
+            return BattleScreenState.UNRECOGNIZED
+        presence = self.partial_ui_probe(
+            screen, getattr(self.runtime, "raw_landscape_capture", False) is True,
+        )
+        if presence is BattleUiPresence.PRESENT:
+            return BattleScreenState.PARTIAL_UI
+        if presence is BattleUiPresence.NOT_RECOGNIZED:
+            return BattleScreenState.SKILL_ANIMATION_OBSERVATION
+        return BattleScreenState.UNRECOGNIZED
 
     def _click(self, point: tuple[int, int], action: str, *, content_pixels: bool) -> None:
         raw = getattr(self.runtime, "raw_landscape_capture", False) is True
@@ -203,6 +246,7 @@ class BattleSupervisor:
         allowed_action_clicks = 0
         allowed_action_clicked_at: float | None = None
         entry_confirmed = False
+        screen_state = BattleScreenState.UNRECOGNIZED
         auto_confirmed = False
         business_pending_logged = False
         battle_stable = StableObservation(required=2)
@@ -283,7 +327,8 @@ class BattleSupervisor:
                         "阶段=战斗 状态=已进入"
                     )
 
-                if meaningful_change(previous, screen):
+                moving = meaningful_change(previous, screen)
+                if moving:
                     active_at = current
                 if observation.business_progress:
                     business_at = current
@@ -304,10 +349,34 @@ class BattleSupervisor:
                     or observation.allowed_action is not None
                     or observation.pre_battle_business_visible
                 )
-                if observation.frame_valid and not recognized:
+                current_state = self._screen_state(
+                    screen, observation, entry_confirmed=entry_confirmed, recognized=recognized, moving=moving,
+                )
+                if current_state is not screen_state:
+                    if current_state is BattleScreenState.SKILL_ANIMATION_OBSERVATION:
+                        self.runtime.log(
+                            f"模式={self.label} 轮次={cycle} 阶段=战斗 "
+                            "状态=技能演示观察 依据=已确认战斗、有效相邻画面有变化、未识别已知战斗UI "
+                            "处理=只等待"
+                        )
+                    elif current_state is BattleScreenState.PARTIAL_UI:
+                        self.runtime.log(
+                            f"模式={self.label} 轮次={cycle} 阶段=战斗 "
+                            "状态=部分战斗UI可见 处理=只等待完整判据"
+                        )
+                    screen_state = current_state
+
+                # All three unconfirmed states share the existing bounded wait
+                # budget. An animation candidate neither proves progress nor
+                # resets the watchdog or authorizes input.
+                if screen_state in (
+                    BattleScreenState.UNRECOGNIZED,
+                    BattleScreenState.PARTIAL_UI,
+                    BattleScreenState.SKILL_ANIMATION_OBSERVATION,
+                ):
                     if (
                         self.config.unrecognized_motion_grace_seconds > 0
-                        and meaningful_change(previous, screen)
+                        and moving
                     ):
                         # 未识别界面且检测到画面变化时，使用独立等待预算。
                         # 记录起始时刻，用独立的「画面一直在动却一直认不出」上限收场。

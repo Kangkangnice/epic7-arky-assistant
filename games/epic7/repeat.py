@@ -36,6 +36,7 @@ from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
+    probe_partial_battle_ui,
     BattleControls,
     battle_scene_visible,
     battle_scene_visible_content,
@@ -526,6 +527,7 @@ class RepeatRunner(ModeRunnerBase):
             ),
             now=self.now,
             sleep=sleep,
+            partial_ui_probe=probe_partial_battle_ui,
         )
 
     def _state_label(self, state: RepeatState) -> str:

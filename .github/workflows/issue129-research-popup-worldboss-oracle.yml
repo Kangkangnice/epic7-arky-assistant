@@ -1,0 +1,53 @@
+name: issue129-research-popup-worldboss-oracle
+on:
+  push:
+    branches: ["research/129-popup-worldboss-oracle"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  oracle:
+    name: Actual native full guard and world boss archive oracle
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      BASE_SHA: 639699605565b3e37316d529361eac9c3b5b52f7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: research_source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 639699605565b3e37316d529361eac9c3b5b52f7
+          path: auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13.14"
+      - name: Verify exact baseline and install exact dependencies
+        run: |
+          if ((git -C auto_game_unified rev-parse HEAD) -ne $env:BASE_SHA) { throw 'Wrong baseline SHA' }
+          if ((git -C auto_game_unified rev-parse 'HEAD^{tree}') -ne 'eed5764a69705379224aac248a6bf5f336b38d70') { throw 'Wrong baseline tree' }
+          python -m pip install --upgrade pip==26.3.1
+          python -m pip install -r auto_game_unified/requirements-dev.txt -c research_source/research/issue129/windows-lock.txt
+          python -m pip check
+      - name: Read archived fixture native pixels and record existing observer output
+        env:
+          PYTHONPATH: "${{ github.workspace }}"
+        run: |
+          New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/arky129-oracle" | Out-Null
+          python -m pip freeze --all | Out-File "$env:RUNNER_TEMP/arky129-oracle/dependencies.txt" -Encoding utf8
+          python research_source/research/issue129/PR171_baseline_popup_worldboss_oracle.py "$env:RUNNER_TEMP/arky129-oracle/baseline-oracle.json"
+          python -c "import json,sys; data=json.load(open(sys.argv[1],encoding='utf-8')); assert data['baseline']=='639699605565b3e37316d529361eac9c3b5b52f7'; assert len(data['popup'])==68 and len(data['worldboss'])==68; print('136 exact records') " "$env:RUNNER_TEMP/arky129-oracle/baseline-oracle.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue129-popup-worldboss-oracle
+          path: |
+            ${{ runner.temp }}/arky129-oracle/baseline-oracle.json
+            ${{ runner.temp }}/arky129-oracle/dependencies.txt
+          if-no-files-found: error
+          retention-days: 14

@@ -18,7 +18,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from auto_game_unified.core.frame_geometry import render_view
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import find_template
 from auto_game_unified.core.visual_evidence import EvidenceState, EvidenceTruth
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
@@ -51,7 +51,9 @@ def load(name: str) -> np.ndarray:
 
     data = (FIXTURES / f"{name}.png").read_bytes()
     bgr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)[:1132, :1982]
+    frame = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 @pytest.fixture(scope="module")
@@ -159,9 +161,9 @@ def test_penguin_reuses_the_sanctuary_forest_title_evidence(templates):
         "forest_title"
     )
     assert sanctuary_atom is SANCTUARY_FOREST_TITLE
-    assert penguin_atom.region == sanctuary_atom.region
+    assert penguin_atom.region == frame_geometry.ContentSearchRegion.from_legacy(sanctuary_atom.region).rect
     assert penguin_atom.threshold == sanctuary_atom.threshold
-    assert penguin_atom.reference_size == sanctuary_atom.reference_size
+    assert penguin_atom.reference_size == frame_geometry.RENDER_SIZE
     assert penguin_atom.visual_kind is sanctuary_atom.visual_kind
     assert penguin_atom.ocr_literal == "精灵之森"
     assert penguin_atom.text_fallback is False
@@ -183,7 +185,7 @@ def test_other_prices_are_not_a_buy_target(templates):
         load("negative_other_prices"),
         templates.nest_buy_button,
         0.80,
-        region=(100, 790, 1800, 130),
+        region=(100, 738, 1800, 130),
     )
     assert match is not None
     assert match.center[0] < 500, "购买落点必须落在第一列企鹅蛋"
@@ -214,26 +216,27 @@ def test_quantity_and_price_are_judged_as_a_pair(templates):
     )
 
 
-@pytest.mark.parametrize("content_pixels", [False, True])
-def test_max_quantity_with_unit_price_does_not_send_purchase(templates, content_pixels):
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_max_quantity_with_unit_price_does_not_send_purchase(templates, backend):
+    from auto_game_unified.core.matcher import matching_backend
     full = load("quantity_max").copy()
     initial = load("quantity_initial")
     # Keep the recorded 50/50 quantity but substitute the recorded unit price.
     x, y, w, h = templates.evidence.atom("full_price").region
     full[y:y+h, x:x+w] = initial[y:y+h, x:x+w]
-    screen = render_view(full).copy() if content_pixels else full
-    m = PenguinPurchaseStateMachine(templates, cycles=1, content_pixels=content_pixels)
-    obs = m.observation(screen)
-    assert obs.page is PenguinPage.QUANTITY
-    assert obs.quantity_is_max and not obs.price_is_expected
-    with pytest.raises(UnrecognizedScreen, match="报价与企鹅固定报价不符"):
-        m.next_action(screen)
+    m = machine(templates)
+    with matching_backend(backend):
+        obs = m.observation(full)
+        assert obs.page is PenguinPage.QUANTITY
+        assert obs.quantity_is_max and not obs.price_is_expected
+        with pytest.raises(UnrecognizedScreen, match="报价与企鹅固定报价不符"):
+            m.next_action(full)
     assert not m._buy_issued and m.total_penguins == 0
 
 
 def test_original_return_uses_only_the_altar_after_confirmed_receipt(templates):
-    m = PenguinPurchaseStateMachine(templates, cycles=1, content_pixels=True)
-    altar = render_view(load("altar_popup")).copy()
+    m = PenguinPurchaseStateMachine(templates, cycles=1)
+    altar = load("altar_popup")
     assert m.original_closeout_page(altar) is None
     m.mark_issued("buy")
     m.mark_issued("close-complete")
@@ -241,7 +244,7 @@ def test_original_return_uses_only_the_altar_after_confirmed_receipt(templates):
     m.commit("close-complete")
     assert m.original_closeout_page(altar) == PenguinPage.ALTAR.value
     for name in ("quantity_max", "complete_popup", "negative_pet_shop_purchase"):
-        assert m.original_closeout_page(render_view(load(name)).copy()) is None
+        assert m.original_closeout_page(load(name)) is None
 
 
 # ── 整轮动作顺序 ────────────────────────────────────────────────────────────
@@ -330,7 +333,7 @@ def test_every_action_declares_its_transition_contract(templates):
             continue
         assert action.source_page
         assert action.target_pages or action.in_page_evidence
-        assert 0 <= action.point[0] < 1982 and 0 <= action.point[1] < 1132
+        assert 0 <= action.point[0] < 1920 and 0 <= action.point[1] < 1080
 
 
 def test_runner_requires_the_transition_contract():
@@ -364,7 +367,7 @@ def test_runner_uses_the_requested_cycle_limit(templates):
     runtime = Runtime(
         lambda: load("altar_popup"),
         lambda *args: None,
-        dry_run=True,
+        dry_run=True, raw_landscape_capture=True, landscape_input_is_content=True,
         emit=lambda line: None,
     )
     runner = PenguinPurchaseRunner(m, runtime)
@@ -426,7 +429,7 @@ def test_strict_native_diagnostics_agree_with_migrated_page_contract(templates):
         ("quantity_max", "penguin_purchase.quantity"),
     ):
         frame = load(fixture)
-        inspection = inspect_profile(frame, profile, profile.template_root)
+        inspection = inspect_profile(frame, profile, profile.template_root, content_pixels=True)
         assert inspection.pages[page] is EvidenceState.SAFE
         assert inspection.strict_pages[page] is EvidenceState.SAFE
         for key in profile.page(page).required:
@@ -446,34 +449,24 @@ def test_unknown_completion_overlay_blocks_quantity_purchase(templates):
 
 
 def test_penguin_content_matching_preserves_all_evidence_on_archived_frames(templates):
-    from dataclasses import replace
-
     from auto_game_unified.core.matcher import matching_backend
 
     profile = templates.evidence
-    assert profile is not None and all(atom.prefer_content_view for atom in profile.atoms.values())
-    legacy = replace(templates, evidence=replace(profile, atoms={
-        k: replace(v, prefer_content_view=False) for k, v in profile.atoms.items()
-    }))
-
-    def decision(state_machine, frame):
-        try:
-            return state_machine.next_action(frame)
-        except RuntimeError as err:
-            return type(err).__name__, str(err)
-
+    assert profile is not None and all(atom.reference_size == frame_geometry.RENDER_SIZE for atom in profile.atoms.values())
+    model = machine(templates)
     backends = set()
     for path in sorted(FIXTURES.glob("*.png")):
         frame = load(path.stem)
-        if frame.shape != (1132, 1982, 3):
-            continue
+        assert frame.shape == (1080, 1920, 3)
         backend = "pc" if "_pc_" in path.name else "emulator"
         backends.add(backend)
         with matching_backend(backend):
-            before, after = machine(legacy), machine(templates)
+            report = inspect_profile(frame, profile, profile.template_root, content_pixels=True)
             for key in profile.atoms:
-                assert after._read_atom(frame, key) == before._read_atom(frame, key), (path.name, key)
-            assert decision(after, frame) == decision(before, frame), path.name
+                reading = model._read_atom(frame, key)
+                assert report.candidate_details[key][0]["status"] == reading.truth.value, (path.name, key)
+                if reading.candidate:
+                    assert report.atoms[key].center == reading.candidate.center, (path.name, key)
     assert backends == {"pc", "emulator"}
 
 
@@ -494,7 +487,7 @@ def test_0533_emulator_live_frames_are_read_by_ocr_on_both_backends(
     with matching_backend(backend):
         root = resolve_template_dir(TEMPLATES, backend)
         m = PenguinPurchaseStateMachine(
-            build_penguin_purchase_templates(root), content_pixels=True
+            build_penguin_purchase_templates(root)
         )
         assert m.observe_page(frame) is expected
         inspection = inspect_profile(
@@ -537,7 +530,7 @@ def test_0533_altar_template_anchor_click_point_matches_content_center(templates
     """按钮模板直接返回原图中心。"""
 
     frame = load("emulator_altar_0533_live_20261223")
-    m = PenguinPurchaseStateMachine(templates, content_pixels=True)
+    m = PenguinPurchaseStateMachine(templates)
     action = m.next_action(frame)
     assert action.name == "open-quantity"
     raw = m._read_atom(frame, "nest_buy_button").candidate.center
@@ -547,29 +540,26 @@ def test_0533_altar_template_anchor_click_point_matches_content_center(templates
 
 
 def test_quantity_buy_button_click_point_matches_content_center(templates):
-    from auto_game_unified.core import frame_geometry
 
-    frame = frame_geometry.render_view(load("quantity_max"))
-    m = PenguinPurchaseStateMachine(templates, content_pixels=True)
+    frame = load("quantity_max")
+    m = PenguinPurchaseStateMachine(templates)
     action = m.next_action(frame)
     assert action.name == "buy"
     raw = m._read_atom(frame, "quantity_buy_text").candidate.center
     assert action.point == raw
     assert action.content_pixels
-    archived = machine(templates).next_action(load("quantity_max"))
-    assert action.point == frame_geometry.to_render_point(archived.point)
+    assert frame_geometry.is_content_point(action.point)
 
 
 def test_0533_forest_frame_gives_an_exact_open_altar_point(templates):
     """OCR、诊断与实际输入共用同一原图中心。"""
-    from auto_game_unified.core import frame_geometry
     from auto_game_unified.games.epic7 import shared_text as st
 
     frame = load("emulator_forest_0533_live_20261223")
-    m = PenguinPurchaseStateMachine(templates, content_pixels=True)
+    m = PenguinPurchaseStateMachine(templates)
     atom = m.templates.evidence.atom("altar_button")
     ocr = st.find_exact_content_text(
-        frame, frame_geometry.ContentSearchRegion.from_legacy(atom.region), atom.ocr_literal
+        frame, frame_geometry.ContentSearchRegion(atom.region), atom.ocr_literal
     )
     assert ocr is not None
     action = m.next_action(frame)

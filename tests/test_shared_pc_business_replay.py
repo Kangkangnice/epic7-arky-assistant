@@ -261,7 +261,13 @@ def _run_replay(
         # physical pixels, as supplied by real PC and emulator backends.
         window = Mock()
         native_frames = all(stage.frame.shape == (1080, 1920, 3) for stage in stages)
-        window.capture_content.side_effect = capture if native_frames else lambda: frame_geometry.render_view(capture())
+        def capture_game():
+            frame = capture()
+            if frame.shape == (1080, 1920, 3):
+                return frame
+            return frame_geometry.render_view(frame)
+
+        window.capture_content.side_effect = capture_game
         window.capture.side_effect = AssertionError("route requested legacy backend capture")
         # The fixture assertions describe the same controls in their archival
         # coordinates; invert only at the test boundary, never inside a route.
@@ -683,14 +689,7 @@ def _replay_pet_adoption(monkeypatch, tmp_path, backend, *, raw, buy_food=False)
     assert any("收尾=已回到首页" in line for line in logs)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_penguin_purchase_default_fifty_receipt_and_closeout(
-    monkeypatch, tmp_path, backend
-):
-    _replay_penguin_purchase(monkeypatch, tmp_path, backend)
-
-
-def _replay_penguin_purchase(monkeypatch, tmp_path, backend, *, raw_landscape_capture=False):
+def _replay_penguin_purchase(monkeypatch, tmp_path, backend, *, raw_landscape_capture):
     stages = _lobby_entry(
         Stage(
             "sanctuary_home",

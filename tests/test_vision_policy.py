@@ -187,8 +187,8 @@ def test_recorded_altar_overlay_does_not_gain_native_scale_fallback():
     root = Path(__file__).resolve().parents[1]
     templates = root / "games" / "epic7" / "templates"
     fixtures = root / "tests" / "fixtures"
-    lobby = matcher.load_template(str(fixtures / "epic7_navigation/lobby.png"))[:1132, :1982]
-    frame = matcher.load_template(str(fixtures / "epic7_penguin_purchase/altar_popup.png"))[:1132, :1982]
+    lobby = matcher.load_template(str(fixtures / "epic7_penguin_purchase/lobby.png"))
+    frame = matcher.load_template(str(fixtures / "epic7_penguin_purchase/altar_popup.png"))
     profile = LobbyCalibration.load(templates).measure(lobby, foreground_is_lobby=True)
     assert profile is not None and 1.0 in profile.common_scales
     anchor = Anchor(

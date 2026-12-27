@@ -75,8 +75,9 @@ def inspect_profile(
     for key, atom in profile.atoms.items():
         report_size = frame_geometry.RENDER_SIZE if content_pixels else atom.reference_size
         report_region = atom.region
+        project_region = content_pixels and atom.reference_size != frame_geometry.RENDER_SIZE
         if atom.ocr_literal:
-            if content_pixels:
+            if project_region:
                 report_region = frame_geometry.ContentSearchRegion.from_legacy(atom.region).rect
             reading = read_literal_atom(screen, atom, content_pixels=content_pixels)
             match = reading.attempt.match
@@ -109,7 +110,7 @@ def inspect_profile(
         measurement = screen
         measurement_atom = atom
         origin = (0, 0)
-        if content_pixels:
+        if project_region:
             region = _bounded_legacy_region(atom)
             window = frame_geometry.render_roi_for_legacy_region(screen, region) if region is not None else None
             if window is None:
@@ -145,7 +146,7 @@ def inspect_profile(
                 template = visible_auto_glyph(template)
             if strict_atom:
                 reading = read_profile_atom(measurement, measurement_atom, template, template_path=relative)
-                if content_pixels:
+                if project_region:
                     reading = replace(reading, candidate=_in_reference(reading.candidate, origin), attempt=replace(
                         reading.attempt, match=_in_reference(reading.attempt.match, origin),
                         alternative=_in_reference(reading.attempt.alternative, origin),

@@ -336,8 +336,8 @@ def test_other_routes_purchase_dialog_is_not_a_pet_purchase(templates):
     )
     data = path.read_bytes()
     bgr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-    frame = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)[:1132, :1982]
-    assert machine(templates).observe_page(frame) is None
+    frame = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    assert machine(templates, content_pixels=True).observe_page(frame) is None
 
 
 def test_purchase_dialog_without_a_pending_buy_stops(templates):

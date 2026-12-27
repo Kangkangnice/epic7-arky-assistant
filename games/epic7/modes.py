@@ -512,12 +512,12 @@ def _build_pet_adoption(
 
 
 def _build_penguin_purchase(
-    template_root: Path, state: str, *, content_pixels: bool = False,
+    template_root: Path, state: str,
 ) -> PenguinPurchaseStateMachine:
     # 模板在 templates/penguin_purchase，另复用 templates/sanctuary/forest_row.png。
     # 状态机每帧重判页面，default_state 只用于加载期校验，不拨状态。
     return PenguinPurchaseStateMachine(
-        build_penguin_purchase_templates(template_root), content_pixels=content_pixels,
+        build_penguin_purchase_templates(template_root),
     )
 
 
@@ -1646,7 +1646,7 @@ MODE_SPECS = {
             if page not in (PenguinPage.UNKNOWN, PenguinPage.CURRENCY_SHORT)
         ),
         build_machine=_build_penguin_purchase,
-        build_content_machine=partial(_build_penguin_purchase, content_pixels=True),
+        build_content_machine=_build_penguin_purchase,
         original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=PenguinPurchaseRunner,
         # 一轮 = 50 只，默认 10 轮 = 500 只；次数框表达的是轮数，可调整。

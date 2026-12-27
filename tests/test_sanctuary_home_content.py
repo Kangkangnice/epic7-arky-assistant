@@ -37,8 +37,8 @@ def navigator(request):
 ], ids=lambda path: path.stem)
 def test_archived_arrival(navigator, path, monkeypatch):
     full = read_rgb_fixture(path, crop_to_reference=False)[:1132, :1982]
-    raw = frame_geometry.render_view(full).copy()
-    page = navigator.observe(full)
+    raw = full if full.shape == (1080, 1920, 3) else frame_geometry.render_view(full).copy()
+    page = navigator._observe_page(raw, content_render=raw)
     home = path.stem in {"home", "home_before_leaving", "home_from_forest", "sanctuary_home"}
     assert (page.name == "sanctuary_home") is home
     monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)

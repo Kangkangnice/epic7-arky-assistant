@@ -758,7 +758,7 @@ def test_shared_forest_geometry_keeps_template_text_and_action_evidence():
     from auto_game_unified.core.matcher import load_template, matching_backend
     from auto_game_unified.games.epic7.evidence.penguin_purchase import build_penguin_purchase_evidence
     from auto_game_unified.games.epic7.evidence.sanctuary import SANCTUARY_FOREST_ROW, SANCTUARY_FOREST_TITLE
-    from auto_game_unified.games.epic7.shared_text import read_text_backed_atom
+    from auto_game_unified.games.epic7.shared_text import read_text_backed_atom, read_text_backed_atom_content
 
     fixtures = Path(__file__).parent / "fixtures"
     cases = (
@@ -770,16 +770,18 @@ def test_shared_forest_geometry_keeps_template_text_and_action_evidence():
         ("pc", "epic7_penguin_purchase/forest_pc_live_20261205_b.png"),
     )
     penguin = build_penguin_purchase_evidence(TEMPLATE_ROOT / "penguin_purchase")
-    assert penguin.atom("sanctuary_home_row").prefer_content_view
-    assert penguin.atom("forest_title").prefer_content_view
+    from auto_game_unified.core.frame_geometry import ContentSearchRegion
+    for key, atom in (("sanctuary_home_row", SANCTUARY_FOREST_ROW), ("forest_title", SANCTUARY_FOREST_TITLE)):
+        assert penguin.atom(key).region == ContentSearchRegion.from_legacy(atom.region).rect
     for backend, name in cases:
         frame_rgb = cv2.cvtColor(imread(fixtures / name), cv2.COLOR_BGR2RGB)[:1132, :1982]
         with matching_backend(backend):
             for atom in (SANCTUARY_FOREST_ROW, SANCTUARY_FOREST_TITLE):
                 assert atom.prefer_content_view
                 template = load_template(str(TEMPLATE_ROOT / "sanctuary" / atom.template_path))
-                before = read_text_backed_atom(frame_rgb, replace(atom, prefer_content_view=False), template)
-                after = read_text_backed_atom(frame_rgb, atom, template)
+                read = read_text_backed_atom_content if frame_rgb.shape == (1080, 1920, 3) else read_text_backed_atom
+                before = read(frame_rgb, replace(atom, prefer_content_view=False), template)
+                after = read(frame_rgb, atom, template)
                 assert after == before, (name, atom.key)
 
 

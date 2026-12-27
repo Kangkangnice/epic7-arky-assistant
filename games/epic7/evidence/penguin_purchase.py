@@ -71,44 +71,44 @@ from auto_game_unified.games.epic7.evidence.sanctuary import (
     SANCTUARY_FOREST_TITLE,
 )
 
-REFERENCE_SIZE = (1982, 1132)
+REFERENCE_SIZE = (1920, 1080)
 DEFAULT_THRESHOLD = 0.80
 
 REGIONS: dict[str, tuple[int, int, int, int]] = {
     # 圣域主页右侧第一行「精灵之森」：复用收菜路线的图，只用于从导航终点进森林。
-    "sanctuary_home_row": (1650, 280, 270, 70),
+    "sanctuary_home_row": (1650, 228, 270, 70),
     # 精灵之森标题复用 SANCTUARY_FOREST_TITLE 的完整证据对象。
     # PC 同帧共享证据0.9339；独立裁图低通仅0.7966（阈0.80）。
     # 保留 forest_title 字段名，构造时整体采用共享定义。
-    "forest_title": (60, 55, 300, 95),
+    "forest_title": (60, 3, 300, 95),
     # 精灵之森右下角「成长祭坛」按钮文字。
-    "altar_button": (1380, 960, 500, 120),
+    "altar_button": (1380, 908, 500, 120),
     # 成长祭坛弹窗左上标题。
-    "altar_title": (60, 240, 260, 110),
+    "altar_title": (60, 188, 260, 110),
     # 成长祭坛弹窗左分组标签「企鹅巢穴」。
-    "nest_tab_label": (180, 340, 260, 90),
+    "nest_tab_label": (180, 288, 260, 90),
     # 第一列绿色购买按钮（红叶图标 + 102 + 购买）。区域只罩第一列，
     # 后三列 170/850/4,250 的同类按钮不在区域内。
-    "nest_buy_button": (100, 790, 400, 130),
+    "nest_buy_button": (100, 738, 400, 130),
     # 数量弹窗标题「购买商品」。
-    "quantity_title": (830, 180, 300, 110),
+    "quantity_title": (830, 128, 300, 110),
     # 数量弹窗里的物品名「企鹅巢穴」（白字，与分组标签不是同一处的字形）。
-    "nest_item_name": (930, 470, 220, 100),
+    "nest_item_name": (930, 418, 220, 100),
     # 「最多」按钮：数量不足 50/50 时的补点目标。
-    "max_button": (1260, 690, 200, 130),
+    "max_button": (1260, 638, 200, 130),
     # 「50/50」数量显示：满额状态判据。
-    "quantity_50_50": (860, 640, 220, 110),
+    "quantity_50_50": (860, 588, 220, 110),
     # 「5,100」总价：满额且报价匹配的状态判据。
-    "full_price": (950, 875, 260, 110),
+    "full_price": (950, 823, 260, 110),
     # 「102」单价：数量不足 50 时的报价证据。两颗价格锚点同区域、互斥，
     # 数量与报价必须配对，不能只认「有价格」就购买。
-    "unit_price": (950, 875, 260, 110),
+    "unit_price": (950, 823, 260, 110),
     # 数量弹窗底部绿色按钮上的「购买」两字：扣费动作的唯一落点。
-    "quantity_buy_text": (1180, 880, 180, 110),
+    "quantity_buy_text": (1180, 828, 180, 110),
     # 完成弹窗标题「企鹅成长完成！」。
-    "complete_title": (780, 250, 360, 110),
+    "complete_title": (780, 198, 360, 110),
     # 完成弹窗底部「点击关闭」：通用控件，只作点击目标。
-    "complete_close": (860, 790, 250, 110),
+    "complete_close": (860, 738, 250, 110),
 }
 
 THRESHOLDS = {key: DEFAULT_THRESHOLD for key in REGIONS}
@@ -193,7 +193,8 @@ _TEXT_FALLBACK_ATOMS = frozenset({
 
 def build_penguin_purchase_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
-        key: replace(SANCTUARY_FOREST_ROW, key=key, template_path=relative_path)
+        key: replace(SANCTUARY_FOREST_ROW, key=key, template_path=relative_path,
+                     region=REGIONS[key], reference_size=REFERENCE_SIZE, prefer_content_view=False)
         if key == "sanctuary_home_row" else AtomEvidence(
             key=key,
             template_path=relative_path,
@@ -203,13 +204,13 @@ def build_penguin_purchase_evidence(template_dir: Path) -> EvidenceProfile:
             visual_kind=_VISUAL_KINDS[key],
             text_fallback=key in _TEXT_FALLBACK_ATOMS and key not in _OCR_LITERALS,
             ocr_literal=_OCR_LITERALS.get(key, ""),
-            prefer_content_view=True,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }
     # 精灵之森标题：复用圣域的共享区域与阈值，本路线按纯文字 OCR 判读。
     atoms["forest_title"] = replace(
         SANCTUARY_FOREST_TITLE,
+        region=REGIONS["forest_title"], reference_size=REFERENCE_SIZE, prefer_content_view=False,
         key="forest_title",
         template_path=_TEMPLATE_PATHS["forest_title"],
         text_fallback=False,

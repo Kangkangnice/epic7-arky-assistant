@@ -231,7 +231,9 @@ def read_literal_atom(
     function so their truth and click center never diverge.
     """
     if content_pixels:
-        region = frame_geometry.ContentSearchRegion.from_legacy(atom.region)
+        region = (frame_geometry.ContentSearchRegion(atom.region)
+                  if atom.reference_size == frame_geometry.RENDER_SIZE
+                  else frame_geometry.ContentSearchRegion.from_legacy(atom.region))
         frame_geometry.require_content_search(screen, region)
         match, status = _find_literal_outcome(
             screen, region.rect, atom.ocr_literal, frame_geometry.RENDER_SIZE,

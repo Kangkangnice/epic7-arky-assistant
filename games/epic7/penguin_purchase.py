@@ -15,12 +15,12 @@ from typing import Optional
 
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import require_render_frame
 from auto_game_unified.core.matcher import Match, load_template
 from auto_game_unified.core.vision_session import NativeAtomReading
 from auto_game_unified.games.epic7.shared_text import (
     read_literal_atom,
     read_text_backed_atom,
-    read_text_backed_atom_content,
 )
 from auto_game_unified.core.visual_evidence import EvidenceTruth
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
@@ -231,7 +231,6 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
         templates: PenguinPurchaseTemplates | Path,
         *,
         cycles: int = DEFAULT_CYCLES,
-        content_pixels: bool = False,
     ) -> None:
         super().__init__(cycles=cycles)
         self.templates = (
@@ -241,16 +240,15 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
         )
         self.state = PenguinPage.HOME
         self._confirmed_page = ""
-        self._content_pixels = content_pixels
 
     # ---- 视觉判据 ----
 
     def _read_atom(self, screen: np.ndarray, name: str) -> NativeAtomReading:
+        require_render_frame(screen)
         atom = self.templates.evidence.atom(name)
         if atom.ocr_literal:
-            return read_literal_atom(screen, atom, content_pixels=self._content_pixels)
-        read = read_text_backed_atom_content if self._content_pixels else read_text_backed_atom
-        return read(screen, atom, getattr(self.templates, name))
+            return read_literal_atom(screen, atom, content_pixels=True)
+        return read_text_backed_atom(screen, atom, getattr(self.templates, name))
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         return self._read_atom(screen, name).candidate
@@ -273,7 +271,7 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
 
     def original_closeout_page(self, screen: np.ndarray) -> str | None:
         """Identify the altar after the route has confirmed the purchase receipt."""
-        if not self._content_pixels or self.completed_cycles < 1:
+        if self.completed_cycles < 1:
             return None
         if self.observe_page(screen) is PenguinPage.ALTAR:
             return PenguinPage.ALTAR.value
@@ -315,7 +313,7 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
         return RouteAction(
             name=name,
             point=match.center,
-            content_pixels=self._content_pixels,
+            content_pixels=True,
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,

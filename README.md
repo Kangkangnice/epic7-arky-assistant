@@ -14,7 +14,9 @@
 ![QQ 交流群 173919378](https://img.shields.io/badge/QQ%20群-173919378-blue)
 [![GitHub Stars](https://img.shields.io/github/stars/Kangkangnice/epic7-arky-assistant?style=social)](https://github.com/Kangkangnice/epic7-arky-assistant/stargazers)
 
-**[下载最新版免安装包 · Windows x64](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)**　·　[快速开始](#快速开始)　·　[界面预览](#界面预览)　·　[PC 端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/RJSywG3M0iL9UVkFf8HcOSiKn0f)　·　[模拟器端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/AqF9wl2LZieKePkaIJBcWClWnSc)
+**下载最新版免安装包（Windows x64）：** [GitHub](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)　·　[CNB 国内镜像](https://cnb.cool/Kangkangnice/epic7-arky-assistant/-/releases)
+
+[快速开始](#快速开始)　·　[界面预览](#界面预览)　·　[PC 端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/RJSywG3M0iL9UVkFf8HcOSiKn0f)　·　[模拟器端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/AqF9wl2LZieKePkaIJBcWClWnSc)
 
 </div>
 

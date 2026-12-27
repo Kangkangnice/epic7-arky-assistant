@@ -1403,8 +1403,8 @@ class QtDesktopWindow(FluentWindow):
         project_layout.addWidget(self._about_links(project, (
             ("GitHub 开源项目", ""),
             ("版本发布与下载", "/releases"),
-            ("使用手册", "/blob/main/docs/USER_GUIDE.md"),
-            ("故障排查", "/blob/main/docs/TROUBLESHOOTING.md"),
+            ("PC 端使用手册", "https://hcnjvsxvem97.feishu.cn/wiki/RJSywG3M0iL9UVkFf8HcOSiKn0f"),
+            ("模拟器端使用手册", "https://hcnjvsxvem97.feishu.cn/wiki/AqF9wl2LZieKePkaIJBcWClWnSc"),
             ("QQ 通知配置教程", "/blob/main/docs/QQ_NOTIFICATION.md"),
         )))
         project_layout.addWidget(_panel_title("开源与声明", project))
@@ -1415,6 +1415,12 @@ class QtDesktopWindow(FluentWindow):
         )
         license_note.setWordWrap(True)
         project_layout.addWidget(license_note)
+        telemetry_note = BodyLabel(
+            "为持续改进亚卡助手，我们会匿名统计任务使用情况、运行结果及环境类型，不收集游戏账号或个人身份信息。当前仅供维护者测试，默认关闭。",
+            project,
+        )
+        telemetry_note.setWordWrap(True)
+        project_layout.addWidget(telemetry_note)
         project_layout.addWidget(self._about_links(project, (
             ("开源协议", "/blob/main/LICENSE"),
             ("素材声明", "/blob/main/NOTICE.md"),
@@ -1438,7 +1444,9 @@ class QtDesktopWindow(FluentWindow):
     def _about_links(parent: QWidget, links: tuple[tuple[str, str], ...]) -> CaptionLabel:
         repo = "https://github.com/Kangkangnice/epic7-arky-assistant"
         label = CaptionLabel("　".join(
-            f'<a style="color:#a6d9ff" href="{repo}{path}">{title}</a>' for title, path in links
+            f'<a style="color:#a6d9ff" href="{path if path.startswith("https://") else repo + path}">'
+            f'{title}</a>'
+            for title, path in links
         ), parent)
         label.setWordWrap(True)
         label.setOpenExternalLinks(True)

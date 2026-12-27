@@ -54,14 +54,15 @@ def fitted_rect(monitor: Rect) -> Rect:
 
 
 def can_convert_window(state: WindowState) -> bool:
-    """Require a measured decorated-frame limit on either monitor axis."""
+    """Require at least one measured saturated monitor axis; the other may be clamped smaller."""
     outer_w, outer_h = state.outer.size
     client_w, client_h = state.client.size
     if not (
         state.has_caption and not state.style & WS_POPUP
         and state.monitor.covers(fitted_rect(state.monitor))
         and state.monitor.covers(state.outer) and state.outer.covers(state.client)
-        and 0 < client_w <= outer_w and 0 < client_h <= outer_h
+        and 0 < client_w <= min(outer_w, RENDER_SIZE[0])
+        and 0 < client_h <= min(outer_h, RENDER_SIZE[1])
         and state.client.size != RENDER_SIZE
     ):
         return False
@@ -71,10 +72,11 @@ def can_convert_window(state: WindowState) -> bool:
     )
     limited = tuple(min(needed, available)
                     for needed, available in zip(requested, state.monitor.size, strict=True))
-    return state.outer.size == limited and any(
-        needed > available and client < native
-        for needed, available, client, native
-        in zip(requested, state.monitor.size, state.client.size, RENDER_SIZE, strict=True)
+    return all(actual <= limit for actual, limit in zip(state.outer.size, limited, strict=True)) and any(
+        actual == available and needed > available and client < native
+        for actual, needed, available, client, native in zip(
+            state.outer.size, requested, state.monitor.size, state.client.size, RENDER_SIZE, strict=True
+        )
     )
 
 

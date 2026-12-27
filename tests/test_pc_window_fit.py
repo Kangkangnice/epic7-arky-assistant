@@ -31,8 +31,15 @@ def state(*, style=0x16CF0000, outer=_DISPLAY, client=_CLIENT, monitor=_DISPLAY)
      Rect(0, 0, 2560, 1080), True),
     (Rect(0, 0, 1938, 1127), Rect(9, 38, 1920, 1080),
      Rect(0, 0, 2560, 1440), False),
-    # A short or displaced window is not evidence that the display clamps its frame.
+    # One saturated axis still proves a frame limit when the game caps the other axis.
     (Rect(0, 0, 1920, 1100), Rect(9, 38, 1902, 1053),
+     Rect(0, 0, 1920, 1200), True),
+    (Rect(0, 0, 1920, 1080), Rect(9, 38, 1902, 1033),
+     Rect(0, 0, 1920, 1200), True),
+    # Neither axis saturated, oversized client, or displaced window cannot qualify.
+    (Rect(0, 0, 1900, 1080), Rect(9, 38, 1882, 1033),
+     Rect(0, 0, 1920, 1200), False),
+    (Rect(0, 0, 1920, 1150), Rect(9, 38, 1902, 1103),
      Rect(0, 0, 1920, 1200), False),
     (Rect(-1, 0, 1920, 1127), Rect(8, 38, 1902, 1080),
      Rect(0, 0, 1920, 1200), False),
@@ -466,11 +473,14 @@ def test_worker_preserves_approved_binding_for_an_ordinary_window(managed_window
     game._user32.PostMessageW.assert_not_called()
 
 
-@pytest.mark.parametrize("monitor", [
-    Rect(-1920, 120, 1920, 1200),
-    Rect(-2560, 120, 2560, 1080),
+@pytest.mark.parametrize("monitor,decorated_height_limit", [
+    (Rect(-1920, 120, 1920, 1200), None),
+    (Rect(-2560, 120, 2560, 1080), None),
+    (Rect(0, 0, 1920, 1200), 1080),
 ])
-def test_single_axis_fit_preflight_runtime_refresh_and_restoration(managed_window, monkeypatch, monitor):
+def test_single_axis_fit_preflight_runtime_refresh_and_restoration(
+    managed_window, monkeypatch, monitor, decorated_height_limit,
+):
     from dataclasses import replace
 
     from auto_game_unified.desktop.preflight import run_preflight
@@ -479,6 +489,17 @@ def test_single_axis_fit_preflight_runtime_refresh_and_restoration(managed_windo
     binding = replace(game._binding(123), monitor=monitor)
     monkeypatch.setattr(game, "_binding", lambda _: binding)
     target = fitted_rect(monitor)
+    if decorated_height_limit is not None:
+        window.outer = Rect(187, 68, 1216, 721)
+        original_move = game._user32.SetWindowPos.side_effect
+
+        def limit_decorated_height(hwnd, stack, x, y, w, h, flags):
+            if window.style & 0x00C00000:
+                h = min(h, decorated_height_limit)
+            return original_move(hwnd, stack, x, y, w, h, flags)
+
+        game._user32.SetWindowPos.side_effect = limit_decorated_height
+        assert game._rect(123).size == (1198, 674)
 
     # First calibrate the physical 1920x1080 canvas, then force the existing
     # stale-canvas redraw path before permitting runtime use.

@@ -1,3 +1,10 @@
+---
+topic: cnb-release-mirror
+when: 维护者准备同步 GitHub 正式发行包至 CNB 或排查镜像同步故障时
+last_verified: 2026-12-27
+review_when: CNB 计费或 API、发布权限、工作流触发方式、发行附件命名或验证边界变化
+---
+
 # CNB 国内安装包镜像（维护者流程）
 
 ## 范围

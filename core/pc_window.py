@@ -12,6 +12,7 @@ from contextlib import contextmanager, nullcontext
 import weakref
 from dataclasses import dataclass, replace
 from time import perf_counter, sleep
+from threading import local
 from typing import Callable
 from uuid import uuid4
 
@@ -40,6 +41,7 @@ from .pc_window_recovery import WindowApproval, WindowSession, current_session
 
 
 RENDER_SIZE = frame_geometry.RENDER_SIZE
+_PHYSICAL_DPI_SCOPE = local()
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _TOKEN_QUERY = 0x0008
 _TOKEN_ELEVATION = 20
@@ -357,7 +359,8 @@ class Epic7PcWindow:
         """Record only window properties, without changing or capturing the candidate."""
         try:
             rect = wintypes.RECT()
-            has_rect = bool(self._user32.GetClientRect(hwnd, ctypes.byref(rect)))
+            with self._physical_pixels():
+                has_rect = bool(self._user32.GetClientRect(hwnd, ctypes.byref(rect)))
             buf = ctypes.create_unicode_buffer(256)
             has_class = bool(self._user32.GetClassNameW(hwnd, buf, len(buf)))
             note("pc_window_properties", candidate=candidate, window_class=buf.value if has_class else None,
@@ -378,32 +381,34 @@ class Epic7PcWindow:
         """
         if hwnd is None:
             hwnd = self._find_window()
-        client = wintypes.RECT()
-        if not self._user32.GetClientRect(hwnd, ctypes.byref(client)):
-            if require_projection:
-                raise SceneEvidenceUnconfirmed("无法读取原 PC 窗口客户区")
-            raise RuntimeError("无法读取 Epic Seven PC 窗口客户区")
-        point = wintypes.POINT(client.left, client.top)
-        projected = self._user32.ClientToScreen(hwnd, ctypes.byref(point))
-        if require_projection and not projected:
-            raise SceneEvidenceUnconfirmed("无法换算原 PC 窗口客户区的屏幕原点")
-        return WindowRect(
-            point.x,
-            point.y,
-            client.right - client.left,
-            client.bottom - client.top,
-        )
+        with self._physical_pixels():
+            client = wintypes.RECT()
+            if not self._user32.GetClientRect(hwnd, ctypes.byref(client)):
+                if require_projection:
+                    raise SceneEvidenceUnconfirmed("无法读取原 PC 窗口客户区")
+                raise RuntimeError("无法读取 Epic Seven PC 窗口客户区")
+            point = wintypes.POINT(client.left, client.top)
+            projected = self._user32.ClientToScreen(hwnd, ctypes.byref(point))
+            if require_projection and not projected:
+                raise SceneEvidenceUnconfirmed("无法换算原 PC 窗口客户区的屏幕原点")
+            return WindowRect(
+                point.x,
+                point.y,
+                client.right - client.left,
+                client.bottom - client.top,
+            )
 
     def _outer_rect(self, hwnd) -> WindowRect:
-        rect = wintypes.RECT()
-        if not self._user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-            raise RuntimeError("无法读取 Epic Seven PC 窗口外框")
-        return WindowRect(
-            rect.left,
-            rect.top,
-            rect.right - rect.left,
-            rect.bottom - rect.top,
-        )
+        with self._physical_pixels():
+            rect = wintypes.RECT()
+            if not self._user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                raise RuntimeError("无法读取 Epic Seven PC 窗口外框")
+            return WindowRect(
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+            )
 
     def activate(self):
         # Windows 前台授权可能失败；有界重试耗尽才报错。
@@ -455,17 +460,26 @@ class Epic7PcWindow:
         raise RuntimeError("PC 游戏窗口处于最小化状态，且自动还原未生效")
 
     @contextmanager
-    def _physical_pixels(self) -> Iterator[None]:
+    def _physical_pixels(self, failure_message: str = "无法确认 PC 窗口的物理像素") -> Iterator[None]:
+        # All PC geometry scopes share one physical context on the calling thread.
+        # A nested read must not reset the outer context before capture or input completes.
+        if getattr(_PHYSICAL_DPI_SCOPE, "active", False):
+            yield
+            return
         dpi = self._user32.SetThreadDpiAwarenessContext
         dpi.argtypes = [ctypes.c_void_p]
         dpi.restype = ctypes.c_void_p
         previous = dpi(ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2
         if not previous:
-            raise RuntimeError("无法确认 PC 窗口的物理像素")
+            raise RuntimeError(failure_message)
+        _PHYSICAL_DPI_SCOPE.active = True
         try:
             yield
         finally:
-            dpi(previous)
+            try:
+                dpi(previous)
+            finally:
+                _PHYSICAL_DPI_SCOPE.active = False
 
     def _style(self, hwnd: int, index: int) -> int:
         ctypes.set_last_error(0)
@@ -807,9 +821,10 @@ class Epic7PcWindow:
         self._assert_task_binding(hwnd)
         self._ensure_input_allowed(hwnd)
         if session is None:
-            self._check_display_mode(hwnd)
-            self._restore_if_minimized(hwnd)
-            return self._calibrate_windowed(hwnd)
+            with self._physical_pixels():
+                self._check_display_mode(hwnd)
+                self._restore_if_minimized(hwnd)
+                return self._calibrate_windowed(hwnd)
         with self._physical_pixels():
             record = session.read()
             if record is not None and record.phase == "ready":
@@ -1290,13 +1305,7 @@ class Epic7PcWindow:
 
     def _capture_foreground(self) -> np.ndarray:
         """Capture physical screen pixels inside the visible client rectangle."""
-        dpi_context = self._user32.SetThreadDpiAwarenessContext
-        dpi_context.argtypes = [ctypes.c_void_p]
-        dpi_context.restype = ctypes.c_void_p
-        previous = dpi_context(ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2
-        if not previous:
-            raise RuntimeError("前台截图无法获取物理像素坐标")
-        try:
+        with self._physical_pixels("前台截图无法获取物理像素坐标"):
             hwnd = self.activate()
             rect = self._validated_rect(hwnd)
             box = (rect.left, rect.top, rect.left + rect.width, rect.top + rect.height)
@@ -1313,8 +1322,6 @@ class Epic7PcWindow:
                 self._assert_content_target(target)
                 self._bound_content.record_source(target, captured_at, rgb)
             return rgb
-        finally:
-            dpi_context(previous)
 
     def _check_visible_client(self, hwnd: int, box: tuple[int, int, int, int]) -> None:
         if self._user32.GetForegroundWindow() != hwnd:
@@ -1407,45 +1414,38 @@ class Epic7PcWindow:
     def _read_client_wgc(self, hwnd: int) -> tuple[np.ndarray, WgcSession] | None:
         # 所有 PC 路线共用 WGC。capture_part 仅在性能采集上下文内记录耗时，
         # 不改变窗口身份、帧有效性、等待或重试判据。
-        dpi = self._user32.SetThreadDpiAwarenessContext
-        dpi.argtypes = [ctypes.c_void_p]
-        dpi.restype = ctypes.c_void_p
-        previous = dpi(ctypes.c_void_p(-4))
-        if not previous:
-            raise RuntimeError("WGC 无法获取物理像素坐标")
-        try:
-            if self._wgc is None or self._wgc.hwnd != hwnd:
-                with capture_part("wgc_start"):
-                    if self._wgc is not None or self._wgc_cleanup is not None:
-                        self.close()
-                    session = self._start_wgc(hwnd)
-            else:
-                session = self._wgc
-            with capture_part("wgc_validate"):
-                bounds, rect = self._wgc_bounds(hwnd), self._validated_rect(hwnd)
-            with capture_part("wgc_wait"):
-                frame = session.read_after(-1, 0.45)
-            with capture_part("wgc_validate"):
-                if self._wgc is not session or not session.active:
-                    self._last_capture_reason = "SESSION_LOST"
-                    return None
-                if self._wgc_bounds(hwnd) != bounds or self._rect(hwnd) != rect:
-                    self._last_capture_reason = "WINDOW_MOVED"
-                    return None
-            with capture_part("wgc_convert"):
-                rgb = client_rgb(frame.bgra, bounds, (rect.left, rect.top), RENDER_SIZE)
-                if is_invalid_rgb(rgb):
-                    self._last_capture_reason = "BLACK_OR_INVALID_FRAME"
-                    return None
-                return rgb, session
-        except WgcCaptureError as error:
-            if str(error) != "NO_NEW_FRAME":
-                self.close()
-                raise
-            self._last_capture_reason = "NO_NEW_FRAME"
-            return None
-        finally:
-            dpi(previous)
+        with self._physical_pixels("WGC 无法获取物理像素坐标"):
+            try:
+                if self._wgc is None or self._wgc.hwnd != hwnd:
+                    with capture_part("wgc_start"):
+                        if self._wgc is not None or self._wgc_cleanup is not None:
+                            self.close()
+                        session = self._start_wgc(hwnd)
+                else:
+                    session = self._wgc
+                with capture_part("wgc_validate"):
+                    bounds, rect = self._wgc_bounds(hwnd), self._validated_rect(hwnd)
+                with capture_part("wgc_wait"):
+                    frame = session.read_after(-1, 0.45)
+                with capture_part("wgc_validate"):
+                    if self._wgc is not session or not session.active:
+                        self._last_capture_reason = "SESSION_LOST"
+                        return None
+                    if self._wgc_bounds(hwnd) != bounds or self._rect(hwnd) != rect:
+                        self._last_capture_reason = "WINDOW_MOVED"
+                        return None
+                with capture_part("wgc_convert"):
+                    rgb = client_rgb(frame.bgra, bounds, (rect.left, rect.top), RENDER_SIZE)
+                    if is_invalid_rgb(rgb):
+                        self._last_capture_reason = "BLACK_OR_INVALID_FRAME"
+                        return None
+                    return rgb, session
+            except WgcCaptureError as error:
+                if str(error) != "NO_NEW_FRAME":
+                    self.close()
+                    raise
+                self._last_capture_reason = "NO_NEW_FRAME"
+                return None
 
     def _drag_background(
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int, *,
@@ -1564,12 +1564,13 @@ class Epic7PcWindow:
             )
 
     def _virtual_desktop(self) -> WindowRect:
-        metric = self._user32.GetSystemMetrics
-        rect = WindowRect(metric(_SM_XVIRTUALSCREEN), metric(_SM_YVIRTUALSCREEN),
-                          metric(_SM_CXVIRTUALSCREEN), metric(_SM_CYVIRTUALSCREEN))
-        if rect.width <= 1 or rect.height <= 1:
-            raise SceneEvidenceUnconfirmed("无法确认虚拟桌面范围")
-        return rect
+        with self._physical_pixels():
+            metric = self._user32.GetSystemMetrics
+            rect = WindowRect(metric(_SM_XVIRTUALSCREEN), metric(_SM_YVIRTUALSCREEN),
+                              metric(_SM_CXVIRTUALSCREEN), metric(_SM_CYVIRTUALSCREEN))
+            if rect.width <= 1 or rect.height <= 1:
+                raise SceneEvidenceUnconfirmed("无法确认虚拟桌面范围")
+            return rect
 
     @staticmethod
     def _desktop_move(point: tuple[int, int], desktop: WindowRect) -> _MouseInput:

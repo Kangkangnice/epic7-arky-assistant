@@ -23,18 +23,17 @@ from .common import (
 from .pre_battle import (
     QUICK_BUTTON_THRESHOLD,
     QUICK_SWITCH_THRESHOLD,
-    REGION as PRE_BATTLE_REGION,
     classify_pre_battle_evidence,
     PreBattleEvidenceState,
 )
 
 
-REFERENCE_SIZE = (1982, 1132)
-RANK_PROMOTION_ARROW_REGION = (850, 760, 280, 170)
-RANK_PROMOTION_CONFIRM_REGION = (700, 930, 520, 202)
-FREE_REFRESH_TITLE_REGION = (700, 300, 550, 160)
-FREE_REFRESH_OFFER_REGION = (850, 700, 350, 180)
-FREE_REFRESH_CONFIRM_REGION = (1050, 700, 400, 180)
+REFERENCE_SIZE = frame_geometry.RENDER_SIZE
+RANK_PROMOTION_ARROW_REGION = (850, 708, 280, 170)
+RANK_PROMOTION_CONFIRM_REGION = (700, 878, 520, 202)
+FREE_REFRESH_TITLE_REGION = (700, 248, 550, 160)
+FREE_REFRESH_OFFER_REGION = (850, 648, 350, 180)
+FREE_REFRESH_CONFIRM_REGION = (1050, 648, 400, 180)
 
 # 通用结算确认条不排他（竞技场 1.0000、远征 0.9448），须联合竞技场内容锚点。
 # 积分标题在基准夹具可用，但五张实机结果帧原样仅 0.3815~0.3899（阈 0.80）。
@@ -44,8 +43,8 @@ FREE_REFRESH_CONFIRM_REGION = (1050, 700, 400, 180)
 # 全库反例最高 0.3828（远征结算）。两横幅门槛均为 0.80。
 # 固定回归帧：tests/fixtures/epic7_arena/result.png、result_defeat_live_20260925.png；
 # 轮换诊断目录不是回归依赖。
-ARENA_RESULT_RATING_REGION = (922, 657, 73, 41)
-ARENA_RESULT_BANNER_REGION = (683, 378, 558, 83)
+ARENA_RESULT_RATING_REGION = (922, 605, 73, 41)
+ARENA_RESULT_BANNER_REGION = (683, 326, 558, 83)
 ARENA_RESULT_VICTORY_REGION = ARENA_RESULT_BANNER_REGION
 ARENA_RESULT_DEFEAT_REGION = ARENA_RESULT_BANNER_REGION
 
@@ -56,14 +55,14 @@ ARENA_RESULT_DEFEAT_REGION = ARENA_RESULT_BANNER_REGION
 #     胜/负横幅只做战绩；棕色「战斗结果」键永不点击。
 #   * 次数用尽购买弹窗：标题专有（全库反例 ≤0.3067）；「取消」是通用文字
 #     （宠物领养/商店刷新/迷宫都能 1.0000）⇒ 必须与标题组成双锚点。
-ARENA_QUICK_RESULT_CONFIRM_REGION = (900, 930, 450, 160)
-ARENA_QUICK_RESULT_VICTORY_REGION = (500, 180, 960, 240)
-ARENA_QUICK_RESULT_DEFEAT_REGION = (700, 220, 520, 170)
-ARENA_QUICK_COUNT_TITLE_REGION = (700, 230, 520, 110)
-ARENA_QUICK_COUNT_CANCEL_REGION = (500, 740, 450, 150)
+ARENA_QUICK_RESULT_CONFIRM_REGION = (900, 878, 450, 160)
+ARENA_QUICK_RESULT_VICTORY_REGION = (500, 128, 960, 240)
+ARENA_QUICK_RESULT_DEFEAT_REGION = (700, 168, 520, 170)
+ARENA_QUICK_COUNT_TITLE_REGION = (700, 178, 520, 110)
+ARENA_QUICK_COUNT_CANCEL_REGION = (500, 688, 450, 150)
 # 右侧闪电入口与「+」角标共用同一搜索区。正常队伍页（次数可用）暗闪电 1.0000、
 # 带「+」0.7149；次数用尽页正好反过来（0.7236 / 1.0000）⇒ 阈值 0.90 双向可分。
-ARENA_QUICK_SWITCH_REGION = (1330, 960, 200, 150)
+ARENA_QUICK_SWITCH_REGION = (1330, 908, 200, 150)
 
 # 等待页内是持续动画，不以物体形状定位；以下两项必须同时成立：
 #   A 上边框：一条亮线（实测只有 ~185 灰度，不是纯白），所在行覆盖率 >= 0.90，
@@ -72,48 +71,48 @@ ARENA_QUICK_SWITCH_REGION = (1330, 960, 200, 150)
 #   B 火焰：框中下部橙黄占比 >= 0.35（两帧正例 0.66/0.75，全库反例 <= 0.03）。
 # 单用火焰不行：全库 557 张帧扫描里，大厅/剧情观看/教学跳过等画面底部也有
 # 0.38~0.45 的橙黄面积，单判据会在这些页面上误判成等待页。
-# 跨端依据：两端画布同为 1982×1132 补边口径；PC 渲染的 UI 可能整体偏大 1%~3%、
+# 跨端依据：两端横屏原图均为 1920×1080；PC 渲染的 UI 可能整体偏大 1%~3%、
 # 并带重采样模糊，故横带取 170 像素高（±3% 位移约 ±10 像素）、亮线门槛取 100。
 # 跨端标定（离线缩放 0.97~1.03、模糊 σ≤2）：正例三项为
 # 覆盖率 >= 0.97 / 邻域 <= 18 / 火焰 >= 0.66；全库仅两张等待页原图通过。
-ARENA_QUICK_WAIT_EDGE_BAND = (190, 150, 1545, 170)  # x, y, w, h
+ARENA_QUICK_WAIT_EDGE_BAND = (190, 98, 1545, 170)  # x, y, w, h
 ARENA_QUICK_WAIT_EDGE_BRIGHT = 100
 ARENA_QUICK_WAIT_EDGE_MIN_COVERAGE = 0.90
 ARENA_QUICK_WAIT_EDGE_SURROUND_MAX = 40
 ARENA_QUICK_WAIT_EDGE_SURROUND_GAP = 8
 ARENA_QUICK_WAIT_EDGE_SURROUND_SPAN = 26
-ARENA_QUICK_WAIT_FIRE_BOX = (250, 780, 1400, 175)  # x, y, w, h
+ARENA_QUICK_WAIT_FIRE_BOX = (250, 728, 1400, 175)  # x, y, w, h
 ARENA_QUICK_WAIT_FIRE_MIN_RATIO = 0.35
 ARENA_QUICK_WAIT_FIRE_HSV = ((5, 120, 120), (35, 255, 255))
 
 # 「每周」短文字的共享识别区；回执亮度仍读取完整标题区域。
-WEEKLY_REWARD_TITLE_REGION = (22, 670, 95, 60)
-WEEKLY_REWARD_READABLE_REGION = (10, 670, 220, 60)
+WEEKLY_REWARD_TITLE_REGION = (22, 618, 95, 60)
+WEEKLY_REWARD_READABLE_REGION = (10, 618, 220, 60)
 
 REGIONS = {
-    "list_ready": (700, 900, 520, 250),
-    "challenge": (700, 930, 520, 202),
-    "battle_start": (900, 930, 550, 202),
-    "auto_off": (1550, 0, 300, 220),
-    "confirm": (1500, 930, 420, 202),
-    "no_ticket": (700, 150, 700, 300),
-    "friendship_ticket_offer": (540, 470, 440, 230),
-    "ticket_purchase_button": (900, 760, 500, 260),
+    "list_ready": (700, 848, 520, 232),
+    "challenge": (700, 878, 520, 202),
+    "battle_start": (900, 878, 550, 202),
+    "auto_off": (1550, 0, 300, 168),
+    "confirm": (1500, 878, 420, 202),
+    "no_ticket": (700, 98, 700, 300),
+    "friendship_ticket_offer": (540, 418, 440, 230),
+    "ticket_purchase_button": (900, 708, 500, 260),
     # 「购买旗帜」弹窗的**双锚点**：票耗尽时路线要先把这颗弹窗关掉再回家
     # （终点必须在非浮层页上，口径见 docs/maintenance/route_finish_points.md）。
     #
     # ⚠️ 为什么非要两个锚点：单靠「取消」两个字**会串门** —— 实测
     # 迷宫「购买确认」0.9757 / 迷宫「放弃确认」0.9758 都会命中（「取消」是通用文字）。
     # 加上标题后，那两张分别掉到 0.8044 / 0.4981，**只有票耗尽这张双过线**。
-    "purchase_title": (830, 255, 350, 90),
-    "purchase_cancel": (695, 845, 215, 100),
+    "purchase_title": (830, 203, 350, 90),
+    "purchase_cancel": (695, 793, 215, 100),
     "rank_promotion_arrow": RANK_PROMOTION_ARROW_REGION,
     "rank_confirm": RANK_PROMOTION_CONFIRM_REGION,
     "refresh_title": FREE_REFRESH_TITLE_REGION,
     "refresh_free": FREE_REFRESH_OFFER_REGION,
     "refresh_confirm": FREE_REFRESH_CONFIRM_REGION,
-    "quick_battle_button": PRE_BATTLE_REGION,
-    "quick_battle_switch": PRE_BATTLE_REGION,
+    "quick_battle_button": (900, 848, 1020, 232),
+    "quick_battle_switch": (900, 848, 1020, 232),
     "result_rating": ARENA_RESULT_RATING_REGION,
     "result_victory": ARENA_RESULT_VICTORY_REGION,
     "result_defeat": ARENA_RESULT_DEFEAT_REGION,
@@ -367,37 +366,20 @@ def build_arena_evidence(template_dir: Path) -> EvidenceProfile:
     )
 
 
-# 每周奖励角标标定 bbox (275,654)-(291,670)，正常正/反帧像素数 241/0。
+# 每周奖励角标标定 bbox (275,602)-(291,618)，正常正/反帧像素数 241/0。
 # 搜索区须覆盖整枚角标并留位移余量。
-WEEKLY_REWARD_DOT_REGION = (265, 644, 45, 40)
+WEEKLY_REWARD_DOT_REGION = (265, 592, 45, 40)
 WEEKLY_REWARD_DOT_MIN_PIXELS = 60
 _WEEKLY_REWARD_DOT_HSV = ((0, 140, 140), (25, 255, 255))
 
 
 def weekly_reward_dot_pixels(
     screen: np.ndarray,
-    *,
-    reference_size: tuple[int, int] = REFERENCE_SIZE,
-    content_pixels: bool = False,
 ) -> int:
     """左侧每周对战奖励图标上的橙红像素数；0 = 已领完。"""
-    if content_pixels:
-        if reference_size != frame_geometry.REFERENCE_SIZE:
-            raise ValueError("original Arena reward ROI requires the declared reference geometry")
-        frame_geometry.require_render_frame(screen)
-        region = frame_geometry.clip_legacy_region_to_render(WEEKLY_REWARD_DOT_REGION)
-        if region is None:
-            return 0
-        reference_size = frame_geometry.RENDER_SIZE
-    else:
-        region = WEEKLY_REWARD_DOT_REGION
-    scale_x = screen.shape[1] / reference_size[0]
-    scale_y = screen.shape[0] / reference_size[1]
-    x, y, width, height = region
-    patch = screen[
-        round(y * scale_y) : round((y + height) * scale_y),
-        round(x * scale_x) : round((x + width) * scale_x),
-    ]
+    frame_geometry.require_render_frame(screen)
+    x, y, width, height = WEEKLY_REWARD_DOT_REGION
+    patch = screen[y:y + height, x:x + width]
     if patch.size == 0:
         return 0
     hsv = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
@@ -414,27 +396,11 @@ _WEEKLY_REWARD_TITLE_BRIGHT_HSV = ((0, 0, 180), (180, 60, 255))
 
 def weekly_reward_title_bright_pixels(
     screen: np.ndarray,
-    *,
-    reference_size: tuple[int, int] = REFERENCE_SIZE,
-    content_pixels: bool = False,
 ) -> int:
     """「每周对战奖励」标题里的白字像素数；整屏压暗 / 断网遮罩时为 0。"""
-    region = WEEKLY_REWARD_READABLE_REGION
-    if content_pixels:
-        if reference_size != frame_geometry.REFERENCE_SIZE:
-            raise ValueError("original Arena reward ROI requires declared reference geometry")
-        frame_geometry.require_render_frame(screen)
-        region = frame_geometry.clip_legacy_region_to_render(region)
-        if region is None:
-            return 0
-        reference_size = frame_geometry.RENDER_SIZE
-    scale_x = screen.shape[1] / reference_size[0]
-    scale_y = screen.shape[0] / reference_size[1]
-    x, y, width, height = region
-    patch = screen[
-        round(y * scale_y) : round((y + height) * scale_y),
-        round(x * scale_x) : round((x + width) * scale_x),
-    ]
+    frame_geometry.require_render_frame(screen)
+    x, y, width, height = WEEKLY_REWARD_READABLE_REGION
+    patch = screen[y:y + height, x:x + width]
     if patch.size == 0:
         return 0
     hsv = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
@@ -445,44 +411,31 @@ def weekly_reward_title_bright_pixels(
 
 def quick_wait_frame_scores(
     screen: np.ndarray,
-    *,
-    reference_size: tuple[int, int] = REFERENCE_SIZE,
-    content_pixels: bool = False,
 ) -> tuple[float, float, float]:
     """快速战斗等待页判据得分：``(上边框亮线覆盖率, 亮线邻域亮度, 框底橙黄占比)``。
 
     三个值都要过 ``ARENA_QUICK_WAIT_*`` 门槛才算等待页；与其它像素判据一样，
-    按参考尺寸等比换算，模拟器与 PC 共用同一份口径。
+    直接读取游戏原图，模拟器与 PC 共用同一份口径。
     """
-    if content_pixels:
-        if reference_size != frame_geometry.REFERENCE_SIZE:
-            raise ValueError("original Arena waiting ROI requires the declared reference geometry")
-        frame_geometry.require_render_frame(screen)
-    scale_x = 1.0 if content_pixels else screen.shape[1] / reference_size[0]
-    scale_y = 1.0 if content_pixels else screen.shape[0] / reference_size[1]
-    top = frame_geometry.LEGACY_TOP if content_pixels else 0
+    frame_geometry.require_render_frame(screen)
 
     def patch(region: tuple[int, int, int, int]) -> np.ndarray:
         x, y, width, height = region
-        return screen[
-            round(y * scale_y) - top : round((y + height) * scale_y) - top,
-            round(x * scale_x) : round((x + width) * scale_x),
-        ]
+        return screen[y:y + height, x:x + width]
 
     gray = cv2.cvtColor(screen, cv2.COLOR_RGB2GRAY)
     x, y, width, height = ARENA_QUICK_WAIT_EDGE_BAND
-    x0 = round(x * scale_x)
-    x1 = round((x + width) * scale_x)
-    band = gray[round(y * scale_y) - top : round((y + height) * scale_y) - top, x0:x1]
+    x0, x1 = x, x + width
+    band = gray[y:y + height, x0:x1]
     edge_cover = 0.0
     surround = 255.0
     if band.size:
         rows = (band > ARENA_QUICK_WAIT_EDGE_BRIGHT).mean(axis=1)
         best = int(rows.argmax())
         edge_cover = float(rows[best])
-        line_y = round(y * scale_y) - top + best
-        gap = max(1, round(ARENA_QUICK_WAIT_EDGE_SURROUND_GAP * scale_y))
-        span = max(1, round(ARENA_QUICK_WAIT_EDGE_SURROUND_SPAN * scale_y))
+        line_y = y + best
+        gap = ARENA_QUICK_WAIT_EDGE_SURROUND_GAP
+        span = ARENA_QUICK_WAIT_EDGE_SURROUND_SPAN
         above = gray[max(0, line_y - gap - span) : max(0, line_y - gap), x0:x1]
         below = gray[line_y + gap : min(gray.shape[0], line_y + gap + span), x0:x1]
         neighbours = [part.mean() for part in (above, below) if part.size]

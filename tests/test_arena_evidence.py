@@ -2,9 +2,10 @@ from pathlib import Path
 
 import cv2
 import pytest
+import numpy as np
 
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
-from auto_game_unified.core.matcher import load_template
+from auto_game_unified.core.matcher import Match, load_template
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import (
     Action,
@@ -34,9 +35,18 @@ def _screen(name: str):
     assert bgr is not None
     screen = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
     width, height = REFERENCE_SIZE
-    if screen.shape[1] >= width and screen.shape[0] >= height:
-        screen = screen[:height, :width]
+    assert screen.shape == (height, width, 3)
     return screen
+
+def _shared_original(path):
+    # 共享路线夹具后续独立迁移，本文件仅使用已核实全零额外边缘的原图像素。
+    screen = load_template(str(path))
+    if screen.shape == (1132, 1982, 3):
+        assert not np.any(screen[:52]) and not np.any(screen[:, 1920:])
+        screen = screen[52:1132, :1920].copy()
+    assert screen.shape == (1080, 1920, 3)
+    return screen
+
 
 
 def test_arena_profile_declares_existing_templates_and_current_thresholds():
@@ -45,7 +55,7 @@ def test_arena_profile_declares_existing_templates_and_current_thresholds():
     assert validate_profile(profile, TEMPLATES) == []
     assert profile.atom("list_ready").threshold == 0.88
     assert profile.atom("battle_start").threshold == 0.90
-    assert profile.atom("battle_start").region == (900, 930, 550, 202)
+    assert profile.atom("battle_start").region == (900, 878, 550, 202)
     assert profile.atom("list_ready").reference_size == REFERENCE_SIZE
 
 
@@ -65,12 +75,26 @@ def test_arena_selected_page_compares_active_and_list_button_scores():
     assert classify_arena_selected_scores(0.90, 0.95) is EvidenceState.UNKNOWN
 
 
-def test_selected_fixture_matches_runtime_and_profile_page_state():
-    screen = _screen("selected.png")
+def test_selected_fixture_matches_runtime_and_profile_page_state(monkeypatch):
+    # 真实列表须为反例；选中页正例暂无可信原图，显式替换匹配分数验证规则。
+    from auto_game_unified.games.epic7.evidence import diagnostics
+
+    screen = _screen("weekly_reward_claimed_live_20261117.png")
     profile = build_arena_evidence(TEMPLATES)
     machine = ArenaStateMachine(build_templates(TEMPLATES))
 
-    report = inspect_profile(screen, profile, TEMPLATES)
+    assert not machine.is_in_state(screen, ArenaState.SELECTED)
+    assert inspect_profile(screen, profile, TEMPLATES, content_pixels=True).pages["arena.selected"] is not EvidenceState.SAFE
+    locate = machine._locate
+    match = diagnostics.best_match_with_fallback
+    anchors = {"challenge": Match((959, 994), 1.0), "list_ready": Match((961, 996), .95)}
+    def runtime_match(frame, name):
+        return anchors[name] if name in anchors else locate(frame, name)
+    def profile_match(name, *args, **kwargs):
+        return anchors[name] if name in anchors else match(name, *args, **kwargs)
+    monkeypatch.setattr(machine, "_locate", runtime_match)
+    monkeypatch.setattr(diagnostics, "best_match_with_fallback", profile_match)
+    report = inspect_profile(screen, profile, TEMPLATES, content_pixels=True)
 
     assert machine.is_in_state(screen, ArenaState.SELECTED)
     assert report.pages["arena.selected"] is EvidenceState.SAFE
@@ -81,7 +105,7 @@ def test_quick_battle_fixture_matches_runtime_and_profile_team_state():
     profile = build_arena_evidence(TEMPLATES)
     machine = ArenaStateMachine(build_templates(TEMPLATES))
 
-    report = inspect_profile(screen, profile, TEMPLATES)
+    report = inspect_profile(screen, profile, TEMPLATES, content_pixels=True)
 
     assert machine.is_in_state(screen, ArenaState.TEAM)
     assert report.pages["arena.team"] is EvidenceState.SAFE
@@ -104,22 +128,23 @@ def _shared_pc_machine(monkeypatch, state: ArenaState) -> ArenaStateMachine:
 
 def test_shared_pc_vs_confirmation_requires_foreground_arrow_and_enabled_button(monkeypatch):
     machine = _shared_pc_machine(monkeypatch, ArenaState.BATTLE)
-    screen = _screen("arena_vs_confirm_pc_live_20261102.png")
+    # 同一生产双锚点检测器的真实晋级页。PC VS 原页缺可信原图，不能裁旧桌面伪造。
+    screen = _screen("rank_promotion_pc_live_20261103.png")
     assert machine.templates.vs_confirm is None
 
     observation = machine.observe_battle(screen, None)
     assert observation.allowed_action is not None
     name, (x, y) = observation.allowed_action
     assert name == "confirm-vs"
-    assert abs(x - 988) <= 15 and abs(y - 1041) <= 15
+    assert abs(x - 960) <= 15 and abs(y - 989) <= 15
     assert not observation.battle_visible
 
     without_arrow = screen.copy()
-    without_arrow[825:880, 973:1004] = 0
+    without_arrow[708:878, 850:1130] = 0
     gray_button = screen.copy()
-    area = gray_button[990:1095, 795:1180]
+    area = gray_button[938:1043, 795:1180]
     area[:] = cv2.cvtColor(cv2.cvtColor(area, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
-    for rejected in (without_arrow, gray_button, _screen("selected.png")):
+    for rejected in (without_arrow, gray_button, _screen("weekly_reward_claimed_live_20261117.png")):
         action = machine.observe_battle(rejected, None).allowed_action
         assert action is None or action[0] != "confirm-vs"
 
@@ -128,17 +153,17 @@ def test_shared_pc_rank_confirmation_is_used_in_transition_and_rejects_reward_ov
     machine = _shared_pc_machine(monkeypatch, ArenaState.CONFIRMING)
     screen = _screen("rank_promotion_pc_live_20261103.png")
     confirm_result = Action(
-        name="confirm-result", point=(1749, 1048),
+        name="confirm-result", point=(1749, 996), content_pixels=True,
         source_state=ArenaState.RESULT,
         target_states=(ArenaState.CONFIRMING, ArenaState.LIST),
     )
     assert machine.action_target_state(screen, confirm_result) is ArenaState.CONFIRMING
     action = machine.next_action(screen)
     assert action.name == "confirm-rank"
-    assert abs(action.point[0] - 960) <= 15 and abs(action.point[1] - 1041) <= 15
+    assert abs(action.point[0] - 960) <= 15 and abs(action.point[1] - 989) <= 15
     assert machine.action_source_visible(screen, action)
 
-    reward = load_template(str(FIXTURES.parent / "epic7_global" / "arena_rank_reward_pc_live_20261106.png"))
+    reward = _shared_original(FIXTURES.parent / "epic7_global" / "arena_rank_reward_pc_live_20261106.png")
     assert not machine.action_source_visible(reward, action)
     assert machine.observe_battle(reward, None).allowed_action is None
 
@@ -150,15 +175,16 @@ def test_shared_pc_navigation_distinguishes_rank_confirmation_and_rank_reward(mo
 
     root = resolve_template_dir(TEMPLATES, "pc")
     runtime = MagicMock()
+    runtime.raw_landscape_capture = True
     navigator = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)
     promotion = _screen("rank_promotion_pc_live_20261103.png")
-    reward = load_template(str(FIXTURES.parent / "epic7_global" / "arena_rank_reward_pc_live_20261106.png"))
+    reward = _shared_original(FIXTURES.parent / "epic7_global" / "arena_rank_reward_pc_live_20261106.png")
 
     observation = navigator.observe(promotion)
     assert observation.name == "arena_rank_promotion"
     assert navigator._dismiss_global_popup(promotion, observation)
     clicked = runtime.click.call_args.args[0]
-    assert abs(clicked[0] - 960) <= 15 and abs(clicked[1] - 1041) <= 15
+    assert abs(clicked[0] - 960) <= 15 and abs(clicked[1] - 989) <= 15
     assert navigator.observe(reward).name == "arena_rank_reward_popup"
 
 
@@ -173,14 +199,15 @@ def test_shared_pc_arena_runner_preserves_notice_with_missing_close(monkeypatch,
 
     machine = _shared_pc_machine(monkeypatch, ArenaState.LIST)
     root = resolve_template_dir(TEMPLATES, "pc")
-    reward = load_template(str(FIXTURES.parent / "epic7_global" / "arena_rank_reward_pc_live_20261106.png")).copy()
-    reward[795:905, 860:1140] = 0
+    reward = _shared_original(FIXTURES.parent / "epic7_global" / "arena_rank_reward_pc_live_20261106.png").copy()
+    reward[743:853, 860:1140] = 0
     inputs = []
-    runtime = Runtime(lambda: reward, inputs.append, emit=lambda message: None)
+    runtime = Runtime(lambda: reward, inputs.append, emit=lambda message: None,
+                      raw_landscape_capture=True, landscape_input_is_content=True)
     runtime.set_capture_guard(Epic7GlobalPopupGuard(
         load_network_reconnect_templates(root / "global"),
         arena_rank_reward_templates=load_arena_rank_reward_templates(root / "navigation"),
-    ))
+    ).handle_original)
     runner = ArenaRunner(machine, runtime, sleep=lambda seconds: pytest.fail("关闭点缺失时立即停"))
 
     with pytest.raises(SharedNoticeCloseUnconfirmed, match="升级奖励"):
@@ -193,15 +220,15 @@ def test_shared_pc_free_refresh_requires_exact_offer_and_enabled_foreground_butt
     screen = _screen("free_refresh_confirm_pc_live_20261107.png")
     confirm = machine.free_refresh_confirm(screen)
     assert confirm is not None
-    assert abs(confirm.center[0] - 1219) <= 15 and abs(confirm.center[1] - 798) <= 15
+    assert abs(confirm.center[0] - 1219) <= 15 and abs(confirm.center[1] - 746) <= 15
     assert not machine.is_in_state(screen, ArenaState.LIST)
 
     without_offer = screen.copy()
-    without_offer[766:830, 970:1105] = 0
+    without_offer[714:778, 970:1105] = 0
     gray_button = screen.copy()
-    area = gray_button[762:840, 1110:1350]
+    area = gray_button[710:788, 1110:1350]
     area[:] = cv2.cvtColor(cv2.cvtColor(area, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
-    paid_lookalike = load_template(str(FIXTURES.parent / "epic7_shop_refresh" / "refresh_confirm_live.png"))
+    paid_lookalike = _shared_original(FIXTURES.parent / "epic7_shop_refresh" / "refresh_confirm_live.png")
     for rejected in (without_offer, gray_button, paid_lookalike):
         assert machine.free_refresh_confirm(rejected) is None
     assert not machine.is_in_state(without_offer, ArenaState.LIST)
@@ -210,19 +237,23 @@ def test_shared_pc_free_refresh_requires_exact_offer_and_enabled_foreground_butt
 def test_shared_pc_free_refresh_waits_for_foreground_confirmation_and_new_list(monkeypatch):
     machine = _shared_pc_machine(monkeypatch, ArenaState.LIST)
     confirmation = _screen("free_refresh_confirm_pc_live_20261107.png")
-    ready_list = _screen("list.png")
+    source_list = _screen("weekly_reward_claimed_live_20261117.png")
+    ready_list = _screen("failed_first_opponent.png")
     # 每种画面连放三帧：等待器只认落定的帧（首帧当参照，之后要连续两帧没有变化）。
-    screens = iter((confirmation,) * 3 + (ready_list,) * 3)
+    screens = iter((confirmation,) * 4 + (ready_list,) * 6)
     clicks = []
     runner = ArenaRunner(
         machine,
-        Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
+        Runtime(lambda: next(screens), clicks.append, emit=lambda line: None,
+                raw_landscape_capture=True, landscape_input_is_content=True),
         sleep=lambda seconds: None,
     )
 
-    assert runner._wait_until_safe_list()
+    action = Action("refresh-opponents", machine._refresh_point(source_list), content_pixels=True,
+                    source_state=ArenaState.LIST, target_states=(ArenaState.LIST,))
+    assert runner._wait_until_safe_list(action, source_list=source_list)
     assert len(clicks) == 1
-    assert abs(clicks[0][0] - 1219) <= 15 and abs(clicks[0][1] - 798) <= 15
+    assert abs(clicks[0][0] - 1219) <= 15 and abs(clicks[0][1] - 746) <= 15
 
 
 def test_shared_pc_refresh_overlay_blocks_list_actions_when_ocr_unavailable(monkeypatch):
@@ -243,24 +274,29 @@ def test_refresh_title_blocks_background_without_authorized_confirmation(backend
     machine = ArenaStateMachine(build_templates(root), initial_state=ArenaState.LIST)
     machine.opponent_source = "npc"
     overlay = _screen("free_refresh_confirm_pc_live_20261107.png")
-    ready = _screen("list.png")
+    ready = _screen("weekly_reward_claimed_live_20261117.png")
     # Deliberately remove authorization, not the historical overlay pixels.
     monkeypatch.setattr(machine, "free_refresh_confirm", lambda _screen: None)
     assert not machine.is_in_state(overlay, ArenaState.LIST)
     assert not machine.action_source_visible(
-        overlay, Action("refresh-opponents", (1344, 225))
+        overlay, Action("refresh-opponents", (1344, 173), content_pixels=True)
     )
     with pytest.raises(RuntimeError, match="更新交战对手"):
         machine.next_action(overlay)
     assert machine.is_in_state(ready, ArenaState.LIST)
 
-    # 同上：三帧一种画面，遮罩页与正常列表页都要落定之后才下结论。
-    screens = iter((overlay,) * 3 + (ready,) * 3)
+    # 未获授权确认，不把原列表回落视为刷新回执。
+    import itertools
+    screens = iter(itertools.chain((overlay,) * 3, itertools.repeat(ready)))
+    now = [0.0]
     clicks = []
     runner = ArenaRunner(
         machine,
-        Runtime(lambda: next(screens), clicks.append, emit=lambda line: None),
-        sleep=lambda seconds: None,
+        Runtime(lambda: next(screens), clicks.append, emit=lambda line: None,
+                raw_landscape_capture=True, landscape_input_is_content=True),
+        sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
     )
-    assert runner._wait_until_safe_list()
+    runner.now = lambda: now[0]
+    action = Action("refresh-opponents", machine._refresh_point(ready), content_pixels=True)
+    assert not runner._wait_until_safe_list(action, source_list=ready)
     assert clicks == []

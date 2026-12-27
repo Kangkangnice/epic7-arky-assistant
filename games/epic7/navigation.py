@@ -1574,13 +1574,12 @@ class Epic7Navigator:
             return PageObservation("arena_rank_reward_popup", reward_close.score)
 
         rank_confirm = find_rank_promotion_confirm(
-            reference_source,
+            reference_render,
             self.templates.arena_rank_promotion_arrow,
             self.templates.arena_rank_confirm,
             ARENA_RANK_CONFIRM_THRESHOLD,
             shared_only=self.templates.shared_only,
-            **popup_frame,
-        )
+        ) if reference_render is not None else None
         if rank_confirm is not None:
             return PageObservation("arena_rank_promotion", rank_confirm.score)
 
@@ -1860,14 +1859,14 @@ class Epic7Navigator:
         if observation.name != "friendship_points_popup":
             if observation.name != "arena_rank_promotion":
                 return False
+            rank_frame = screen if self._raw_navigation_capture(screen) else frame_geometry.canonical_render_view(screen)
             close = find_rank_promotion_confirm(
-                screen,
+                rank_frame,
                 self.templates.arena_rank_promotion_arrow,
                 self.templates.arena_rank_confirm,
                 ARENA_RANK_CONFIRM_THRESHOLD,
                 shared_only=self.templates.shared_only,
-                **content,
-            )
+            ) if rank_frame is not None else None
             action = "确认竞技场段位提升"
         else:
             close = find_friendship_points_popup_close(
@@ -1887,7 +1886,10 @@ class Epic7Navigator:
         )
         with operation_basis(self.runtime, screen):
             raw = self._raw_navigation_capture(screen)
-            point = frame_geometry.to_render_point(close.center) if raw else close.center
+            if observation.name == "arena_rank_promotion":
+                point = close.center if raw else frame_geometry.to_legacy_point(close.center)
+            else:
+                point = frame_geometry.to_render_point(close.center) if raw else close.center
             if point is None:
                 raise RuntimeError(f"全局弹窗[{page_label(observation.name)}]关闭点落在原图之外")
             self.runtime.click(

@@ -9,7 +9,6 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import (
     Action,
@@ -30,7 +29,8 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates"
 
 def fixture(name: str) -> np.ndarray:
     image = np.asarray(Image.open(FIXTURES / f"{name}.png").convert("RGB"))
-    return image[:1132, :1982]
+    assert image.shape == (1080, 1920, 3)
+    return image
 
 
 def make_runner(
@@ -48,7 +48,8 @@ def make_runner(
     machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=state)
     return ArenaRunner(
         machine,
-        Runtime(lambda: next(screens), clicks.append, emit=logs.append),
+        Runtime(lambda: next(screens), clicks.append, emit=logs.append,
+                raw_landscape_capture=True, landscape_input_is_content=True),
         sleep=lambda seconds: None,
     )
 
@@ -68,7 +69,8 @@ def make_retry_runner(
     )
     runner = ArenaRunner(
         machine,
-        Runtime(lambda: next(screens), clicks.append, emit=logs.append),
+        Runtime(lambda: next(screens), clicks.append, emit=logs.append,
+                raw_landscape_capture=True, landscape_input_is_content=True),
         sleep=lambda seconds: None,
     )
     return runner, machine
@@ -90,7 +92,7 @@ def test_quick_wait_enters_quick_result_and_records_outcome_once():
 
 def test_quick_wait_accepts_normal_result_and_records_once():
     wait = fixture("quick_wait_live_20261209")
-    result = fixture("result")
+    result = fixture("result_victory_pc_live_20261101")
     clicks: list[tuple[int, int]] = []
     runner = make_runner([wait, wait, result, result, result], clicks=clicks)
     runner._await_quick_result()
@@ -102,7 +104,7 @@ def test_quick_wait_accepts_normal_result_and_records_once():
 
 def test_quick_wait_accepts_normal_battle_and_hands_off_once():
     wait = fixture("quick_wait_live_20261209")
-    battle = fixture("battle")
+    battle = fixture("battle_auto_dead_one_live_20260814")
     clicks: list[tuple[int, int]] = []
     runner = make_runner([wait, wait, battle, battle], clicks=clicks)
     handoffs: list[int] = []
@@ -145,7 +147,8 @@ def test_quick_wait_times_out_on_its_own_absolute_budget():
 
 def test_quick_wait_ended_on_known_page_stops_without_reclick():
     wait = fixture("quick_wait_live_20261209")
-    runner = make_runner([wait, wait, fixture("list"), fixture("list")])
+    opponents = fixture("weekly_reward_claimed_live_20261117")
+    runner = make_runner([wait, wait, opponents, opponents])
 
     with pytest.raises(RuntimeError, match="落回已知页面"):
         runner._await_quick_result()
@@ -202,7 +205,7 @@ def test_quick_entry_direct_landing_records_outcome_once_and_continues():
     """错过等待页亮帧、直接落在快速结算页：提交后主循环补记一次战绩并继续确认。"""
     team = fixture("quick_battle_selected_live_20260826")
     victory = fixture("quick_result_victory_live_20261209")
-    opponents = fixture("list")
+    opponents = fixture("weekly_reward_claimed_live_20261117")
     frames = [team] * 6 + [victory] * 24 + [opponents] * 12
     screens = iter(
         itertools.chain(frames, itertools.repeat(frames[-1], 50))
@@ -213,7 +216,8 @@ def test_quick_entry_direct_landing_records_outcome_once_and_continues():
     logs: list[str] = []
     runner = ArenaRunner(
         machine,
-        Runtime(lambda: next(screens), lambda point: None, emit=logs.append),
+        Runtime(lambda: next(screens), lambda point: None, emit=logs.append,
+                raw_landscape_capture=True, landscape_input_is_content=True),
         sleep=lambda seconds: None,
         quick_battle=True,
     )
@@ -234,13 +238,14 @@ def test_quick_entry_retries_when_click_has_no_effect():
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     runner, machine = make_retry_runner(
-        [team, team, team, wait, wait, wait], clicks=clicks, logs=logs
+        [team, team, team, team, wait, wait, wait], clicks=clicks, logs=logs
     )
     machine.quick_battle_enabled = True
     action = machine.next_action(team)
     assert action is not None and action.name == "start-quick-battle"
 
     runner._current_action = action
+    runner.runtime.capture()
     runner._execute_transition(action)
 
     assert len(clicks) >= 2
@@ -293,7 +298,7 @@ def test_run_stops_on_purchase_popup_and_only_cancels_it():
     assert len(clicks) == 1
     cancel_x, cancel_y = clicks[0]
     assert 573 <= cancel_x <= 869
-    assert 770 <= cancel_y <= 858
+    assert 718 <= cancel_y <= 806
 
 
 def test_purchase_popup_gives_no_action_and_is_raised_by_next_action():
@@ -336,11 +341,7 @@ def pc_machine(state: ArenaState = ArenaState.TEAM) -> ArenaStateMachine:
 
 
 def test_pc_shared_mapping_has_no_quick_page_false_positives():
-    """PC 暂用公共映射：现有 PC 实机帧上不得误判等待/快速结算/次数弹窗。
-
-    说明：`arena_purchase_popup_team_pc_live_20261102`（买票弹窗压住队伍页）
-    的快速开关图标会命中，但队伍分支前已有买票弹窗拦截，不会点。
-    """
+    """PC 原图实机帧不得误判等待/快速结算/次数弹窗。"""
     from auto_game_unified.core.matcher import matching_backend
 
     frames = sorted(FIXTURES.glob("*pc*.png"))
@@ -348,7 +349,16 @@ def test_pc_shared_mapping_has_no_quick_page_false_positives():
     with matching_backend("pc"):
         machine = pc_machine()
         for path in frames:
-            screen = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+            screen = np.asarray(Image.open(path).convert("RGB"))
+            if path.name in {
+                "arena_vs_confirm_pc_live_20261102.png",
+                "arena_purchase_popup_team_pc_live_20261102.png",
+                "npc_ranked_list_pc_live_20261203.png",
+            }:
+                with pytest.raises(ValueError):
+                    machine.next_action(screen)
+                continue
+            assert screen.shape == (1080, 1920, 3), path.name
             assert not machine._quick_wait_visible(screen), path.name
             assert not machine._quick_result_visible(screen), path.name
             assert not machine._quick_count_popup_visible(screen), path.name
@@ -375,7 +385,7 @@ def test_pc_shared_mapping_detects_purchase_popup_and_stays_fail_closed():
         cancel = runner._quick_count_cancel(popup)
         assert cancel is not None
         x, y = cancel.center
-        assert 573 <= x <= 869 and 770 <= y <= 858
+        assert 573 <= x <= 869 and 718 <= y <= 806
 
 
 QUICK_TARGETS = (
@@ -389,7 +399,7 @@ QUICK_TARGETS = (
 def start_quick_action() -> Action:
     return Action(
         name="start-quick-battle",
-        point=(1257, 1045),
+        point=(1257, 993), content_pixels=True,
         source_state=ArenaState.TEAM,
         target_states=QUICK_TARGETS + (ArenaState.TEAM,),
     )
@@ -413,7 +423,7 @@ def test_start_quick_battle_lands_back_on_team_when_ticket_popup_appears():
 
 def test_start_quick_battle_does_not_land_on_plain_team_page():
     """守卫：没有购买浮层的普通队伍页仍不算落点，不许把「没点动」当生效。"""
-    frame = fixture("team")
+    frame = fixture("normal_battle_ready_live_20260826")
     machine = ArenaStateMachine(
         build_templates(TEMPLATES), initial_state=ArenaState.TEAM
     )
@@ -423,87 +433,74 @@ def test_start_quick_battle_does_not_land_on_plain_team_page():
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-def test_original_arena_list_and_fast_result_keep_reference_click_points(backend, monkeypatch):
-    from auto_game_unified.core import frame_geometry
+def test_original_arena_list_and_fast_result_keep_reference_click_points(backend):
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
-    def forbid_full(*_args):
-        pytest.fail("Arena evidence must not rebuild the full old canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_full)
     machine = ArenaStateMachine(build_templates(resolve_template_dir(TEMPLATES, backend)))
-    screens = [fixture(name) for name in (
-        "list", "quick_result_victory_live_20261209", "quick_result_defeat_live_20261209",
-    )]
-    rendered = [frame_geometry.render_view(frame).copy() for frame in screens]
-    old_list, raw_list = screens[0], rendered[0]
-    for index in range(3):
-        before = machine._opponent_point(old_list, index)
-        after = machine._opponent_point(raw_list, index, content_pixels=True)
-        assert after == before
-        assert frame_geometry.to_render_point(after) is not None
-    assert machine._refresh_point(raw_list, content_pixels=True) == machine._refresh_point(old_list)
-    for archive, original in zip(screens[1:], rendered[1:], strict=True):
-        old = machine._locate(archive, "quick_result_confirm")
-        raw = machine._locate(original, "quick_result_confirm", content_pixels=True)
-        assert old is not None and raw is not None
-        assert raw.center == old.center
-        assert raw.score == pytest.approx(old.score, abs=1e-6)
+    original = fixture("weekly_reward_claimed_live_20261117")
+    # 迁移前实际生产路径核定的原图落点及结算图分数。
+    assert tuple(machine._opponent_point(original, index) for index in range(3)) == (
+        (751, 357), (751, 548), (751, 740),
+    )
+    assert machine._refresh_point(original) == (1344, 173)
+    for name in ("quick_result_victory_live_20261209", "quick_result_defeat_live_20261209"):
+        match = machine._locate(fixture(name), "quick_result_confirm")
+        assert match is not None
+        assert match.center == (1117, 955)
+        assert match.score == pytest.approx(1.0, abs=1e-6)
 
 
 @pytest.mark.parametrize(
-    "name, expected",
+    "name, expected, scores",
     [
-        ("quick_wait_live_20261209", True),
-        ("list", False),
-        ("quick_result_victory_live_20261209", False),
-        ("quick_count_purchase_popup_live_20261209", False),
+        ("quick_wait_live_20261209", True, (0.9993527508090615, 17.50029873039582, 0.6635061224489796)),
+        ("quick_wait_early_live_20261209", True, (0.9993527508090615, 17.50029873039582, 0.7497591836734694)),
+        ("weekly_reward_claimed_live_20261117", False, (0.19805825242718447, 44.744012944983815, 0.017351020408163265)),
+        ("quick_result_victory_live_20261209", False, (0.26019417475728157, 68.6294498381877, 0.006204081632653061)),
+        ("quick_count_purchase_popup_live_20261209", False, (0.1656957928802589, 41.345631067961165, 0.017057142857142858)),
     ],
 )
-def test_original_arena_quick_wait_measures_same_edge_and_fire(name, expected):
-    from auto_game_unified.core import frame_geometry
-
-    archive = fixture(name)
-    original = frame_geometry.render_view(archive).copy()
+def test_original_arena_quick_wait_measures_same_edge_and_fire(name, expected, scores):
+    original = fixture(name)
+    assert original.shape == (1080, 1920, 3)
     machine = ArenaStateMachine(build_templates(TEMPLATES))
-    assert machine._quick_wait_visible(archive) is expected
-    assert machine._quick_wait_frame_scores(original, content_pixels=True) == pytest.approx(
-        machine._quick_wait_frame_scores(archive), abs=1e-9,
-    )
+    assert machine._quick_wait_visible(original) is expected
+    assert machine._quick_wait_frame_scores(original) == pytest.approx(scores, abs=1e-9)
 
 
 @pytest.mark.parametrize(("name", "expected"), [
-    ("list", (True, True, True)),
+    ("weekly_reward_claimed_live_20261117", (True, True, True)),
     ("failed_first_opponent", (False, True, True)),
-    ("npc_ranked_list_pc_live_20261203", (True, True, True)),
+    ("npc_list", (True, True, True)),
 ])
-def test_original_arena_opponent_rows_keep_reference_pixels(name, expected, monkeypatch):
-    from auto_game_unified.core import frame_geometry
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame",
-                        lambda *_: pytest.fail("must not rebuild the old canvas"))
+def test_original_arena_opponent_rows_keep_reference_pixels(name, expected):
     machine = ArenaStateMachine(build_templates(TEMPLATES))
-    legacy = fixture(name)
-    original = frame_geometry.render_view(legacy).copy()
-    assert machine.opponent_availability(original, content_pixels=True) == expected
-    for region in machine._OPPONENT_STATUS_REGIONS:
+    original = fixture(name)
+    assert machine.opponent_availability(original) == expected
+    for region in ((600, 268, 220, 135), (600, 458, 220, 140), (600, 653, 220, 140)):
+        x, y, w, h = region
         np.testing.assert_array_equal(
-            machine._opponent_region(original, region, content_pixels=True),
-            machine._opponent_region(legacy, region, content_pixels=False),
+            machine._opponent_region(original, region),
+            original[y:y+h, x:x+w],
         )
     with pytest.raises(ValueError):
-        machine.opponent_availability(legacy, content_pixels=True)
+        machine.opponent_availability(original[:-1])
 
 
 def test_original_arena_refresh_ignores_changes_outside_the_roster():
-    from auto_game_unified.core import frame_geometry
-
     machine = ArenaStateMachine(build_templates(TEMPLATES))
-    legacy = fixture("list")
-    original = frame_geometry.render_view(legacy).copy()
+    original = fixture("weekly_reward_claimed_live_20261117")
     stale = original.copy()
     stale[:, :40] = 90
-    assert not machine._opponent_roster_changed(original, stale, content_pixels=True)
-    changed = frame_geometry.render_view(fixture("npc_ranked_list_pc_live_20261203")).copy()
-    assert machine._opponent_roster_changed(original, changed, content_pixels=True)
-    assert not machine._opponent_roster_changed(legacy, changed, content_pixels=True)
+    assert not machine._native_refresh_has_new_roster(original, stale)
+    one_portrait = original.copy()
+    one_portrait[282:394, 861:973] = 0
+    assert not machine._native_refresh_has_new_roster(original, one_portrait)
+    one_row = original.copy()
+    one_row[282:394, 861:1348] = 0
+    assert not machine._native_refresh_has_new_roster(original, one_row)
+    changed = fixture("weekly_reward_claimable_live_20261117")
+    assert not machine._native_refresh_has_new_roster(original, changed)
+    changed = fixture("failed_first_opponent")
+    assert machine._native_refresh_has_new_roster(original, changed)
+    assert not machine._native_refresh_has_new_roster(original[:-1], changed)

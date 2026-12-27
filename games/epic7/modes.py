@@ -261,12 +261,11 @@ class ModeSpec:
         return state
 
 def _build_arena(
-    template_root: Path, state: str, *, content_pixels: bool = False,
+    template_root: Path, state: str,
 ) -> ArenaStateMachine:
     return ArenaStateMachine(
         build_templates(template_root),
         initial_state=ArenaState(state),
-        content_pixels=content_pixels,
     )
 
 
@@ -781,7 +780,7 @@ MODE_SPECS = {
         # 竞技场默认10场，可按用户需要调整。
         default_cycles=10,
         build_machine=_build_arena,
-        build_content_machine=partial(_build_arena, content_pixels=True),
+        build_content_machine=_build_arena,
         runner_type=ArenaRunner,
         # 已确认接力页面直接接管；其他起点走公共导航。
         resume_probe=_resume_probe(detect_resume_point, use_navigator=True),

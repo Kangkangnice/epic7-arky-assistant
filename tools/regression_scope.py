@@ -22,7 +22,7 @@ class Scope:
 ROUTES = {
     "arena": "epic7_arena arena_runner arena_resume arena_outcome arena_quick_battle_flow "
              "quick_battle_route_integration arena_purchase_popup arena_purchase_capture_timeout "
-             "arena_evidence arena_evidence_guards arena_points arena_hero_lists arena_raw_settlement_slice",
+             "arena_evidence arena_evidence_guards arena_points arena_hero_lists arena_raw_settlement_slice arena_original_contracts",
     "expedition": "epic7_expedition expedition_runner expedition_resume expedition_evidence",
     "tower": "epic7_tower tower_resume tower_evidence epic7_tower_raw_battle",
     "repeat": "epic7_repeat repeat_runner",
@@ -95,6 +95,7 @@ FILES = {
     "tools/doc_review.py": "doc_review governance_selfcheck",
     "tools/check_evidence.py": "evidence_diagnostics",
     "tools/regression_scope.py": GATE,
+    "tests/fixtures/epic7_arena/original_expectations.json": ROUTES["arena"],
     "tests/fixtures/epic7_world_boss/original_expectations.json": ROUTES["world_boss"],
     "tests/fixtures/vision_text_mapping.json": (
         "vision_text_mapping vision_ocr pc_text_transitions "

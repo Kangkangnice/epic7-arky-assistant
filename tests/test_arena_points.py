@@ -18,13 +18,14 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
+import pytest
 from auto_game_unified.games.epic7.arena import ArenaStateMachine, build_templates
 
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_arena"
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
-REFERENCE = (1982, 1132)
+REFERENCE = (1920, 1080)
 
 HAS_OCR = importlib.util.find_spec("rapidocr_onnxruntime") is not None
 NEEDS_OCR = unittest.skipUnless(
@@ -34,7 +35,8 @@ NEEDS_OCR = unittest.skipUnless(
 
 def load_frame(name: str) -> np.ndarray:
     image = cv2.imread(str(FIXTURES / f"{name}.png"))
-    return cv2.cvtColor(image[:1132, :1982], cv2.COLOR_BGR2RGB)
+    assert image.shape == (1080, 1920, 3)
+    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
 
 def build_machine(**kwargs) -> ArenaStateMachine:
@@ -72,14 +74,14 @@ class PointsReadingTests(unittest.TestCase):
     def test_reads_the_three_rows_on_a_recorded_list(self):
         from auto_game_unified.games.epic7.arena_points import read_opponent_points
 
-        # 实测值：这一页三行依次是 积分0 / 积分102 / 积分154
-        self.assertEqual((0, 102, 154), read_opponent_points(load_frame("list")))
+        # 原图实测值：积分5 / 积分5 / 积分5
+        self.assertEqual((5, 5, 5), read_opponent_points(load_frame("weekly_reward_claimed_live_20261117")))
 
     def test_reads_three_digit_points_on_another_frame(self):
         from auto_game_unified.games.epic7.arena_points import read_opponent_points
 
-        # 同一列的另一种取值：积分50 / 积分75 / 积分998（三位数也要读全）
-        self.assertEqual((50, 75, 998), read_opponent_points(load_frame("selected")))
+        # 原图另一种取值：积分4 / 积分4 / 积分4615（多位数也要读全）
+        self.assertEqual((4, 4, 4615), read_opponent_points(load_frame("failed_first_opponent")))
 
     def test_blank_screen_reports_all_unknown_instead_of_zero(self):
         from auto_game_unified.games.epic7.arena_points import read_opponent_points
@@ -93,9 +95,9 @@ class PointsReadingTests(unittest.TestCase):
         """证伪：昵称里带「积分」字样不许被当成读数。"""
         from auto_game_unified.games.epic7 import arena_points
 
-        frame = load_frame("list").copy()
+        frame = load_frame("weekly_reward_claimed_live_20261117").copy()
         # 抹掉三行真正的积分数值，只留两行昵称文字所在的横向位置
-        for y in arena_points._ROW_BASELINES:
+        for y in arena_points._CONTENT_ROW_BASELINES:
             frame[y - 14 : y + 30, 560:820] = 0
         self.assertEqual((None, None, None), arena_points.read_opponent_points(frame))
 
@@ -110,7 +112,7 @@ class PreferenceDecisionTests(unittest.TestCase):
             "auto_game_unified.games.epic7.arena.read_opponent_points",
             return_value=(10, 900, 300),
         ):
-            action = machine.next_action(load_frame("list"))
+            action = machine.next_action(load_frame("weekly_reward_claimed_live_20261117"))
         self.assertEqual("select-opponent", action.name)
         self.assertEqual(1, machine._selected_opponent)
         self.assertIn("积分最高", action.reason)
@@ -123,7 +125,7 @@ class PreferenceDecisionTests(unittest.TestCase):
             "auto_game_unified.games.epic7.arena.read_opponent_points",
             return_value=(10, 900, 300),
         ):
-            action = machine.next_action(load_frame("list"))
+            action = machine.next_action(load_frame("weekly_reward_claimed_live_20261117"))
         self.assertEqual(0, machine._selected_opponent)
         self.assertIn("积分最低", action.reason)
 
@@ -132,7 +134,7 @@ class PreferenceDecisionTests(unittest.TestCase):
         with patch(
             "auto_game_unified.games.epic7.arena.read_opponent_points"
         ) as reader:
-            action = machine.next_action(load_frame("list"))
+            action = machine.next_action(load_frame("weekly_reward_claimed_live_20261117"))
         reader.assert_not_called()
         self.assertEqual(2, machine._selected_opponent)
         self.assertIn("未指定对手偏好", action.reason)
@@ -145,7 +147,7 @@ class PreferenceDecisionTests(unittest.TestCase):
             "auto_game_unified.games.epic7.arena.read_opponent_points",
             return_value=(None, None, None),
         ):
-            action = machine.next_action(load_frame("list"))
+            action = machine.next_action(load_frame("weekly_reward_claimed_live_20261117"))
         self.assertEqual(2, machine._selected_opponent)
         self.assertIn("对手偏好未生效", action.reason)
 
@@ -156,7 +158,7 @@ class PreferenceDecisionTests(unittest.TestCase):
             "auto_game_unified.games.epic7.arena.read_opponent_points",
             return_value=(None, 900, 300),
         ):
-            action = machine.next_action(load_frame("list"))
+            action = machine.next_action(load_frame("weekly_reward_claimed_live_20261117"))
         # 第 1 行读不出 ⇒ 不参与；第 3 行 300 比第 2 行 900 低 ⇒ 选第 3 行。
         self.assertEqual(2, machine._selected_opponent)
         self.assertIn("未参与", action.reason)
@@ -165,7 +167,7 @@ class PreferenceDecisionTests(unittest.TestCase):
         """空跑 + 正式各调一次 ``next_action``，只许 OCR 一次。"""
         machine = build_machine(choose_opponent=lambda safe: safe[0])
         machine.opponent_preference = "highest"
-        frame = load_frame("list")
+        frame = load_frame("weekly_reward_claimed_live_20261117")
         with patch(
             "auto_game_unified.games.epic7.arena.read_opponent_points",
             return_value=(10, 900, 300),
@@ -190,24 +192,21 @@ if __name__ == "__main__":
 
 @NEEDS_OCR
 def test_production_points_use_an_interior_content_view(monkeypatch):
-    from auto_game_unified.core import frame_geometry
     from auto_game_unified.games.epic7 import arena_points
 
-    real_crop = frame_geometry.crop_at_content_region
-    canonical = load_frame("list")
-    content_reads = []
+    original = load_frame("failed_first_opponent")
+    real_ocr = arena_points.run_ocr
+    calls = []
 
-    def observe_crop(frame, region):
-        result, origin = real_crop(frame, region)
-        content_reads.append(region)
-        assert origin == (560, 396)
-        assert np.array_equal(result, frame[396:836, 560:820])
-        assert np.shares_memory(result, canonical)
-        return result, origin
+    def observe_ocr(engine, crop):
+        calls.append(crop.shape)
+        assert np.array_equal(crop, cv2.resize(original[344:784, 560:820], (520, 880),
+                                              interpolation=cv2.INTER_CUBIC))
+        return real_ocr(engine, crop)
 
-    monkeypatch.setattr(frame_geometry, "crop_at_content_region", observe_crop)
-    assert arena_points.read_opponent_points(canonical) == (0, 102, 154)
-    assert content_reads == [(560, 344, 260, 440)]
+    monkeypatch.setattr(arena_points, "run_ocr", observe_ocr)
+    assert arena_points.read_opponent_points(original) == (4, 4, 4615)
+    assert calls == [(880, 520, 3)]
 
 
 @NEEDS_OCR
@@ -215,6 +214,25 @@ def test_opponent_content_geometry_does_not_mistake_npc_rows_or_rescale_archives
     from auto_game_unified.games.epic7 import arena_points
 
     npc = load_frame("npc_list")
-    reduced = cv2.resize(load_frame("selected"), (1519, 853), interpolation=cv2.INTER_AREA)
+    reduced = cv2.resize(load_frame("failed_first_opponent"), (1519, 853), interpolation=cv2.INTER_AREA)
     assert arena_points.read_opponent_points(npc) == (None, None, None)
-    assert arena_points.read_opponent_points(reduced) == (50, 75, 998)
+    with pytest.raises(ValueError):
+        arena_points.read_opponent_points(reduced)
+
+
+def test_points_parser_accepts_zero_and_multidigit_values_but_ignores_nicknames(monkeypatch):
+    from auto_game_unified.games.epic7 import arena_points
+
+    # 合成的 OCR 返回值，仅验证解析及行位置语义，不冒充实机截图。
+    def word(text, absolute_y):
+        top = (absolute_y - 344) * 2
+        return ([[0, top], [100, top], [100, top + 40], [0, top + 40]], text, 0.99)
+
+    engine = object()
+    monkeypatch.setattr(arena_points, "_ocr_engine", lambda: engine)
+    frame = load_frame("failed_first_opponent")
+    for values in ((0, 102, 154), (50, 75, 998)):
+        items = [word(f"积分{value}", y) for value, y in zip(values, (367, 559, 751), strict=True)]
+        items.extend((word("昵称积分999", 367), word("积分666", 440)))
+        monkeypatch.setattr(arena_points, "run_ocr", lambda engine, crop, items=items: (items, None))
+        assert arena_points.read_opponent_points(frame) == values

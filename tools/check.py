@@ -65,6 +65,7 @@ def bounded_behavior_tests(path: str) -> set[str]:
 
 
 TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
+    ".gitignore": ("check_gate", "governance_selfcheck", "telemetry_poc"),
     # 串跑编排层：主模块 + 桌面入口 + 圣域（它直接调用 daily_tasks 的编排）。
     "games/epic7/daily_tasks.py": (
         "daily_tasks", "desktop_worker", "sanctuary", "shared_pc_daily_combo",
@@ -140,7 +141,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     ),
     "core/runtime.py": ("runtime", "unicode_paths", "default_input_guards"),
     "core/content_target.py": ("content_target", "default_input_guards", "manual_stop_propagation"),
-    "core/pc_window.py": ("pc_window", "content_target", "default_input_guards"),
+    "core/pc_window.py": ("pc_window", "pc_window_background", "content_target", "default_input_guards", "desktop_preflight"),
     "core/window.py": ("window", "content_target", "default_input_guards"),
     "core/emulator_adb.py": ("emulator_adb", "content_target", "default_input_guards"),
     "core/emulator_discovery.py": ("emulator_discovery", "emulator_adb", "desktop_preflight"),
@@ -150,6 +151,9 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     # 测试共用的夹具读图与缓存（不是 ``test_*.py``，按 prefixes 规则映射不到）。
     "tests/fixture_images.py": ("fixture_images", "unicode_paths"),
     "tools/check.py": ("check_gate",),
+    ".github/workflows/cnb-release-mirror.yml": ("cnb_release_mirror", "cloud_scope"),
+    "tools/cnb_mirror_release.mjs": ("cnb_release_mirror", "cloud_scope"),
+    "tools/tests/cnb_mirror_release.test.mjs": ("cnb_release_mirror", "cloud_scope"),
     "tools/pr_tests.py": ("check_gate", "governance_selfcheck"),
     "tools/regression_scope.py": ("check_gate", "governance_selfcheck"),
     "tools/content_click_replay.py": ("content_click_replay",),

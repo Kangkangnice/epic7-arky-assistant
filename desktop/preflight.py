@@ -47,6 +47,7 @@ class PreflightReport:
     detection_id: str | None = None
     adb_connection: AdbConnection | None = None
     brand: str = ""
+    pc_client: str = ""
 
     @property
     def can_start(self) -> bool:

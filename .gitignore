@@ -49,3 +49,9 @@ docs/manual_review/arena/
 /last_account.json
 # 本机诊断包（用户导出的一次性排障产物，从界面写入仓库根目录）。
 /diagnostics/
+
+# Maintainer-private telemetry test queue (never checked in)
+telemetry-test/
+
+# Local release telemetry queue and random installation ID
+/telemetry/

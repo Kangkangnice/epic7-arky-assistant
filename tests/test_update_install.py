@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import zipfile
+from urllib.error import HTTPError
 
 import pytest
 
@@ -363,3 +364,191 @@ def test_update_mutex_blocks_second_process(tmp_path):
             break
         time.sleep(0.1)
     assert got is True
+
+
+# ---------------------------------------------------------------------------
+# 国内 CNB 文件镜像：独立 HTTPS 受信任边界，仍以 GitHub 元数据校验。
+# ---------------------------------------------------------------------------
+
+
+def cnb_release_url(release):
+    return (
+        f"https://cnb.cool/{u.REPO}/-/releases/download/{release.tag}/"
+        f"ArkyAssistant-v{release.version}-win-x64.zip"
+    )
+
+
+@pytest.mark.parametrize("tag", ["v0.1.3", "v0.1.3-20261227"])
+def test_cnb_is_preferred_for_exact_github_release(tmp_path, monkeypatch, tag):
+    release = u.release_from_payload(release_payload(tag, version="0.1.3"), "0.1.2")
+    calls = []
+    def mirror(url):
+        calls.append(url)
+        return io.BytesIO(b"abc")
+    monkeypatch.setattr(u, "_open_cnb", mirror)
+    monkeypatch.setattr(u, "_open", lambda _: pytest.fail("GitHub fallback is unnecessary"))
+    dest = tmp_path / "download.zip"
+    u.download(release, dest, lambda *_: None)
+    assert calls == [cnb_release_url(release)]
+    assert dest.read_bytes() == b"abc"
+
+
+@pytest.mark.parametrize("bad", [b"abd", b"ab", b"abcd", TimeoutError(), OSError("DNS failure"), HTTPError("https://cnb.cool/test", 404, "missing", {}, None)])
+def test_cnb_bad_bytes_or_connection_error_fallback(tmp_path, bad):
+    release = u.release_from_payload(release_payload(), "0.1.2")
+    urls, progress = [], []
+    def opener(url):
+        urls.append(url)
+        if url == cnb_release_url(release):
+            if isinstance(bad, Exception):
+                raise bad
+            return io.BytesIO(bad)
+        assert not dest.exists()
+        return io.BytesIO(b"abc")
+    dest = tmp_path / "download.zip"
+    u.download(release, dest, lambda n, size: progress.append((n, size)), opener=opener)
+    assert urls == [cnb_release_url(release), release.url]
+    assert (0, 3) in progress and progress[-1] == (3, 3)
+    assert dest.read_bytes() == b"abc"
+
+
+def test_cnb_partial_read_timeout_restarts_from_zero(tmp_path):
+    class BrokenStream(io.BytesIO):
+        def read1(self, _size):
+            if self.tell() == 0:
+                return self.read(1)
+            raise TimeoutError()
+    release = u.release_from_payload(release_payload(), "0.1.2")
+    dest = tmp_path / "download.zip"
+    urls, progress = [], []
+    def opener(url):
+        urls.append(url)
+        if url == cnb_release_url(release):
+            return BrokenStream(b"abc")
+        assert not dest.exists()
+        return io.BytesIO(b"abc")
+    u.download(release, dest, lambda n, size: progress.append((n, size)), opener=opener)
+    assert urls == [cnb_release_url(release), release.url]
+    assert progress == [(1, 3), (0, 3), (3, 3)]
+
+
+def test_cnb_total_timeout_falls_back(tmp_path, monkeypatch):
+    release = u.release_from_payload(release_payload(), "0.1.2")
+    values = iter([0, u.CNB_TRANSFER_SECONDS])
+    monkeypatch.setattr(u, "monotonic", lambda: next(values))
+    urls = []
+    def opener(url):
+        urls.append(url)
+        return io.BytesIO(b"abc")
+    dest = tmp_path / "download.zip"
+    u.download(release, dest, lambda *_: None, opener=opener)
+    assert urls == [cnb_release_url(release), release.url]
+    assert dest.read_bytes() == b"abc"
+
+
+def test_both_sources_must_pass_hash(tmp_path):
+    release = u.release_from_payload(release_payload(), "0.1.2")
+    dest = tmp_path / "download.zip"
+    urls = []
+    def opener(url):
+        urls.append(url)
+        return io.BytesIO(b"abd")
+    with pytest.raises(u.UpdateError, match="SHA256"):
+        u.download(release, dest, lambda *_: None, opener=opener)
+    assert urls == [cnb_release_url(release), release.url]
+    assert not dest.exists()
+
+
+def test_local_progress_failure_does_not_try_second_source(tmp_path):
+    release = u.release_from_payload(release_payload(), "0.1.2")
+    dest = tmp_path / "download.zip"
+    calls = []
+    def opener(url):
+        calls.append(url)
+        return io.BytesIO(b"abc")
+    def progress(*_):
+        raise OSError("local failure")
+    with pytest.raises(OSError, match="local failure"):
+        u.download(release, dest, progress, opener=opener)
+    assert calls == [cnb_release_url(release)]
+    assert not dest.exists()
+
+
+@pytest.mark.parametrize("url", [
+    "http://cnb.cool/file",
+    "https://cnb.cool.evil.example/file",
+    "https://evil.example/file",
+    "https://github.com/file",
+    "https://cnb.cool:81/file",
+    "https://user@asset.cnb.cool/file",
+])
+def test_cnb_rejects_redirects_outside_pinned_hosts(url):
+    from urllib.request import Request
+    with pytest.raises(u.UpdateError):
+        u._CnbRedirect().redirect_request(
+            Request("https://cnb.cool/file"), None, 302, "found", {}, url
+        )
+
+
+def test_cnb_redirect_rule_does_not_widen_github_metadata_trust():
+    from urllib.request import Request
+    for host in ("asset.cnb.cool", "cnb.cool"):
+        url = f"https://{host}/asset"
+        assert not u.trusted_url(url)
+        assert u._CnbRedirect().redirect_request(
+            Request("https://cnb.cool/file"), None, 302, "found", {}, url
+        ).full_url == url
+        with pytest.raises(u.UpdateError):
+            u._Redirect().redirect_request(
+                Request("https://github.com/file"), None, 302, "found", {}, url
+            )
+
+
+def test_cnb_fallback_on_untrusted_redirect(tmp_path):
+    release = u.release_from_payload(release_payload(), "0.1.2")
+    from urllib.request import Request
+    dest = tmp_path / "download.zip"
+    calls = []
+    def opener(url):
+        calls.append(url)
+        if url == cnb_release_url(release):
+            u._CnbRedirect().redirect_request(
+                Request(url), None, 302, "found", {}, "https://evil.example/zip"
+            )
+        return io.BytesIO(b"abc")
+    u.download(release, dest, lambda *_: None, opener=opener)
+    assert calls == [cnb_release_url(release), release.url]
+    assert dest.read_bytes() == b"abc"
+
+
+def test_release_lookup_never_uses_mirror_metadata(monkeypatch):
+    import json
+    calls = []
+    payload = release_payload()
+    payload["assets"][0]["digest"] = None
+    def opener(url):
+        calls.append(url)
+        return io.BytesIO(json.dumps(payload).encode("utf-8"))
+    monkeypatch.setattr(u, "_open", opener)
+    monkeypatch.setattr(u, "_open_cnb", lambda _: pytest.fail("CNB metadata is untrusted"))
+    with pytest.raises(u.UpdateError):
+        u.fetch_release("0.1.2")
+    assert calls == [u.API]
+
+
+def test_unsafe_release_url_cannot_generate_cnb_request(tmp_path):
+    from dataclasses import replace
+    release = u.release_from_payload(release_payload(), "0.1.2")
+    release = replace(release, url="https://evil.example/file")
+    with pytest.raises(u.UpdateError):
+        u.download(release, tmp_path / "download.zip", lambda *_: None,
+                   opener=lambda _: pytest.fail("invalid metadata must not download"))
+
+
+def test_github_lookup_failure_does_not_try_unsigned_mirror_metadata(monkeypatch):
+    def github(_):
+        raise TimeoutError()
+    monkeypatch.setattr(u, "_open", github)
+    monkeypatch.setattr(u, "_open_cnb", lambda _: pytest.fail("mirror metadata is untrusted"))
+    with pytest.raises(TimeoutError):
+        u.fetch_release("0.1.2")

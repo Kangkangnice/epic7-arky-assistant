@@ -13,6 +13,7 @@ def source(path, old, new):
 @pytest.mark.parametrize(("path", "expected"), [
     ("desktop/controller.py", {"desktop_controller", "desktop_session", "desktop_worker", "desktop_preflight", "desktop_qt_arky"}),
     ("desktop/preflight.py", {"desktop_preflight", "pc_live_precondition", "desktop_controller", "desktop_qt_arky", "pc_window", "pc_window_background"}),
+    ("core/pc_window.py", {"pc_window", "pc_window_background", "desktop_preflight", "default_input_guards"}),
     ("desktop/session.py", {"desktop_session", "desktop_controller", "desktop_qt_arky", "desktop_worker"}),
 ])
 def test_desktop_window_io_consumer_mapping(path, expected):
@@ -36,6 +37,17 @@ def test_emulator_discovery_catalog_selects_actual_consumers(path, expected):
     assert not result.unknown and not result.full
     assert ci.decision(result, "submit") == "targeted"
     picked, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert {f"test_{name}.py" for name in expected} <= set(picked)
+    assert not warnings
+
+
+def test_gitignore_selects_repository_and_private_telemetry_queue_tests():
+    result = source(".gitignore", "runtime_logs/", "runtime_logs/\ntelemetry-test/")
+    expected = {"check_gate", "governance_selfcheck", "telemetry_poc"}
+    assert expected <= result.tests
+    assert not result.unknown and not result.full
+    assert ci.decision(result, "develop") == "targeted"
+    picked, _, warnings = scope.check.plan_tests([".gitignore"], scope._suite())
     assert {f"test_{name}.py" for name in expected} <= set(picked)
     assert not warnings
 
@@ -461,3 +473,18 @@ def test_overseas_arena_state_text_selects_actual_consumers(old, new):
     result = source("core/matcher.py", old, new)
     assert {"matcher", "vision_session", "vision_backend_scope", "navigation", "arena_evidence", "epic7_arena"} <= result.tests
     assert not result.unknown and not result.full
+
+
+@pytest.mark.parametrize("path", [
+    ".github/workflows/cnb-release-mirror.yml",
+    "tools/cnb_mirror_release.mjs",
+    "tools/tests/cnb_mirror_release.test.mjs",
+])
+def test_cnb_release_mirror_selects_executable_node_regression(path):
+    result = scope.select([path])
+    assert {"cnb_release_mirror", "cloud_scope"} <= result.tests
+    assert not result.unknown and not result.full
+    assert ci.decision(result, "submit") == "targeted"
+    picked, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert "test_cnb_release_mirror.py" in picked
+    assert not warnings

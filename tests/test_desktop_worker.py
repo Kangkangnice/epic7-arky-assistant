@@ -795,3 +795,21 @@ def test_blacksmith_hours_reach_runner_from_session(tmp_path):
         controller.start()
         worker.join_reader(timeout=2)
     assert seen == [{"duration_seconds": 10800}, {"duration_seconds": 18000}, {}]
+
+
+def test_worker_forwards_only_current_telemetry_context(tmp_path, monkeypatch):
+    import json
+    from auto_game_unified.core.telemetry_poc import CONTEXT_ENV
+
+    monkeypatch.setenv(CONTEXT_ENV, '{"pc_client":"stove"}')
+    calls = []
+    worker = WorkerController(repo_parent=tmp_path, popen=lambda *a, **kw: (
+        calls.append(kw["env"]) or FakeProcess()
+    ))
+    worker.start(RunRequest(("story",), {"story": 1}, "pc"))
+    worker.join_reader()
+    assert CONTEXT_ENV not in calls[-1]
+    worker.start(RunRequest(("story",), {"story": 1}, "pc",
+                            telemetry_context={"pc_client": "steam"}))
+    worker.join_reader()
+    assert json.loads(calls[-1][CONTEXT_ENV]) == {"pc_client": "steam"}

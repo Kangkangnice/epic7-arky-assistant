@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import numpy as np
+import pytest
 
 from auto_game_unified.core import pc_window
 from auto_game_unified.core.pc_window import Epic7PcWindow, WindowRect
@@ -1026,3 +1027,170 @@ class Epic7PcWindowSwipeTests(unittest.TestCase):
             ],
         )
         restore.assert_called_once()
+
+
+@pytest.mark.parametrize("system_dpi,monitor_dpi", [
+    (120, 144),  # Assistant started at 125%, monitor changed to 150%.
+    (144, 144),  # Initial 150%.
+    (96, 96),    # Initial 100%.
+    (96, 144),   # DPI-unaware thread reading a high-DPI window.
+])
+def test_pc_native_geometry_preflight_wgc_and_background_input(system_dpi, monitor_dpi, monkeypatch, tmp_path):
+    """The default thread may see a different size than the physical calibration."""
+    import ctypes
+    from ctypes import wintypes
+    from types import SimpleNamespace
+
+    from auto_game_unified.core.pc_window_fit import Binding, Placement
+    from auto_game_unified.core.pc_window_recovery import WindowSession, configure_desktop_session
+    from auto_game_unified.desktop.preflight import run_preflight
+
+    game = Epic7PcWindow(sleep_fn=lambda _: None)
+    api = game._user32 = MagicMock()
+    physical = ctypes.c_void_p(-4).value
+    default = ctypes.c_void_p(-2).value
+    state = {"context": default, "outer": WindowRect(100, 100, 1216, 721)}
+    monitor = WindowRect(0, 0, 2560, 1536)
+    binding = Binding(123, 45, 67, 1.0, "stove", monitor, "display-test")
+    api.IsIconic.return_value = False
+    api.IsZoomed.return_value = False
+    api.GetWindowLongW.return_value = 0x16CF0000
+    api.PostMessageW.return_value = 1
+
+    def context(value):
+        previous = state["context"]
+        state["context"] = value.value if isinstance(value, ctypes.c_void_p) else value
+        return previous
+
+    def scale(value):
+        return value if state["context"] == physical else round(value * system_dpi / monitor_dpi)
+
+    def client_rect(_hwnd, out):
+        outer = state["outer"]
+        r = ctypes.cast(out, ctypes.POINTER(wintypes.RECT)).contents
+        r.left, r.top, r.right, r.bottom = 0, 0, scale(outer.width - 18), scale(outer.height - 47)
+        return 1
+
+    def outer_rect(_hwnd, out):
+        outer = state["outer"]
+        r = ctypes.cast(out, ctypes.POINTER(wintypes.RECT)).contents
+        r.left, r.top = scale(outer.left), scale(outer.top)
+        r.right, r.bottom = scale(outer.left + outer.width), scale(outer.top + outer.height)
+        return 1
+
+    def project(_hwnd, out):
+        outer = state["outer"]
+        p = ctypes.cast(out, ctypes.POINTER(wintypes.POINT)).contents
+        p.x, p.y = scale(outer.left + 9), scale(outer.top + 38)
+        return 1
+
+    def resize(_hwnd, _stack, x, y, width, height, _flags):
+        assert state["context"] == physical
+        state["outer"] = WindowRect(x, y, width, height)
+        return 1
+
+    api.SetThreadDpiAwarenessContext.side_effect = context
+    api.GetClientRect.side_effect = client_rect
+    api.GetWindowRect.side_effect = outer_rect
+    api.ClientToScreen.side_effect = project
+    api.SetWindowPos.side_effect = resize
+    api.GetSystemMetrics.side_effect = lambda key: scale({76: 0, 77: 0, 78: 2560, 79: 1536}[key])
+    monkeypatch.setattr(game, "_find_window", lambda: 123)
+    monkeypatch.setattr(game, "_binding", lambda _: binding)
+    monkeypatch.setattr(game, "_content_owner", lambda _: (binding.pid, binding.thread, binding.started))
+    monkeypatch.setattr(game, "_ensure_input_allowed", lambda _: None)
+    monkeypatch.setattr(game, "_placement", lambda _: Placement(
+        0, 1, (0, 0), (0, 0), (100, 100, 1316, 821)
+    ))
+    monkeypatch.setattr(game, "_wgc_bounds", lambda _: (
+        state["outer"].left, state["outer"].top,
+        state["outer"].left + state["outer"].width, state["outer"].top + state["outer"].height,
+    ))
+    # A non-black, spatially varying DWM frame with distinctive client corners.
+    bgra = np.full((1127, 1938, 4), 80, dtype=np.uint8)
+    bgra[:, 970:, :3] = 150
+    bgra[38, 9, :3] = (10, 20, 30)
+    bgra[1117, 1928, :3] = (40, 50, 60)
+    game._wgc = MagicMock(hwnd=123, active=True)
+    game._wgc.read_after.return_value = SimpleNamespace(bgra=bgra)
+
+    with (tmp_path / "ownership").open("wb") as lock:
+        session = WindowSession(tmp_path, "owner", lock)
+        configure_desktop_session(session)
+        try:
+            report = run_preflight(window_backend="pc", pc_window_factory=lambda: game,
+                                   platform_name="Windows", pc_manual_check=True)
+            assert report.can_start, report.message
+            assert game._rect(123).size == (1920, 1080)
+            assert game._outer_rect(123).size == (1938, 1127)
+            assert state["context"] == default
+            # Prove that without an explicit thread context Windows gives the
+            # different logical size observed in user logs.
+            raw = wintypes.RECT()
+            client_rect(123, ctypes.byref(raw))
+            assert (raw.right, raw.bottom) == (
+                round(1920 * system_dpi / monitor_dpi), round(1080 * system_dpi / monitor_dpi)
+            )
+            captured = game.capture_bound_content()
+            assert tuple(captured.rgb[0, 0]) == (30, 20, 10)
+            assert tuple(captured.rgb[-1, -1]) == (60, 50, 40)
+            game.click_bound_content(captured, (1919, 1079))
+            assert any(call.args[-1] == ((1079 << 16) | 1919) for call in api.PostMessageW.call_args_list)
+            api.SetForegroundWindow.assert_not_called()
+            game.set_input_mode(pc_window.PC_INPUT_FOREGROUND)
+            target = game._content_target(123)
+            assert target.rect == WindowRect(109, 138, 1920, 1080)
+            assert target.desktop == monitor
+            assert state["context"] == default
+            # Real size errors still fail, and DPI context is restored on exceptions.
+            state["outer"] = WindowRect(100, 100, 1937, 1127)
+            with pytest.raises(RuntimeError, match="1919x1080"):
+                game._validated_rect(123)
+            assert state["context"] == default
+        finally:
+            configure_desktop_session(None)
+
+
+def test_physical_dpi_context_is_reentrant_and_thread_local():
+    from concurrent.futures import ThreadPoolExecutor
+
+    game = Epic7PcWindow()
+    game._user32 = MagicMock()
+    other = Epic7PcWindow()
+    other._user32 = MagicMock()
+    dpi = game._user32.SetThreadDpiAwarenessContext
+    other_dpi = other._user32.SetThreadDpiAwarenessContext
+    old_context = 1234
+    dpi.return_value = old_context
+    other_dpi.return_value = old_context
+
+    def other_thread():
+        with other._physical_pixels():
+            with other._physical_pixels():
+                assert other_dpi.call_count == 1
+        assert other_dpi.call_count == 2
+        assert other_dpi.call_args.args[0] == old_context
+
+    with pytest.raises(RuntimeError, match="test error"):
+        with game._physical_pixels():
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(other_thread).result(timeout=10)
+            with game._physical_pixels():
+                assert dpi.call_count == 1
+                raise RuntimeError("test error")
+    assert dpi.call_count == 2
+    assert dpi.call_args.args[0] == old_context
+    # The exception must not leave a stale active marker on this thread.
+    with game._physical_pixels():
+        assert dpi.call_count == 3
+    assert dpi.call_count == 4
+    # A failed entry cannot mark this thread active or bypass a subsequent check.
+    dpi.return_value = 0
+    with pytest.raises(RuntimeError, match="物理像素"):
+        with game._physical_pixels():
+            pytest.fail("failed DPI entry must not authorize geometry")
+    assert dpi.call_count == 5
+    dpi.return_value = old_context
+    with game._physical_pixels():
+        assert dpi.call_count == 6
+    assert dpi.call_count == 7

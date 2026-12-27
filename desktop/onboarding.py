@@ -16,10 +16,7 @@ import os
 from pathlib import Path
 from typing import Callable
 
-#: 确认版本。新增义务时递增并重新征得同意；仅放宽义务不要求重新确认。
-CONSENT_VERSION = 2
-
-CONSENT_FILENAME = "consent.json"
+from auto_game_unified.core.consent_state import CONSENT_FILENAME, CONSENT_VERSION, consent_path, has_consent
 
 #: 单栏对话框最小宽度（逻辑像素）；扩大前验证 1366 宽屏幕的可用布局。
 DIALOG_WIDTH = 560
@@ -27,44 +24,22 @@ DIALOG_WIDTH = 560
 RISK_POINTS = (
     "亚卡助手是一款免费开源的游戏自动化工具。",
     "助手通过游戏画面识别与模拟操作实现自动化，不读取或修改游戏内存、网络数据及客户端文件。",
+    "为持续优化亚卡助手，我们会以匿名方式统计任务使用情况及运行结果，不收集游戏账号或个人身份信息。",
 )
 RISK_NOTICE = "使用本工具可能存在账号及游戏资源风险，相关风险由使用者自行承担。"
 
 SETUP_POINTS = (
     "支持 64 位 Windows 10 / 11，适配 PC 客户端与安卓模拟器。",
-    "游戏语言需设置为简体中文，仅支持单开游戏。",
-    "模拟器分辨率需设置为 1920 × 1080（横屏）。",
-    "游戏窗口无需始终保持在前台，但 PC 客户端部分操作可能短暂占用鼠标或切换前台。",
+    "游戏语言需设置为简体中文。同一运行端仅运行一个游戏实例，助手每次只使用一端。",
+    "PC 客户端（Steam / STOVE）：使用窗口模式。游戏以管理员身份运行时，助手也须以管理员身份运行。支持后台运行，游戏窗口不要最小化。",
+    "安卓模拟器：1920 × 1080（横屏）、DPI 280，开启 ADB 本地连接。模拟器窗口可最小化，游戏需保持在模拟器内前台。",
+    "在任务中心点击「检测环境」，助手自动识别运行端。",
 )
 
 PRECAUTIONS = (
-    "不要最小化游戏窗口。",
     "任务运行期间不要手动操作游戏。",
     "运行前需确认任务设置及资源消耗上限。",
 )
-
-
-def consent_path(data_root: Path) -> Path:
-    """确认记录的落盘位置。跟着 `core/data_paths.py` 走，不在别处再写一份。"""
-    return data_root / CONSENT_FILENAME
-
-
-def has_consent(data_root: Path) -> bool:
-    """这份确认记录算不算「已经同意过」。
-
-    只要有任何一处对不上就返回 ``False`` —— 见模块 docstring 第 2 条规矩。
-    注意 ``json.JSONDecodeError`` 是 ``ValueError`` 的子类，这里一并接住；
-    文件不存在则是 ``OSError``。两种都当作「没同意过」。
-    """
-    try:
-        payload = json.loads(consent_path(data_root).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    if not isinstance(payload, dict):
-        return False
-    if payload.get("version") != CONSENT_VERSION:
-        return False
-    return payload.get("accepted") is True
 
 
 def record_consent(
@@ -108,6 +83,7 @@ def clear_consent(data_root: Path) -> bool:
 
 
 __all__ = [
+    "CONSENT_FILENAME",
     "CONSENT_VERSION",
     "PRECAUTIONS",
     "RISK_NOTICE",

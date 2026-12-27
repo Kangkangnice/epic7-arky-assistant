@@ -1,7 +1,7 @@
 import pytest
 
 from auto_game_unified.core.pc_window_fit import (
-    Rect, WindowState, RENDER_SIZE, can_convert_window, remove_decorations, stable_geometry,
+    Rect, WindowState, RENDER_SIZE, can_convert_window, fitted_rect, remove_decorations, stable_geometry,
 )
 
 
@@ -18,11 +18,43 @@ def state(*, style=0x16CF0000, outer=_DISPLAY, client=_CLIENT, monitor=_DISPLAY)
      Rect(-1920, 120, 1920, 1080), True),
     (Rect(-1920, 120, 1920, 1080), Rect(-1911, 158, 1902, 1033),
      Rect(-2560, 0, 2560, 1440), False),
-    (Rect(0, 0, 1280, 720), Rect(9, 38, 1262, 673), Rect(0, 0, 1920, 1080), False),
+    (Rect(0, 0, 1280, 720), Rect(9, 38, 1262, 673), Rect(0, 0, 1920, 1080), True),
     (Rect(0, 0, 1920, 1080), Rect(0, 0, 1920, 1080), Rect(0, 0, 1920, 1080), False),
     (Rect(0, 0, 1920, 1080), Rect(0, 0, 1920, 1033), Rect(0, 0, 1920, 1079), False),
+    # Width-only limit (normal/125% equivalent physical frame sizes).
+    (Rect(-1920, 120, 1920, 1127), Rect(-1911, 158, 1902, 1080),
+     Rect(-1920, 120, 1920, 1200), True),
+    (Rect(0, 0, 1920, 1140), Rect(12, 48, 1896, 1080),
+     Rect(0, 0, 1920, 1200), True),
+    # Height-only limit, and sufficient room for a normal window.
+    (Rect(0, 0, 1938, 1080), Rect(9, 38, 1920, 1033),
+     Rect(0, 0, 2560, 1080), True),
+    (Rect(0, 0, 1938, 1127), Rect(9, 38, 1920, 1080),
+     Rect(0, 0, 2560, 1440), False),
+    # A physical decorated-frame limit remains when the game clamps the other axis.
+    (Rect(0, 0, 1920, 1100), Rect(9, 38, 1902, 1053),
+     Rect(0, 0, 1920, 1200), True),
+    (Rect(0, 0, 1920, 1080), Rect(9, 38, 1902, 1033),
+     Rect(0, 0, 1920, 1200), True),
+    # A work-area or application limit can keep both axes below the monitor size.
+    (Rect(0, 0, 1900, 1080), Rect(9, 38, 1882, 1033),
+     Rect(0, 0, 1920, 1200), True),
+    (Rect(0, 0, 1920, 1080), Rect(9, 38, 1902, 1033),
+     Rect(0, 0, 2000, 1080), True),
+    (Rect(0, 0, 1900, 1040), Rect(9, 38, 1882, 993),
+     Rect(0, 0, 2000, 1080), True),
+    # If the monitor can hold the native decorated client, a game clamp is not a reason to convert.
+    (Rect(0, 0, 1900, 1040), Rect(9, 38, 1882, 993),
+     Rect(0, 0, 2560, 1440), False),
+    (Rect(0, 0, 1900, 1040), Rect(9, 38, 1882, 993),
+     Rect(0, 0, 1919, 1080), False),
+    # Oversized client or displaced window cannot qualify.
+    (Rect(0, 0, 1920, 1150), Rect(9, 38, 1902, 1103),
+     Rect(0, 0, 1920, 1200), False),
+    (Rect(-1, 0, 1920, 1127), Rect(8, 38, 1902, 1080),
+     Rect(0, 0, 1920, 1200), False),
 ])
-def test_fallback_requires_actual_frame_clamping(outer, client, monitor, expected):
+def test_fallback_requires_physical_decorated_limit(outer, client, monitor, expected):
     assert can_convert_window(state(outer=outer, client=client, monitor=monitor)) is expected
 
 
@@ -176,14 +208,29 @@ def managed_window(request, tmp_path, monkeypatch):
             configure_desktop_session(None)
 
 
-def test_managed_fit_preflight_recheck_and_restoration(managed_window):
+@pytest.mark.parametrize("notification_state", [2, 3, 4])
+def test_managed_fit_preflight_recheck_and_restoration(managed_window, monkeypatch, notification_state):
+    import ctypes
+    from unittest.mock import Mock
+
     from auto_game_unified.desktop.preflight import run_preflight
 
     game, session, window = managed_window
+    notification = 5
+
+    def query_state(ref):
+        ctypes.cast(ref, ctypes.POINTER(ctypes.c_int)).contents.value = notification
+        return 0
+
+    shell_query = Mock(side_effect=query_state)
+    monkeypatch.setattr(ctypes.windll.shell32, "SHQueryUserNotificationState", shell_query)
     report = run_preflight(window_backend="pc", pc_window_factory=lambda: game, platform_name="Windows")
     assert report.can_start, report.message
     record = session.read()
     assert record.phase == "ready"
+    # Windows may change its notification state after a successful detection.
+    notification = notification_state
+    assert game.can_restore_fitted_window()
     assert game.ensure_render_size().after == _DISPLAY
     assert session.read() == record
     game.click_content((1919, 1079))
@@ -197,6 +244,7 @@ def test_managed_fit_preflight_recheck_and_restoration(managed_window):
     assert window.marker is None
     game.restore_desktop_window()
     game._user32.SetWindowPlacement.assert_called_once()
+    shell_query.assert_not_called()
 
 
 def test_unverified_window_class_is_not_converted(managed_window):
@@ -432,4 +480,97 @@ def test_worker_preserves_approved_binding_for_an_ordinary_window(managed_window
     monkeypatch.setattr(game, "_binding", lambda _: replace(binding, started=88.0))
     with pytest.raises(RuntimeError, match="窗口已变化"):
         game.back()
+    game._user32.PostMessageW.assert_not_called()
+
+
+@pytest.mark.parametrize("monitor,decorated_size_limit", [
+    (Rect(-1920, 120, 1920, 1200), None),
+    (Rect(-2560, 120, 2560, 1080), None),
+    (Rect(0, 0, 1920, 1200), (1920, 1080)),
+    (Rect(0, 0, 2000, 1080), (1920, 1080)),
+    (Rect(0, 0, 2000, 1080), (1900, 1040)),
+])
+def test_single_axis_fit_preflight_runtime_refresh_and_restoration(
+    managed_window, monkeypatch, monitor, decorated_size_limit,
+):
+    from dataclasses import replace
+
+    from auto_game_unified.desktop.preflight import run_preflight
+
+    game, session, window = managed_window
+    binding = replace(game._binding(123), monitor=monitor)
+    monkeypatch.setattr(game, "_binding", lambda _: binding)
+    target = fitted_rect(monitor)
+    if decorated_size_limit is not None:
+        window.outer = Rect(187, 68, 1216, 721)
+        original_move = game._user32.SetWindowPos.side_effect
+
+        def limit_decorated_size(hwnd, stack, x, y, w, h, flags):
+            if window.style & 0x00C00000:
+                w = min(w, decorated_size_limit[0])
+                h = min(h, decorated_size_limit[1])
+            return original_move(hwnd, stack, x, y, w, h, flags)
+
+        game._user32.SetWindowPos.side_effect = limit_decorated_size
+        assert game._rect(123).size == (1198, 674)
+
+    # First calibrate the physical 1920x1080 canvas, then force the existing
+    # stale-canvas redraw path before permitting runtime use.
+    original_capture = game.capture_content
+    import numpy as np
+
+    stale = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    stale[:1040, :1900] = 150
+    calls = 0
+
+    def capture():
+        nonlocal calls
+        calls += 1
+        return stale if calls <= 3 else original_capture()
+
+    monkeypatch.setattr(game, "capture_content", capture)
+    report = run_preflight(window_backend="pc", pc_window_factory=lambda: game, platform_name="Windows")
+    assert report.can_start, report.message
+    assert calls == 4
+    record = session.read()
+    assert record.phase == "ready" and record.binding.monitor == monitor
+    assert window.outer == target
+    # Actual runtime entrance rechecks the same fitted rectangle, not the full monitor.
+    assert game.ensure_render_size().after == target
+    game.click_content((1919, 1079))
+    game._user32.PostMessageW.assert_called()
+    game._user32.SetForegroundWindow.assert_not_called()
+    game.restore_desktop_window()
+    assert window.zoomed and window.marker is None and session.read() is None
+    assert window.style == 0x17CF0000 and window.exstyle == 0x40110
+
+
+def test_larger_monitor_windowed_resize_does_not_remove_decorations(managed_window, monkeypatch):
+    from dataclasses import replace
+    from auto_game_unified.desktop.preflight import run_preflight
+
+    game, session, window = managed_window
+    binding = replace(game._binding(123), monitor=Rect(-2560, 120, 2560, 1440))
+    monkeypatch.setattr(game, "_binding", lambda _: binding)
+    report = run_preflight(window_backend="pc", pc_window_factory=lambda: game, platform_name="Windows")
+    assert report.can_start, report.message
+    assert window.style & 0x00C00000 == 0x00C00000
+    assert window.outer.size == (1938, 1127)
+    game._user32.SetWindowLongW.assert_not_called()
+    assert session.read() is None and session.approved.marker is None
+
+
+def test_single_axis_fit_rejects_monitor_size_as_runtime_canvas(managed_window, monkeypatch):
+    from dataclasses import replace
+
+    game, session, window = managed_window
+    monitor = Rect(-1920, 120, 1920, 1200)
+    binding = replace(game._binding(123), monitor=monitor)
+    monkeypatch.setattr(game, "_binding", lambda _: binding)
+    assert game.ensure_render_size().after == fitted_rect(monitor)
+    game.finish_window_probe(passed=True)
+    window.outer = monitor
+    with pytest.raises(RuntimeError, match="显示模式"):
+        game.ensure_render_size()
+    assert session.read().phase == "ready"
     game._user32.PostMessageW.assert_not_called()

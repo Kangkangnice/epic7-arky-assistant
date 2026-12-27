@@ -11,7 +11,7 @@ import threading
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout
 
-from auto_game_unified.desktop.update_install import HELPER, Release, clean_env, fetch_release, prepare
+from auto_game_unified.desktop.update_install import CNB_RELEASES_PAGE, HELPER, Release, clean_env, fetch_release, prepare
 
 
 def blocked_reason(
@@ -46,8 +46,14 @@ class UpdateDialog(QDialog):
         self.status = QLabel("正在检查更新…", self)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        trust = QLabel("仅从亚卡助手官方 GitHub 正式发行下载，并核对文件大小和 SHA-256；这不是独立代码签名。", self)
+        trust = QLabel(
+            "版本、大小和 SHA-256 来自官方 GitHub 正式发行；优先从 "
+            f'<a href="{CNB_RELEASES_PAGE}">CNB 国内镜像</a> 下载，失败回退 GitHub。'
+            "这不是独立代码签名。",
+            self,
+        )
         trust.setWordWrap(True)
+        trust.setOpenExternalLinks(True)
         layout.addWidget(trust)
         self.notes = QPlainTextEdit(self)
         self.notes.setReadOnly(True)
@@ -87,7 +93,7 @@ class UpdateDialog(QDialog):
         self.release = release
         self._busy(False)
         if error is not None:
-            self.status.setText(f"检查失败：{error}。可在发行页面手动下载。")
+            self.status.setText(f"检查失败：{error}。可在 CNB 或 GitHub 发行页面手动下载。")
         elif release is None:
             self.status.setText(f"当前版本 {self.current} 已是最新正式版。")
         else:

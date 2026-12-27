@@ -65,6 +65,7 @@ from auto_game_unified.desktop_qt.typography import (
     TitleLabel,
 )
 
+from auto_game_unified.core import telemetry_poc
 from auto_game_unified.core.autoclicker import AutoClicker
 from auto_game_unified.core.countdown import compact_reminder
 from auto_game_unified.core.data_paths import data_root
@@ -1402,8 +1403,8 @@ class QtDesktopWindow(FluentWindow):
         project_layout.addWidget(self._about_links(project, (
             ("GitHub 开源项目", ""),
             ("版本发布与下载", "/releases"),
-            ("使用手册", "/blob/main/docs/USER_GUIDE.md"),
-            ("故障排查", "/blob/main/docs/TROUBLESHOOTING.md"),
+            ("PC 端使用手册", "https://hcnjvsxvem97.feishu.cn/wiki/RJSywG3M0iL9UVkFf8HcOSiKn0f"),
+            ("模拟器端使用手册", "https://hcnjvsxvem97.feishu.cn/wiki/AqF9wl2LZieKePkaIJBcWClWnSc"),
             ("QQ 通知配置教程", "/blob/main/docs/QQ_NOTIFICATION.md"),
         )))
         project_layout.addWidget(_panel_title("开源与声明", project))
@@ -1414,6 +1415,12 @@ class QtDesktopWindow(FluentWindow):
         )
         license_note.setWordWrap(True)
         project_layout.addWidget(license_note)
+        telemetry_note = BodyLabel(
+            "为持续优化亚卡助手，我们会以匿名方式统计任务使用情况及运行结果，不收集游戏账号或个人身份信息。",
+            project,
+        )
+        telemetry_note.setWordWrap(True)
+        project_layout.addWidget(telemetry_note)
         project_layout.addWidget(self._about_links(project, (
             ("开源协议", "/blob/main/LICENSE"),
             ("素材声明", "/blob/main/NOTICE.md"),
@@ -1437,7 +1444,9 @@ class QtDesktopWindow(FluentWindow):
     def _about_links(parent: QWidget, links: tuple[tuple[str, str], ...]) -> CaptionLabel:
         repo = "https://github.com/Kangkangnice/epic7-arky-assistant"
         label = CaptionLabel("　".join(
-            f'<a style="color:#a6d9ff" href="{repo}{path}">{title}</a>' for title, path in links
+            f'<a style="color:#a6d9ff" href="{path if path.startswith("https://") else repo + path}">'
+            f'{title}</a>'
+            for title, path in links
         ), parent)
         label.setWordWrap(True)
         label.setOpenExternalLinks(True)
@@ -2037,6 +2046,11 @@ class QtDesktopWindow(FluentWindow):
 
     def _show_preflight_result(self, result: PreflightReport, *, recheck: bool = False) -> None:
         self.controller.apply_preflight(result)
+        telemetry_poc.environment_result(
+            self.data_root, PRODUCT_VERSION, self.controller.selected_backend,
+            passed=result.can_start, error_code=result.error_code, brand=result.brand, recheck=recheck,
+            pc_client=result.pc_client, server_group=result.emulator_region or "",
+        )
         self._refresh_backend_label()
         stage = "运行环境复检" if recheck else "环境检测"
         self._log_preflight(f"{stage}{result.status.value}：{result.message}")
@@ -3041,7 +3055,8 @@ def main() -> int:
                 window._append_log(f"上次游戏窗口未恢复：{error}")
     window._sync_from_controller()
     window.show()
-    QTimer.singleShot(400, window._start_update_check)
+    telemetry_poc.app_started(DATA_ROOT, PRODUCT_VERSION)
+    QTimer.singleShot(400, window, window._start_update_check)
     if os.environ.get("ARKY_UPDATE_READY"):
         window.setEnabled(False)
 
@@ -3053,6 +3068,7 @@ def main() -> int:
     try:
         return app.exec()
     finally:
+        telemetry_poc.close()
         if ownership is not None:
             # Abnormal process termination leaves the verified recovery record for the next start.
             configure_desktop_session(None)

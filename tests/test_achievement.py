@@ -395,7 +395,7 @@ class SharedAchievementTests(unittest.TestCase):
 
         navigator = Epic7Navigator(
             build_navigation_templates(self.root),
-            runtime=SimpleNamespace(now=lambda: 0.0),
+            runtime=SimpleNamespace(now=lambda: 0.0, click=mock.Mock(side_effect=AssertionError("read-only"))),
             template_root=self.root,
         )
         for fixture, page, anchor in (

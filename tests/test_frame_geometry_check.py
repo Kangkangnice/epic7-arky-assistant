@@ -591,6 +591,7 @@ def test_raw_foreground_replay_preserves_real_overlays_before_admitting_lobby(fi
 
     frame = _navigation_frame(fixture)
     report = check.inspect_native_lobby_battle(frame, backend=backend)
+    assert report["status"] != "invalid_original_frame", f"缺少真实原图样本：{fixture}"
     assert report["observed_page"] == page
     assert report["status"] == "not_on_lobby"
     assert report["verified_point_in_content"] is None
@@ -662,6 +663,7 @@ def test_native_page_reads_lobby_identity_not_only_the_battle_button(monkeypatch
 def test_raw_battle_menu_and_arena_are_distinct_on_real_pixels(backend, fixture, page):
     raw = _navigation_frame(fixture)
     report = check.inspect_native_lobby_battle(raw, backend=backend)
+    assert report["status"] != "invalid_original_frame", f"缺少真实原图样本：{fixture}"
     assert report["observed_page"] == page
     assert report["status"] == "not_on_lobby"
     assert report["verified_point_in_content"] is None

@@ -106,6 +106,7 @@ class _WindowAction:
     def __init__(self, *, name, source_state, target_states, starts_battle=False):
         self.name = name
         self.point = (1, 1)
+        self.frame_size = (1920, 1080)
         self.source_state = source_state
         self.target_states = target_states
         self.starts_battle = starts_battle

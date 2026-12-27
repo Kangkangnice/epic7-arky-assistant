@@ -364,7 +364,7 @@ _SIDE_THRESHOLDS = {
     # diff_mid（中级行文字区 170x75）：难度列表页 0.991~1.000（初级选中态/中级选中态都验过）；
     # helper 页左中「中级」大字误中 0.858 ⇒ 阈值 0.90 隔开，且行点击只在列表子状态触发（双保险）。
     "diff_mid": 0.90,
-    # boss_select_team（500x90）：列表页 0.970~1.000、helper 页 0.948；team 页/地图 no-match。
+    # boss_select_team（475×90）：选择难度右下的真实可见按钮，filled正例约1.0、empty负例约0.642；门槛0.85。
     "boss_select_team": 0.85,
     # boss_select_helper（193x46，白字「选择辅助英雄」+ 两侧留白）：
     # 空位态难度列表页 1.0000；同页「选择队伍」那版 0.5138。

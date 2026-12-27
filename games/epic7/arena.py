@@ -3027,8 +3027,10 @@ class ArenaRunner(TransactionalRunnerBase):
                 stable.reset()
                 conclusion_gate.reset()
                 continue
+            # Capture failure has no current frame to recognize or recover. Keep
+            # it separate from page recognition failures so no stale frame is used.
+            screen = self.runtime.capture()
             try:
-                screen = self.runtime.capture()
                 if self.runtime.diagnostic_dir is not None:
                     self.runtime.save_current_frame(screen)
                 try:

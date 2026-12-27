@@ -510,6 +510,8 @@ class TransactionalRunnerBase:
                 elif retry.can_retry:
                     point = self._retry_point(action, screen)
                     if point is not None:
+                        if isinstance(self.runtime, Runtime):
+                            self.runtime.require_action_frame(action.frame_size)
                         freeze_before_retry(self.runtime, f"转场重试 {action.name}")
                         retry.record_retry()
                         self.runtime.log(

@@ -38,6 +38,28 @@ def fixture(name: str):
     return cv2.cvtColor(cv2.imread(str(FIXTURES / f"{name}.png")), cv2.COLOR_BGR2RGB)
 
 
+def current_lobby():
+    """Independently recorded current lobby for generic navigation orchestration."""
+    return fixture("lobby_activity_updated_live_20261105_1909")
+
+
+def current_story_destination():
+    """Recorded battle-ready detail for generic main-story destination checks."""
+    return story_fixture("stage_battle_ready_updated")
+
+
+def capture_replayed_source(navigator, frame):
+    """Register the explicitly supplied first frame through the real Runtime.
+
+    Only the test camera callback is temporarily replayed; frame-domain
+    admission, stop checks, timing and input guards are not mocked.
+    """
+    from unittest.mock import patch
+
+    with patch.object(navigator.runtime, "_capture", return_value=frame):
+        return navigator.runtime.capture_unguarded()
+
+
 def arena_fixture(name: str):
     image = cv2.cvtColor(
         cv2.imread(str(ARENA_FIXTURES / f"{name}.png")), cv2.COLOR_BGR2RGB
@@ -119,7 +141,7 @@ class NavigationTests(unittest.TestCase):
 
         navigator.navigate(
             "shop_refresh",
-            lobby_screen=shop_fixture("lobby_shop_entry"),
+            lobby_screen=capture_replayed_source(navigator, shop_fixture("lobby_shop_entry")),
         )
 
         self.assertEqual(1, len(clicks))
@@ -136,7 +158,7 @@ class NavigationTests(unittest.TestCase):
 
         navigator.navigate(
             "shop_refresh",
-            lobby_screen=shop_fixture("lobby_shop_entry_low_score_20260831"),
+            lobby_screen=capture_replayed_source(navigator, shop_fixture("lobby_shop_entry_low_score_20260831")),
         )
 
         self.assertEqual(1, len(clicks))
@@ -155,7 +177,7 @@ class NavigationTests(unittest.TestCase):
 
         navigator.navigate(
             "shop_refresh",
-            lobby_screen=shop_fixture("lobby_shop_entry_notified_20260927"),
+            lobby_screen=capture_replayed_source(navigator, shop_fixture("lobby_shop_entry_notified_20260927")),
         )
 
         self.assertEqual(1, len(clicks))
@@ -294,22 +316,26 @@ class NavigationTests(unittest.TestCase):
             "selected",
         ):
             with self.subTest(page=name):
-                self.assertGreaterEqual(best(arena_fixture(name)), 0.90)
+                image = arena_fixture(name)
+                self.assertEqual((1080, 1920, 3), image.shape, f"缺少真实原图样本：{name}")
+                self.assertGreaterEqual(best(image), 0.90)
 
     def test_arena_wrong_tab_detection_excludes_battle_and_popup_pages(self):
         """合取判据排他：只有非对战页签会触发回切，对战页/弹窗一律不点。"""
-        navigator = self.navigator([])
+        clicks = []
+        navigator = self.navigator([], clicks=clicks)
         unknown = type("Obs", (), {"name": "unknown", "confidence": 0.0})()
         from auto_game_unified.games.epic7.navigation import _ArenaTabRecoveryAttempts
 
         self.assertTrue(
             navigator._recover_arena_wrong_tab(
-                arena_fixture("arena_other_tab_live_20261124"),
+                capture_replayed_source(navigator, arena_fixture("arena_other_tab_live_20261124")),
                 unknown,
                 ("arena_ready",),
                 _ArenaTabRecoveryAttempts(),
             )
         )
+        self.assertEqual([(1661, 176)], clicks)
         for name in (
             "list", "npc_list", "selected", "team", "weekly_rank_start_popup",
             "gold_refresh_confirm_pc_live_20261206",
@@ -317,12 +343,16 @@ class NavigationTests(unittest.TestCase):
         ):
             with self.subTest(page=name):
                 attempts = _ArenaTabRecoveryAttempts()
+                negative = arena_fixture(name)
+                self.assertEqual((1080, 1920, 3), negative.shape, f"缺少真实原图样本：{name}")
                 self.assertFalse(
                     navigator._recover_arena_wrong_tab(
-                        arena_fixture(name), unknown, ("arena_ready",), attempts
+                        capture_replayed_source(navigator, negative),
+                        unknown, ("arena_ready",), attempts,
                     ),
                     f"{name} 不该被当成站错页签",
                 )
+                self.assertEqual([(1661, 176)], clicks)
 
     def test_arena_navigation_returns_to_the_tab_named_by_opponent_source(self):
         """从「战斗记录」进竞技场：按路线选项切回交战对手 / NPC 对战。
@@ -486,12 +516,12 @@ class NavigationTests(unittest.TestCase):
         # 过渡帧：大厅本体在，但左侧商店入口区域（evidence.shop_refresh.REGIONS
         # ["lobby_shop_entry"] = (0,430,220,230)）被涂掉，模拟「大厅还在动画、
         # 入口没渲染出来」的瞬间——这种帧上 lobby_shop_entry 锚点会没过阈。
-        transitional = fixture("lobby").copy()
+        transitional = current_lobby().copy()
         transitional[378:608, 0:220] = 0
         navigator = self.navigator(
             [
-                fixture("lobby"),
-                fixture("lobby"),
+                current_lobby(),
+                current_lobby(),
                 shop_fixture("shop_top_live"),
                 shop_fixture("shop_top_live"),
                 shop_fixture("shop_top_live"),
@@ -500,7 +530,7 @@ class NavigationTests(unittest.TestCase):
             logs=logs,
         )
 
-        navigator.navigate("shop_refresh", lobby_screen=transitional)
+        navigator.navigate("shop_refresh", lobby_screen=capture_replayed_source(navigator, transitional))
 
         # 先在过渡帧上没认到锚点 → 重等稳定大厅 → 在稳定大厅帧上点到入口（只点一次）。
         self.assertEqual(1, len(clicks))
@@ -536,7 +566,7 @@ class NavigationTests(unittest.TestCase):
         backs: list[bool] = []
         popup = story_fixture("friendship_points_popup")
         navigator = self.navigator(
-            [popup, popup, fixture("lobby"), fixture("lobby")],
+            [popup, popup, current_lobby(), current_lobby()],
             clicks=clicks,
             backs=backs,
         )
@@ -553,7 +583,7 @@ class NavigationTests(unittest.TestCase):
         backs: list[bool] = []
         popup = global_fixture("friendship_points_pc_20260830")
         navigator = self.navigator(
-            [popup, popup, fixture("lobby"), fixture("lobby")],
+            [popup, popup, current_lobby(), current_lobby()],
             clicks=clicks,
             backs=backs,
         )
@@ -569,14 +599,14 @@ class NavigationTests(unittest.TestCase):
         clicks: list[tuple[int, int]] = []
         popup = story_fixture("friendship_points_popup")
         navigator = self.navigator(
-            [popup, popup, fixture("story_stage"), fixture("story_stage")],
+            [popup, popup, current_story_destination(), current_story_destination()],
             clicks=clicks,
         )
 
-        navigator.navigate("story", lobby_screen=fixture("lobby"))
+        navigator.navigate("story", lobby_screen=capture_replayed_source(navigator, current_lobby()))
 
         self.assertEqual(2, len(clicks))
-        self.assertEqual((1790, 274), clicks[0])
+        self.assertEqual((1789, 275), clicks[0])
         self.assertTrue(870 <= clicks[1][0] <= 1050)
         self.assertTrue(833 <= clicks[1][1] <= 958)
 
@@ -587,10 +617,10 @@ class NavigationTests(unittest.TestCase):
             [
                 popup,
                 popup,
-                fixture("lobby"),
-                fixture("lobby"),
-                fixture("story_stage"),
-                fixture("story_stage"),
+                current_lobby(),
+                current_lobby(),
+                current_story_destination(),
+                current_story_destination(),
             ],
             clicks=clicks,
         )
@@ -600,7 +630,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(2, len(clicks))
         self.assertTrue(870 <= clicks[0][0] <= 1050)
         self.assertTrue(833 <= clicks[0][1] <= 958)
-        self.assertEqual((1790, 274), clicks[1])
+        self.assertEqual((1789, 275), clicks[1])
 
     def test_classifies_arena_rank_promotion_popup(self):
         navigator = self.navigator([])
@@ -645,7 +675,7 @@ class NavigationTests(unittest.TestCase):
             cv2.COLOR_BGR2RGB,
         )
         navigator = self.navigator(
-            [rank_popup, rank_popup, fixture("lobby"), fixture("lobby")],
+            [rank_popup, rank_popup, current_lobby(), current_lobby()],
             clicks=clicks,
             backs=backs,
         )
@@ -660,7 +690,8 @@ class NavigationTests(unittest.TestCase):
     def test_return_home_stops_at_the_resume_point_without_pressing_back(self):
         """接力钩子命中就当场停住：一张 Back 都不发，把当前这一帧原样交还调用方。"""
         backs: list[bool] = []
-        screens = [arena_fixture("selected"), arena_fixture("selected")]
+        # The hook itself is a stub; the current page only needs a real, stable non-lobby identity.
+        screens = [arena_fixture("npc_list"), arena_fixture("npc_list")]
         navigator = self.navigator(screens, backs=backs)
         probed: list[np.ndarray] = []
 
@@ -679,7 +710,7 @@ class NavigationTests(unittest.TestCase):
         """没命中就照旧一路返回；每确认一页都会再问一次，直到回到大厅。"""
         backs: list[bool] = []
         navigator = self.navigator(
-            [fixture("arena_mode"), fixture("arena_mode")] + [fixture("lobby")] * 2,
+            [fixture("arena_mode_regular_rank_20261005")] * 2 + [current_lobby()] * 2,
             backs=backs,
         )
         probed: list[np.ndarray] = []
@@ -690,8 +721,8 @@ class NavigationTests(unittest.TestCase):
 
         # 其他稳定页面按原规则接力；确认大厅时立即返回，不再执行探针。
         self.assertGreaterEqual(len(probed), 1)
-        self.assertTrue(all(not np.array_equal(fixture("lobby"), image) for image in probed))
-        self.assertTrue(np.array_equal(fixture("lobby"), screen))
+        self.assertTrue(all(not np.array_equal(current_lobby(), image) for image in probed))
+        self.assertTrue(np.array_equal(current_lobby(), screen))
 
     def navigator(self, screens, clicks=None, backs=None, logs=None):
         # 假截图器：喂完序列后**回放最后一帧**（而不是抛 StopIteration）。
@@ -874,13 +905,15 @@ class NavigationTests(unittest.TestCase):
         centers = []
         for name, screen in (("clean", clean), ("dotted", dotted)):
             with self.subTest(frame=name):
+                self.assertEqual((1080, 1920, 3), screen.shape, f"缺少真实原图样本：{name}")
                 match = navigator._locate(screen, "lobby_quick_menu_button")
                 self.assertIsNotNone(match, f"{name} 帧上四格方块没过阈")
                 centers.append(match.center)
                 self.assertGreaterEqual(match.score, 0.82)
 
-        self.assertLessEqual(abs(centers[0][0] - centers[1][0]), 2)
-        self.assertLessEqual(abs(centers[0][1] - centers[1][1]), 2)
+        if len(centers) == 2:
+            self.assertLessEqual(abs(centers[0][0] - centers[1][0]), 2)
+            self.assertLessEqual(abs(centers[0][1] - centers[1][1]), 2)
 
     def test_lobby_quick_menu_button_matches_the_second_account_frame(self):
         """换账号帧 lobby_menu_items_missing_20261121 验证 RGB/BGR 通道：错误通道蓝四格呈橙色，分数 0.4685；正确通道 0.9979，落点仍为图标中心。"""
@@ -931,7 +964,7 @@ class NavigationTests(unittest.TestCase):
     def test_quick_menu_entries_do_not_fire_on_a_plain_lobby(self):
         """快捷菜单三格只认菜单展开态的坐标，大厅页上必须一颗都不命中。"""
         navigator = self.navigator([])
-        plain = fixture("lobby")
+        plain = current_lobby()
         for anchor in ("quick_menu_hero", "quick_menu_knights", "pet_house_entry"):
             with self.subTest(anchor=anchor):
                 self.assertIsNone(navigator._locate(plain, anchor))
@@ -1039,7 +1072,7 @@ class NavigationTests(unittest.TestCase):
         )
 
         navigator.navigate(
-            "hero_synthesis", lobby_screen=fixture("lobby_animated_updated")
+            "hero_synthesis", lobby_screen=capture_replayed_source(navigator, fixture("lobby_animated_updated"))
         )
 
         # 第 0 下是「打开快捷菜单」，第 1 下才是「进入英雄列表」；
@@ -1097,7 +1130,7 @@ class NavigationTests(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "点击4次后仍未离开"):
             navigator.navigate(
-                "hero_synthesis", lobby_screen=fixture("lobby_animated_updated")
+                "hero_synthesis", lobby_screen=capture_replayed_source(navigator, fixture("lobby_animated_updated"))
             )
 
         # 第 0 下开菜单、第 1 下进英雄列表，之后 4 下是英雄信息/装备标签来回切。
@@ -1108,22 +1141,22 @@ class NavigationTests(unittest.TestCase):
     def test_classifies_recorded_pages_with_required_anchors(self):
         navigator = self.navigator([])
 
-        self.assertEqual("lobby", navigator.observe(fixture("lobby")).name)
-        self.assertEqual("lobby", navigator.observe(fixture("lobby_animated_updated")).name)
-        self.assertEqual("exit_dialog", navigator.observe(fixture("exit_dialog")).name)
-        self.assertEqual("exit_dialog", navigator.observe(fixture("exit_dialog_updated")).name)
-        self.assertEqual("story_ready", navigator.observe(fixture("story_stage")).name)
-        self.assertEqual("arena_mode", navigator.observe(fixture("arena_mode")).name)
-        self.assertEqual("arena_ready", navigator.observe(fixture("arena_list")).name)
-        self.assertEqual(
-            "battle_menu", navigator.observe(fixture("expedition_battle_menu")).name
-        )
-        self.assertEqual(
-            "season_menu", navigator.observe(fixture("expedition_season_menu")).name
-        )
-        self.assertEqual(
-            "expedition_home", navigator.observe(fixture("expedition_home")).name
-        )
+        for name, page in (
+            ("lobby", "lobby"),
+            ("lobby_animated_updated", "lobby"),
+            ("exit_dialog", "exit_dialog"),
+            ("exit_dialog_updated", "exit_dialog"),
+            ("story_stage", "story_ready"),
+            ("arena_mode", "arena_mode"),
+            ("arena_list", "arena_ready"),
+            ("expedition_battle_menu", "battle_menu"),
+            ("expedition_season_menu", "season_menu"),
+            ("expedition_home", "expedition_home"),
+        ):
+            with self.subTest(frame=name):
+                frame = fixture(name)
+                self.assertEqual((1080, 1920, 3), frame.shape, f"缺少真实原图样本：{name}")
+                self.assertEqual(page, navigator.observe(frame).name)
 
     # ---- 社区签到路线：横屏段四个锚点（2026-10-06）----
     #
@@ -1449,7 +1482,7 @@ class NavigationTests(unittest.TestCase):
                     ("web_activity_list",),
                     "web_activity_gate",
                     "打开网页活动列表",
-                    source_screen=slid,
+                    source_screen=capture_replayed_source(navigator, slid),
                 )
 
         with self.subTest(case="给了固定坐标 ⇒ 点得下去，落点就是声明值"):
@@ -1462,7 +1495,7 @@ class NavigationTests(unittest.TestCase):
                 ("web_activity_list",),
                 "web_activity_gate",
                 "打开网页活动列表",
-                source_screen=slid,
+                source_screen=capture_replayed_source(navigator, slid),
                 fixed_point=gate.fixed_point,
             )
             self.assertEqual([(1722, 933)], clicks)
@@ -1714,7 +1747,7 @@ class NavigationTests(unittest.TestCase):
     def test_a_detail_page_backs_off_once_and_names_where_it_landed(self):
         """活动详情子列表无更多精彩活动时，有界扫描后只退一层并重新判页；若落到其他页须报告页面身份，且不得猜测点击。"""
         detail = fixture("activity_menu_detail_live_20261030")
-        lobby = fixture("lobby")
+        lobby = current_lobby()
         # 前 12 帧是详情页（扫描期间画面不会动），退完之后变成大厅。
         swipes: list[tuple] = []
         clicks: list[tuple] = []
@@ -1730,7 +1763,7 @@ class NavigationTests(unittest.TestCase):
                 ("activity_web_promo",),
                 "activity_more",
                 "选中「更多精彩活动」",
-                source_screen=detail,
+                source_screen=capture_replayed_source(navigator, detail),
                 scroll_before_retry="activity_column",
             )
 
@@ -1819,12 +1852,14 @@ class NavigationTests(unittest.TestCase):
         self.assertIsNotNone(screen)
 
         # 同样的画面，但这一趟要去的不是那一态 ⇒ 不许谎报「已达成」。
-        _screen, _match, reached_other = navigator._scan_activity_column(
-            "activity_more", ("web_activity_list",), "activity_menu", "选中"
-        )
-        self.assertFalse(
-            reached_other, "目标里没有那个态，却报了「已达成」—— 会被当成成功跳过"
-        )
+        from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
+
+        with self.assertRaisesRegex(SceneEvidenceUnconfirmed, "活动页扫描期间页面身份变化"):
+            navigator._scan_activity_column(
+                "activity_more", ("web_activity_list",), "activity_menu", "选中"
+            )
+        self.assertEqual([], clicks)
+        self.assertEqual([], swipes)
 
     def test_blue_selected_row_is_recognized_and_never_clicked_again(self):
         """蓝底选中态已显示前往活动页；米黄底原样 0.6189、单白字候选 0.8631，均未过阈。须识别 activity_web_promo，独立验证原样不过阈、白掩膜候选命中，扫描确认目标已达成且不发点击。"""
@@ -2012,10 +2047,10 @@ class NavigationTests(unittest.TestCase):
                 playing,
                 confirm,
                 confirm,
-                fixture("story_stage"),
-                fixture("story_stage"),
-                fixture("lobby"),
-                fixture("lobby"),
+                current_story_destination(),
+                current_story_destination(),
+                current_lobby(),
+                current_lobby(),
             ],
             clicks=clicks,
             backs=backs,
@@ -2040,9 +2075,9 @@ class NavigationTests(unittest.TestCase):
             clicks=clicks,
         )
 
-        navigator.navigate("story", lobby_screen=fixture("lobby"))
+        navigator.navigate("story", lobby_screen=capture_replayed_source(navigator, current_lobby()))
 
-        self.assertEqual([(1790, 274)], clicks)
+        self.assertEqual([(1789, 275)], clicks)
 
     def test_navigation_uses_the_shared_story_watch_score(self):
         navigator = self.navigator([])
@@ -2092,7 +2127,7 @@ class NavigationTests(unittest.TestCase):
 
     def test_lobby_classification_does_not_depend_on_dynamic_profile_progress(self):
         navigator = self.navigator([])
-        lobby = fixture("lobby").copy()
+        lobby = current_lobby().copy()
         lobby[0:148, 0:500] = 0
 
         self.assertEqual("lobby", navigator.observe(lobby).name)
@@ -2114,8 +2149,8 @@ class NavigationTests(unittest.TestCase):
             [
                 fixture("exit_dialog_updated"),
                 fixture("exit_dialog_updated"),
-                fixture("lobby"),
-                fixture("lobby"),
+                current_lobby(),
+                current_lobby(),
             ],
             clicks=clicks,
         )
@@ -2126,7 +2161,7 @@ class NavigationTests(unittest.TestCase):
 
     def test_cancelled_exit_dialog_waits_for_lobby_without_another_back(self):
         backs: list[bool] = []
-        unknown = fixture("story_stage").copy()
+        unknown = story_fixture("stage_battle_ready_updated").copy()
         unknown[878:1080, 1450:1920] = 0
         navigator = self.navigator(
             [
@@ -2134,8 +2169,8 @@ class NavigationTests(unittest.TestCase):
                 fixture("exit_dialog_updated"),
                 unknown,
                 unknown,
-                fixture("lobby"),
-                fixture("lobby"),
+                current_lobby(),
+                current_lobby(),
             ],
             backs=backs,
         )
@@ -2148,11 +2183,11 @@ class NavigationTests(unittest.TestCase):
         """回大厅遇未知页面仅按契约进行 ESC 兜底，不猜测中央点击。"""
         clicks: list[tuple[int, int]] = []
         backs: list[bool] = []
-        unknown = fixture("story_stage").copy()
+        unknown = story_fixture("stage_battle_ready_updated").copy()
         # Remove the known stage button so this remains a valid but unknown game frame.
         unknown[878:1080, 1450:1920] = 0
         navigator = self.navigator(
-            [unknown] * 11 + [fixture("lobby"), fixture("lobby")],
+            [unknown] * 11 + [current_lobby(), current_lobby()],
             clicks=clicks,
             backs=backs,
         )
@@ -2170,8 +2205,8 @@ class NavigationTests(unittest.TestCase):
         backs: list[bool] = []
         navigator = self.navigator(
             [
-                fixture("story_stage"), fixture("story_stage"),
-                fixture("lobby"), fixture("lobby"),
+                current_story_destination(), current_story_destination(),
+                current_lobby(), current_lobby(),
             ],
             clicks=clicks,
             backs=backs,
@@ -2264,7 +2299,7 @@ class NavigationTests(unittest.TestCase):
         def sleep(seconds: float):
             clock[0] += seconds
 
-        lobby = fixture("lobby")
+        lobby = current_lobby()
         runtime = Runtime(
             lambda: lobby,  # 画面永远不动：怎么点都停在原页
             clicks.append,
@@ -2282,7 +2317,7 @@ class NavigationTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(RuntimeError, "导航转场"):
-            navigator.navigate("arena", lobby_screen=lobby)
+            navigator.navigate("arena", lobby_screen=capture_replayed_source(navigator, lobby))
 
         self.assertTrue(any("点击验收=无效" in log for log in logs))
         self.assertEqual(1, len(probes), f"通道自检应只补一次，实际 {len(probes)} 次")
@@ -2291,7 +2326,7 @@ class NavigationTests(unittest.TestCase):
         clock = [0.0]
         clicks = []
         probes = []
-        lobby, target = fixture("lobby"), fixture("story_stage")
+        lobby, target = current_lobby(), current_story_destination()
 
         def probe():
             probes.append(clock[0])
@@ -2308,7 +2343,7 @@ class NavigationTests(unittest.TestCase):
             poll_seconds=0.5,
         )
         reached = navigator._transition(
-            "lobby", "story_ready", "lobby_story", "open-story", source_screen=lobby
+            "lobby", "story_ready", "lobby_story", "open-story", source_screen=capture_replayed_source(navigator, lobby)
         )
         self.assertIs(reached, target)
         self.assertEqual(2, len(clicks))
@@ -2317,7 +2352,7 @@ class NavigationTests(unittest.TestCase):
     def test_navigation_four_click_budget_and_last_observation_window(self):
         clock = [0.0]
         times = []
-        lobby = fixture("lobby")
+        lobby = current_lobby()
         runtime = Runtime(
             lambda: lobby,
             lambda point: times.append(clock[0]),
@@ -2330,15 +2365,15 @@ class NavigationTests(unittest.TestCase):
             poll_seconds=0.5,
         )
         with self.assertRaisesRegex(RuntimeError, "导航转场"):
-            navigator._transition("lobby", "story_ready", "lobby_story", "open-story", source_screen=lobby)
+            navigator._transition("lobby", "story_ready", "lobby_story", "open-story", source_screen=capture_replayed_source(navigator, lobby))
         self.assertEqual([0.0, 5.0, 10.5, 15.5], times)
         self.assertEqual(60.5, clock[0])
 
     def test_navigation_accepts_late_target_after_last_click(self):
         clock = [0.0]
         times = []
-        lobby = fixture("lobby")
-        target = fixture("story_stage")
+        lobby = current_lobby()
+        target = current_story_destination()
         runtime = Runtime(
             lambda: target if clock[0] >= 35.0 else lobby,
             lambda point: times.append(clock[0]),
@@ -2351,7 +2386,7 @@ class NavigationTests(unittest.TestCase):
             poll_seconds=0.5,
         )
         navigator._transition(
-            "lobby", "story_ready", "lobby_story", "open-story", source_screen=lobby
+            "lobby", "story_ready", "lobby_story", "open-story", source_screen=capture_replayed_source(navigator, lobby)
         )
         self.assertEqual([0.0, 5.0, 10.5, 15.5], times)
         self.assertEqual(35.5, clock[0])
@@ -2359,8 +2394,8 @@ class NavigationTests(unittest.TestCase):
     def test_navigation_does_not_replay_cached_source_after_exit(self):
         clock = [0.0]
         clicks = []
-        lobby = fixture("lobby")
-        other = fixture("arena_mode")
+        lobby = current_lobby()
+        other = fixture("arena_mode_regular_rank_20261005")
         frames = iter([lobby, other, other] + [lobby] * 70)
         runtime = Runtime(
             lambda: next(frames, lobby), clicks.append, emit=lambda _: None,
@@ -2372,7 +2407,7 @@ class NavigationTests(unittest.TestCase):
             poll_seconds=0.5,
         )
         with self.assertRaisesRegex(RuntimeError, "导航转场"):
-            navigator._transition("lobby", "story_ready", "lobby_story", "open-story", source_screen=lobby)
+            navigator._transition("lobby", "story_ready", "lobby_story", "open-story", source_screen=capture_replayed_source(navigator, lobby))
         self.assertEqual(1, len(clicks))
         self.assertEqual(45.0, clock[0])
 
@@ -2390,39 +2425,39 @@ class NavigationTests(unittest.TestCase):
     def test_story_navigation_confirms_destination_before_returning(self):
         clicks: list[tuple[int, int]] = []
         navigator = self.navigator(
-            [fixture("lobby"), fixture("lobby"), fixture("story_stage"), fixture("story_stage")],
+            [current_lobby(), current_lobby(), current_story_destination(), current_story_destination()],
             clicks=clicks,
         )
 
         navigator.navigate("story")
 
-        self.assertEqual([(1790, 274)], clicks)
+        self.assertEqual([(1789, 275)], clicks)
 
     def test_navigation_transition_never_clicks_a_static_unknown_screen(self):
         """转场遇静止未知页面只等待有效证据，不猜测中央坐标。"""
         clicks: list[tuple[int, int]] = []
         logs: list[str] = []
-        unknown = fixture("story_stage").copy()
+        unknown = story_fixture("stage_battle_ready_updated").copy()
         unknown[878:1080, 1450:1920] = 0
         navigator = self.navigator(
-            [unknown] * 7 + [fixture("story_stage"), fixture("story_stage")],
+            [unknown] * 7 + [current_story_destination(), current_story_destination()],
             clicks=clicks,
             logs=logs,
         )
 
-        navigator.navigate("story", lobby_screen=fixture("lobby"))
+        navigator.navigate("story", lobby_screen=capture_replayed_source(navigator, current_lobby()))
 
-        self.assertEqual([(1790, 274)], clicks)
+        self.assertEqual([(1789, 275)], clicks)
         self.assertTrue(any("不点任何地方" in log for log in logs))
 
     def test_story_navigation_accepts_the_animated_updated_lobby_anchor(self):
         clicks: list[tuple[int, int]] = []
         navigator = self.navigator(
-            [fixture("story_stage"), fixture("story_stage")],
+            [current_story_destination(), current_story_destination()],
             clicks=clicks,
         )
 
-        navigator.navigate("story", lobby_screen=fixture("lobby_animated_updated"))
+        navigator.navigate("story", lobby_screen=capture_replayed_source(navigator, fixture("lobby_animated_updated")))
 
         self.assertEqual(1, len(clicks))
 
@@ -2528,7 +2563,7 @@ class NavigationTests(unittest.TestCase):
         clicks: list[tuple[int, int]] = []
         navigator = self.navigator(
             [
-                fixture("lobby"), fixture("lobby"),
+                current_lobby(), current_lobby(),
                 fixture("activity_menu_shifted_live_20261007"),
                 fixture("activity_menu_shifted_live_20261007"),
                 fixture("activity_web_promo_live_20261006"),
@@ -2539,7 +2574,7 @@ class NavigationTests(unittest.TestCase):
             clicks=clicks,
         )
 
-        navigator.navigate("community", lobby_screen=fixture("lobby"))
+        navigator.navigate("community", lobby_screen=capture_replayed_source(navigator, current_lobby()))
 
         self.assertEqual(
             3,
@@ -2588,7 +2623,7 @@ class NavigationTests(unittest.TestCase):
         clicks: list[tuple[int, int]] = []
         navigator = self.navigator(
             [
-                fixture("lobby"), fixture("lobby"),
+                current_lobby(), current_lobby(),
                 # 进来就已经是选中态 —— 「更多精彩活动」那一行是橙的。
                 fixture("activity_web_promo_shifted_live_20261007"),
                 fixture("activity_web_promo_shifted_live_20261007"),
@@ -2598,7 +2633,7 @@ class NavigationTests(unittest.TestCase):
             clicks=clicks,
         )
 
-        navigator.navigate("community", lobby_screen=fixture("lobby"))
+        navigator.navigate("community", lobby_screen=capture_replayed_source(navigator, current_lobby()))
 
         self.assertEqual(
             2,
@@ -2627,7 +2662,7 @@ class NavigationTests(unittest.TestCase):
         clicks: list[tuple[int, int]] = []
         navigator = self.navigator(
             [
-                fixture("lobby"), fixture("lobby"),
+                current_lobby(), current_lobby(),
                 fixture("expedition_battle_menu"), fixture("expedition_battle_menu"),
                 fixture("expedition_season_menu"), fixture("expedition_season_menu"),
                 fixture("expedition_home"), fixture("expedition_home"),
@@ -2637,7 +2672,7 @@ class NavigationTests(unittest.TestCase):
 
         navigator.navigate("expedition")
 
-        self.assertEqual([(1819, 485), (495, 168), (1080, 305)], clicks)
+        self.assertEqual([(1818, 486), (495, 168), (1080, 305)], clicks)
 
     def test_expedition_navigation_accepts_remembered_season_tab(self):
         clicks: list[tuple[int, int]] = []
@@ -2656,12 +2691,12 @@ class NavigationTests(unittest.TestCase):
 
         error = None
         try:
-            navigator.navigate("expedition", lobby_screen=fixture("lobby"))
+            navigator.navigate("expedition", lobby_screen=capture_replayed_source(navigator, current_lobby()))
         except RuntimeError as caught:
             error = caught
 
         self.assertIsNone(error)
-        self.assertEqual([(1819, 485), (1080, 305)], clicks)
+        self.assertEqual([(1818, 486), (1080, 305)], clicks)
 
     def test_labyrinth_navigation_switches_back_from_the_remembered_season_tab(self):
         """战斗页可能记住赛季标签；迷宫导航须从 season_menu 切回一般页。真实夹具 season_menu_general_tab_20261004 来源 runtime_diagnostics/epic7_labyrinth_stone/20261004_081751。"""
@@ -2669,8 +2704,8 @@ class NavigationTests(unittest.TestCase):
         stuck_frame = fixture("season_menu_general_tab_20261004")
         navigator = self.navigator(
             [
-                fixture("lobby"),
-                fixture("lobby"),
+                current_lobby(),
+                current_lobby(),
                 stuck_frame,
                 stuck_frame,
                 labyrinth_fixture("battle_menu"),
@@ -2682,15 +2717,15 @@ class NavigationTests(unittest.TestCase):
         navigator.navigate("labyrinth_stone")
 
         # 第二下点的是「一般」标签条的中心 —— 它必须有，否则赛季页出不去。
-        self.assertEqual([(1819, 485), (225, 168)], clicks)
+        self.assertEqual([(1818, 486), (225, 168)], clicks)
 
     def test_labyrinth_navigation_leaves_the_general_tab_alone_when_already_on_it(self):
         """已经站在「一般」页就别再点那一栏（点了没坏处，但会拖慢、也徒增点击）。"""
         clicks: list[tuple[int, int]] = []
         navigator = self.navigator(
             [
-                fixture("lobby"),
-                fixture("lobby"),
+                current_lobby(),
+                current_lobby(),
                 labyrinth_fixture("battle_menu"),
                 labyrinth_fixture("battle_menu"),
             ],
@@ -2699,7 +2734,7 @@ class NavigationTests(unittest.TestCase):
 
         navigator.navigate("labyrinth_stone")
 
-        self.assertEqual([(1819, 485)], clicks)
+        self.assertEqual([(1818, 486)], clicks)
 
     def test_general_tab_candidates_cover_both_source_pages(self):
         """一般标签在赛季页与第三页背景不同。246 张样本标定：赛季图两页 0.8668/0.8185，第三页图 0.7154/1.0000（阈 0.82）；区域 (100,165,250,105) 约束落点在 (225±5,222±3)，不得猜固定坐标。第三页正例 battle_menu_third_tab_20261012.png。"""
@@ -2931,8 +2966,8 @@ class NavigationTests(unittest.TestCase):
         third_frame = fixture("battle_menu_third_tab_20261012")
         navigator = self.navigator(
             [
-                fixture("lobby"),
-                fixture("lobby"),
+                current_lobby(),
+                current_lobby(),
                 third_frame,
                 third_frame,
                 labyrinth_fixture("battle_menu"),
@@ -2944,7 +2979,7 @@ class NavigationTests(unittest.TestCase):
         navigator.navigate("labyrinth_stone")
 
         # 第二下点的还是「一般」标签条的中心 —— 第三页上必须点得下去。
-        self.assertEqual([(1819, 485), (225, 168)], clicks)
+        self.assertEqual([(1818, 486), (225, 168)], clicks)
 
     def test_classifies_season_menu_after_the_expedition_card_moved_to_the_right(self):
         """赛季轮换卡片布局变化时仍须识别赛季页；真实帧 runtime_diagnostics/epic7_expedition/20260917_185800 的远征队位于最右侧。"""
@@ -3066,7 +3101,7 @@ class NavigationTests(unittest.TestCase):
         clicks: list[tuple[int, int]] = []
         navigator = self.navigator(
             [
-                fixture("lobby"), fixture("lobby"),
+                current_lobby(), current_lobby(),
                 fixture("expedition_battle_menu"), fixture("expedition_battle_menu"),
                 fixture("expedition_season_menu_live_20260917"),
                 fixture("expedition_season_menu_live_20260917"),
@@ -3077,7 +3112,7 @@ class NavigationTests(unittest.TestCase):
 
         navigator.navigate("expedition")
 
-        self.assertEqual([(1819, 485), (495, 168), (1540, 305)], clicks)
+        self.assertEqual([(1818, 486), (495, 168), (1540, 305)], clicks)
 
     def test_season_menu_entry_anchor_only_matches_the_expedition_card(self):
         """区域放宽到整行后，匹配不能被旁边两张卡抢走。
@@ -3307,7 +3342,7 @@ class WorldBossNavigationTests(unittest.TestCase):
             ("worldboss_home",),
             "worldboss_entry",
             "进入世界首领战",
-            source_screen=knights,
+            source_screen=capture_replayed_source(navigator, knights),
         )
 
         self.assertEqual("worldboss_home", navigator.observe(final).name)
@@ -3343,7 +3378,7 @@ class WorldBossNavigationTests(unittest.TestCase):
             clicks=clicks,
         )
 
-        navigator.navigate("world_boss", lobby_screen=world_boss_fixture("lobby_with_knights"))
+        navigator.navigate("world_boss", lobby_screen=capture_replayed_source(navigator, world_boss_fixture("lobby_with_knights")))
 
         self.assertEqual(3, len(clicks))
         # ① 大厅右上蓝四格（避开橙角标那张模板）命中中心；
@@ -3369,7 +3404,7 @@ class WorldBossNavigationTests(unittest.TestCase):
         navigator.navigate(
             "world_boss",
             already_at="knights_home",
-            lobby_screen=world_boss_fixture("knights_home"),
+            lobby_screen=capture_replayed_source(navigator, world_boss_fixture("knights_home")),
         )
 
         self.assertEqual(1, len(clicks))
@@ -3504,7 +3539,7 @@ def test_season_transition_closes_current_commission_notice_once():
     )
 
     navigator._transition(
-        "battle_menu", "season_menu", "expedition_season_tab", "打开赛季", source_screen=source,
+        "battle_menu", "season_menu", "expedition_season_tab", "打开赛季", source_screen=capture_replayed_source(navigator, source),
     )
 
     assert len(clicks) == 2
@@ -3524,7 +3559,7 @@ def test_season_transition_stops_when_the_commission_notice_does_not_close():
     with pytest.raises(SharedNoticeCloseUnconfirmed, match="点击关闭后仍在"):
         navigator._transition(
             "battle_menu", "season_menu", "expedition_season_tab", "打开赛季",
-            source_screen=fixture("expedition_battle_menu"),
+            source_screen=capture_replayed_source(navigator, fixture("expedition_battle_menu")),
         )
     assert len(clicks) == 2
 
@@ -3630,7 +3665,7 @@ def test_shared_lobby_entries_emit_the_verified_click_and_confirm_target(
         image = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
         return image
 
-    lobby = fixture("lobby")
+    lobby = current_lobby()
     target_frame = load(group, name)
     images = iter([target_frame] * 12)
     clicks: list[tuple[int, int]] = []
@@ -3645,7 +3680,7 @@ def test_shared_lobby_entries_emit_the_verified_click_and_confirm_target(
     )
 
     result = navigator._transition(
-        "lobby", targets, anchor, label, source_screen=lobby
+        "lobby", targets, anchor, label, source_screen=capture_replayed_source(navigator, lobby)
     )
 
     assert len(clicks) == 1, clicks
@@ -3687,7 +3722,7 @@ def test_bright_lobby_route_click_and_arrival(backend, mode, target, expected):
         )
         assert navigator.observe(lobby).name == step.source
         result = navigator._transition(
-            step.source, plan.transition_target(step), step.anchor, step.label, source_screen=lobby
+            step.source, plan.transition_target(step), step.anchor, step.label, source_screen=capture_replayed_source(navigator, lobby)
         )
         assert clicks == [expected]
         assert navigator.observe(result).name == target
@@ -3771,7 +3806,7 @@ def test_bright_illustration_lobby_right_entries_click_and_arrive(
     )
     with matcher.matching_backend("emulator"):
         result = navigator._transition(
-            "lobby", targets, anchor, label, source_screen=lobby
+            "lobby", targets, anchor, label, source_screen=capture_replayed_source(navigator, lobby)
         )
         assert clicks == [expected_click]
         assert navigator.observe(result).name in targets

@@ -15,6 +15,7 @@ from auto_game_unified.core.qqbot import APP_ID_ENV, CLIENT_SECRET_ENV, USER_OPE
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import ManualStop, SceneEvidenceUnconfirmed
 from auto_game_unified.main import RunResult
+from auto_game_unified.games.epic7 import global_popups, global_popups_pc
 from auto_game_unified.games.epic7 import modes as modes_module
 from auto_game_unified.games.epic7.evidence import shop_refresh as shop_refresh_evidence
 from auto_game_unified.games.epic7.modes import get_mode
@@ -143,63 +144,63 @@ class MainStoryTests(unittest.TestCase):
                         patch.object(main_module, "_build_runtime", return_value=runtime)
                     )
                     guard_type = stack.enter_context(
-                        patch.object(main_module, "Epic7GlobalPopupGuard")
+                        patch.object(global_popups, "Epic7GlobalPopupGuard")
                     )
                     stack.enter_context(
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_network_reconnect_templates",
                             return_value=network_templates,
                         )
                     )
                     stack.enter_context(
-                        patch.object(main_module, "load_smith_upgrade_templates", return_value=smith_upgrade_templates)
+                        patch.object(global_popups, "load_smith_upgrade_templates", return_value=smith_upgrade_templates)
                     )
                     stack.enter_context(
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_intimacy_level_up_templates",
                             return_value=intimacy_templates,
                         )
                     )
                     stack.enter_context(
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_friendship_points_templates",
                             return_value=friendship_templates,
                         )
                     )
                     stack.enter_context(
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_friend_request_templates",
                             return_value=friend_request_templates,
                         )
                     )
                     stack.enter_context(
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_knights_signin_templates",
                             return_value=knights_signin_templates,
                         )
                     )
                     stack.enter_context(
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_knights_weekly_reward_templates",
                             return_value=knights_weekly_reward_templates,
                         )
                     )
                     stack.enter_context(
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_gift_support_templates",
                             return_value=gift_support_templates,
                         )
                     )
                     stack.enter_context(
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_pet_gift_templates",
                             return_value=pet_gift_templates,
                         )
@@ -209,7 +210,7 @@ class MainStoryTests(unittest.TestCase):
                         # ⚠️ 这个 patch 与被写死的 kwargs 断言**必须同进同出** ——
                         # 少一个，加载期就会真的去读模板目录，在没模板的环境里直接报错。
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_web_network_error_templates",
                             return_value=web_network_error_templates,
                         )
@@ -218,21 +219,21 @@ class MainStoryTests(unittest.TestCase):
                         # 「变更日期」「获得登录奖励」（2026-11-03 接，第 18/19 类）。
                         # 同一条规矩：patch 与写死的 kwargs 断言必须同进同出。
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_date_change_templates",
                             return_value=date_change_templates,
                         )
                     )
                     stack.enter_context(
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_battle_start_confirm_templates",
                             return_value=battle_start_confirm_templates,
                         )
                     )
                     stack.enter_context(
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_login_reward_templates",
                             return_value=login_reward_templates,
                         )
@@ -241,7 +242,7 @@ class MainStoryTests(unittest.TestCase):
                         # 「世界首领辅助队伍奖励」弹窗（2026-10-19 接，第 10 个全局弹窗）。
                         # 同一条规矩：这个 patch 与被写死的 kwargs 断言必须同进同出。
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_worldboss_support_reward_templates",
                             return_value=worldboss_support_reward_templates,
                         )
@@ -250,7 +251,7 @@ class MainStoryTests(unittest.TestCase):
                         # 「段位升级奖励」弹窗：只在首次升至某段位时出现一次，
                         # 2026-10-20 08:02 那次竞技场 ✗ 就是它（上面那条规矩同样适用）。
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_arena_rank_reward_templates",
                             return_value=arena_rank_reward_templates,
                         )
@@ -258,7 +259,7 @@ class MainStoryTests(unittest.TestCase):
                     stack.enter_context(
                         # 「战斗记录」弹窗：进竞技场时就弹的防守战报，2026-10-30 接。
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_battle_record_templates",
                             return_value=battle_record_templates,
                         )
@@ -266,7 +267,7 @@ class MainStoryTests(unittest.TestCase):
                     stack.enter_context(
                         # 「新的每周排名开始！」：每周一结算后进竞技场时的一次性通知。
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_weekly_rank_start_templates",
                             return_value=weekly_rank_start_templates,
                         )
@@ -274,7 +275,7 @@ class MainStoryTests(unittest.TestCase):
                     stack.enter_context(
                         # 「每周排名选择奖励」：接在通知层之后，要选钻石再领取。
                         patch.object(
-                            main_module,
+                            global_popups,
                             "load_weekly_rank_select_templates",
                             return_value=weekly_rank_select_templates,
                         )
@@ -284,7 +285,7 @@ class MainStoryTests(unittest.TestCase):
                         # 这一组沿用历史的 patch.multiple（合成一个上下文管理器）；
                         # 外层已用 ExitStack 拍平，不必再靠合并来省嵌套层数。
                         patch.multiple(
-                            main_module,
+                            global_popups,
                             load_knights_growth_rank_templates=unittest.mock.MagicMock(
                                 return_value=knights_growth_rank_templates
                             ),
@@ -324,6 +325,10 @@ class MainStoryTests(unittest.TestCase):
                             ),
                         )
                     )
+                    install_extension = stack.enter_context(patch.object(
+                        global_popups_pc, "install_pc_only_popups",
+                        side_effect=lambda guard, _root: guard,
+                    ))
                     navigator_type = stack.enter_context(
                         patch.object(main_module, "Epic7Navigator")
                     )
@@ -393,6 +398,9 @@ class MainStoryTests(unittest.TestCase):
                     tutorial_skip_templates=tutorial_skip_templates,
                     equipment_bag_full_templates=equipment_bag_full_templates,
                 )
+                install_extension.assert_called_once()
+                self.assertIs(install_extension.call_args.args[0], guard_type.return_value)
+                self.assertEqual("global", install_extension.call_args.args[1].name)
                 self.assertEqual(["guard", "navigation"], events)
 
     def test_dry_run_does_not_install_global_popup_guard(self):
@@ -403,7 +411,7 @@ class MainStoryTests(unittest.TestCase):
 
         with (
             patch.object(main_module, "_build_runtime", return_value=runtime),
-            patch.object(main_module, "Epic7GlobalPopupGuard") as guard_type,
+            patch.object(main_module, "build_route_popup_guard") as guard_type,
         ):
             main_module.run_mode(
                 spec=spec,
@@ -623,6 +631,7 @@ class MainStoryTests(unittest.TestCase):
         runner_type.return_value.run.return_value = 0
         spec = replace(
             get_mode("story"),
+            build_machine=build_machine,
             runner_type=runner_type,
         )
         with patch.object(main_module, "_build_runtime", return_value=runtime):
@@ -634,6 +643,7 @@ class MainStoryTests(unittest.TestCase):
                 window_backend="pc",
             )
 
+        build_machine.assert_called_once()
         template_root = build_machine.call_args.args[0]
         self.assertEqual("templates", template_root.name)
         # 平台差异只在「模板根」这一个对象里：跑 PC 时它会自动去
@@ -1223,7 +1233,7 @@ def test_run_mode_uses_declared_capture_trial_only_after_navigation(
     monkeypatch.setattr(main_module, "Epic7Navigator", unittest.mock.MagicMock())
     guard = unittest.mock.Mock(side_effect=lambda _, captured: (captured, False))
     monkeypatch.setattr(main_module, "build_route_popup_guard",
-                        lambda *_a, **_k: unittest.mock.Mock(handle_original=guard))
+                        lambda *_a, **_k: guard)
     observed = []
 
     def enter(_spec, _machine, _navigator, runtime, _home_return):

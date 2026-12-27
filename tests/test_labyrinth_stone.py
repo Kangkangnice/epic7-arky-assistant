@@ -630,22 +630,23 @@ SHOP_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_shop_refresh"
 # 秘密商店真夹具里两张书签图标的实测中心（模板分 0.9815 / 0.966，阈 0.80）。
 # 迷宫商店至今没有「恰好刷出书签」的真帧，接线验证用**真图标块 + 真商店版面**拼一张。
 BOOKMARK_ICON_SOURCES = {
-    "covenant_candidate": ("covenant_row_live_20260831", (901, 695)),
-    "mystic_candidate": ("mystic_row_live_20260831", (901, 576)),
+    "covenant_candidate": ("covenant_row_live_20260831", (901, 643)),
+    "mystic_candidate": ("mystic_row_live_20260831", (901, 524)),
 }
 
 
 def shop_frame_with_bookmark_icon(kind: str) -> np.ndarray:
     """把秘密商店真帧里的书签图标，平移到迷宫商店「唯一还亮着」那行的图标位。
 
-    只挪图标那一列（x 812~1012），不碰类别 / 商品名 / 购买按钮三列 —— 这一行的
+    只挪图标那一列（x 818~1006），不碰类别 / 商品名 / 购买按钮三列 —— 这一行的
     类别与名字仍写着「强化拳套」，能不能买就**只取决于图标判据**接没接上。
     """
     source_name, (sx, sy) = BOOKMARK_ICON_SOURCES[kind]
     raw = imread(str(SHOP_FIXTURES / f"{source_name}.png"), cv2.IMREAD_COLOR)
     assert raw is not None, f"缺夹具 {source_name}.png"
     source = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
-    half_w, half_h = 100, 70
+    frame_geometry.require_render_frame(source)
+    half_w, half_h = 94, 70
     patch = source[sy - half_h : sy + half_h, sx - half_w : sx + half_w]
     assert patch.shape == (2 * half_h, 2 * half_w, 3)
 
@@ -680,12 +681,46 @@ def test_bookmark_icons_never_false_positive_on_real_labyrinth_frames(fixture, k
 
 
 @pytest.mark.parametrize("kind", list(BOOKMARK_ICON_SOURCES))
+def test_copied_bookmark_icon_matches_original_physical_region_only(kind):
+    """An explicitly composed icon negative control, not a real maze shop screenshot."""
+    machine = build_machine(entered=True, teleported=True)
+    original = frame("shop_mostly_bought")
+    screen = shop_frame_with_bookmark_icon(kind)
+    hits = machine._locate_all(screen, kind)
+    assert len(hits) == 1
+    assert hits[0].center == (912, 748)
+    assert hits[0].score >= machine.templates.evidence.atom(kind).threshold
+    x, dy, w, h = labyrinth_stone.MERCHANT_ROW.name
+    y = 791 + dy
+    np.testing.assert_array_equal(screen[y:y+h, x:x+w], original[y:y+h, x:x+w])
+    np.testing.assert_array_equal(screen[:, 1010:], original[:, 1010:])
+
+
+@pytest.mark.parametrize("kind", list(BOOKMARK_ICON_SOURCES))
 def test_bookmark_icon_without_a_matching_item_name_cannot_authorize_purchase(kind):
     machine = build_machine(entered=True, teleported=True)
     screen = shop_frame_with_bookmark_icon(kind)
-    assert machine._buyable_row(screen)[0].center == (1792, 791)
+    row = machine._buyable_row(screen)
+    assert row is not None and row[0].center == (1792, 791)
+    assert row[3] == "强化拳套"
     with pytest.raises(ShopScanUnconfirmed, match="商品名未确认"):
         machine.next_action(screen)
+    assert machine.pending_row is None and not machine.buy_armed and machine.bought == 0
+
+
+@pytest.mark.parametrize("kind", list(BOOKMARK_ICON_SOURCES))
+def test_bookmark_icon_cannot_authorize_mismatched_name_from_row_reader(kind, monkeypatch):
+    # Independent safety decision with explicit mocked text; the real OCR case
+    # above is not replaced. Matching the icon itself still uses actual pixels.
+    machine = build_machine(entered=True, teleported=True)
+    screen = shop_frame_with_bookmark_icon(kind)
+    monkeypatch.setattr(labyrinth_stone, "read_shop_row_name", lambda *args: "强化拳套")
+    row = machine._buyable_row(screen)
+    assert row is not None and row[0].center == (1792, 791)
+    assert row[2] == kind.removesuffix("_candidate")
+    with pytest.raises(ShopScanUnconfirmed, match="商品名未确认"):
+        machine._at_shop(screen)
+    assert machine.pending_row is None and not machine.buy_armed and machine.bought == 0
 
 
 def test_a_purchase_dialog_the_route_did_not_ask_for_is_cancelled():

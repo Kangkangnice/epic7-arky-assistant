@@ -640,7 +640,8 @@ def _inspect_with_payload(monkeypatch, tmp_path, payload):
 
     monkeypatch.setenv("EPIC7_DATA_DIR", str(tmp_path))
     probe = _ReplayRuntime([np.zeros((1080, 1920, 3), dtype=np.uint8)])
-    monkeypatch.setattr(main_module, "_build_daily_probe", lambda **kw: (probe, None))
+    navigator = SimpleNamespace(observe=lambda _screen: SimpleNamespace(name="unknown"))
+    monkeypatch.setattr(main_module, "_build_daily_probe", lambda **kw: (probe, navigator))
     # 本用例仅验账本、落盘和返回；替代账号OCR避免初始化无关引擎。
     # 标定峰值内存831MB，替代后243MB；真实账号OCR另有边界测试。
     monkeypatch.setattr(main_module, "read_account", lambda _screen: None)
@@ -714,6 +715,8 @@ def test_inspect_keeps_the_last_good_reading_and_its_stamp_when_unreadable(
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
 def test_countdown_inspection_never_confirms_a_battle_popup(monkeypatch, backend):
+    from types import SimpleNamespace
+
     from auto_game_unified import main
     from auto_game_unified.core.runtime import Runtime
 
@@ -735,7 +738,15 @@ def test_countdown_inspection_never_confirms_a_battle_popup(monkeypatch, backend
 
     runtime = Runtime(capture, clicks.append, back=lambda: None)
     probe = Runtime(lambda: screen.copy(), clicks.append)
-    monkeypatch.setattr(main, "_build_daily_probe", lambda **kwargs: (probe, None))
+    observed_pages = []
+
+    def observe(frame):
+        np.testing.assert_array_equal(frame, screen)
+        observed_pages.append("unknown")
+        return SimpleNamespace(name="unknown")
+
+    navigator = SimpleNamespace(observe=observe)
+    monkeypatch.setattr(main, "_build_daily_probe", lambda **kwargs: (probe, navigator))
     monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
     monkeypatch.setattr(main, "read_account", lambda frame: None)
 
@@ -749,6 +760,7 @@ def test_countdown_inspection_never_confirms_a_battle_popup(monkeypatch, backend
         main.inspect_side_story_countdown(window_backend=backend, stop_file=None)
 
     assert clicks == []
+    assert observed_pages == ["unknown"]
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])

@@ -284,7 +284,7 @@ def test_countdown_normal_entry_reads_and_returns_home(
         lambda screen: dict(reading) if np.array_equal(screen, target) else original_reader(screen),
     )
     from auto_game_unified.tests.test_navigation import fixture as navigation_fixture
-    lobby = navigation_fixture("lobby")
+    lobby = navigation_fixture("lobby_activity_updated_live_20261105_1909")
     stages = [lobby, story_hub_page(), list_page(), target, lobby]
     stage = 0
     repeats = 0

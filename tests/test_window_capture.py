@@ -166,9 +166,10 @@ class WindowInputSafetyTests(unittest.TestCase):
 
         stop_checks = iter((False, True))
         runtime = Runtime(
-            self.window.capture, self.window.click_content,
-            stop_requested=lambda: next(stop_checks),
+            lambda: np.zeros((1080, 1920, 3), dtype=np.uint8), self.window.click_content,
         )
+        runtime.capture()
+        runtime._stop_requested = lambda: next(stop_checks)
         with patch.object(self.client, "_runner") as run:
             with self.assertRaises(ManualStop):
                 runtime.click((0, 0), "content")

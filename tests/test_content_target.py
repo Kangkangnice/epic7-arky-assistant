@@ -784,11 +784,13 @@ def test_adb_bound_swipe_calls_only_the_pinned_transport_and_uses_raw_corners(ad
     window, calls, _ = adb
     frame = window.capture_bound_content()
     runtime = Runtime(
-        window.capture_content, window.click_content,
+        lambda: frame.rgb, window.click_content,
         swipe=lambda start, end, ms: window.swipe_bound_content(
             frame, start, end, ms, check_stop=runtime.check_stop,
         ),
     )
+    # Admit the very same pinned frame to Runtime; no additional backend capture.
+    assert runtime.capture() is frame.rgb
     runtime.swipe((0, 1079), (1919, 0), 350, "bound-scroll")
     commands = _swipe_commands(calls)
     assert len(commands) == 1

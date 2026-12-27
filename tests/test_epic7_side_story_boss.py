@@ -114,19 +114,28 @@ class BossEntryButtonTests(unittest.TestCase):
 
         self.assertIsNotNone(action)
         self.assertEqual("boss_confirm_team", action.name)
-        self.assertEqual((1695, 1018), action.point)
+        self.assertEqual((1682, 1018), action.point)
 
     def test_the_two_labels_do_not_cross_match(self):
         """两种文案互不命中 —— 分开两张模板靠的是文字，不是位置。"""
 
-        machine = build_side_story_machine(TEMPLATES)
+        from auto_game_unified.core.matcher import matching_backend
+
         empty = empty_helper_difficulty()
         filled = boss_difficulty_list()
-
-        self.assertIsNotNone(machine._locate(empty, "boss_select_helper"))
-        self.assertIsNone(machine._locate(empty, "boss_select_team"))
-        self.assertIsNotNone(machine._locate(filled, "boss_select_team"))
-        self.assertIsNone(machine._locate(filled, "boss_select_helper"))
+        scene = normal_scene()
+        for backend in ("emulator", "pc"):
+            with self.subTest(backend=backend), matching_backend(backend):
+                machine = build_side_story_machine(TEMPLATES)
+                self.assertEqual(machine.side.boss_select_team.shape, (90, 475, 3))
+                self.assertIsNotNone(machine._locate(empty, "boss_select_helper"))
+                self.assertIsNone(machine._locate(empty, "boss_select_team"))
+                hit = machine._locate(filled, "boss_select_team")
+                self.assertIsNotNone(hit)
+                self.assertAlmostEqual(hit.score, 1.0, delta=1e-5)
+                self.assertEqual((1682, 1018), hit.center)
+                self.assertIsNone(machine._locate(filled, "boss_select_helper"))
+                self.assertIsNone(machine._locate(scene, "boss_select_team"))
 
     def test_the_helper_list_hands_over_to_the_main_line(self):
         """进了助手列表就把手交回主线：那一页的「选择队伍」由 `select_team` 点。"""

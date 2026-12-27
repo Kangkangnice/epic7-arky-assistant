@@ -1427,8 +1427,13 @@ def test_main_run_daily_wires_the_real_run_mode(monkeypatch):
     monkeypatch.setattr("auto_game_unified.main.run_daily_tasks", fake_run_daily_tasks)
     monkeypatch.setattr("auto_game_unified.main._notify_daily", lambda **kwargs: None)
 
+    def replay_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr("auto_game_unified.main.telemetry_poc.route_session", lambda *_args: None)
     exit_code = _run_daily(
-        parse_args(["--daily", "--daily-tasks", "arena", "--live", "--confirm", "RUN"])
+        parse_args(["--daily", "--daily-tasks", "arena", "--live", "--confirm", "RUN"]),
+        sleep=replay_sleep,
     )
 
     from auto_game_unified.main import run_mode as real_run_mode
@@ -1437,7 +1442,7 @@ def test_main_run_daily_wires_the_real_run_mode(monkeypatch):
     assert isinstance(wired, functools.partial)
     assert wired.func is real_run_mode
     assert set(wired.keywords) == {"sleep"}
-    assert callable(wired.keywords["sleep"])
+    assert wired.keywords["sleep"] is replay_sleep
     assert captured["dry_run"] is False
     assert captured["selected"] == ["arena"]
     assert exit_code == 0
@@ -1848,13 +1853,16 @@ def test_inspect_pressing_stop_is_recorded_as_a_manual_stop():
 def _stub_countdown_entry_lock(monkeypatch, main_module):
     """隔离入口锁检查及真实窗口，提供带 capture 接口的探针替身。"""
 
-    class _Probe:
-        def capture_unguarded(self):
-            return None
+    from types import SimpleNamespace
 
-        capture = capture_unguarded
+    import numpy as np
 
-    monkeypatch.setattr(main_module, "_build_daily_probe", lambda **_kw: (_Probe(), None))
+    from auto_game_unified.core.runtime import Runtime
+
+    image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    probe = Runtime(lambda: image, lambda _point: pytest.fail("只读巡检探针不得发输入"))
+    navigator = SimpleNamespace(observe=lambda _frame: SimpleNamespace(name="unknown"))
+    monkeypatch.setattr(main_module, "_build_daily_probe", lambda **_kw: (probe, navigator))
     monkeypatch.setattr(main_module, "_side_story_entry_locked", lambda *_a, **_kw: False)
 
 
@@ -1883,7 +1891,7 @@ def test_countdown_interval_uses_current_probe_owner_before_route(monkeypatch, t
         None,
         None,
     ))
-    monkeypatch.setattr(main_module, "read_account_content", lambda _frame: next(owners))
+    monkeypatch.setattr(main_module, "read_account", lambda _frame: next(owners))
     countdown.save_ended(account="账号甲", rank="70")
     monkeypatch.setenv(account.ACCOUNT_ENV, "账号甲")
 
@@ -1987,7 +1995,7 @@ def test_countdown_inspect_reuses_the_side_story_spec_but_drops_resume(monkeypat
     assert isinstance(seen["machine"], SideStoryStateMachine)
     assert seen["machine_countdown_only"] is True, "装配时没打开只读开关"
 
-    # 探针没有画面，账号与等级必须留空，不得沿用其他来源。
+    # 探针画面没有大厅身份，账号与等级必须留空，不得沿用其他来源。
     assert payload == {
         "days": 13,
         "hours": 12,

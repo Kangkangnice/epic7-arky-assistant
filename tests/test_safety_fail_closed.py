@@ -68,11 +68,6 @@ RESOURCE_ROUTES = (
 )
 
 BLACK = np.zeros((1080, 1920, 3), dtype=np.uint8)
-NATIVE_BLACK = np.zeros((1080, 1920, 3), dtype=np.uint8)
-NATIVE_ROUTES = frozenset({
-    "penguin_purchase", "blacksmith", "craft_equipment", "knights_donation",
-    "pet_adoption", "labyrinth_stone", "achievement", "sanctuary", "expedition", "tower", "world_boss",
-})
 
 
 @pytest.mark.parametrize("mode", RESOURCE_ROUTES)
@@ -83,9 +78,11 @@ def test_an_unrecognised_screen_never_yields_a_click(mode: str) -> None:
     spec = MODE_SPECS[mode]
     machine = spec.build_machine(build_source(mode), spec.default_state)
 
+    from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
+
     try:
-        action = machine.next_action(NATIVE_BLACK if mode in NATIVE_ROUTES else BLACK)
-    except UnrecognizedScreen:
+        action = machine.next_action(BLACK)
+    except (UnrecognizedScreen, SceneEvidenceUnconfirmed):
         return
 
     assert action is None, (

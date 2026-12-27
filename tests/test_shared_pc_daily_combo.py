@@ -95,7 +95,10 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         achievement_lobby = None
         route = "sanctuary"
         stage_index = 0
-        lobby = navigation_fixture("lobby")
+        # Use the authenticated actual original lobby, not the old non-native
+        # archive. Its two backend frozen evidence has the sanctuary and
+        # side-story anchors at (84,288) and (1807,388).
+        lobby = navigation_fixture("lobby_activity_updated_live_20261105_1909")
         quick_menu = navigation_fixture("quick_menu_over_lobby")
         sanctuary_stages = [
             (lobby, "进入圣域", (55, 233, 125, 343)),
@@ -273,7 +276,7 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         assert len(actions) == achievement_action_count
         window.capture.assert_not_called()
         return
-    assert exit_code == 0
+    assert exit_code == 0, (output, logs[-30:])
     assert "成就领取 ✓ / 圣域收菜 ✓" in output
     assert "成就领取 · 完成 · 识别到成就领取选项 1 次" in output
     assert "圣域收菜 · 完成 · 已确认领取：企鹅巢穴、精灵之泉" in output
@@ -292,7 +295,7 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
     else:
         assert "支线刷新倒计时：剩余 11 天 51 分" in output
         assert countdown_inputs == 3
-        assert countdown_points == [(1808, 387), (1712, 315), (1842, 715)]
+        assert countdown_points == [(1807, 388), (1712, 315), (1842, 715)]
         assert "back" in actions
     assert sum("发起点击 动作=claim-all " in line for line in logs) == 1
     # 成就段：先领一次、关一次奖励，再 3 次 switch-class 落在 3 个不同分类图标上，

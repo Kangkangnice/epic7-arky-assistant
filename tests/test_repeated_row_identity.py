@@ -332,7 +332,7 @@ def test_pet_probe_threshold_ignores_the_purchase_modal_noise():
 def test_row_family_reads_content_without_changing_identity_or_trace(
     monkeypatch, route, backend, fixture,
 ):
-    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core import frame_geometry, matcher
     from auto_game_unified.core.matcher import matching_backend
     from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
     from auto_game_unified.games.epic7.knights_donation import KnightsDonationStateMachine
@@ -347,17 +347,22 @@ def test_row_family_reads_content_without_changing_identity_or_trace(
         directory = PET_FIXTURES if route == "pet" else SANCTUARY_FIXTURES
     screen = frame_of(directory, fixture)
     frame_geometry.require_render_frame(screen)
-    original = frame_geometry.read_content_roi
+    original = matcher._template_search
     sampled = []
 
-    def inspect_native_roi(value, region):
-        result = original(value, region)
+    def inspect_native_roi(value, template, region, reference_size, template_scale):
+        # The strict repeated scanner takes the physical ROI in its actual
+        # template-search primitive, before representation preprocessing.
+        result = original(value, template, region, reference_size, template_scale)
         if value is screen and result is not None:
-            x, y = result.origin
-            h, w = result.pixels.shape[:2]
-            np.testing.assert_array_equal(result.pixels, screen[y:y+h, x:x+w])
-            assert np.shares_memory(result.pixels, screen)
-            sampled.append((x,y,w,h))
+            patch, _prepared_template, x, y = result
+            h, w = patch.shape[:2]
+            assert reference_size in (None, frame_geometry.RENDER_SIZE)
+            np.testing.assert_array_equal(patch, screen[y:y+h, x:x+w])
+            assert np.shares_memory(patch, screen)
+            if region is not None:
+                assert (x, y) == region[:2]
+            sampled.append((x, y, w, h))
         return result
 
     def read():
@@ -383,7 +388,7 @@ def test_row_family_reads_content_without_changing_identity_or_trace(
         scans = [event for event in trace.events if event["name"] == "repeated_scan"]
         return result, scans, trace.events
 
-    monkeypatch.setattr(frame_geometry, "read_content_roi", inspect_native_roi)
+    monkeypatch.setattr(matcher, "_template_search", inspect_native_roi)
     actual = observe()
     assert len(actual[1]) >= 2
     assert sampled

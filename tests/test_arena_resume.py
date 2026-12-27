@@ -139,12 +139,27 @@ class ArenaResumeDetectionTests(unittest.TestCase):
         """买票弹窗压在队伍页上，自动战斗锚点仍可见；接力过去会直接点到弹窗上。"""
         screen = arena_fixture("friendship_ticket_offer_live_20260826")
 
-        self.assertTrue(self.machine.is_in_state(screen, ArenaState.TEAM))
+        # Genuine underlying battle-start anchor is still visible. Positive foreground
+        # evidence must veto the page itself, not only the later resume dispatch.
+        self.assertIsNotNone(self.machine._locate(screen, "battle_start"))
+        self.assertIsNotNone(self.machine._locate(screen, "purchase_title"))
+        self.assertIsNotNone(self.machine._locate(screen, "purchase_cancel"))
+        self.assertTrue(self.machine._has_overlay(screen))
+        self.assertFalse(self.machine.is_in_state(screen, ArenaState.TEAM))
         self.assertIsNone(self.detect("friendship_ticket_offer_live_20260826"))
 
     def test_watch_battle_frames_are_never_mistaken_for_the_pre_battle_steps(self):
-        for name in (*WATCH_BATTLE_FIXTURES, *UNCONFIRMED_BATTLE_FIXTURES):
+        # Actual original controls distinguish the three observable battles from
+        # the two transitional frames. Neither group may be treated as pre-battle.
+        for name in WATCH_BATTLE_FIXTURES:
             with self.subTest(fixture=name):
+                screen = arena_fixture(name)
+                self.assertFalse(self.machine.is_in_state(screen, ArenaState.TEAM))
+                self.assertEqual((ArenaState.BATTLE, "战斗中"), self.detect(name))
+        for name in UNCONFIRMED_BATTLE_FIXTURES:
+            with self.subTest(fixture=name):
+                screen = arena_fixture(name)
+                self.assertFalse(self.machine.is_in_state(screen, ArenaState.TEAM))
                 self.assertIsNone(self.detect(name))
 
     def test_detects_the_battle_result_page(self):

@@ -72,7 +72,7 @@ class _Runtime:
     """够 `ActivityStoryRunner` 构造用的最小替身。
 
     本文件只在**转场判定**这一层用它（`_transition_completed` 不碰 runtime），
-    不跑主循环，所以不需要点击 / 抓帧 / 诊断那几件本事。
+    不跑主循环。未知弹窗观察器构造时绑定 click；这里提供一个若被触发就失败的只读替身。
     """
 
     diagnostic_dir = None
@@ -80,6 +80,9 @@ class _Runtime:
 
     def now(self) -> float:
         return 0.0
+
+    def click(self, point, action) -> None:
+        raise AssertionError(f"read-only transition inspection must not dispatch input: {action} {point}")
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])

@@ -15,7 +15,7 @@ class RuntimeLoggingTests(unittest.TestCase):
             log_path = Path(directory) / "arena.log"
             messages: list[str] = []
             runtime = Runtime(
-                lambda: np.zeros((2, 2, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda _: None,
                 log_path=log_path,
                 emit=messages.append,
@@ -34,11 +34,12 @@ class RuntimeLoggingTests(unittest.TestCase):
             messages = []
             clicks = []
             runtime = Runtime(
-                lambda: np.zeros((2, 2, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 clicks.append,
                 log_path=blocked / "run.log",
                 emit=messages.append,
             )
+            runtime.capture()
             runtime.click((1, 2), "first")
             runtime.click((1, 2), "second")
             self.assertEqual([(1, 2), (1, 2)], clicks)
@@ -52,7 +53,7 @@ class RuntimeLoggingTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             messages = []
             runtime = Runtime(
-                lambda: np.zeros((2, 2, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda _: None,
                 diagnostic_dir=Path(directory),
                 emit=messages.append,
@@ -70,7 +71,7 @@ class RuntimeLoggingTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             log_path = Path(directory) / "story.log"
             runtime = Runtime(
-                lambda: np.zeros((2, 2, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda _: None,
                 log_path=log_path,
                 max_log_bytes=80,

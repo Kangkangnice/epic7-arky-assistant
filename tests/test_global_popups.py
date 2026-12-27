@@ -53,7 +53,7 @@ from auto_game_unified.games.epic7.global_popups import (
     load_web_network_error_templates,
     load_worldboss_support_reward_templates,
 )
-from auto_game_unified.core.runtime import ManualStop, Runtime
+from auto_game_unified.core.runtime import ManualStop, PortraitCapture, PortraitInput, Runtime
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.template_paths import (
     TemplateDir,
@@ -501,7 +501,8 @@ def test_portrait_frame_passes_straight_through_the_landscape_popup_guard():
     portrait = _portrait_screen()
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
-    runtime = Runtime(lambda: portrait, clicks.append, emit=logs.append)
+    runtime = Runtime(lambda: PortraitCapture(portrait), clicks.append, emit=logs.append)
+    runtime.bind_portrait_input(PortraitInput(lambda: True, clicks.append, lambda *_: pytest.fail("unexpected swipe")))
     runtime.set_capture_guard(
         Epic7GlobalPopupGuard(
             load_network_reconnect_templates(TEMPLATES),

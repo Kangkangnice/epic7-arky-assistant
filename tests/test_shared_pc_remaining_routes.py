@@ -109,7 +109,7 @@ def _closeout(terminal: Stage) -> tuple[Stage, ...]:
             _frame("epic7_navigation", "quick_menu_over_lobby"),
             (_click("go-tavern", TAVERN),),
         ),
-        Stage("closeout_lobby", _frame("epic7_navigation", "lobby")),
+        Stage("closeout_lobby", _frame("epic7_navigation", "lobby_activity_updated_live_20261105_1909")),
     )
 
 
@@ -313,7 +313,7 @@ def test_knights_donation_default_support_and_weekly_receipts(
     stages = (
         Stage(
             "lobby",
-            _frame("epic7_navigation", "lobby"),
+            _frame("epic7_navigation", "lobby_activity_updated_live_20261105_1909"),
             (_click("打开快捷菜单", LOBBY_MENU),),
         ),
         Stage(
@@ -371,7 +371,7 @@ def test_knights_donation_default_support_and_weekly_receipts(
             _frame("epic7_knights_donation", "guild_home_no_dot"),
             (_back(),),
         ),
-        Stage("knights_lobby", _frame("epic7_navigation", "lobby")),
+        Stage("knights_lobby", _frame("epic7_navigation", "lobby_activity_updated_live_20261105_1909")),
     )
 
     result, logs, observed, _ = _run_replay(
@@ -396,7 +396,7 @@ def test_moonlight_theater_default_no_ticket_cancel_and_closeout(
     stages = (
         Stage(
             "lobby",
-            _frame("epic7_navigation", "lobby"),
+            _frame("epic7_navigation", "lobby_activity_updated_live_20261105_1909"),
             (_click("进入支线故事", SIDE_STORY_ENTRY),),
         ),
         Stage(
@@ -457,7 +457,7 @@ def test_moonlight_theater_default_free_ticket_watch_and_reward_receipt(
     stages = (
         Stage(
             "lobby",
-            _frame("epic7_navigation", "lobby"),
+            _frame("epic7_navigation", "lobby_activity_updated_live_20261105_1909"),
             (_click("进入支线故事", SIDE_STORY_ENTRY),),
         ),
         Stage(
@@ -652,7 +652,7 @@ def test_world_boss_default_two_battle_receipts(monkeypatch, tmp_path, backend):
     stages = (
         Stage(
             "lobby",
-            _frame("epic7_navigation", "lobby"),
+            _frame("epic7_navigation", "lobby_activity_updated_live_20261105_1909"),
             (_click("打开快捷菜单", LOBBY_MENU),),
         ),
         Stage(
@@ -683,7 +683,7 @@ def test_world_boss_default_two_battle_receipts(monkeypatch, tmp_path, backend):
             (_back(),),
         ),
         Stage("knights_home", _frame("epic7_world_boss", "knights_home"), (_back(),)),
-        Stage("closeout_lobby", _frame("epic7_navigation", "lobby")),
+        Stage("closeout_lobby", _frame("epic7_navigation", "lobby_activity_updated_live_20261105_1909")),
     )
 
     result, logs, observed, _ = _run_replay(
@@ -727,7 +727,7 @@ def test_hero_synthesis_default_verified_empty_scan(monkeypatch, tmp_path, backe
     stages = (
         Stage(
             "lobby",
-            _frame("epic7_navigation", "lobby"),
+            _frame("epic7_navigation", "lobby_activity_updated_live_20261105_1909"),
             (_click("打开快捷菜单", LOBBY_MENU),),
         ),
         Stage(
@@ -792,7 +792,7 @@ def replay_hero_synthesis(monkeypatch, tmp_path, backend, *, synthesize):
     stages = (
         Stage(
             "lobby",
-            _frame("epic7_navigation", "lobby"),
+            _frame("epic7_navigation", "lobby_activity_updated_live_20261105_1909"),
             (_click("打开快捷菜单", LOBBY_MENU),),
         ),
         Stage(

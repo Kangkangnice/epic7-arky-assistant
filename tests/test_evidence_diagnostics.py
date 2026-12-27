@@ -189,7 +189,7 @@ def test_check_evidence_prints_maintenance_location_and_region():
             "--mode",
             "arena",
             "--screen",
-            str(root / "tests" / "fixtures" / "epic7_arena" / "selected.png"),
+            str(root / "tests" / "fixtures" / "epic7_arena" / "quick_battle_selected_live_20260826.png"),
         ],
         capture_output=True,
         encoding="utf-8",
@@ -201,6 +201,26 @@ def test_check_evidence_prints_maintenance_location_and_region():
     assert "config=" in result.stdout
     assert "region=" in result.stdout
     assert "reference_size=" in result.stdout
+    assert "页面 key=arena.team 状态=SAFE" in result.stdout
+
+
+def test_check_evidence_selected_page_requires_authentic_original_capture():
+    # Preserve the selected-opponent positive page separately from the team
+    # diagnostics output test. Historical selected.png is not a game original.
+    from auto_game_unified.core.image_io import imread
+    from auto_game_unified.core.frame_geometry import require_render_frame
+
+    root = Path(__file__).resolve().parents[1]
+    source = root / "tests" / "fixtures" / "epic7_arena" / "selected.png"
+    frame = imread(source)
+    assert frame is not None, "需要真实原图：竞技场已选中对手页 selected.png"
+    require_render_frame(frame)
+    result = subprocess.run(
+        [sys.executable, str(root / "tools" / "check_evidence.py"),
+         "--mode", "arena", "--screen", str(source)],
+        capture_output=True, encoding="utf-8", errors="replace", check=False,
+    )
+    assert result.returncode == 0
     assert "页面 key=arena.selected 状态=SAFE" in result.stdout
 
 

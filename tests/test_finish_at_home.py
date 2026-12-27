@@ -197,7 +197,7 @@ class BaseRunnerFinishHomeTests(unittest.TestCase):
         machine.preview.side_effect = RuntimeError("页面没认出来")
         machine.templates = None
         clock = _PollClock()
-        frame = np.zeros((8, 8, 3), dtype=np.uint8)
+        frame = blank()
         runtime = Runtime(
             lambda: frame, lambda _: None, emit=lambda _: None, monotonic=clock.now,
             diagnostic_dir=Path(self.enterContext(TemporaryDirectory())),

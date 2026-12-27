@@ -5,6 +5,7 @@ from pathlib import Path
 import cv2
 import pytest
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.games.epic7.arena import ArenaState, ArenaStateMachine, build_templates
@@ -14,7 +15,9 @@ from auto_game_unified.games.epic7.craft_equipment import (
     CraftPlan,
 )
 from auto_game_unified.games.epic7.expedition import ExpeditionState, ExpeditionStateMachine
-from auto_game_unified.games.epic7.shared_text import find_foreground_white_text
+from auto_game_unified.games.epic7.shared_text import (
+    button_highlight_visible, find_foreground_white_text, foreground_text_is_bright,
+)
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 from auto_game_unified.games.epic7.world_boss import WorldBossState, WorldBossStateMachine
@@ -26,7 +29,9 @@ TEMPLATES = resolve_template_dir(ROOT / "games" / "epic7" / "templates", "pc")
 def frame(route, name):
     image = cv2.imread(str(ROOT / "tests" / "fixtures" / route / f"{name}.png"))
     assert image is not None
-    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    frame_geometry.require_render_frame(image)
+    return image
 
 
 def test_expedition_confirms_the_opened_nonempty_list_and_offers_a_single_card():
@@ -41,20 +46,25 @@ def test_expedition_confirms_the_opened_nonempty_list_and_offers_a_single_card()
         machine.state = ExpeditionState.POSTERS
         action = machine.next_action(opened)
         assert action.name == "select-first-poster"
-        assert 420 < action.point[0] < 620 and 606 < action.point[1] < 681
+        assert 420 < action.point[0] < 620 and 658 < action.point[1] < 733
+        first_point = action.point
+        assert foreground_text_is_bright(opened, first_point, (1920, 1080))
         dimmed = opened.copy()
-        dimmed[596:703, 410:625] //= 4
+        dimmed[648:755, 410:625] //= 4
+        assert not foreground_text_is_bright(dimmed, first_point, (1920, 1080))
         assert machine.is_in_state(dimmed, ExpeditionState.POSTERS)
         assert machine.next_action(dimmed) is None
         multiple = opened.copy()
-        multiple[596:703, 760:975] = opened[596:703, 410:625]
-        assert machine.next_action(multiple).name == "select-first-poster"
+        multiple[648:755, 760:975] = opened[648:755, 410:625]
+        first = machine.next_action(multiple)
+        assert first.name == "select-first-poster" and first.point == first_point
         difficulty = frame("epic7_expedition", "difficulty_3_selected")
         overlay = cv2.addWeighted(difficulty, 0.5, opened, 0.5, 0)
         assert machine.is_in_state(overlay, ExpeditionState.DIFFICULTY)
         assert not machine.is_in_state(overlay, ExpeditionState.POSTERS)
         assert machine.next_action(overlay) is None
-        opened[596:696, 410:625] = 0
+        opened[648:748, 410:625] = 0
+        assert not foreground_text_is_bright(opened, first_point, (1920, 1080))
         assert machine.is_in_state(opened, ExpeditionState.POSTERS)
         assert machine.next_action(opened) is None
 
@@ -86,16 +96,19 @@ def test_world_boss_changes_from_opening_chests_to_confirming_opened_rewards():
         before = frame("epic7_world_boss", "level_reward_pc_live_20261203")
         opened = frame("epic7_world_boss", "level_reward_opened_pc_live_20261205")
         disabled = before.copy()
-        button = disabled[837:954, 800:1120]
+        button = disabled[889:1006, 800:1120]
         button[:] = cv2.cvtColor(cv2.cvtColor(button, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
+        assert button_highlight_visible(before, (960, 942), (1920, 1080))
+        assert not button_highlight_visible(disabled, (960, 942), (1920, 1080))
         assert machine.next_action(disabled) is None
-        assert machine.next_action(before).name == "open-all-chests"
+        open_action = machine.next_action(before)
+        assert open_action.name == "open-all-chests" and open_action.point == (960, 942)
         assert machine.next_action(frame("epic7_world_boss", "battle_result")) is None
         assert machine.observe_page(opened) is WorldBossState.LEVEL_REWARD
         action = machine.next_action(opened)
         assert action.name == "confirm-level-reward"
-        assert 910 < action.point[0] < 1010 and 866 < action.point[1] < 916
-        opened[836:946, 755:1158] = 0
+        assert action.point == (959, 942)
+        opened[888:998, 755:1158] = 0
         assert machine.next_action(opened) is None
 
 

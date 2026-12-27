@@ -84,7 +84,7 @@ class _ProbeRunner(ModeRunnerBase):
 
 def _runtime(directory: Path, switch: _StopSwitch, *, dry_run: bool = False) -> Runtime:
     return Runtime(
-        lambda: np.full((8, 8, 3), 127, dtype=np.uint8),
+        lambda: np.full((1080, 1920, 3), 127, dtype=np.uint8),
         lambda _point: None,
         dry_run=dry_run,
         diagnostic_dir=directory,
@@ -106,7 +106,7 @@ class LatchedStopReportingTests(unittest.TestCase):
             switch = _StopSwitch()
             seen: list[str] = []
             runtime = Runtime(
-                lambda: np.full((8, 8, 3), 127, dtype=np.uint8),
+                lambda: np.full((1080, 1920, 3), 127, dtype=np.uint8),
                 lambda _point: None,
                 diagnostic_dir=root,
                 emit=seen.append,

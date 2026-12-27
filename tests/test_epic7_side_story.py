@@ -417,7 +417,7 @@ class SideStoryBattleBudgetTests(unittest.TestCase):
     @staticmethod
     def _runner():
         runtime = Runtime(
-            lambda: np.zeros((60, 100, 3), dtype=np.uint8),
+            lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
             lambda point: None,
             emit=lambda line: None,
         )
@@ -868,7 +868,7 @@ class SideStoryIdleLogTests(unittest.TestCase):
     @staticmethod
     def runner_with_clock(clock, lines):
         runtime = Runtime(
-            lambda: np.zeros((60, 100, 3), dtype=np.uint8),
+            lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
             lambda point: None,
             emit=lines.append,
             monotonic=lambda: clock[0],

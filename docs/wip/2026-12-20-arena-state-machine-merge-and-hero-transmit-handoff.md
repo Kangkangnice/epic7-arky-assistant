@@ -26,16 +26,12 @@ next_step: 维护者按本文第六节实机验收；通过后继续 #171 的按
 
 ## 二、本批修改
 
-### 1. 竞技场：取消独立原图状态机，旧状态机在边界适配原图
+### 1. 竞技场：单一原图状态机
 
-- 删除 `ArenaOriginalSettlementMachine`（约 500 行）。生产原图竞技场不再使用第二套业务状态机。
-- `games/epic7/arena.py::ArenaStateMachine` 增加 `content_pixels` 参数；`next_action`、`is_in_state`、`action_source_visible`、`action_target_state`、`observe_battle` 继续使用旧状态机原有流程，取图侧按原图内容区读取证据：
-  - `_locate`、`_quick_wait_frame_scores`、`opponent_availability`、`_opponent_point`、`_refresh_point`、`observe_outcome`、`outcome_scores` 等按旗标走原图 ROI；
-  - 新增限区观察：购买弹窗取消、对手页签高亮、传送/结算弹窗覆盖、段位确认、天空石报价、免费/金币刷新确认、每周奖励红点；
-  - 战斗观察补齐旧状态机的「自动 / 手动 / 未知」三态与自动开关坐标，普通战斗可继续由战斗监督点开自动战斗。
-- `games/epic7/modes.py`：竞技场 `build_content_machine` 改为 `partial(_build_arena, content_pixels=True)`；旧的五个开关和实验入口全部移除。
-- `ArenaRunner` 中的原图分支改读 `machine._content_pixels`，不再按状态机类名判断。
-- 开局接力 `detect_resume_point` 为原图模式提供等价分支，不再调用独立状态机专属方法。
+- 生产由 `games/epic7/arena.py::ArenaStateMachine` 统一负责 `next_action`、`is_in_state`、`action_source_visible`、`action_target_state`、`observe_battle`；始终直接读取1920×1080游戏原图和物理ROI。
+- `_locate`、`_quick_wait_frame_scores`、`opponent_availability`、`_opponent_point`、`_refresh_point`、`observe_outcome`、`outcome_scores` 使用实际原图证据；购买弹窗取消、对手页签高亮、传送／结算弹窗覆盖、段位确认、天空石报价、免费／金币刷新确认、每周奖励红点均保留独立限区判据。
+- 战斗观察提供自动／手动／未知三态及自动开关物理坐标，普通战斗继续由战斗监督及独立业务授权处理。
+- `games/epic7/modes.py` 登记唯一原图工厂；`ArenaRunner` 与开局接力都调用单一状态机的业务判据与原图点，不以类名或另一输入路径改变流程。
 
 ### 2. 英雄合成：补上「已入格、无高亮」的合法中间状态
 

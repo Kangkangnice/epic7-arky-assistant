@@ -7,6 +7,7 @@ from PIL import Image
 
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import AutoBattleState
+from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
     observe_battle_controls,
@@ -322,11 +323,27 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         screen = load_fixture("battle_manual_stuck_live_20260814")
 
+        # Independent frozen original-frame match (both endpoints), not a missing glyph.
+        match = machine._locate(screen, "auto_off")
+        self.assertIsNotNone(match)
+        self.assertEqual((1693, 41), match.center)
+        self.assertAlmostEqual(0.9999256134033203, match.score, places=6)
         observation = machine.observe_battle(screen, None)
-
-        self.assertIsNone(machine._locate(screen, "auto_off"))
+        self.assertTrue(observation.battle_visible)
         self.assertEqual(AutoBattleState.MANUAL, observation.auto_state)
-        self.assertEqual(machine._AUTO_CLICK_POINT, observation.auto_point)
+        self.assertEqual(match.center, observation.auto_point)
+
+        # Explicitly controlled missing-glyph case; the real source above remains untouched.
+        masked = screen.copy()
+        x, y, w, h = machine._REGIONS["auto_off"]
+        masked[y:y+h, x:x+w] = 0
+        np.testing.assert_array_equal(screen[888:1080, 1400:1920], masked[888:1080, 1400:1920])
+        self.assertIsNone(machine._locate(masked, "auto_off"))
+        self.assertIs(BattleControls.MANUAL_CONTROLS, observe_battle_controls(masked))
+        fallback = machine.observe_battle(masked, None)
+        self.assertTrue(fallback.battle_visible)
+        self.assertEqual(AutoBattleState.MANUAL, fallback.auto_state)
+        self.assertEqual((1690, 44), fallback.auto_point)
 
     def test_enemy_turn_auto_off_icon_alone_does_not_authorize_auto_toggle(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
@@ -432,8 +449,11 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
     def test_unknown_image_is_rejected_before_any_click(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
 
-        with self.assertRaisesRegex(RuntimeError, r"竞技场画面\[对手列表\]未识别"):
+        with self.assertRaisesRegex(SceneEvidenceUnconfirmed, "原图竞技场未确认玩家对手列表，未发送输入"):
             machine.next_action(np.zeros((1080, 1920, 3), dtype=np.uint8))
+        self.assertIs(ArenaState.LIST, machine.state)
+        self.assertIsNone(machine._selected_opponent)
+        self.assertEqual(0, machine.completed_cycles)
 
     def test_can_resume_from_a_confirmed_team_screen(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.TEAM)

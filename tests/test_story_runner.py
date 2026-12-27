@@ -10,7 +10,7 @@ from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.matcher import Match
 from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7.story import StoryAction, StoryRunner, StoryState, StoryStateMachine, build_story_templates
-from auto_game_unified.tests.fixture_images import iter_named_frames
+from auto_game_unified.tests.fixture_images import iter_named_frames, read_rgb_fixture
 from auto_game_unified.tests.fixture_images import story_fixture as fixture
 
 
@@ -277,7 +277,7 @@ class StoryRunnerTests(unittest.TestCase):
     def test_same_action_stops_after_four_failed_clicks(self):
         clicks: list[tuple[int, int]] = []
         clock = [0.0]
-        stage = fixture("stage")
+        stage = fixture("stage_battle_ready_updated")
         with TemporaryDirectory() as directory:
             runtime = Runtime(
                 lambda: stage,
@@ -381,7 +381,7 @@ class StoryRunnerTests(unittest.TestCase):
 
     def test_source_departure_without_target_never_repeats_old_transition_click(self):
         screens = iter(
-            [fixture("stage")] * 2
+            [fixture("stage_battle_ready_updated")] * 2
             + [np.zeros((1080, 1920, 3), dtype=np.uint8)] * 2
         )
         clicks: list[tuple[int, int]] = []
@@ -411,8 +411,8 @@ class StoryRunnerTests(unittest.TestCase):
 
     def test_skip_confirmation_can_return_to_story_for_another_skip_transaction(self):
         screens = iter(
-            [fixture("skip_confirm")] * 2
-            + [fixture("story")] * 2
+            [fixture("skip_confirm_persisted_live_20260813")] * 2
+            + [read_rgb_fixture(ROOT / "tests/fixtures/epic7_navigation/story_playing_live_20260813.png")] * 2
             + [np.zeros((1080, 1920, 3), dtype=np.uint8)] * 4
         )
         clicks: list[tuple[int, int]] = []
@@ -452,8 +452,8 @@ class StoryRunnerTests(unittest.TestCase):
         complete 往下走，而不是超时。
         """
         screens = iter(
-            [fixture("skip_confirm")] * 2
-            + [fixture("complete")] * 2
+            [fixture("skip_confirm_persisted_live_20260813")] * 2
+            + [fixture("complete_story_live_20261122")] * 2
             + [np.zeros((1080, 1920, 3), dtype=np.uint8)] * 8
         )
         clicks: list[tuple[int, int]] = []

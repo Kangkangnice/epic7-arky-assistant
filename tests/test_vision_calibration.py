@@ -58,6 +58,13 @@ def test_hud_transfer_measures_the_third_control_only_after_calibration():
         "battle_after_skip", "battle_scaled_ui", "battle_dark_effect", "non_battle",
     }
     rows = {row["case"]: row for row in results}
+    # Keep this exact independent historical source experiment as a hard
+    # acceptance gate. The separate native-source experiment below is not
+    # permission to substitute an unrelated source or claim this one passed.
+    assert all(row["rejection"] != "invalid_original_source" for row in rows.values()), (
+        "待补可信的原始战斗HUD标定源（battle_auto_off_live_20260809.png）；"
+        "这组真实标定及第三控件验证尚未完成"
+    )
     assert rows["non_battle"]["profile"] is None
     assert rows["non_battle"]["candidate"] is None
     # The pause icon is not one of the two scale references. This tolerance

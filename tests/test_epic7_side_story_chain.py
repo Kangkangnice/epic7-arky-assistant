@@ -88,7 +88,7 @@ class _Runtime:
     """够 `SideStoryRunner` 构造用的最小替身。
 
     本文件只在**转场判定**这一层用它（`_transition_completed` 不碰 runtime），
-    不跑主循环，所以不需要点击 / 抓帧 / 诊断那几件本事。
+    不跑主循环。未知弹窗观察器在构造时绑定 click；提供若被调用就失败的只读替身。
     """
 
     diagnostic_dir = None
@@ -96,6 +96,9 @@ class _Runtime:
 
     def now(self) -> float:
         return 0.0
+
+    def click(self, point, action) -> None:
+        raise AssertionError(f"read-only transition inspection must not dispatch input: {action} {point}")
 
 
 class NormalToBossChainTests(unittest.TestCase):
@@ -405,6 +408,11 @@ class BossFirstEntryTests(unittest.TestCase):
         confirm = machine.next_action(boss_difficulty_list())
         self.assertIsNotNone(confirm)
         self.assertEqual("boss_confirm_team", confirm.name)
+        self.assertEqual((1682, 1018), confirm.point)
+        self.assertEqual((1920, 1080), confirm.frame_size)
+        self.assertEqual("选择难度", confirm.source_page)
+        self.assertEqual(("队伍准备", "助手选择"), confirm.target_pages)
+        self.assertFalse(confirm.starts_battle)
         self.assertTrue(machine._boss_entered)
 
     def test_no_check_at_all_means_judgement_broken(self):

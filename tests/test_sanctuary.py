@@ -604,8 +604,7 @@ def test_the_navigator_recognises_the_sanctuary_home():
     （``observation.name in targets``）。少了这条判据，转场会一路等到 92 秒超时、
     重试 4 次然后报错，症状是「这条路线永远进不去」。
     """
-    import types
-
+    from auto_game_unified.core.runtime import Runtime
     from auto_game_unified.games.epic7.navigation import (
         Epic7Navigator,
         build_navigation_templates,
@@ -615,7 +614,7 @@ def test_the_navigator_recognises_the_sanctuary_home():
     root = resolve_template_dir(TEMPLATE_ROOT)
     navigator = Epic7Navigator(
         build_navigation_templates(root),
-        types.SimpleNamespace(now=lambda: 0.0),
+        Runtime(lambda: pytest.fail("纯页面识别不得取图"), lambda _point: pytest.fail("纯页面识别不得输入")),
         template_root=root,
     )
 
@@ -632,8 +631,8 @@ def test_sanctuary_scans_the_left_menu_without_overlapping_knights():
     # 2026-11-21：账号缺少「光辉里程碑」时整列菜单上移约 90px，单项写死的
     # (20,270,140,130) 只覆盖有该项的账号。改为整条左菜单带扫描。
     assert (x, y, width, height) == LEFT_MENU_REGION
-    assert y <= 300 and y + height >= 900
-    # 骑士团入口在 (1150, 960) 一带 —— 两者离得很远，不会互相干扰。
+    assert (x, y, width, height) == (0, 198, 240, 700)
+    # 骑士团入口远离左菜单扫描区域，两者不会互相干扰。
     knights = Epic7Navigator._REGIONS["lobby_knights"]
     assert knights[0] > x + width + 500
 

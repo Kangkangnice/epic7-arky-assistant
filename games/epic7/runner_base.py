@@ -484,6 +484,8 @@ class ModeRunnerBase:
             ):
                 self._reset_observation(stable)
                 return self._dispatch(NOT_STABLE)
+            if isinstance(self.runtime, Runtime):
+                self.runtime.require_action_frame(committed_action.frame_size)
             with operation_basis(self.runtime, screen):
                 self.runtime.click(
                     committed_action.point, committed_action.name
@@ -494,6 +496,8 @@ class ModeRunnerBase:
         if not stable.update(signature):
             return self._dispatch(NOT_STABLE)
         committed_action = self.machine.next_action(screen)
+        if committed_action is not None and preview_action is None:
+            raise ConclusionGateBypassed("试算无动作却提交了动作，未发送输入")
         if committed_action is not None and not same_frame_size(preview_action, committed_action):
             # next_action may already have changed business state. Continuing
             # would treat the unsent operation as committed; fail closed instead.

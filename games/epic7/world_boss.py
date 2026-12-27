@@ -575,11 +575,7 @@ class WorldBossStateMachine:
 
     _REFERENCE_SIZE = WORLD_BOSS_REFERENCE_SIZE
     _THRESHOLD = 0.80
-    _STAMINA_CONTENT_REGIONS = {
-        key: frame_geometry.clip_legacy_region_to_render(region)
-        for key, region in STAMINA_REGIONS.items()
-    }
-    _REGIONS = {**WORLD_BOSS_REGIONS, **_STAMINA_CONTENT_REGIONS}
+    _REGIONS = {**WORLD_BOSS_REGIONS, **STAMINA_REGIONS}
 
     def __init__(
         self,
@@ -597,7 +593,7 @@ class WorldBossStateMachine:
             self._REGIONS = {
                 key: atom.region for key, atom in self.templates.evidence.atoms.items()
             }
-            self._REGIONS.update(self._STAMINA_CONTENT_REGIONS)
+            self._REGIONS.update(STAMINA_REGIONS)
             self._THRESHOLD = min(
                 atom.threshold for atom in self.templates.evidence.atoms.values()
             )

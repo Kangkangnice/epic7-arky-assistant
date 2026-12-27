@@ -309,10 +309,7 @@ class ExpeditionStateMachine:
         return read(screen, point, frame_geometry.RENDER_SIZE)
 
     def _observe_pre_battle(self, screen, normal_start):
-        detector = self.templates.quick_battle
-        if detector is None:
-            return observe_pre_battle(detector, screen, normal_start=normal_start)
-        return detector.observe(screen, normal_start=normal_start, content_pixels=True)
+        return observe_pre_battle(self.templates.quick_battle, screen, normal_start=normal_start)
 
     def _battle_visible(self, screen: np.ndarray) -> bool:
         return battle_scene_visible_content(screen)

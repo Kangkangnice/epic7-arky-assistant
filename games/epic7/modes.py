@@ -299,14 +299,10 @@ def _build_tower(
     )
 
 
-def _build_repeat(
-    template_root: Path, state: str, *, content_pixels: bool = False,
-) -> RepeatStateMachine:
-    # repeat 素材目录与 pre_battle 的共享开战控件加载约定一致。
+def _build_repeat(template_root: Path, state: str) -> RepeatStateMachine:
     return RepeatStateMachine(
         build_repeat_templates(template_root / "repeat"),
         initial_state=RepeatState(state),
-        content_pixels=content_pixels,
     )
 
 
@@ -1020,7 +1016,7 @@ MODE_SPECS = {
         default_state=RepeatState.TEAM.value,
         states=frozenset(state.value for state in RepeatState),
         build_machine=_build_repeat,
-        build_content_machine=partial(_build_repeat, content_pixels=True),
+        build_content_machine=_build_repeat,
         runner_type=RepeatRunner,
         # 用户先选择副本并停在可刷页面；本路线不导航，须单独运行。
         needs_navigation=False,

@@ -954,17 +954,7 @@ class ArenaStateMachine:
         detector = self.templates.quick_battle
         if detector is None:
             return None
-        observation = detector.observe(
-            screen, normal_start=self._locate(screen, "battle_start"), content_pixels=True,
-        )
-        # 对尚未原图化输出的共享 pre-battle 判据做一次边界转换；共享模块迁移后删掉。
-        return replace(
-            observation,
-            switch_point=frame_geometry.to_render_point(observation.switch_point)
-            if observation.switch_point is not None else None,
-            quick_point=frame_geometry.to_render_point(observation.quick_point)
-            if observation.quick_point is not None else None,
-        )
+        return detector.observe(screen, normal_start=self._locate(screen, "battle_start"))
 
     def _prebattle(self, screen: np.ndarray, normal_start: Match | None = None):
         observation = self._original_prebattle(screen)

@@ -692,7 +692,9 @@ class StoryStateMachine:
         self._confirmed_page = page
 
     # 这几个动作的落点已直接按原图物理像素给出，其余动作仍是旧参考画布坐标。
-    _CONTENT_SOURCE_ACTIONS = frozenset({"skip", "skip_confirm", "team_scroll"})
+    _CONTENT_SOURCE_ACTIONS = frozenset({
+        "skip", "skip_confirm", "team_scroll", "switch-to-normal-battle", "switch_to_normal_battle",
+    })
 
     @property
     def _action_content_pixels(self) -> bool:
@@ -1082,10 +1084,7 @@ class StoryStateMachine:
         return battle_scene_visible(screen)
 
     def _pre_battle(self, screen: np.ndarray, start: Match | None):
-        detector = self.templates.quick_battle
-        if self._content_pixels and detector is not None:
-            return detector.observe(screen, normal_start=start, content_pixels=True)
-        return observe_pre_battle(detector, screen, normal_start=start)
+        return observe_pre_battle(self.templates.quick_battle, screen, normal_start=start)
 
     def _battle_failed(self, screen: np.ndarray) -> Optional[Match]:
         """战败结算页判据。**只有一份实现**，监督 / 状态机 / 接力三处共用。

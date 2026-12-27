@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.games.epic7.repeat import (
@@ -23,9 +24,11 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates" / "repeat"
 
 
 def fixture(name: str):
-    return cv2.cvtColor(
+    frame = cv2.cvtColor(
         cv2.imread(str(FIXTURES / f"{name}.png")), cv2.COLOR_BGR2RGB
     )
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 class RepeatRunnerTests(unittest.TestCase):
@@ -36,6 +39,8 @@ class RepeatRunnerTests(unittest.TestCase):
             Runtime(
                 lambda: next(screens),
                 clicks.append,
+                raw_landscape_capture=True,
+                landscape_input_is_content=True,
                 emit=(logs if logs is not None else []).append,
             ),
             sleep=lambda _: None,
@@ -50,8 +55,10 @@ class RepeatRunnerTests(unittest.TestCase):
         runner = RepeatRunner(
             machine,
             Runtime(
-                lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda _: None,
+                raw_landscape_capture=True,
+                landscape_input_is_content=True,
             ),
             sleep=lambda _: None,
             battle_supervisor=supervisor,
@@ -70,8 +77,10 @@ class RepeatRunnerTests(unittest.TestCase):
         runner = RepeatRunner(
             machine,
             Runtime(
-                lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda _: None,
+                raw_landscape_capture=True,
+                landscape_input_is_content=True,
             ),
             sleep=lambda _: None,
             battle_supervisor=supervisor,
@@ -98,8 +107,10 @@ class RepeatRunnerTests(unittest.TestCase):
         runner = RepeatRunner(
             machine,
             Runtime(
-                lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 clicks.append,
+                raw_landscape_capture=True,
+                landscape_input_is_content=True,
             ),
             sleep=lambda _: None,
             battle_supervisor=supervisor,
@@ -175,8 +186,10 @@ class RepeatRunnerTests(unittest.TestCase):
         runner = RepeatRunner(
             machine,
             Runtime(
-                lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda _: None,
+                raw_landscape_capture=True,
+                landscape_input_is_content=True,
                 emit=lambda _: None,
             ),
             sleep=lambda _: None,
@@ -191,15 +204,17 @@ class RepeatRunnerTests(unittest.TestCase):
         machine = MagicMock()
         machine.state = RepeatState.BATTLE
         machine.completed_cycles = 0
-        action = RepeatAction("stamina_confirm", (1, 1))
+        action = RepeatAction("stamina_confirm", (1, 1), content_pixels=True)
         machine.preview.return_value = (action, (RepeatState.BATTLE, 0))
         machine.next_action.return_value = action
         clicks = []
         runner = RepeatRunner(
             machine,
             Runtime(
-                lambda: np.zeros((10, 10, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 clicks.append,
+                raw_landscape_capture=True,
+                landscape_input_is_content=True,
                 emit=lambda _: None,
             ),
             sleep=lambda _: None,
@@ -218,8 +233,10 @@ class RepeatRunnerTests(unittest.TestCase):
             runner = RepeatRunner(
                 RepeatStateMachine(build_repeat_templates(TEMPLATES)),
                 Runtime(
-                    lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
+                    lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                     lambda _: None,
+                    raw_landscape_capture=True,
+                    landscape_input_is_content=True,
                     dry_run=True,
                     diagnostic_dir=Path(directory),
                 ),

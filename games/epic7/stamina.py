@@ -14,15 +14,15 @@ from auto_game_unified.core.matcher import Match, load_template
 from auto_game_unified.core.runtime import StaminaExhausted
 
 
-# 体力三件套的搜索区域（基准分辨率 1982x1132 下的坐标）
+# 体力三件套的原图搜索区域
 #
 # 确认区兼容两按钮和三按钮渲染变体，三按钮的购买控件位于 x=807~1105。
 # 左界 760 为 325px 模板保留完整搜索范围；312 张夹具标定的过阈集合未发生变化。
 # 两按钮样本 stamina_popup_live_20260809 的购买落点 x=972。
 STAMINA_REGIONS = {
-    "stamina_popup": (400, 200, 1200, 700),
-    "stamina_material": (400, 200, 700, 700),
-    "stamina_confirm": (760, 750, 740, 250),
+    "stamina_popup": (400, 148, 1200, 700),
+    "stamina_material": (400, 148, 700, 700),
+    "stamina_confirm": (760, 698, 740, 250),
 }
 
 

@@ -586,7 +586,7 @@ class TowerStateMachine:
         可以直接拿它当参数，不必在路线里复刻一遍预处理。
         """
         return self._measure_match(
-            screen, frame_geometry.clip_legacy_region_to_render(STAMINA_REGIONS[name]),
+            screen, STAMINA_REGIONS[name],
             lambda pixels, region, size: find_template(
                 pixels, getattr(self.templates, name), self._STAMINA_POPUP_THRESHOLD,
                 region=region, reference_size=size,
@@ -825,13 +825,10 @@ class TowerStateMachine:
             )):
                 return None
             for name in ("stamina_popup", "stamina_material", "stamina_confirm"):
-                roi = frame_geometry.render_roi_for_legacy_region(render, STAMINA_REGIONS[name])
-                if roi is None:
-                    return None
-                # Unlike purchasing stamina, a partial modal is enough to veto
-                # an overlay-sensitive geometry hint.
+                x, y, w, h = frame_geometry.ContentSearchRegion(STAMINA_REGIONS[name]).rect
+                # A partial modal is enough to veto an overlay-sensitive geometry hint.
                 if find_template(
-                    roi.pixels, getattr(self.templates, name), self._STAMINA_POPUP_THRESHOLD,
+                    render[y:y+h, x:x+w], getattr(self.templates, name), self._STAMINA_POPUP_THRESHOLD,
                 ) is not None:
                     return None
             anchor = self._content_battle_match(render, "auto_off")

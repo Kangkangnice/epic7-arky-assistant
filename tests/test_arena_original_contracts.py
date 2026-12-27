@@ -28,11 +28,8 @@ def _jsonable(value):
     return json.loads(json.dumps(value, default=lambda v: asdict(v) if is_dataclass(v) else v.value))
 
 
-def _read(path, *, navigation=False):
+def _read(path):
     pixels = cv2.cvtColor(imread(path), cv2.COLOR_BGR2RGB)
-    if navigation and pixels.shape != (1080, 1920, 3):
-        pixels = frame_geometry.canonical_render_view(pixels)
-        assert pixels is not None, path
     frame_geometry.require_render_frame(pixels)
     return pixels
 
@@ -97,7 +94,7 @@ def test_arena_resume_navigation_entry_and_selected_contract(backend):
             ("quick_menu_over_arena_live_20261030", None),
             ("lobby_bright_illustration_live_20261215", None),
         ):
-            frame = _read(FIXTURES / "epic7_navigation" / f"{name}.png", navigation=True)
+            frame = _read(FIXTURES / "epic7_navigation" / f"{name}.png")
             navigator = Epic7Navigator(
                 build_navigation_templates(root),
                 Runtime(lambda frame=frame: frame, lambda _: None, raw_landscape_capture=True, landscape_input_is_content=True),

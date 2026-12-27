@@ -4100,9 +4100,7 @@ def test_original_lobby_guard_distinguishes_competing_pages(backend, directory, 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 def test_original_season_switch_requires_confirmed_unselected_target(backend):
-    from auto_game_unified.core import frame_geometry
-
-    source = frame_geometry.render_view(fixture("expedition_battle_menu"))
+    source = fixture("expedition_battle_menu")
     clicks = []
     current = source.copy()
     runtime = Runtime(lambda: current.copy(), clicks.append, raw_landscape_capture=True, emit=lambda _: None)
@@ -4181,7 +4179,7 @@ def test_original_navigation_waits_for_a_known_page_without_input(monkeypatch, t
     from auto_game_unified.core import frame_geometry
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
-    unknown = frame_geometry.render_view(fixture("lobby_spectator_live_20261122"))
+    unknown = fixture("lobby_spectator_live_20261122")
     known = frame_geometry.render_view(fixture("arena_mode"))
     # Archive frames represent the two possible observations, not a continuous recording.
     captures = iter((unknown, unknown, unknown, known, known))
@@ -4212,7 +4210,7 @@ def test_original_arena_entry_label_completes_both_navigation_hops(backend):
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
     lobby = frame_geometry.render_view(fixture("lobby"))
-    mode = frame_geometry.render_view(fixture("arena_mode_regular_rank_20261005")).copy()
+    mode = fixture("arena_mode_regular_rank_20261005").copy()
     strip = fixture("arena_entry_spring_label_20261221")
     mode[971:1048, 505:905] = strip
     ready = frame_geometry.render_view(arena_fixture("list"))

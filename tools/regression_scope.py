@@ -97,6 +97,7 @@ FILES = {
     "tools/regression_scope.py": GATE,
     "tests/fixtures/epic7_arena/original_expectations.json": ROUTES["arena"],
     "tests/fixtures/epic7_world_boss/original_expectations.json": ROUTES["world_boss"],
+    "tests/fixtures/epic7_navigation/original_expectations.json": "navigation_original_regions navigation navigation_plans",
     "tests/fixtures/vision_text_mapping.json": (
         "vision_text_mapping vision_ocr pc_text_transitions "
         + " ".join(ROUTES[route] for route in ("craft_equipment", "moonlight_theater", "expedition", "story"))
@@ -372,7 +373,7 @@ def _module(result, path, symbols):
         _routes(result, STAMINA)
         result.add("ticket_exhaustion route_options")
     elif path == "games/epic7/navigation.py":
-        result.add("navigation navigation_plans")
+        result.add("navigation navigation_plans navigation_original_regions")
         if symbols & {"_LEFT_ICON_OFFSETS", "LEFT_MENU_REGION", "lobby_sanctuary", "lobby_activity", "lobby_shop_entry"}:
             _routes(result, LOBBY)
         if symbols & {"expedition_season_tab", "expedition_season_active", "battle_general_active"}:
@@ -384,7 +385,7 @@ def _module(result, path, symbols):
         if symbols & {"_locate", "_click_offset", "build_navigation_templates", "NavigationTemplates", "_REGIONS"}:
             result.add("vision_backend_parity resume_contracts shared_pc_daily_combo")
     elif path == "games/epic7/lobby_text_evidence.py":
-        result.add("navigation navigation_plans vision_backend_parity resume_contracts shared_pc_daily_combo")
+        result.add("navigation navigation_plans navigation_original_regions vision_backend_parity resume_contracts shared_pc_daily_combo")
         _routes(result, LOBBY + " arena story side_story expedition tower labyrinth_stone moonlight_theater")
     elif path == "core/vision_session.py":
         result.add("vision_session vision_tracking vision_calibration vision_class_transfer recognition_trace")
@@ -455,8 +456,10 @@ def _asset(result, path):
     folder = parts[2].removeprefix("epic7_") if path.startswith("tests/") else parts[3]
     stem = PurePosixPath(path).stem
     result.add("project_layout template_paths")
+    if path in check.NAVIGATION_ORIGINAL_FIXTURES:
+        result.add("navigation_original_regions")
     if folder == "navigation":
-        result.add("navigation navigation_plans")
+        result.add("navigation navigation_plans navigation_original_regions")
         if stem in CONTROLS:
             _routes(result, CONTROLS[stem])
         elif "season" in stem or "battle_menu" in stem:

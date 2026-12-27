@@ -152,6 +152,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tests/fixture_images.py": ("fixture_images", "unicode_paths"),
     "tests/fixtures/epic7_arena/original_expectations.json": ("arena",),
     "tests/fixtures/epic7_world_boss/original_expectations.json": ("world_boss",),
+    "tests/fixtures/epic7_navigation/original_expectations.json": ("navigation",),
     "tests/fixtures/vision_text_mapping.json": (
         "vision_text_mapping", "vision_ocr", "pc_text_transitions",
         "craft_equipment", "moonlight_theater", "expedition", "story",
@@ -398,7 +399,24 @@ def route_consumer_tests(route: str) -> set[str]:
     return {keyword, "navigation"} if route in NAVIGATION_TEMPLATE_FOLDERS else {keyword}
 
 
+NAVIGATION_ORIGINAL_FIXTURES = frozenset(
+    "tests/fixtures/" + name + ".png" for name in (
+        "epic7_arena/arena_other_tab_live_20261124", "epic7_arena/free_refresh_confirm_pc_live_20261107",
+        "epic7_arena/normal_battle_ready_live_20260826", "epic7_arena/npc_list",
+        "epic7_arena/rank_promotion_master", "epic7_arena/rank_promotion_pc_live_20261103",
+        "epic7_arena/weekly_reward_claimed_live_20261117", "epic7_craft_equipment/home",
+        "epic7_expedition/difficulty_3_selected", "epic7_expedition/home", "epic7_sanctuary/home",
+        "epic7_tower/home", "epic7_tower/team", "epic7_pet_adoption/house",
+        "epic7_pet_adoption/house_pc_live_20261203", "epic7_pet_adoption/house_loading_pc_live_20261203",
+        "epic7_pet_adoption/adopt_popup_free",
+    )
+)
+
+
 def asset_test_keywords(path: str) -> set[str]:
+    if path in NAVIGATION_ORIGINAL_FIXTURES:
+        folder = path.removeprefix("tests/fixtures/epic7_").partition("/")[0]
+        return route_consumer_tests(folder) | {"navigation_original_regions"}
     if path.startswith(HERO_ROSTER_PREFIX):
         return set(HERO_ROSTER_TESTS)
     prefix = "games/epic7/templates/"

@@ -145,6 +145,8 @@ def test_arena_and_lobby_include_actual_failure():
      {"arena_original_contracts", "arena_runner", "arena_resume"}),
     ("tests/fixtures/epic7_world_boss/original_expectations.json",
      {"world_boss_content_team", "world_boss_evidence", "world_boss_runner"}),
+    ("tests/fixtures/epic7_navigation/original_expectations.json",
+     {"navigation_original_regions", "navigation", "navigation_plans"}),
     ("tests/fixtures/vision_text_mapping.json",
      {"vision_text_mapping", "vision_ocr", "pc_text_transitions",
       "epic7_craft_equipment", "moonlight_theater", "expedition_runner", "story_runner"}),
@@ -159,6 +161,16 @@ def test_explicit_original_evidence_manifests_select_actual_consumers(path, cons
     assert ci.decision(result, "submit") == "targeted"
     picked, _, warnings = scope.check.plan_tests([path], scope._suite())
     assert {f"test_{name}.py" for name in consumers} <= set(picked)
+    assert not warnings
+
+
+@pytest.mark.parametrize("path", sorted(scope.check.NAVIGATION_ORIGINAL_FIXTURES))
+def test_navigation_original_fixture_maps_to_actual_replay(path):
+    result = scope.select([path])
+    assert "navigation_original_regions" in result.tests
+    assert not result.unknown
+    picked, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert "test_navigation_original_regions.py" in picked
     assert not warnings
 
 

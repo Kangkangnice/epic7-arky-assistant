@@ -357,7 +357,8 @@ class Epic7PcWindow:
         """Record only window properties, without changing or capturing the candidate."""
         try:
             rect = wintypes.RECT()
-            has_rect = bool(self._user32.GetClientRect(hwnd, ctypes.byref(rect)))
+            with self._physical_pixels():
+                has_rect = bool(self._user32.GetClientRect(hwnd, ctypes.byref(rect)))
             buf = ctypes.create_unicode_buffer(256)
             has_class = bool(self._user32.GetClassNameW(hwnd, buf, len(buf)))
             note("pc_window_properties", candidate=candidate, window_class=buf.value if has_class else None,
@@ -378,32 +379,34 @@ class Epic7PcWindow:
         """
         if hwnd is None:
             hwnd = self._find_window()
-        client = wintypes.RECT()
-        if not self._user32.GetClientRect(hwnd, ctypes.byref(client)):
-            if require_projection:
-                raise SceneEvidenceUnconfirmed("无法读取原 PC 窗口客户区")
-            raise RuntimeError("无法读取 Epic Seven PC 窗口客户区")
-        point = wintypes.POINT(client.left, client.top)
-        projected = self._user32.ClientToScreen(hwnd, ctypes.byref(point))
-        if require_projection and not projected:
-            raise SceneEvidenceUnconfirmed("无法换算原 PC 窗口客户区的屏幕原点")
-        return WindowRect(
-            point.x,
-            point.y,
-            client.right - client.left,
-            client.bottom - client.top,
-        )
+        with self._physical_pixels():
+            client = wintypes.RECT()
+            if not self._user32.GetClientRect(hwnd, ctypes.byref(client)):
+                if require_projection:
+                    raise SceneEvidenceUnconfirmed("无法读取原 PC 窗口客户区")
+                raise RuntimeError("无法读取 Epic Seven PC 窗口客户区")
+            point = wintypes.POINT(client.left, client.top)
+            projected = self._user32.ClientToScreen(hwnd, ctypes.byref(point))
+            if require_projection and not projected:
+                raise SceneEvidenceUnconfirmed("无法换算原 PC 窗口客户区的屏幕原点")
+            return WindowRect(
+                point.x,
+                point.y,
+                client.right - client.left,
+                client.bottom - client.top,
+            )
 
     def _outer_rect(self, hwnd) -> WindowRect:
-        rect = wintypes.RECT()
-        if not self._user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-            raise RuntimeError("无法读取 Epic Seven PC 窗口外框")
-        return WindowRect(
-            rect.left,
-            rect.top,
-            rect.right - rect.left,
-            rect.bottom - rect.top,
-        )
+        with self._physical_pixels():
+            rect = wintypes.RECT()
+            if not self._user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                raise RuntimeError("无法读取 Epic Seven PC 窗口外框")
+            return WindowRect(
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+            )
 
     def activate(self):
         # Windows 前台授权可能失败；有界重试耗尽才报错。
@@ -807,9 +810,10 @@ class Epic7PcWindow:
         self._assert_task_binding(hwnd)
         self._ensure_input_allowed(hwnd)
         if session is None:
-            self._check_display_mode(hwnd)
-            self._restore_if_minimized(hwnd)
-            return self._calibrate_windowed(hwnd)
+            with self._physical_pixels():
+                self._check_display_mode(hwnd)
+                self._restore_if_minimized(hwnd)
+                return self._calibrate_windowed(hwnd)
         with self._physical_pixels():
             record = session.read()
             if record is not None and record.phase == "ready":
@@ -1564,12 +1568,13 @@ class Epic7PcWindow:
             )
 
     def _virtual_desktop(self) -> WindowRect:
-        metric = self._user32.GetSystemMetrics
-        rect = WindowRect(metric(_SM_XVIRTUALSCREEN), metric(_SM_YVIRTUALSCREEN),
-                          metric(_SM_CXVIRTUALSCREEN), metric(_SM_CYVIRTUALSCREEN))
-        if rect.width <= 1 or rect.height <= 1:
-            raise SceneEvidenceUnconfirmed("无法确认虚拟桌面范围")
-        return rect
+        with self._physical_pixels():
+            metric = self._user32.GetSystemMetrics
+            rect = WindowRect(metric(_SM_XVIRTUALSCREEN), metric(_SM_YVIRTUALSCREEN),
+                              metric(_SM_CXVIRTUALSCREEN), metric(_SM_CYVIRTUALSCREEN))
+            if rect.width <= 1 or rect.height <= 1:
+                raise SceneEvidenceUnconfirmed("无法确认虚拟桌面范围")
+            return rect
 
     @staticmethod
     def _desktop_move(point: tuple[int, int], desktop: WindowRect) -> _MouseInput:

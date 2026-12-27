@@ -75,6 +75,7 @@ class TelemetryTest(unittest.TestCase):
         artifacts = [
             "telemetry-test/proof.sqlite", "telemetry-test/proof.sqlite-wal",
             "telemetry-test/proof.sqlite-shm", "telemetry-test/proof.sqlite-journal",
+            "telemetry/production.sqlite", "telemetry/identity.sqlite",
         ]
         checked = subprocess.run(["git", "check-ignore", "--no-index", *artifacts],
                                  cwd=repo, capture_output=True, text=True, encoding="utf-8",
@@ -322,6 +323,50 @@ class TelemetryTest(unittest.TestCase):
             close_and_join()
         self.assertEqual(len({r["event_id"] for r in self.rows}), 1)
         self.assertNotIn("account", self.rows[0])
+
+    def test_production_release_requires_notice_and_never_sends_ci(self):
+        from auto_game_unified.desktop.onboarding import record_consent
+        with patch.dict(os.environ, {}, clear=True), patch.object(t.sys, "frozen", True, create=True):
+            self.assertIsNone(t._config(self.root))
+            self.assertTrue(record_consent(self.root))
+            self.assertEqual(t._config(self.root), (t.PRODUCTION_ENDPOINT, t.PRODUCTION_SCOPE))
+            with patch.dict(os.environ, {"CI": "true"}):
+                self.assertIsNone(t._config(self.root))
+            with patch.object(t.sys, "frozen", False):
+                self.assertIsNone(t._config(self.root))
+
+    def test_production_real_events_keep_separate_identity_and_ids(self):
+        from auto_game_unified.desktop.onboarding import record_consent
+        from types import SimpleNamespace
+        self.assertTrue(record_consent(self.root))
+        with patch.dict(os.environ, {}, clear=True), patch.object(t.sys, "frozen", True, create=True), \
+             patch.object(t, "_post", self.receive):
+            t.app_started(self.root, "0.1.8")
+            t.environment_result(self.root, "0.1.8", "pc", passed=True, error_code=None,
+                                 brand="", recheck=False, pc_client="stove")
+            close_and_join()
+            route = t.route_session(self.root, "0.1.8", "pc", True)
+            assert route is not None
+            route.start("shop_refresh")
+            route.finish(SimpleNamespace(mode="shop_refresh", status="completed",
+                         natural_end=False, closeout_warning=None, reached_target=lambda: True))
+            close_and_join()
+            with deployment(self.root, endpoint=t.PRODUCTION_ENDPOINT):
+                t.app_started(self.root, "0.1.8")
+                close_and_join()
+        unique = {r["event_id"]: r for r in self.rows}.values()
+        production = [r for r in unique if r["is_test"] == "false"]
+        trial = [r for r in unique if r["is_test"] == "true"]
+        self.assertEqual(len(production), 4)
+        self.assertEqual(len(trial), 1)
+        self.assertTrue(all("poc_id" not in r for r in production))
+        self.assertEqual(len({r["install_id"] for r in production}), 1)
+        self.assertNotEqual(production[0]["install_id"], trial[0]["install_id"])
+        starts = [r for r in production if r["event_kind"] == "route_start"]
+        ends = [r for r in production if r["event_kind"] == "route_end"]
+        self.assertEqual(starts[0]["execution_id"], ends[0]["execution_id"])
+        self.assertEqual(ends[0]["result"], "completed")
+        self.assertTrue((self.root / "telemetry" / "production.sqlite").exists())
 
     def test_user_entry_daily_real_orchestrator_and_terminal(self):
         from auto_game_unified import main

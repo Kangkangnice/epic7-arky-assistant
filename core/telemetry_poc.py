@@ -1,4 +1,4 @@
-"""Structured anonymous telemetry through an operator-provisioned isolated deployment."""
+"""Structured usage statistics for release builds and isolated maintainer verification."""
 from __future__ import annotations
 
 import json
@@ -6,6 +6,7 @@ import os
 import queue
 import re
 import sqlite3
+import sys
 import threading
 from functools import wraps
 import uuid
@@ -18,6 +19,8 @@ from urllib.parse import urlsplit
 
 CN = timezone(timedelta(hours=8))
 URL_RE = re.compile(r"https://arky-poc-[a-z0-9-]{1,48}\.cn-(?:hangzhou|shanghai|beijing)\.log\.aliyuncs\.com/logstores/telemetry-poc/track")
+PRODUCTION_ENDPOINT = "https://arky-poc-k6m9r2.cn-hangzhou.log.aliyuncs.com/logstores/telemetry-poc/track"
+PRODUCTION_SCOPE = "production"
 ID_RE = re.compile(r"[0-9a-f]{32}")
 ROUTES = frozenset("arena story expedition tower repeat side_story moonlight_theater hero_synthesis shop_refresh activity_story blacksmith world_boss knights_donation labyrinth_stone sanctuary achievement pet_adoption penguin_purchase craft_equipment community".split())
 BRANDS = frozenset("mumu ldplayer bluestacks nox memu androws avd".split())
@@ -81,11 +84,8 @@ def _post(endpoint: str, body: bytes) -> bool:
 
 
 def _config(root: Path | None = None) -> tuple[str, str] | None:
-    """Read the operator-provisioned deployment profile for ordinary app startup.
+    """Release builds collect after the updated notice is accepted; tests are isolated."""
 
-    The profile is not user-entered configuration. Absent or invalid profiles
-    never start the queue; an isolated deployment expires automatically.
-    """
     if root is None:
         from auto_game_unified.core.data_paths import data_root
         root = data_root()
@@ -111,6 +111,13 @@ def _config(root: Path | None = None) -> tuple[str, str] | None:
         if not URL_RE.fullmatch(endpoint) or not ID_RE.fullmatch(deployment_id):
             return None
         return endpoint, deployment_id
+    except FileNotFoundError:
+        # Only actual packaged releases collect automatically. CI, development
+        # source, and fixture executions never enter the real statistics.
+        if not getattr(sys, "frozen", False) or os.environ.get("CI"):
+            return None
+        from auto_game_unified.core.consent_state import has_consent
+        return (PRODUCTION_ENDPOINT, PRODUCTION_SCOPE) if has_consent(root) else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -151,6 +158,7 @@ class Session:
         self.path = path
         self.endpoint = endpoint
         self.poc_id = poc_id
+        self.is_test = poc_id != PRODUCTION_SCOPE
         self.version = version if re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,3}", version) else "unknown"
         self.queue: queue.Queue[dict[str, str]] = queue.Queue(maxsize=64)
         self.stop = threading.Event()
@@ -187,13 +195,15 @@ class Session:
         if fields.get("detection_purpose", "manual") not in {"manual", "pre_run"} or fields.get("closeout", "unknown") not in {"unknown", "unconfirmed"}:
             return False
         row = {
-            "schema": "1", "is_test": "true", "poc_id": self.poc_id, "event_id": _id(),
+            "schema": "1", "is_test": "true" if self.is_test else "false", "event_id": _id(),
             "stat_day": _day(), "version": self.version,
             "platform": platform if platform in {"pc", "emulator"} else "unknown",
             "brand": "unknown", "pc_client": "unknown", "server_group": "unknown",
             "event_kind": kind, "route_id": "none",
             "result": "none", "error_category": "none", **fields,
         }
+        if self.is_test:
+            row["poc_id"] = self.poc_id
         try:
             self.queue.put_nowait(row)
             self.wake.set()
@@ -247,7 +257,7 @@ class Session:
             with c:
                 c.execute("DELETE FROM pending")
             return True
-        expiry = (datetime.now(CN).date() - timedelta(days=29)).isoformat()
+        expiry = (datetime.now(CN).date() - timedelta(days=29 if self.is_test else 6)).isoformat()
         with c:
             c.execute("DELETE FROM pending WHERE day<?", (expiry,))
         rows: list[dict[str, str]] = []
@@ -289,9 +299,11 @@ class Session:
             self.ready.wait()
             c = self._connect()
             try:
+                retry = 10
                 while not self.stop.is_set():
                     ok = self._send(c)
-                    self.stop.wait(1 if ok else 10)
+                    self.stop.wait(1 if ok else retry)
+                    retry = 10 if ok else min(300, retry * 2)
                 self.writer_done.wait(1)
                 self._send(c)
             finally:
@@ -316,7 +328,8 @@ def _session(data_root: Path, version: str) -> Session | None:
         with _SESSION_LOCK:
             if _SESSION is None:
                 endpoint, poc_id = config
-                _SESSION = Session(data_root / "telemetry-test" / (poc_id + ".sqlite"), endpoint, poc_id, version)
+                folder = "telemetry" if poc_id == PRODUCTION_SCOPE else "telemetry-test"
+                _SESSION = Session(data_root / folder / (poc_id + ".sqlite"), endpoint, poc_id, version)
             return _SESSION
     except Exception:
         return None

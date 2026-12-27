@@ -35,6 +35,7 @@ from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
+    probe_partial_battle_ui,
     visible_auto_glyph,
     BattleControls,
     battle_scene_visible,
@@ -1703,6 +1704,7 @@ class StoryRunner(ModeRunnerBase):
             ),
             now=self.now,
             sleep=sleep,
+            partial_ui_probe=probe_partial_battle_ui,
         )
 
     def run(self, max_cycles: int | None = None) -> int:

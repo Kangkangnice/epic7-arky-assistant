@@ -26,6 +26,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleObservation,
     BattleSupervisor,
 )
+from auto_game_unified.games.epic7.battle_controls import probe_partial_battle_ui
 from auto_game_unified.core.frame_geometry import (
     ContentSearchRegion, require_render_frame, to_render_point,
 )
@@ -530,6 +531,7 @@ class ActivityStoryRunner(StoryRunner):
                 BattleConfig(mode="activity_story", mode_label="活动剧情"),
                 now=self.now,
                 sleep=sleep,
+                partial_ui_probe=probe_partial_battle_ui,
             )
 
     def _state_label(self, state: StoryState) -> str:

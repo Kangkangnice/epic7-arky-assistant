@@ -1,10 +1,15 @@
 from collections.abc import Callable
 from enum import Enum
+from pathlib import Path
 
 import cv2
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.battle_supervisor import BattleUiPresence
+from auto_game_unified.core.matcher import MATCH_MODE_WHITE_MASK, load_template, measure_template_score
+from auto_game_unified.games.epic7.evidence import labyrinth_stone as labyrinth_evidence
+from auto_game_unified.games.epic7.evidence import story as story_evidence
 
 
 def visible_auto_glyph(template: np.ndarray) -> np.ndarray:
@@ -217,3 +222,48 @@ def battle_scene_visible_content(render: np.ndarray) -> bool:
     input is safe. Route-specific HUD and settlement evidence remains separate.
     """
     return observe_battle_controls_content(render) is not BattleControls.TRANSITION
+
+
+def probe_partial_battle_ui(screen: np.ndarray, content_pixels: bool) -> BattleUiPresence:
+    """Veto hudless observation with existing independent UI glyphs.
+
+    Called only after confirmed battle context and the ordinary HUD, results,
+    pre-battle and business observations all miss. A match is an observation
+    of visible UI, not battle identity, permission to click or progress.
+    """
+    render: np.ndarray | None
+    if content_pixels:
+        try:
+            frame_geometry.require_render_frame(screen)
+        except ValueError:
+            return BattleUiPresence.UNAVAILABLE
+        render = screen
+    else:
+        render = frame_geometry.canonical_render_view(screen)
+        if render is None:
+            return BattleUiPresence.UNAVAILABLE
+
+    templates = Path(__file__).with_name("templates")
+    anchors = (
+        ("labyrinth_stone/pause_icon.png", labyrinth_evidence.REGIONS["pause_icon"],
+         labyrinth_evidence.THRESHOLDS["pause_icon"]),
+        ("story/auto_on.png", story_evidence.REGIONS["auto_on"],
+         story_evidence.THRESHOLDS["auto_on"]),
+        ("story/auto_off.png", story_evidence.REGIONS["auto_off"],
+         story_evidence.THRESHOLDS["auto_off"]),
+    )
+    for path, region, threshold in anchors:
+        roi = frame_geometry.render_roi_for_legacy_region(render, region)
+        if roi is None:
+            return BattleUiPresence.UNAVAILABLE
+        template = load_template(str(templates / path))
+        if path.startswith("story/"):
+            template = visible_auto_glyph(template)
+        score = measure_template_score(roi.pixels, template, mode=MATCH_MODE_WHITE_MASK)
+        if score is None:
+            return BattleUiPresence.UNAVAILABLE
+        if score >= threshold:
+            return BattleUiPresence.PRESENT
+    # The changing character portraits/left turn-order bar are not a universal
+    # independent anchor. Missing all known glyphs is not proof of zero UI.
+    return BattleUiPresence.NOT_RECOGNIZED

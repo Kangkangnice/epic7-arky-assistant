@@ -116,7 +116,7 @@ def _config(root: Path | None = None) -> tuple[str, str] | None:
         # source, and fixture executions never enter the real statistics.
         if not getattr(sys, "frozen", False) or os.environ.get("CI"):
             return None
-        from auto_game_unified.desktop.onboarding import has_consent
+        from auto_game_unified.core.consent_state import has_consent
         return (PRODUCTION_ENDPOINT, PRODUCTION_SCOPE) if has_consent(root) else None
     except (OSError, ValueError, KeyError, TypeError):
         return None

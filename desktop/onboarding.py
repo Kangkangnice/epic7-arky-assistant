@@ -16,10 +16,7 @@ import os
 from pathlib import Path
 from typing import Callable
 
-#: 确认版本。新增义务时递增并重新征得同意；仅放宽义务不要求重新确认。
-CONSENT_VERSION = 3
-
-CONSENT_FILENAME = "consent.json"
+from auto_game_unified.core.consent_state import CONSENT_FILENAME, CONSENT_VERSION, consent_path, has_consent
 
 #: 单栏对话框最小宽度（逻辑像素）；扩大前验证 1366 宽屏幕的可用布局。
 DIALOG_WIDTH = 560
@@ -43,29 +40,6 @@ PRECAUTIONS = (
     "任务运行期间不要手动操作游戏。",
     "运行前需确认任务设置及资源消耗上限。",
 )
-
-
-def consent_path(data_root: Path) -> Path:
-    """确认记录的落盘位置。跟着 `core/data_paths.py` 走，不在别处再写一份。"""
-    return data_root / CONSENT_FILENAME
-
-
-def has_consent(data_root: Path) -> bool:
-    """这份确认记录算不算「已经同意过」。
-
-    只要有任何一处对不上就返回 ``False`` —— 见模块 docstring 第 2 条规矩。
-    注意 ``json.JSONDecodeError`` 是 ``ValueError`` 的子类，这里一并接住；
-    文件不存在则是 ``OSError``。两种都当作「没同意过」。
-    """
-    try:
-        payload = json.loads(consent_path(data_root).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    if not isinstance(payload, dict):
-        return False
-    if payload.get("version") != CONSENT_VERSION:
-        return False
-    return payload.get("accepted") is True
 
 
 def record_consent(
@@ -109,6 +83,7 @@ def clear_consent(data_root: Path) -> bool:
 
 
 __all__ = [
+    "CONSENT_FILENAME",
     "CONSENT_VERSION",
     "PRECAUTIONS",
     "RISK_NOTICE",

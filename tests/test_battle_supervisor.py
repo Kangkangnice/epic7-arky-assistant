@@ -1226,7 +1226,7 @@ def test_original_top_edge_auto_glyph_vetoes_hudless_observation_without_pause(r
     screen = observed.copy()
     # Substitute only the pause ROI with real nonmatching pixels. The auto
     # glyph stays untouched; use a finite nonmatch rather than a uniform crop.
-    x, y, w, h = frame_geometry.clip_legacy_region_to_render(REGIONS["pause_icon"])
+    x, y, w, h = REGIONS["pause_icon"]
     screen[y:y+h, x:x+w] = no_hud[y:y+h, x:x+w]
     if not raw:
         # This test-only archive adapter has canonical blank margins.

@@ -247,14 +247,17 @@ def probe_partial_battle_ui(screen: np.ndarray, content_pixels: bool) -> BattleU
     anchors = (
         ("labyrinth_stone/pause_icon.png", labyrinth_evidence.REGIONS["pause_icon"],
          labyrinth_evidence.THRESHOLDS["pause_icon"]),
-        ("story/auto_on.png", story_evidence.REGIONS["auto_on"],
+        ("story/auto_on.png", frame_geometry.clip_legacy_region_to_render(story_evidence.REGIONS["auto_on"]),
          story_evidence.THRESHOLDS["auto_on"]),
-        ("story/auto_off.png", story_evidence.REGIONS["auto_off"],
+        ("story/auto_off.png", frame_geometry.clip_legacy_region_to_render(story_evidence.REGIONS["auto_off"]),
          story_evidence.THRESHOLDS["auto_off"]),
     )
     for path, region, threshold in anchors:
-        roi = frame_geometry.render_roi_for_legacy_region(render, region)
-        if roi is None:
+        if region is None:
+            return BattleUiPresence.UNAVAILABLE
+        try:
+            roi = frame_geometry.read_content_roi(render, frame_geometry.ContentSearchRegion(region))
+        except ValueError:
             return BattleUiPresence.UNAVAILABLE
         template = load_template(str(templates / path))
         if path.startswith("story/"):

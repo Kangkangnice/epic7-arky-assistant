@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import cv2
+from auto_game_unified.core.image_io import imread
 import numpy as np
 
 from auto_game_unified.games.epic7.knights_donation import (
@@ -32,7 +33,7 @@ PC_FIXTURES = FIXTURES.with_name("epic7_knights_donation_pc")
 
 def screen(name: str, pc: bool = False) -> np.ndarray:
     directory = PC_FIXTURES if pc else FIXTURES
-    bgr = cv2.imread(str(directory / f"{name}.png"), cv2.IMREAD_COLOR)
+    bgr = imread(str(directory / f"{name}.png"), cv2.IMREAD_COLOR)
     assert bgr is not None, f"读不到夹具 {name}"
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
@@ -112,11 +113,11 @@ class RowReadingTests(unittest.TestCase):
 
     def test_simulator_rows_read_through_ocr(self):
         expected = {
-            ("support_page_short_material", (1681, 569)): RowNumbers(1, 2),
-            ("support_page_short_material", (1681, 764)): RowNumbers(225, 4),
-            ("support_page_two_buttons", (1681, 569)): RowNumbers(0, 1),
-            ("support_page_two_buttons", (1681, 764)): RowNumbers(5133, 1),
-            ("support_page", (1681, 569)): RowNumbers(5133, 1),
+            ("support_page_short_material", (1681, 517)): RowNumbers(1, 2),
+            ("support_page_short_material", (1681, 712)): RowNumbers(225, 4),
+            ("support_page_two_buttons", (1681, 517)): RowNumbers(0, 1),
+            ("support_page_two_buttons", (1681, 712)): RowNumbers(5133, 1),
+            ("support_page", (1681, 517)): RowNumbers(5133, 1),
         }
         for (name, center), numbers in expected.items():
             with self.subTest(row=f"{name}@{center[1]}"):
@@ -124,14 +125,14 @@ class RowReadingTests(unittest.TestCase):
 
     def test_pc_rows_read_through_the_same_ocr(self):
         frame = screen("resource_support_pc_live_20261205_zero_holding", pc=True)
-        self.assertEqual(RowNumbers(0, 1), read_row_numbers_ocr(frame, (1681, 569)))
+        self.assertEqual(RowNumbers(0, 1), read_row_numbers_ocr(frame, (1681, 517)))
 
         frame = screen("resource_support_pc_live_20261102", pc=True)
-        self.assertEqual(RowNumbers(2, 2), read_row_numbers_ocr(frame, (1681, 569)))
+        self.assertEqual(RowNumbers(2, 2), read_row_numbers_ocr(frame, (1681, 517)))
 
     def test_a_row_without_text_is_unreadable(self):
         frame = screen("guild_home_no_dot")
-        self.assertEqual(RowNumbers(None, None), read_row_numbers_ocr(frame, (1681, 569)))
+        self.assertEqual(RowNumbers(None, None), read_row_numbers_ocr(frame, (1681, 517)))
 
 
 class NoFailOpenTests(unittest.TestCase):

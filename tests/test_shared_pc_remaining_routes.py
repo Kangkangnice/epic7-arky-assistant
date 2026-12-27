@@ -207,7 +207,11 @@ def _run_replay(
 
     if original is not False:
         window = Mock()
-        window.capture_content.side_effect = lambda: frame_geometry.render_view(capture())
+        def capture_game():
+            frame = capture()
+            return frame if frame.shape == (1080, 1920, 3) else frame_geometry.render_view(frame)
+
+        window.capture_content.side_effect = capture_game
         window.capture.side_effect = AssertionError("original route requested legacy backend capture")
         window.click.side_effect = AssertionError("original route requested legacy backend input")
 
@@ -406,7 +410,7 @@ def test_knights_donation_default_support_and_weekly_receipts(
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "knights_donation", stages, backend=backend
+        monkeypatch, tmp_path, "knights_donation", stages, backend=backend, original=None
     )
     assert result.completed_cycles == 1
     assert result.resource_exhausted is False

@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 
 import cv2
+from auto_game_unified.core.image_io import imread
 import numpy as np
 import pytest
 
@@ -39,15 +40,15 @@ SANCTUARY_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_sanctuary"
 PET_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_pet_adoption"
 TEMPLATE_ROOT = ROOT / "games" / "epic7" / "templates"
 
-REFERENCE_SIZE = (1982, 1132)
+SUPPORT_SIZE = (1920, 1080)
 # 骑士团支援按钮的搜索区与行距（见 ``evidence/knights_donation.py``）。
-SUPPORT_REGION = (1520, 350, 310, 700)
+SUPPORT_REGION = (1520, 298, 310, 700)
 SUPPORT_MIN_GAP = 60
 SUPPORT_PROBE = 0.55
 
 
 def frame_of(directory: Path, name: str) -> np.ndarray:
-    raw = cv2.imread(str(directory / f"{name}.png"), cv2.IMREAD_COLOR)
+    raw = imread(str(directory / f"{name}.png"), cv2.IMREAD_COLOR)
     assert raw is not None, f"缺夹具 {directory.name}/{name}.png"
     return cv2.cvtColor(raw[:1132, :1982], cv2.COLOR_BGR2RGB)
 
@@ -64,7 +65,7 @@ def passed_rows(image: np.ndarray) -> tuple:
     """调用方那套像素口径：按锚点阈值认出已经确认的行。"""
     scan = scan_repeated_templates(
         image, support_template(), 0.80, region=SUPPORT_REGION,
-        reference_size=REFERENCE_SIZE, min_gap=SUPPORT_MIN_GAP,
+        reference_size=SUPPORT_SIZE, min_gap=SUPPORT_MIN_GAP,
     )
     assert scan.rejection is None
     return scan.matches
@@ -72,7 +73,7 @@ def passed_rows(image: np.ndarray) -> tuple:
 
 def scan_rows(image: np.ndarray, *, passed=(), accept="支援1个", reject_prefixes=(), **kwargs):
     return scan_repeated_by_literal(
-        image, support_template(), region=SUPPORT_REGION, reference_size=REFERENCE_SIZE,
+        image, support_template(), region=SUPPORT_REGION, reference_size=SUPPORT_SIZE,
         passed=passed, probe_threshold=SUPPORT_PROBE, min_gap=SUPPORT_MIN_GAP,
         accept=accept, reject_prefixes=reject_prefixes, **kwargs,
     )
@@ -250,7 +251,7 @@ def test_read_row_label_survives_an_ocr_failure(monkeypatch):
 
     monkeypatch.setattr(shared_text, "_read_region", boom)
 
-    assert read_row_label(knights_frame("support_page_two_buttons"), (1681, 569), (266, 70)) is None
+    assert read_row_label(knights_frame("support_page_two_buttons"), (1681, 517), (266, 70)) is None
 
 
 # ---- ⑤ 路线接线：认不全就停（fail-closed），不许静默漏行 ------------------------
@@ -262,7 +263,7 @@ def test_sanctuary_stops_when_a_claim_row_identity_is_unconfirmed(monkeypatch):
     template = load_template(str(TEMPLATE_ROOT / "sanctuary" / "claim_text.png"))
     unconfirmed = scan_repeated_templates(
         image, template, 0.80, region=(1470, 418, 430, 400),
-        reference_size=REFERENCE_SIZE, min_gap=60,
+        reference_size=image.shape[1::-1], min_gap=60,
     ).matches
     monkeypatch.setattr(
         sanctuary_evidence, "scan_repeated_by_literal",
@@ -279,7 +280,7 @@ def test_pet_stops_when_a_cooldown_row_identity_is_unconfirmed(monkeypatch):
     template = load_template(str(TEMPLATE_ROOT / "pet_adoption" / "shop_cooldown.png"))
     unconfirmed = scan_repeated_templates(
         image, template, 0.80, region=(720, 200, 320, 920),
-        reference_size=REFERENCE_SIZE, min_gap=120,
+        reference_size=image.shape[1::-1], min_gap=120,
     ).matches
     monkeypatch.setattr(
         pet_evidence, "scan_repeated_by_literal",
@@ -382,7 +383,11 @@ def test_row_family_reads_content_without_changing_identity_or_trace(
     monkeypatch.setattr(frame_geometry, "render_view", read_content)
     actual = observe()
     assert len(actual[1]) >= 2
-    assert used == [True] * len(actual[1])
+    if route == "knights":
+        frame_geometry.require_render_frame(screen)
+        assert not used
+    else:
+        assert used == [True] * len(actual[1])
     monkeypatch.setattr(frame_geometry, "render_view", disable_content)
     assert actual == observe()
     assert all(event["frame"] == 1 for event in actual[1])

@@ -875,13 +875,13 @@ def test_knights_weekly_reward_pc_live_frame_is_consumed_by_the_guard():
         Image.open(
             KNIGHTS_PC_FIXTURES / "weekly_reward_popup_pc_live_20261204.png"
         ).convert("RGB")
-    )[:1132, :1982]
-    knights_home = _world_boss_screen("knights_home_after_popup.png")
+    )
+    knights_home = np.asarray(Image.open(KNIGHTS_PC_FIXTURES.parent / "epic7_knights_donation" / "guild_home_no_dot.png").convert("RGB"))
     templates = load_knights_weekly_reward_templates(NAVIGATION_TEMPLATES)
 
-    match = find_knights_weekly_reward_close(popup, templates.title, templates.close)
+    match = find_knights_weekly_reward_close(popup, templates.title, templates.close, content_render=popup)
     assert match is not None
-    # 「点击关闭」实测中心 (959, 844)。
+    # 识别结果使用参考坐标，实际点击落在原图 (959, 792)。
     assert 900 <= match.center[0] <= 1020
     assert 820 <= match.center[1] <= 875
 
@@ -894,6 +894,7 @@ def test_knights_weekly_reward_pc_live_frame_is_consumed_by_the_guard():
         clicks.append,
         monotonic=clock.now,
         emit=logs.append,
+        raw_landscape_capture=True, landscape_input_is_content=True,
     )
     runtime.set_capture_guard(
         Epic7GlobalPopupGuard(
@@ -901,13 +902,13 @@ def test_knights_weekly_reward_pc_live_frame_is_consumed_by_the_guard():
             knights_weekly_reward_templates=templates,
             sleep=clock.sleep,
             now=clock.now,
-        )
+        ).handle_original
     )
 
     received = runtime.capture()
 
     assert np.array_equal(received, knights_home)
-    assert len(clicks) == 1
+    assert clicks == [(match.center[0], match.center[1] - 52)]
     assert any("动作=close-knights-weekly-reward" in line for line in logs)
 
 

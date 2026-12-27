@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 
 import cv2
+from auto_game_unified.core.image_io import imread
 import numpy as np
 
 from auto_game_unified.games.epic7.knights_support_digits import (
@@ -43,18 +44,18 @@ FIXTURES = ROOT / "tests" / "fixtures" / "epic7_knights_donation"
 REAL_ROWS = (
     # 2026-09-25 事故帧：上面那格持有 1、这一格要 2 ⇒ 不足。当时程序对着它连点 4 次、
     # 整条路线提前收工。
-    ("support_page_short_material", (1681, 569), 1, 2, True),
-    ("support_page_short_material", (1681, 764), 225, 4, False),
+    ("support_page_short_material", (1681, 517), 1, 2, True),
+    ("support_page_short_material", (1681, 712), 225, 4, False),
     # 2026-09-24 实拍的两按钮帧：上面那格持有 0、要 1 ⇒ 不足。
-    ("support_page_two_buttons", (1681, 569), 0, 1, True),
-    ("support_page_two_buttons", (1681, 764), 5133, 1, False),
-    ("support_page", (1681, 569), 5133, 1, False),
+    ("support_page_two_buttons", (1681, 517), 0, 1, True),
+    ("support_page_two_buttons", (1681, 712), 5133, 1, False),
+    ("support_page", (1681, 517), 5133, 1, False),
 )
 
 
 def screen(name: str) -> np.ndarray:
     """夹具按 RGB 读入（与 ``load_template`` / ``runtime.capture()`` 同口径）。"""
-    bgr = cv2.imread(str(FIXTURES / f"{name}.png"), cv2.IMREAD_COLOR)
+    bgr = imread(str(FIXTURES / f"{name}.png"), cv2.IMREAD_COLOR)
     assert bgr is not None, f"读不到夹具 {name}"
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
@@ -111,7 +112,7 @@ class RealFrameTests(unittest.TestCase):
 
     def test_the_accident_frame_is_read_as_short_of_material(self):
         """事故帧上那一格：持有 1 / 需求 2 ⇒ 明确判「不足」（这条判据的全部意义所在）。"""
-        numbers = read_row_numbers(screen("support_page_short_material"), (1681, 569), real_glyphs())
+        numbers = read_row_numbers(screen("support_page_short_material"), (1681, 517), real_glyphs())
 
         self.assertEqual(RowNumbers(1, 2), numbers)
         self.assertIs(True, numbers.verdict)
@@ -122,8 +123,8 @@ class RealFrameTests(unittest.TestCase):
         frame = screen("support_page_short_material")
         glyphs = real_glyphs()
 
-        blocked = read_row_numbers(frame, (1681, 569), glyphs)
-        ok = read_row_numbers(frame, (1681, 764), glyphs)
+        blocked = read_row_numbers(frame, (1681, 517), glyphs)
+        ok = read_row_numbers(frame, (1681, 712), glyphs)
 
         self.assertIs(True, blocked.verdict)
         self.assertIs(False, ok.verdict)
@@ -133,8 +134,8 @@ class RealFrameTests(unittest.TestCase):
         frame = screen("support_page_short_material")
         glyphs = real_glyphs()
 
-        first = read_row_numbers(frame, (1681, 569), glyphs)
-        second = read_row_numbers(frame, (1681, 569), glyphs)
+        first = read_row_numbers(frame, (1681, 517), glyphs)
+        second = read_row_numbers(frame, (1681, 517), glyphs)
 
         self.assertEqual(first, second)
 
@@ -143,7 +144,7 @@ class UnknownTests(unittest.TestCase):
     """认不出 ⇒ 一律「不知道」（``verdict is None``），调用方据此照旧去点。"""
 
     def test_no_glyphs_means_unknown(self):
-        numbers = read_row_numbers(screen("support_page_short_material"), (1681, 569), {})
+        numbers = read_row_numbers(screen("support_page_short_material"), (1681, 517), {})
 
         self.assertEqual(RowNumbers(None, None), numbers)
         self.assertIsNone(numbers.verdict)
@@ -162,7 +163,7 @@ class UnknownTests(unittest.TestCase):
 
     def test_a_row_without_text_is_unknown(self):
         """按钮中心落到没有文字的地方（例如骑士团主页）⇒ 不知道，不能瞎认。"""
-        numbers = read_row_numbers(screen("guild_home_no_dot"), (1681, 569), real_glyphs())
+        numbers = read_row_numbers(screen("guild_home_no_dot"), (1681, 517), real_glyphs())
 
         self.assertEqual(RowNumbers(None, None), numbers)
 
@@ -177,7 +178,7 @@ class UnknownTests(unittest.TestCase):
 
         for scale in (2.0, 0.5):
             big = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_LINEAR)
-            center = (round(1681 * scale), round(569 * scale))
+            center = (round(1681 * scale), round(517 * scale))
             with self.subTest(scale=scale):
                 numbers = read_row_numbers(big, center, glyphs, reference_size=REFERENCE_SIZE)
                 self.assertEqual(RowNumbers(None, None), numbers)

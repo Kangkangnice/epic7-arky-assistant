@@ -113,13 +113,13 @@ def _legacy_home_return(navigator):
 
 
 def test_enter_mode_refuses_a_navigator_that_swallows_the_resume_probe():
-    """装配了接力探针时，命中接力点或回到大厅前均须调用探针。"""
+    """装配了接力探针时，未确认大厅且未调用探针的导航器必须拒绝。"""
 
     spec, machine = _story_machine()
     navigator = MagicMock()
     navigator.return_home.return_value = BLANK_FRAME
 
-    with pytest.raises(RuntimeError, match="一次都没问过"):
+    with pytest.raises(RuntimeError, match="未确认大厅，也未执行接力探针"):
         main_module._enter_mode(
             spec, machine, navigator, MagicMock(), _legacy_home_return(navigator)
         )
@@ -133,6 +133,28 @@ def test_enter_mode_falls_back_to_the_old_route_when_the_probe_misses():
 
     def return_home(**kwargs):
         kwargs["stop_probe"](BLANK_FRAME)
+        return BLANK_FRAME
+
+    navigator.return_home.side_effect = return_home
+
+    main_module._enter_mode(
+        spec, machine, navigator, MagicMock(), _legacy_home_return(navigator)
+    )
+
+    navigator.navigate.assert_called_once_with("story", lobby_screen=BLANK_FRAME)
+
+
+def test_enter_mode_accepts_confirmed_lobby_without_asking_resume_probe():
+    """大厅优先：确认大厅后直接导航，不需要执行路线探针。"""
+
+    spec, machine = _story_machine()
+    navigator = MagicMock()
+
+    def return_home(**kwargs):
+        watch = kwargs["stop_probe"]
+        watch.mark_lobby_confirmed()
+        assert watch.asked == 0
+        assert watch.point is None
         return BLANK_FRAME
 
     navigator.return_home.side_effect = return_home

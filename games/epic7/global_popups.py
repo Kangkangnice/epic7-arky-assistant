@@ -1487,8 +1487,8 @@ def find_generic_close_content(
 ) -> Match | None:
     """Reuse the existing close template/offset on native game pixels.
 
-    Return a legacy input point because Runtime.click still owns that explicit
-    mapping. Never scale the 1920px game into the old padded canvas.
+    Return the physical game point so callers declare content_pixels=True.
+    Never scale the 1920px game into the old padded canvas.
     """
     frame_geometry.require_render_frame(render)
     match = _locate_text(
@@ -1497,10 +1497,8 @@ def find_generic_close_content(
     )
     if match is None:
         return None
-    point = frame_geometry.to_legacy_point(
-        (match.center[0], match.center[1] + _GENERIC_CLOSE_ARROW_OFFSET_Y)
-    )
-    return None if point is None else Match(point, match.score)
+    point = (match.center[0], match.center[1] + _GENERIC_CLOSE_ARROW_OFFSET_Y)
+    return Match(point, match.score) if frame_geometry.is_content_point(point) else None
 
 def find_arena_rank_reward_close(
     screen: np.ndarray,
@@ -2053,12 +2051,12 @@ class Epic7GlobalPopupGuard:
             return OriginalPopupEvidence("unsafe", "unknown_popup", "untyped-close-label")
         return OriginalPopupEvidence("not_covered", reason="unverified-foreground")
 
-    def legacy_navigation_is_blocked(self, screen: np.ndarray) -> bool:
-        """Read configured legacy popup checks without handling or dismissing anything."""
+    def navigation_is_blocked(self, screen: np.ndarray) -> bool:
+        """Run the complete configured popup veto on original pixels without dismissing."""
         try:
-            frame_geometry.render_view(screen)  # Require the legacy domain, never infer it.
+            frame_geometry.require_render_frame(screen)
             match, *_ = self._find_popup(
-                screen, allow_battle_start=True,
+                screen, allow_battle_start=True, content_render=screen,
             )
         except (ValueError, SharedNoticeCloseUnconfirmed):
             return True
@@ -2066,7 +2064,9 @@ class Epic7GlobalPopupGuard:
         # Read-only foreground veto remains conservative even if the arrow
         # offset itself would leave the usable game region.
         return match is not None or (
-            templates is not None and find_generic_click_close(screen, templates.close) is not None
+            templates is not None and _locate_text(
+                screen, templates.close, _GENERIC_CLOSE_THRESHOLD, reference_size=frame_geometry.RENDER_SIZE,
+            ) is not None
         )
 
     def _find_light_popup(
@@ -2537,14 +2537,18 @@ class Epic7GlobalPopupGuard:
         return None, None, None, None, None
 
     def find_unknown_close(self, screen: np.ndarray, *, original_pixels: bool) -> tuple[int, int] | None:
-        """Read-only generic close capability for confirmed UNKNOWN pages only."""
+        """Read-only generic close capability for confirmed UNKNOWN pages only.
+
+        Original-pixel callers receive a physical game point; legacy canvas
+        callers keep the reference point for explicit compatibility replay.
+        """
         templates = self.worldboss_support_reward_templates
         if templates is None:
             return None
         if original_pixels:
             match = find_generic_close_content(screen, templates.close)
-        else:
-            match = find_generic_click_close(screen, templates.close)
+            return None if match is None else match.center
+        match = find_generic_click_close(screen, templates.close)
         if match is None or frame_geometry.to_render_point(match.center) is None:
             return None
         return match.center

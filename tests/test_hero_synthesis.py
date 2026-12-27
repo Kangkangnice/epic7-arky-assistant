@@ -4,7 +4,6 @@ import ast
 import inspect
 import unittest
 from dataclasses import replace
-from itertools import repeat
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -33,7 +32,10 @@ from auto_game_unified.games.epic7.hero_transition import (
     MotionPhase,
     SafetyClass,
 )
-from auto_game_unified.games.epic7.evidence.hero_synthesis import build_hero_evidence
+from auto_game_unified.games.epic7.evidence.hero_synthesis import (
+    IMPRINT_PREVIEW_SSS_REGION,
+    build_hero_evidence,
+)
 from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.games.epic7.navigation import (
     Epic7Navigator,
@@ -153,6 +155,60 @@ def test_imprint_partial_slots_with_up_still_add_after_repeated_previews(backend
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
 @pytest.mark.parametrize("raw", [False, True])
+def test_real_imprint_preview_sss_badge_and_non_sss_negatives(backend, raw):
+    """PC 实拍 SS→SSS、国服未达满级的真实预览，以及平移真实左侧 SS 徽记的构造反例。"""
+    pc = load_template(str(FIXTURES.parent / "epic7_hero_pc" / "imprint_max_level_pc_live_20261108.png"))
+    x, y, w, h = IMPRINT_PREVIEW_SSS_REGION
+    # 把同一实拍 PC 画面中当前 SS 徽记平移到右侧预览；这是构造反例，不是实拍 SSS 预览。
+    ss_preview = pc.copy()
+    ss_preview[y:y+h, x:x+w] = pc[y:y+h, x-216:x-216+w]
+    with matching_backend(backend):
+        m = HeroSynthStateMachine(
+            build_hero_templates(resolve_template_dir(TEMPLATES, backend)), content_pixels=raw
+        )
+        def transform(screen):
+            return render_view(screen) if raw else screen
+        assert m._imprint_preview_is_sss(transform(pc))
+        assert not m._imprint_preview_is_sss(transform(ss_preview))
+        for name in ("imprint_added", "imprint_after_synth", "imprint_up_cards_no_sss",
+                     "imprint_sss_material_behind_card_20261003"):
+            assert not m._imprint_preview_is_sss(transform(fixture(name)))
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("raw", [False, True])
+def test_imprint_target_sss_stops_adding_with_up_still_present(backend, raw):
+    """来自真实满预览的徽记叠到原有一槽/剩余 Up 夹具，验证业务护栏。"""
+    screen = imprint_one_remaining_after_add()
+    pc = load_template(str(FIXTURES.parent / "epic7_hero_pc" / "imprint_max_level_pc_live_20261108.png"))
+    x, y, w, h = IMPRINT_PREVIEW_SSS_REGION
+    screen[y:y+h, x:x+w] = pc[y:y+h, x:x+w]
+    fee_unreadable = screen.copy()
+    x, y, w, h = HeroSynthStateMachine._IMPRINT_COST_ZONE
+    fee_unreadable[y:y+h, x:x+w] = 0
+    if raw:
+        screen = render_view(screen)
+        fee_unreadable = render_view(fee_unreadable)
+    with matching_backend(backend):
+        m = HeroSynthStateMachine(
+            build_hero_templates(resolve_template_dir(TEMPLATES, backend)), content_pixels=raw
+        )
+        m.state = HeroSynthState.IMPRINT_ADD
+        assert m._imprint_preview_is_sss(screen)
+        assert m._imprint_filled_slot_count(screen) == 1
+        assert m._find_up_card(screen) is not None
+        assert m._classify_material_page(screen) is SafetyClass.NON_SSS
+        # 满预览不能绕过费用/两帧确认，也不再点材料。
+        assert m.next_action(fee_unreadable) is None
+        assert m.next_action(screen) is None
+        action = m.next_action(screen)
+        assert action is not None and action.name == "start_synthesis"
+        assert "目标预览已达SSS" in action.reason
+        assert action.target_pages == ("合成确认", "合成结果")
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("raw", [False, True])
 def test_imprint_material_scores_are_reused_within_one_decision(backend, raw):
     """整页与每个 Up 行各评分一次；新帧重新评分。"""
     screen = fixture("imprint_up_cards_no_sss")
@@ -245,10 +301,10 @@ class CardSwitchMotionObserverTests(unittest.TestCase):
 
                 observer = CardSwitchMotionObserver(before)
                 self.assertFalse(observer.update(movement))
-                self.assertFalse(observer.update(settled))
-                self.assertFalse(observer.update(settled))
-                self.assertFalse(observer.update(settled))
-                self.assertTrue(observer.update(settled))
+                # 一次相邻差异稳定即成立；首次落点若仍在变化，下一帧复验。
+                if not observer.update(settled):
+                    self.assertTrue(observer.update(settled.copy()))
+                self.assertIs(observer.phase, MotionPhase.SETTLED)
 
     def test_motion_observer_records_decision_metrics_and_key_frames(self):
         base = fixture("list_reddot")
@@ -277,9 +333,8 @@ class CardSwitchMotionObserverTests(unittest.TestCase):
 
         self.assertFalse(observer.update(moving_1))
         self.assertFalse(observer.update(moving_2))
-        self.assertFalse(observer.update(moving_2.copy()))
-        self.assertFalse(observer.update(moving_2.copy()))
         self.assertTrue(observer.update(moving_2.copy()))
+        self.assertEqual(1, observer.required_settle_frames)
         self.assertIs(observer.phase, MotionPhase.SETTLED)
 
     def test_static_identical_copy_never_confirms_switch(self):
@@ -297,9 +352,8 @@ class CardSwitchMotionObserverTests(unittest.TestCase):
         observer = CardSwitchMotionObserver(base)
 
         self.assertFalse(observer.update(changed))
-        self.assertFalse(observer.update(changed.copy()))
-        self.assertFalse(observer.update(changed.copy()))
         self.assertTrue(observer.update(changed.copy()))
+        self.assertEqual(2, len(observer.samples))
         self.assertIs(observer.phase, MotionPhase.SETTLED)
 
     def test_motion_then_identical_final_frame_confirms_same_copy_switch(self):
@@ -308,8 +362,6 @@ class CardSwitchMotionObserverTests(unittest.TestCase):
         observer = CardSwitchMotionObserver(base)
 
         self.assertFalse(observer.update(moving))
-        self.assertFalse(observer.update(base.copy()))
-        self.assertFalse(observer.update(base.copy()))
         self.assertFalse(observer.update(base.copy()))
         self.assertTrue(observer.update(base.copy()))
         self.assertIs(observer.phase, MotionPhase.SETTLED)
@@ -362,22 +414,31 @@ class CardSwitchMotionObserverTests(unittest.TestCase):
         self.assertIs(observer.phase, MotionPhase.WAITING_DEPARTURE)
 
 
-@pytest.mark.parametrize("backend", ["simulator", "pc"])
+@pytest.mark.parametrize("backend", ["simulator", "pc", "pc_same_name"])
 def test_card_switch_content_replays_same_observer_and_identity(backend):
     if backend == "pc":
         pc_fixtures = FIXTURES.parent / "epic7_hero_pc"
         base = load_template(str(pc_fixtures / "list_reddot_pc_live_20261108.png"))
         changed = load_template(str(pc_fixtures / "list_reddot_pc_switch_20261108.png"))
+    elif backend == "pc_same_name":
+        base = load_template(str(PC_HERO_FIXTURES / "list_sss_pc_live_20261201.png"))
+        changed = load_template(str(PC_HERO_FIXTURES / "list_same_name_non_sss_pc_live_20261201.png"))
     else:
         base = fixture("list_reddot")
         changed = fixture("list_no_reddot")
 
     hero = machine()
+    if backend == "pc_same_name":
+        assert hero._hero_identity_fingerprint(base) == hero._hero_identity_fingerprint(changed)
+        assert hero._is_max_rating(base) and not hero._is_max_rating(changed)
     for next_frame in (changed, base):
         expected = CardSwitchMotionObserver(base)
         native = CardSwitchMotionObserver(render_view(base), content_pixels=True)
-        for frame in [next_frame] * 5:
+        # 两次观察完整落点的回放；不是两次独立现场采样。
+        for index, frame in enumerate([next_frame] * 5):
             assert native.update(render_view(frame)) == expected.update(frame)
+            if next_frame is changed and index == 1:
+                assert native.phase is MotionPhase.SETTLED
         assert native.samples == expected.samples
         assert native.phase is expected.phase
         if next_frame is base:
@@ -392,7 +453,7 @@ def test_card_switch_content_replays_same_observer_and_identity(backend):
 
 @pytest.mark.parametrize("bright_columns,expected", [(29, True), (30, False)])
 def test_hero_black_guard_content_preserves_boundary(bright_columns, expected):
-    from auto_game_unified.tools.legacy_frame_archive import embed_render_frame
+    from auto_game_unified.tests.legacy_frame_archive import embed_render_frame
 
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     frame[:, :bright_columns] = 32
@@ -3062,7 +3123,13 @@ def hero_action_contract_violations(source: str) -> list[tuple[int, str]]:
     for node in ast.walk(ast.parse(source)):
         if not isinstance(node, ast.Call):
             continue
-        if not (isinstance(node.func, ast.Name) and node.func.id == "HeroAction"):
+        if not (
+            (isinstance(node.func, ast.Name) and node.func.id == "HeroAction")
+            or (isinstance(node.func, ast.Attribute) and node.func.attr == "_action")
+        ):
+            continue
+        # 统一出口用 **kwargs 转发，契约由各调用点声明。
+        if any(keyword.arg is None for keyword in node.keywords):
             continue
         keywords = {keyword.arg: keyword.value for keyword in node.keywords}
         problems = []
@@ -3219,7 +3286,7 @@ class GuardTests(unittest.TestCase):
         )
 
         # 先确认确实扫到了构造点，免得正则/AST 失配后「零违规」变成假绿。
-        self.assertGreaterEqual(source.count("HeroAction("), 6)
+        self.assertGreaterEqual(source.count("self._action("), 6)
         self.assertEqual([], hero_action_contract_violations(source))
 
     def test_the_contract_checker_flags_a_blind_action(self):
@@ -3924,42 +3991,57 @@ class RunnerFlowTests(unittest.TestCase):
         self.assertIn("连续性=1", output)
 
     def test_multi_card_sequence_completes_one_simulator_cycle(self):
-        def replay():
-            yield from repeat(fixture("list_reddot"), 2)
-            yield from repeat(fixture("filter_open"), 2)
-            yield from repeat(fixture("list_unfiltered"), 2)
-            yield from repeat(fixture("filter_open_star3_grade_sort"), 2)
-            for name, count in (("list_grey_3s", 4), ("list_no_reddot", 2)):
-                card = fixture(name)
-                yield from repeat(card, count)
-                yield shifted_list(card, -8)
-                yield from repeat(shifted_list(card, -16), 4)
-            del card
-            yield from repeat(fixture("list_reddot"), 2)
-            yield from repeat(fixture("imprint_up_cards_no_sss"), 2)
-            yield from repeat(imprint_one_remaining_after_add(), 2)
-            yield from repeat(fixture("imprint_added"), 4)
-            yield from repeat(fixture("synth_confirm"), 2)
-            yield from repeat(fixture("imprint_result_popup"), 2)
-            yield from repeat(fixture("imprint_after_synth"), 2)
-            yield from repeat(fixture("list_end_of_cards"), 4)
-
-        screens = replay()
-        clicks: list[tuple[int, int]] = []
+        # 后一页仅在前一页正确点击后出现，不让固定帧数决定业务进度。
+        # 翻卡落点使用完整实拍英雄列表，而不是停在整体偏移的旧详情帧。
+        stages = [
+            ("open_filter", fixture("list_reddot")),
+            ("select_grade_sort", fixture("filter_open")),
+            ("open_filter", fixture("list_unfiltered")),
+            ("close_filter", fixture("filter_open_star3_grade_sort")),
+            ("next_card_", fixture("list_grey_3s")),
+            ("next_card_", fixture("list_no_reddot")),
+            ("open_imprint", fixture("list_reddot")),
+            ("add_material_0_2", fixture("imprint_up_cards_no_sss")),
+            ("add_material_1_1", imprint_one_remaining_after_add()),
+            ("start_synthesis", fixture("imprint_added")),
+            ("confirm_synthesis", fixture("synth_confirm")),
+            ("close_imprint_result", fixture("imprint_result_popup")),
+            ("back_to_list", fixture("imprint_after_synth")),
+            ("", fixture("list_end_of_cards")),
+        ]
+        cursor = 0
         logs: list[str] = []
         clock = FakeClock()
+
+        def capture():
+            return stages[cursor][1]
+
+        def click(point):
+            nonlocal cursor
+            expected = stages[cursor][0]
+            actual = next(
+                line.split("动作=")[1].split()[0]
+                for line in reversed(logs)
+                if "发起点击" in line and "动作=" in line
+            )
+            self.assertTrue(expected, (actual, point))
+            if expected == "next_card_":
+                self.assertTrue(actual.startswith(expected), (actual, point))
+            else:
+                self.assertEqual(expected, actual)
+            cursor += 1
+
         runner = HeroSynthRunner(
             HeroSynthStateMachine(build_hero_templates(TEMPLATES)),
-            Runtime(
-                lambda: next(screens),
-                clicks.append,
-                emit=logs.append,
-                monotonic=clock,
-            ),
+            Runtime(capture, click, emit=logs.append, monotonic=clock),
             sleep=clock.sleep,
         )
 
         completed = runner.run(max_cycles=1)
+        self.assertEqual(len(stages) - 1, cursor)
+        motion_lines = [line for line in logs if "动态证据=候选" in line]
+        self.assertEqual(2, len(motion_lines))
+        self.assertTrue(all("帧数=2 " in line for line in motion_lines))
         names = [
             line.split("动作=")[1].split()[0]
             for line in logs
@@ -4304,3 +4386,12 @@ def test_domestic_transmit_receipt_keeps_raw_matching(content_pixels):
         assert m._transmit_reward_present(screen)
         assert m._locate(pc, "transmit_reward_title") is None
         assert m._locate(pc, "transmit_reward_close") is None
+
+
+@pytest.mark.parametrize("name", ["_MATERIAL_CARD_ZONE", "_CARD_BELOW_ZONE", "_LIST_FP_ZONE"])
+def test_hero_list_reads_only_visible_pixels(name):
+    original = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    zone = getattr(HeroSynthStateMachine, name)
+    patch = HeroSynthStateMachine._reference_crop(original, zone)
+    assert np.shares_memory(patch, original)
+    assert patch.shape[1] == original.shape[1] - zone[0]

@@ -11,9 +11,9 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.desktop.catalog import ROUTES
 from auto_game_unified.games.epic7 import battle_controls
 from auto_game_unified.games.epic7.modes import MODE_SPECS
@@ -275,9 +275,12 @@ def test_game_runtime_does_not_import_archive_allocator():
     from pathlib import Path
 
     root = Path(main.__file__).parent
+    assert not (root / "tools/legacy_frame_archive.py").exists()
     for source in (root / "main.py", *root.joinpath("core").glob("*.py"),
                    *root.joinpath("desktop").glob("*.py"),
-                   *root.joinpath("games", "epic7").glob("*.py")):
+                   *root.joinpath("games", "epic7").rglob("*.py"),
+                   root / "tools/battle_return_probe.py", root / "tools/lobby_battle_acceptance.py",
+                   root / "tools/frame_geometry_check.py"):
         code = source.read_text(encoding="utf8")
         assert "legacy_frame_archive" not in code, source
         assert "embed_render_frame" not in code, source
@@ -291,3 +294,47 @@ def test_raw_battle_controls_cannot_enter_old_resize(monkeypatch):
     monkeypatch.setattr(battle_controls, "_reference_frame", forbid)
     assert battle_controls.observe_battle_controls(raw) == battle_controls.BattleControls.TRANSITION
     assert not battle_controls.battle_scene_visible(raw)
+
+
+@pytest.mark.parametrize("reader", ["story_skip", "artwork_wake_veto"])
+def test_top_edge_readers_use_only_game_pixels(monkeypatch, reader):
+    from auto_game_unified.games.epic7 import story, unknown_screen
+
+    raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    old_read = frame_geometry.render_roi_for_legacy_region
+
+    def check_pixels(*args, **kwargs):
+        roi = old_read(*args, **kwargs)
+        assert roi is None or np.shares_memory(roi.pixels, raw)
+        return roi
+
+    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", check_pixels)
+    if reader == "story_skip":
+        glyph = np.zeros((24, 30, 3), dtype=np.uint8)
+        glyph[2:21, 6:18] = 250
+        raw[:24, 1890:] = glyph
+        match = story.find_story_skip_button(raw, glyph, content_render=raw)
+        assert match is not None and match.center == (1905, 12)
+    else:
+        raw[68:848, :140] = 255
+        band = raw[:113, 1780:].reshape(-1, 3)
+        # Only 113 × 140 visible pixels contribute to the 8%–85% wake veto.
+        # Bright artwork alone cannot confirm battle controls.
+        for count, expected in [(1265, False), (1266, True), (13447, True), (13448, False)]:
+            band[:count] = 255
+            raw[:113, 1780:] = band.reshape(113, 140, 3)
+            assert unknown_screen._artwork_wake_veto(raw) is expected
+            assert not battle_controls.battle_scene_visible_content(raw)
+
+
+def test_default_raw_runtime_rejects_undeclared_reference_point(monkeypatch, tmp_path, backend):
+    raw = frame_geometry.render_view(_frame("epic7_sanctuary", "home")).copy()
+    _forbid_full_canvas(monkeypatch)
+    runtime, window = _runtime(monkeypatch, tmp_path, backend, raw)
+    runtime.capture()
+    with pytest.raises(SceneEvidenceUnconfirmed, match="坐标来源"):
+        runtime.click((750, 842), "legacy-action")
+    with pytest.raises(SceneEvidenceUnconfirmed, match="坐标来源"):
+        runtime.swipe((750, 842), (760, 842), 200, "legacy-action")
+    window.click_content.assert_not_called()
+    window.swipe_content.assert_not_called()

@@ -36,6 +36,7 @@ from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
+    probe_partial_battle_ui,
     BattleControls,
     battle_scene_visible,
     battle_scene_visible_content,
@@ -162,6 +163,23 @@ class RepeatStateMachine:
         # 体力预算由 Runner 按路线选项注入；默认「使用、不限」= 改动前行为。
         self.stamina_budget = StaminaBudget()
         self._stamina_material_clicked = False
+
+    def _capture_point(self, point: tuple[int, int]) -> tuple[int, int]:
+        """把参考坐标动作点收口到当前坐标域；原图模式越界即拒绝下发。"""
+        if not self._content_pixels:
+            return point
+        physical = frame_geometry.to_render_point(point)
+        if physical is None:
+            raise ValueError("重复刷图动作点落在游戏内容之外")
+        return physical
+
+    def _action(self, name: str, point: tuple[int, int], **kwargs) -> RepeatAction:
+        return RepeatAction(
+            name,
+            self._capture_point(point),
+            content_pixels=self._content_pixels,
+            **kwargs,
+        )
 
     @staticmethod
     def _reference_match(match: Match | None, box: tuple[int, int, int, int]) -> Match | None:
@@ -309,10 +327,10 @@ class RepeatStateMachine:
             raise StaminaExhausted(self.stamina_budget.player_usage())
         if decision.status == "material":
             self._stamina_material_clicked = True
-            return RepeatAction("stamina_material", decision.point)
+            return self._action("stamina_material", decision.point)
         if decision.status == "waiting":
             raise StaminaExhausted("生命之叶购买按钮不可用")
-        return RepeatAction("stamina_confirm", decision.point)
+        return self._action("stamina_confirm", decision.point)
 
     def _battle_visible(self, screen: np.ndarray) -> bool:
         if self._content_pixels:
@@ -349,9 +367,9 @@ class RepeatStateMachine:
         allowed_action = None
         if stamina_popup is None:
             if pre_battle.mode is PreBattleMode.QUICK and pre_battle.switch_point is not None:
-                allowed_action = ("switch-to-normal-battle", pre_battle.switch_point)
+                allowed_action = ("switch-to-normal-battle", self._capture_point(pre_battle.switch_point))
             elif pre_battle.mode is PreBattleMode.NORMAL and battle_start is not None:
-                allowed_action = ("start_battle", battle_start.center)
+                allowed_action = ("start_battle", self._capture_point(battle_start.center))
         return BattleObservation(
             pre_battle_visible=pre_battle.mode is not PreBattleMode.UNKNOWN,
             battle_visible=self._battle_visible(screen),
@@ -359,8 +377,9 @@ class RepeatStateMachine:
             frame_valid=(valid_game_frame_content if self._content_pixels else valid_game_frame)(screen),
             auto_state=auto_state,
             auto_evidence=f"布局={controls.value} 自动关图标=未使用(重复刷图不看图标)",
+            content_pixels=self._content_pixels,
             auto_point=(
-                self._scaled_point(screen, self._AUTO_CLICK_POINT)
+                self._capture_point(self._scaled_point(screen, self._AUTO_CLICK_POINT))
                 if auto_state is AutoBattleState.MANUAL
                 else None
             ),
@@ -391,12 +410,12 @@ class RepeatStateMachine:
                 screen,
                 (region[0] + region[2] // 2, region[1] + region[3] // 2),
             )
-            return RepeatAction("replay", point)
+            return self._action("replay", point)
 
         results = self._locate(screen, "results_confirm")
         if results is not None:
             self.state = RepeatState.REPLAY
-            return RepeatAction("confirm_results", results.center)
+            return self._action("confirm_results", results.center)
 
         # 狗粮/支线那张特写认不出时，再试主线版式：主线关卡的 CLEAR 大字更靠下，
         # 收在同一个搜索区里（见 `_REGIONS["clear_story"]`）。两张图互不误命中
@@ -406,7 +425,7 @@ class RepeatStateMachine:
             clear = self._locate(screen, "clear_story")
         if clear is not None:
             self.state = RepeatState.RESULTS
-            return RepeatAction("dismiss_clear", clear.center)
+            return self._action("dismiss_clear", clear.center)
 
         # ── 开战前：先关快速战斗，再点普通开战 ────────────────────────────
         battle_start = self._locate(screen, "battle_start")
@@ -416,20 +435,20 @@ class RepeatStateMachine:
             and pre_battle.switch_point is not None
         ):
             # 照竞技场口径：切换控件那一下不是开战，**不换状态**，点完留在这页。
-            return RepeatAction(
+            return self._action(
                 "switch-to-normal-battle",
                 pre_battle.switch_point,
                 reason="快速战斗覆盖普通按钮，先切回普通战斗，不产生开战授权",
             )
         if pre_battle.mode is PreBattleMode.NORMAL and battle_start is not None:
             self.state = RepeatState.BATTLE
-            return RepeatAction("start_battle", battle_start.center)
+            return self._action("start_battle", battle_start.center)
 
         # 辅助队伍页：右下「选择队伍」，点进去才是队伍编成页。
         select_team = self._locate(screen, "select_team")
         if select_team is not None:
             self.state = RepeatState.TEAM
-            return RepeatAction("select_team", select_team.center)
+            return self._action("select_team", select_team.center)
 
         # 已经在局内：不发动作，由基类交给战斗监督。
         if self._battle_visible(screen):
@@ -508,6 +527,7 @@ class RepeatRunner(ModeRunnerBase):
             ),
             now=self.now,
             sleep=sleep,
+            partial_ui_probe=probe_partial_battle_ui,
         )
 
     def _state_label(self, state: RepeatState) -> str:

@@ -1,10 +1,26 @@
 from collections.abc import Callable
 from enum import Enum
+from pathlib import Path
 
 import cv2
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.battle_supervisor import BattleUiPresence
+from auto_game_unified.core.matcher import MATCH_MODE_WHITE_MASK, load_template, measure_template_score
+from auto_game_unified.games.epic7.evidence import labyrinth_stone as labyrinth_evidence
+from auto_game_unified.games.epic7.evidence import story as story_evidence
+
+
+def visible_auto_glyph(template: np.ndarray) -> np.ndarray:
+    """Keep the control centre while removing margins above the physical screen."""
+    # Story / Tower / Expedition share a 97 px glyph centred at y=44..46.
+    # The Arena glyph is 110 px tall and can be centred at y=38.
+    if template.shape[:2] == (97, 100):
+        return template[4:-4]
+    if template.shape[:2] == (110, 105):
+        return template[17:-17]
+    return template
 
 
 class BattleControls(Enum):
@@ -14,7 +30,7 @@ class BattleControls(Enum):
 
 
 _REFERENCE_SIZE = frame_geometry.REFERENCE_SIZE
-_CONTROL_ROI = (1400, 940, 520, 192)
+_CONTROL_ROI = frame_geometry.ContentSearchRegion((1400, 888, 520, 192))
 _AUTO_CONTROL_CENTERS = (1505, 1623, 1740, 1858)
 _MANUAL_CONTROL_CENTERS = (1534, 1683, 1834)
 
@@ -34,7 +50,7 @@ def observe_battle_controls(screen: np.ndarray) -> BattleControls:
         return observe_battle_controls_content(screen)
     frame = _reference_frame(screen)
 
-    roi = frame_geometry.crop_at_legacy_region(frame, _CONTROL_ROI)
+    roi = frame_geometry.read_content_roi(frame_geometry.render_view(frame), _CONTROL_ROI).pixels
 
     def has_legacy_padding() -> bool:
         return (
@@ -43,13 +59,6 @@ def observe_battle_controls(screen: np.ndarray) -> BattleControls:
         )
 
     return _classify_controls(roi, has_legacy_padding)
-
-
-def _content_roi(render: np.ndarray, region: tuple[int, int, int, int]) -> np.ndarray:
-    patch = frame_geometry.render_roi_for_legacy_region(render, region)
-    if patch is None:
-        raise ValueError("battle region has no game content")
-    return patch.pixels
 
 
 def observe_battle_controls_content(
@@ -63,7 +72,8 @@ def observe_battle_controls_content(
     vetoes). The callback is evaluated only for an aligned dark manual layout.
     """
     return _classify_controls(
-        _content_roi(render, _CONTROL_ROI), dark_manual_corroboration=dark_manual_corroboration,
+        frame_geometry.read_content_roi(render, _CONTROL_ROI).pixels,
+        dark_manual_corroboration=dark_manual_corroboration,
     )
 
 
@@ -71,7 +81,7 @@ def _classify_controls(
     roi: np.ndarray, has_legacy_padding: Callable[[], bool] | None = None, *,
     dark_manual_corroboration: Callable[[], bool] | None = None,
 ) -> BattleControls:
-    roi_x, roi_y = _CONTROL_ROI[:2]
+    roi_x, roi_y = _CONTROL_ROI.rect[:2]
     gray = cv2.cvtColor(roi, cv2.COLOR_RGB2GRAY)
     gray = cv2.GaussianBlur(gray, (5, 5), 1)
     detected = cv2.HoughCircles(
@@ -125,7 +135,7 @@ def _classify_controls(
         alive_bases, lit_bases = 0, 0
         for center_x in expected_xs:
             local_x = center_x - roi_x
-            slot = hsv[1060 - roi_y :, local_x - 50 : local_x + 50]
+            slot = hsv[1008 - roi_y :, local_x - 50 : local_x + 50]
             blue = (
                 (slot[:, :, 0] >= 85)
                 & (slot[:, :, 0] <= 135)
@@ -150,11 +160,11 @@ def _classify_controls(
     # 只能擦到 2 个自动槽位（1534→1505、1834→1858，另有 2 个按钮落在槽位窗口外），
     # 所以放宽「亮 >= 1」不会被手动布局误命中；全库 176 张夹具 + 187 张实跑
     # 诊断图上，「圆 >= 3」只出现在真实战斗画面里。
-    if has_auto_layout(_AUTO_CONTROL_CENTERS, 1047):
+    if has_auto_layout(_AUTO_CONTROL_CENTERS, 995):
         return BattleControls.AUTO_CONTROLS
 
     manual_circle_count = aligned_count(
-        _MANUAL_CONTROL_CENTERS, 1040, (55, 82), 38
+        _MANUAL_CONTROL_CENTERS, 988, (55, 82), 38
     )
     if manual_circle_count != len(_MANUAL_CONTROL_CENTERS):
         return BattleControls.TRANSITION
@@ -163,7 +173,7 @@ def _classify_controls(
     yy, xx = np.ogrid[-75:76, -75:76]
     distance_squared = xx**2 + yy**2
     border = (distance_squared >= 55**2) & (distance_squared <= 75**2)
-    local_y = 1040 - roi_y
+    local_y = 988 - roi_y
     manual_border_hits = []
     for center_x in _MANUAL_CONTROL_CENTERS:
         local_x = center_x - roi_x
@@ -195,51 +205,65 @@ def resolve_auto_state(
 
 
 def battle_scene_visible(screen: np.ndarray) -> bool:
-    """共享战斗画面判据：布局优先，结构仅作弱证据。
+    """Recognize present battle-control UI; missing UI is inconclusive.
 
-    四格底座或三连技能按钮布局成立即认在战斗；结构弱证据不得否决。
-    全库 176 张夹具与 187 张诊断图标定中，固定槽位圆环 >=3 仅出现在战斗。
-    布局未知时检查左侧行动条及右上控制区，按当前组合门槛排除非战斗页。
-    True 包含无法排除战斗的情形，适合看护，不单独证明转场或业务成功。
+    Auto bases or manual skill controls provide positive layout evidence.
+    Scene artwork and skill effects do not prove that a battle has started.
     """
     if screen.shape == (frame_geometry.RENDER_SIZE[1], frame_geometry.RENDER_SIZE[0], 3):
         return battle_scene_visible_content(screen)
-    frame = _reference_frame(screen)
-    controls = observe_battle_controls(screen)
-    return _battle_scene_visible(
-        controls, lambda region: frame_geometry.crop_at_legacy_region(frame, region),
-    )
+    return observe_battle_controls(screen) is not BattleControls.TRANSITION
 
 
 def battle_scene_visible_content(render: np.ndarray) -> bool:
-    """Read battle evidence from raw game RGB without the legacy padding waiver.
+    """Recognize battle-control UI on raw game RGB.
 
-    A false result is not a non-battle permission: dark manual controls may
-    be inconclusive on the raw path even when legacy classified them as manual.
+    Missing controls are not evidence that a battle ended or that navigation
+    input is safe. Route-specific HUD and settlement evidence remains separate.
     """
-    controls = observe_battle_controls_content(render)
-    return _battle_scene_visible(controls, lambda region: _content_roi(render, region))
+    return observe_battle_controls_content(render) is not BattleControls.TRANSITION
 
 
-def _battle_scene_visible(
-    controls: BattleControls, crop: Callable[[tuple[int, int, int, int]], np.ndarray],
-) -> bool:
-    # ---- 第一层：强判据说话，弱判据不得否决 ----
-    if controls in (BattleControls.AUTO_CONTROLS, BattleControls.MANUAL_CONTROLS):
-        return True
+def probe_partial_battle_ui(screen: np.ndarray, content_pixels: bool) -> BattleUiPresence:
+    """Veto hudless observation with existing independent UI glyphs.
 
-    # ---- 第二层：只有第一层瞎了才问版面 ----
-    def white_ratio(region: tuple[int, int, int, int]) -> float:
-        x1, y1, x2, y2 = region
-        patch = crop((x1, y1, x2 - x1, y2 - y1))
-        roi = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
-        white = (roi[:, :, 1] <= 60) & (roi[:, :, 2] >= 160)
-        return float(np.mean(white))
+    Called only after confirmed battle context and the ordinary HUD, results,
+    pre-battle and business observations all miss. A match is an observation
+    of visible UI, not battle identity, permission to click or progress.
+    """
+    render: np.ndarray | None
+    if content_pixels:
+        try:
+            frame_geometry.require_render_frame(screen)
+        except ValueError:
+            return BattleUiPresence.UNAVAILABLE
+        render = screen
+    else:
+        render = frame_geometry.canonical_render_view(screen)
+        if render is None:
+            return BattleUiPresence.UNAVAILABLE
 
-    pause_controls = white_ratio((1780, 45, 1920, 165))
-    turn_order = white_ratio((0, 120, 140, 900))
-
-    # 两块版面都不亮 ⇒ 明确不是战斗页。上限排除纯白加载帧与整块白色非战斗面板。
-    if turn_order < 0.12:
-        return False
-    return 0.08 <= pause_controls <= 0.85
+    templates = Path(__file__).with_name("templates")
+    anchors = (
+        ("labyrinth_stone/pause_icon.png", labyrinth_evidence.REGIONS["pause_icon"],
+         labyrinth_evidence.THRESHOLDS["pause_icon"]),
+        ("story/auto_on.png", story_evidence.REGIONS["auto_on"],
+         story_evidence.THRESHOLDS["auto_on"]),
+        ("story/auto_off.png", story_evidence.REGIONS["auto_off"],
+         story_evidence.THRESHOLDS["auto_off"]),
+    )
+    for path, region, threshold in anchors:
+        roi = frame_geometry.render_roi_for_legacy_region(render, region)
+        if roi is None:
+            return BattleUiPresence.UNAVAILABLE
+        template = load_template(str(templates / path))
+        if path.startswith("story/"):
+            template = visible_auto_glyph(template)
+        score = measure_template_score(roi.pixels, template, mode=MATCH_MODE_WHITE_MASK)
+        if score is None:
+            return BattleUiPresence.UNAVAILABLE
+        if score >= threshold:
+            return BattleUiPresence.PRESENT
+    # The changing character portraits/left turn-order bar are not a universal
+    # independent anchor. Missing all known glyphs is not proof of zero UI.
+    return BattleUiPresence.NOT_RECOGNIZED

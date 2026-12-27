@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.tools.lobby_battle_acceptance import make_lobby_battle_review
 from auto_game_unified.games.epic7 import global_popups as popups_module
 from auto_game_unified.games.epic7.global_popups import (
@@ -2962,7 +2962,7 @@ def test_original_shared_notice_preserves_screen_and_receipt_ownership(key, file
         assert recognize(other, templates, content_render=other) is None
         # On the real expedition first hop, a blocked first frame exits before
         # rebuilding the canvas or considering a click on the second frame.
-        navigator = _read_only_navigator("pc", battle_content_pilot=False)
+        navigator = _read_only_navigator("pc", battle_content_pilot=False, raw=True)
         step = MODE_SPECS["expedition"].navigation_plan.steps[0]
         lobby_path = ROOT / "tests/fixtures/epic7_navigation/lobby_bright_illustration_live_20261215.png"
         lobby = frame_geometry.render_view(np.asarray(Image.open(lobby_path).convert("RGB")))

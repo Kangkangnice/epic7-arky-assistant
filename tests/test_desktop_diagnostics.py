@@ -315,3 +315,34 @@ def test_setup_guidance_uses_only_unambiguous_brand(tmp_path):
     assert recorded_preflight(tmp_path, "emulator", "manual", probe).brand == "mumu"
     families.append("ldplayer")
     assert not recorded_preflight(tmp_path, "emulator", "manual", probe).brand
+
+
+def test_recorded_preflight_exposes_only_admitted_telemetry_client(tmp_path):
+    from auto_game_unified.core.environment_trace import note
+    from auto_game_unified.desktop.diagnostics import recorded_preflight
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    def probe():
+        note("pc_window_candidate", identity_admitted=False, client="stove")
+        note("pc_window_candidate", identity_admitted=True, client="steam")
+        return PreflightReport(PreflightStatus.PASS, "ok")
+
+    result = recorded_preflight(tmp_path, "pc", "manual", probe)
+    assert result.pc_client == "steam"
+
+
+def test_recorded_preflight_brand_requires_selected_endpoint_proof(tmp_path):
+    from auto_game_unified.core.adb_connection import AdbConnection
+    from auto_game_unified.core.environment_trace import note
+    from auto_game_unified.desktop.diagnostics import recorded_preflight
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
+
+    def probe():
+        note("adb_vendor_endpoint_evidence", family="ldplayer", matched=[5555])
+        note("adb_vendor_endpoint_evidence", family="mumu_nx", matched=[16384])
+        return PreflightReport(PreflightStatus.PASS, "ok", adb_connection=AdbConnection(
+            str(tmp_path / "adb.exe"), "127.0.0.1:16384", expected_package="com.stove.epic7.google"
+        ))
+
+    result = recorded_preflight(tmp_path, "emulator", "manual", probe)
+    assert result.brand == "mumu"

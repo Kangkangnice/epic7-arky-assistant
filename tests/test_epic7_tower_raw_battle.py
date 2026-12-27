@@ -1,11 +1,13 @@
 """Archived Tower battle detection on the explicit original-frame shadow path."""
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 from PIL import Image
 
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests.fixture_images import ARCHIVED_BATTLE_CONTROLS
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry as geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import battle_controls, tower
@@ -65,7 +67,7 @@ def test_result_has_priority_over_both_manual_cues(machine):
     # Synthetic conflict, not a claim about the ordering of real captures.
     frame = read_tower("battle_failed")
     donor = read_tower("battle_manual_auto_icon_dead_zone")
-    for x, y, w, h in (battle_controls._CONTROL_ROI, machine._REGIONS["auto_off"]):
+    for x, y, w, h in (ARCHIVED_BATTLE_CONTROLS, machine._REGIONS["auto_off"]):
         frame[y : y + h, x : x + w] = donor[y : y + h, x : x + w]
     assert machine._locate(frame, "auto_off") is not None
     assert battle_controls.observe_battle_controls(frame) is battle_controls.BattleControls.MANUAL_CONTROLS
@@ -146,7 +148,7 @@ def test_default_supervisor_never_toggles_when_failure_overlaps_dark_manual_hud(
 
     manual = read_tower("battle_manual_auto_icon_dead_zone")
     conflict = read_tower("battle_failed")
-    for x, y, w, h in (battle_controls._CONTROL_ROI, machine._REGIONS["auto_off"]):
+    for x, y, w, h in (ARCHIVED_BATTLE_CONTROLS, machine._REGIONS["auto_off"]):
         conflict[y:y + h, x:x + w] = manual[y:y + h, x:x + w]
     frames = iter((manual, conflict, conflict.copy()))
     clicks = []
@@ -175,7 +177,14 @@ def test_original_tower_team_actions_preserve_overlay_priority(machine, name, ex
     frame = read_tower(name)
     original = geometry.render_view(frame)
     action = native.next_action(original)
-    assert action == legacy.next_action(frame)
+    expected_legacy = legacy.next_action(frame)
+    assert action == (
+        None if expected_legacy is None else replace(
+            expected_legacy,
+            point=geometry.to_render_point(expected_legacy.point),
+            content_pixels=True,
+        )
+    )
     assert action is not None and action.name == expected
     if name != "team":
         start = legacy.next_action(read_tower("team"))
@@ -196,7 +205,14 @@ def test_original_tower_stamina_requires_three_atoms_and_preserves_no_purchase_b
         machine.templates, initial_state=tower.TowerState.TEAM, content_pixels=True,
     )
     assert native._stamina_shortage(original) == legacy._stamina_shortage(old) is True
-    assert native.next_action(original) == legacy.next_action(old)
+    expected_legacy = legacy.next_action(old)
+    assert native.next_action(original) == (
+        None if expected_legacy is None else replace(
+            expected_legacy,
+            point=geometry.to_render_point(expected_legacy.point),
+            content_pixels=True,
+        )
+    )
     native.stamina_budget = StaminaBudget(enabled=False)
     with pytest.raises(tower.StaminaShortage):
         native.next_action(original)
@@ -214,7 +230,8 @@ def test_original_tower_candidate_authorizes_only_corroborated_dark_manual_frame
     raw = geometry.render_view(archived)
     assert not battle_controls.battle_scene_visible_content(raw)
     assert native._battle_visible(raw)
-    assert native._observe_original_battle(raw, None).auto_point == (1689, 98)
+    observation = native._observe_original_battle(raw, None)
+    assert observation.content_pixels and observation.auto_point == (1689, 46)
     assert native.next_action(raw) is None  # Supervisor owns auto toggle.
 
     x, y, w, h = native._REGIONS["auto_off"]

@@ -14,7 +14,7 @@
 - 每周任务领取同样依赖当前画面，不能沿用列表变动前的坐标。
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 import re
@@ -59,7 +59,7 @@ from auto_game_unified.games.epic7.shared_text import (
     find_exact_text,
     scan_repeated_by_literal,
 )
-from auto_game_unified.games.epic7.route_action import RouteAction
+from auto_game_unified.games.epic7.route_action import RouteAction, coordinate_kwargs
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
@@ -114,8 +114,8 @@ _RESUMABLE_STATES = (
 )
 
 # 支援列表「一屏放不下」时的下滑手势（实机验证过会产生位移）。
-SUPPORT_SWIPE_START = (1036, 900)
-SUPPORT_SWIPE_END = (1036, 600)
+SUPPORT_SWIPE_START = (1036, 848)
+SUPPORT_SWIPE_END = (1036, 548)
 SUPPORT_SWIPE_DURATION_MS = 400
 # 下滑次数上限。列表把「还能支援的人」排在前面（实测：被支援过的人会往下沉），
 # 所以正常一次都不用滑；留 2 次只为了兜「一屏真的放不下」。
@@ -416,12 +416,6 @@ class KnightsDonationStateMachine:
             raise UnrecognizedScreen("骑士团捐赠识别区超出原图")
         return content, frame_geometry.RENDER_SIZE
 
-    def _reference_match(self, match: Match | None) -> Match | None:
-        if match is None or not self._content_pixels:
-            return match
-        point = frame_geometry.to_legacy_point(match.center)
-        return replace(match, center=point) if point is not None else None
-
     def _exact_text(
         self, screen: np.ndarray, region: tuple[int, int, int, int], literal: str,
     ) -> Match | None:
@@ -429,9 +423,6 @@ class KnightsDonationStateMachine:
         return find_exact_text(screen, box, literal, size)
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
-        return self._reference_match(self._locate_visual(screen, name))
-
-    def _locate_visual(self, screen: np.ndarray, name: str) -> Optional[Match]:
         atom = self.templates.evidence.atom(name)
         region, size = self._visual_region(screen, atom.region)
         template = getattr(self.templates, name)
@@ -473,7 +464,7 @@ class KnightsDonationStateMachine:
         if match is None and name in ("tab_resource_support", "tab_weekly_tasks"):
             atom = self.templates.evidence.atom(name)
             text = "资源支援" if name == "tab_resource_support" else "每周任务"
-            match = self._reference_match(self._exact_text(screen, atom.region, text))
+            match = self._exact_text(screen, atom.region, text)
         if match is None:
             raise UnrecognizedScreen(
                 f"骑士团捐赠画面[{state_label(self.state)}]未识别到所需控件：{name}；"
@@ -520,6 +511,7 @@ class KnightsDonationStateMachine:
         return KnightsDonationAction(
             name=name,
             point=point,
+            content_pixels=self._content_pixels,
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
@@ -609,19 +601,6 @@ class KnightsDonationStateMachine:
         )
         if rows.rejection is not None:
             raise UnrecognizedScreen(f"骑士团支援行判据未知：{rows.rejection}")
-        if self._content_pixels:
-            def reference_matches(matches: tuple[Match, ...]) -> tuple[Match, ...]:
-                return tuple(
-                    reference for match in matches
-                    if (reference := self._reference_match(match)) is not None
-                )
-
-            rows = replace(
-                rows,
-                candidates=reference_matches(rows.candidates),
-                rescued=reference_matches(rows.rescued),
-                unconfirmed=reference_matches(rows.unconfirmed),
-            )
         self._support_unlabelled = list(rows.unconfirmed)
         self._support_rescued = list(rows.rescued)
         for match in rows.unconfirmed:
@@ -837,10 +816,9 @@ class KnightsDonationStateMachine:
         """
         if self._content_pixels:
             frame_geometry.require_render_frame(screen)
-            point = frame_geometry.to_render_point(button_center)
-            if point is None:
+            if not frame_geometry.is_content_point(button_center):
                 return RowNumbers(None, None)
-            return read_row_numbers_ocr(screen, point, reference_size=frame_geometry.RENDER_SIZE)
+            return read_row_numbers_ocr(screen, button_center, reference_size=frame_geometry.RENDER_SIZE)
         return read_row_numbers_ocr(screen, button_center, reference_size=REFERENCE_SIZE)
 
     @staticmethod
@@ -927,8 +905,7 @@ class KnightsDonationStateMachine:
     def _at_weekly_tasks(self, screen: np.ndarray):
         if self._content_pixels:
             box, size = self._visual_region(screen, DOT_ZONES["milestone"])
-            raw_dot = find_dot(screen, "milestone", reference_size=size, region=box)
-            dot = frame_geometry.to_legacy_point(raw_dot) if raw_dot is not None else None
+            dot = find_dot(screen, "milestone", reference_size=size, region=box)
         else:
             dot = find_dot(screen, "milestone", reference_size=self._REFERENCE_SIZE)
         if dot is not None:
@@ -1123,10 +1100,11 @@ class KnightsDonationRunner(ModeRunnerBase):
         if action.name != "scroll-support":
             return
         self.runtime.swipe(
-            SUPPORT_SWIPE_START,
-            SUPPORT_SWIPE_END,
+            frame_geometry.point_for_capture(SUPPORT_SWIPE_START, content_pixels=action.content_pixels),
+            frame_geometry.point_for_capture(SUPPORT_SWIPE_END, content_pixels=action.content_pixels),
             SUPPORT_SWIPE_DURATION_MS,
             "knights-support-scroll",
+            **coordinate_kwargs(action),
         )
 
     def _on_action_exhausted(self, action: KnightsDonationAction, screen) -> bool:

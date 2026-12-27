@@ -77,7 +77,7 @@ def _read_trace(path: Path) -> tuple[dict | None, str]:
         if (not isinstance(payload, dict) or payload.get("schema_version") != 1
                 or not isinstance(payload.get("detection_id"), str)
                 or not payload["detection_id"]
-                or payload.get("status") not in ("incomplete", "passed", "blocked", "exception")
+                or payload.get("status") not in ("incomplete", "discovered", "passed", "blocked", "exception")
                 or not isinstance(payload.get("events"), list)):
             return None, "invalid"
         return payload, "available"
@@ -90,9 +90,16 @@ def _read_trace(path: Path) -> tuple[dict | None, str]:
 
 
 def recorded_preflight(root: Path, backend: str, purpose: str,
-                       probe: Callable[[], PreflightReport]) -> PreflightReport:
-    """Retain the actual detection, never rerun it when exporting."""
-    trace = EnvironmentTrace(backend, purpose)
+                       probe: Callable[[], PreflightReport], *,
+                       trace: EnvironmentTrace | None = None) -> PreflightReport:
+    """Retain discovery and selected verification under one detection identity."""
+    from auto_game_unified.desktop.preflight import PreflightStatus
+
+    trace = trace or EnvironmentTrace(backend, purpose)
+    if trace.backend != backend or trace.purpose != purpose:
+        raise ValueError("environment trace does not match the selected check")
+    trace.status = "incomplete"
+    trace.error_code = None
     build = diagnostic_build_identity()
     latest = _trace_path(root, backend)
 
@@ -108,7 +115,8 @@ def recorded_preflight(root: Path, backend: str, purpose: str,
     # A process may have exited before its finally block. Preserve the last
     # observed incomplete attempt before replacing the latest snapshot.
     previous, _ = _read_trace(latest)
-    if previous is not None and previous.get("status") == "incomplete":
+    if (previous is not None and previous.get("status") == "incomplete"
+            and previous.get("detection_id") != trace.detection_id):
         try:
             _write_trace_payload(_trace_path(root, backend, failed=True), previous)
         except OSError as error:
@@ -131,9 +139,10 @@ def recorded_preflight(root: Path, backend: str, purpose: str,
     with collect_environment(trace):
         try:
             report = probe()
-            trace.status = "passed" if report.can_start else "blocked"
-            trace.error_code = report.error_code or (None if report.can_start else "ENV-UNKNOWN")
-            trace.event("detection_finished", warning=bool(report.warning))
+            discovered = report.status is PreflightStatus.DISCOVERED
+            trace.status = "discovered" if discovered else "passed" if report.can_start else "blocked"
+            trace.error_code = report.error_code or (None if (discovered or report.can_start) else "ENV-UNKNOWN")
+            trace.event("target_discovered" if discovered else "detection_finished", warning=bool(report.warning))
             brand = report.brand
             if trace.error_code == "ENV-ADB-003":
                 families = {family for e in trace.events if e["event"] == "emulator_processes"
@@ -141,7 +150,28 @@ def recorded_preflight(root: Path, backend: str, purpose: str,
                 brands = [key for key, (_, rules) in EMULATOR_BRANDS.items() if families.intersection(rules)]
                 if len(brands) == 1:
                     brand = brands[0]
-            return replace(report, detection_id=trace.detection_id, error_code=trace.error_code, brand=brand)
+            pc_client = report.pc_client
+            if backend == "pc":
+                clients = {e.get("client") for e in trace.events
+                           if e["event"] == "pc_window_candidate" and e.get("identity_admitted")
+                           and e.get("client") in {"steam", "stove"}}
+                if len(clients) == 1:
+                    pc_client = next(iter(clients))
+            # Match the admitted loopback endpoint with already-recorded vendor proof.
+            # Do not classify by port number or run additional ADB/host probes.
+            if backend == "emulator" and report.adb_connection is not None:
+                serial = report.adb_connection.serial
+                if serial.startswith("127.0.0.1:"):
+                    port = int(serial.rsplit(":", 1)[-1])
+                    families = {e.get("family") for e in trace.events
+                                if e["event"] == "adb_vendor_endpoint_evidence"
+                                and port in e.get("matched", [])}
+                    brands = [key for key, (_, rules) in EMULATOR_BRANDS.items()
+                              if families.intersection(rules)]
+                    if len(brands) == 1:
+                        brand = brands[0]
+            return replace(report, detection_id=trace.detection_id, error_code=trace.error_code,
+                           brand=brand, pc_client=pc_client)
         except Exception as error:
             trace.status = "exception"
             trace.error_code = "ENV-UNKNOWN"
@@ -150,7 +180,7 @@ def recorded_preflight(root: Path, backend: str, purpose: str,
         finally:
             trace.checkpoint = None
             persist(latest)
-            if trace.status != "passed":
+            if trace.status in ("blocked", "exception", "incomplete"):
                 persist(_trace_path(root, backend, failed=True))
 
 
@@ -168,7 +198,8 @@ def environment_summary(root: Path, backend: str, detection_id: str | None) -> s
             return ""
         stage_names = {
             "system": "系统", "emulator_discovery": "模拟器发现与连接",
-            "pc_initialization": "PC 初始化", "pc_calibration": "PC 窗口校准与身份",
+            "pc_initialization": "PC 初始化", "pc_discovery": "PC 游戏窗口发现",
+            "pc_calibration": "PC 窗口校准与身份",
             "capture": "画面检查", "input_condition": "输入条件",
         }
         stage_name = payload.get("last_stage")

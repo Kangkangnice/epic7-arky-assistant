@@ -194,6 +194,7 @@ DOC_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # 权限/实机这条线：知识与代码是「判断」，改了就一定要回头读那份手册。
     ("core/elevation.py", ("docs/howto/live_verification.md",)),
     ("desktop/preflight.py", ("docs/howto/live_verification.md", "docs/USER_GUIDE.md")),
+    ("desktop/environment_selection.py", ("docs/ENVIRONMENT_COMPATIBILITY.md", "docs/USER_GUIDE.md", "docs/ARCHITECTURE.md")),
     ("tools/live_check.py", ("docs/howto/live_verification.md",)),
     ("tools/check.py", ("CONTRIBUTING.md",)),
     ("tools/regression_scope.py", ("CONTRIBUTING.md",)),

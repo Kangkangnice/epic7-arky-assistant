@@ -30,6 +30,7 @@ from auto_game_unified.games.epic7.template_paths import (
 class PreflightStatus(str, Enum):
     PASS = "通过"
     BLOCK = "阻止"
+    DISCOVERED = "发现目标"
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,7 @@ class PreflightReport:
     detection_id: str | None = None
     adb_connection: AdbConnection | None = None
     brand: str = ""
+    pc_client: str = ""
 
     @property
     def can_start(self) -> bool:
@@ -230,16 +232,6 @@ def _blocked(message: str, code: str, error: Exception | None = None) -> Preflig
     return PreflightReport(PreflightStatus.BLOCK, message, error_code=code)
 
 
-def _has_legacy_contrast(screen: np.ndarray) -> bool:
-    """Apply the existing std>=1 gate without allocating a compatibility frame."""
-    width, height = frame_geometry.REFERENCE_SIZE
-    count = width * height * 3
-    total = int(np.sum(screen, dtype=np.uint64))
-    squares = int(np.einsum("ijk,ijk->", screen, screen, dtype=np.uint64))
-    # Implicit padding contributes zeros only to the population size.
-    return count * squares - total * total >= count * count
-
-
 _CANVAS_SETTLE_ATTEMPTS = 10
 _CANVAS_SETTLE_DELAY = 0.2
 _CANVAS_EDGE_TOLERANCE = 4
@@ -277,10 +269,8 @@ def _stale_canvas_content(screen: np.ndarray) -> bool:
     )
 
 
-def _probe_content_frame(
-    screen: np.ndarray, *, content_capture: bool,
-) -> tuple[int, int] | PreflightReport:
-    """Validate actual RGB while preserving the production contrast gate."""
+def _probe_content_frame(screen: np.ndarray) -> tuple[int, int] | PreflightReport:
+    """Use only spatial variation within the captured game pixels."""
     size = frame_geometry.RENDER_SIZE
     try:
         frame_geometry.require_render_frame(screen)
@@ -291,18 +281,13 @@ def _probe_content_frame(
         )
 
     note("frame_dimensions", width=size[0], height=size[1], coordinate_space="content")
-    if content_capture:
-        # The content-only diagnostic asks specifically for spatial variation.
-        has_detail = max(float(screen[:, :, channel].std()) for channel in range(3)) >= 1.0
-    else:
-        has_detail = _has_legacy_contrast(screen)
+    has_detail = any(screen[:, :, channel].std() >= 1.0 for channel in range(3))
     if not has_detail:
         return _blocked("游戏截图为黑屏或纯色画面", "ENV-CAP-002")
-    return size if content_capture else frame_geometry.REFERENCE_SIZE
+    return size
 
 
-def _probe_pc(window: Epic7PcWindow, *, content_capture: bool = False,
-              manual_check: bool | None = None) -> PreflightReport:
+def _probe_pc(window: Epic7PcWindow, *, manual_check: bool | None = None) -> PreflightReport:
     """校准 PC 窗口并检测画面。校准入口会拦截目标权限高于助手的情况。"""
 
     stage("pc_calibration")
@@ -340,7 +325,7 @@ def _probe_pc(window: Epic7PcWindow, *, content_capture: bool = False,
                 "请在游戏内手动切换一次全屏再切回普通窗口后重新检测环境。",
                 "ENV-PC-005",
             )
-            if stale else _probe_content_frame(screen, content_capture=content_capture)
+            if stale else _probe_content_frame(screen)
         )
         if finish is not None:
             finish(passed=not isinstance(checked, PreflightReport))
@@ -375,49 +360,52 @@ def run_preflight(
     pc_manual_check: bool | None = None,
     platform_name: str | None = None,
     adb_connection: AdbConnection | None = None,
-    content_capture: bool = False,
+    discovered_window: Epic7Window | Epic7PcWindow | None = None,
 ) -> PreflightReport:
-    """Read backend-native RGB; keep the production gate and logical size by default.
+    """Report native game dimensions; reuse any admitted discovery object."""
+    if discovered_window is None:
+        stage("system")
+        system = platform_name or platform.system()
+        bits = struct.calcsize("P") * 8
+        note("system", platform=system, bits=bits)
+        if system != "Windows" or bits != 64:
+            return _blocked("当前仅支持 64 位 Windows", "ENV-SYS-001")
+        finish_stage()
 
-    The explicit content-only diagnostic reports native size and spatial contrast.
-    Neither mode changes calibration, input mapping, or route execution.
-    """
-    stage("system")
-    system = platform_name or platform.system()
-    bits = struct.calcsize("P") * 8
-    note("system", platform=system, bits=bits)
-    if system != "Windows" or bits != 64:
-        return _blocked("当前仅支持 64 位 Windows", "ENV-SYS-001")
-    finish_stage()
-
-    if content_capture and window_backend not in {"pc", "emulator"}:
+    if window_backend not in {"pc", "emulator"}:
         return _blocked(f"不支持的游戏设备：{window_backend}", "ENV-CAP-004")
 
     if window_backend == "pc":
-        stage("pc_initialization")
-        try:
-            window = pc_window_factory()
-        except Exception as error:
-            return _blocked(str(error), "ENV-PC-INIT", error)
-        finish_stage()
+        if discovered_window is None:
+            stage("pc_initialization")
+            try:
+                window = pc_window_factory()
+            except Exception as error:
+                return _blocked(str(error), "ENV-PC-INIT", error)
+            finish_stage()
+        else:
+            window = discovered_window
         try:
             if pc_input_mode != PC_INPUT_BACKGROUND:
                 window.set_input_mode(pc_input_mode)
-            return _probe_pc(window, content_capture=content_capture, manual_check=pc_manual_check)
+            return _probe_pc(window, manual_check=pc_manual_check)
         finally:
             close = getattr(window, "close", None)
             if close is not None:
                 close()
 
-    stage("emulator_discovery")
-    try:
-        probe = (Epic7Window(connection=adb_connection)
-                 if adb_connection is not None and window_factory is Epic7Window else window_factory())
-    except Exception as error:
-        if isinstance(error, ProbeError):
-            return _blocked(str(error), error.code, error)
-        return _blocked(f"模拟器连接初始化失败（{type(error).__name__}）：{error}", "ENV-ADB-INIT", error)
-    finish_stage(package=getattr(probe, "game_package", ""))
+    if discovered_window is None:
+        stage("emulator_discovery")
+        try:
+            probe = (Epic7Window(connection=adb_connection)
+                     if adb_connection is not None and window_factory is Epic7Window else window_factory())
+        except Exception as error:
+            if isinstance(error, ProbeError):
+                return _blocked(str(error), error.code, error)
+            return _blocked(f"模拟器连接初始化失败（{type(error).__name__}）：{error}", "ENV-ADB-INIT", error)
+        finish_stage(package=getattr(probe, "game_package", ""))
+    else:
+        probe = discovered_window
     stage("display_density")
     try:
         density = probe.display_density()
@@ -433,7 +421,7 @@ def run_preflight(
         # A task-capable backend must pass the same guarded read as live input.
         preview = getattr(probe, "capture_task_preview", probe.capture_content)
         screen = preview()
-        checked = _probe_content_frame(screen, content_capture=content_capture)
+        checked = _probe_content_frame(screen)
         if isinstance(checked, PreflightReport):
             return checked
     except Exception as error:

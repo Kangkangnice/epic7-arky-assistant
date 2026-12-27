@@ -101,6 +101,9 @@ FILES = {
     # The old explicit path can appear as a deletion while migrating the gate.
     "tests/default_raw_cutover_gate.py": "default_raw_cutover_gate",
     "tools/legacy_frame_archive.py": "default_raw_cutover_gate frame_geometry frame_geometry_check",
+    "tests/legacy_frame_archive.py": "default_raw_cutover_gate frame_geometry frame_geometry_check",
+    "tools/_verify_pc_input_elevated.py": "pc_window pc_window_background execution_safety",
+    "tools/_verify_hero_tab_elevated.py": "pc_window pc_window_background execution_safety",
     "tools/lobby_battle_acceptance.py": "lobby_battle_acceptance content_target navigation",
     "tools/benchmark_pc_capture.py": "pc_window pc_window_background",
     "tools/frame_geometry_check.py": "frame_geometry_check unicode_path_guard navigation_lobby_content_anchors",
@@ -162,7 +165,8 @@ FILES = {
     "core/pc_client_rules.py": "pc_client_rules desktop_preflight",
     "desktop/controller.py": "desktop_controller desktop_session desktop_worker desktop_preflight desktop_qt_arky",
     "desktop/worker.py": "desktop_worker desktop_controller desktop_qt_arky pc_window_fit",
-    "desktop/preflight.py": "desktop_preflight pc_live_precondition desktop_controller desktop_qt_arky pc_window pc_window_background",
+    "desktop/preflight.py": "desktop_preflight desktop_environment_selection pc_live_precondition desktop_controller desktop_qt_arky pc_window pc_window_background",
+    "desktop/environment_selection.py": "desktop_environment_selection desktop_preflight desktop_diagnostics emulator_adb pc_window v65_desktop_window",
     "desktop/session.py": "desktop_session desktop_controller desktop_qt_arky desktop_worker",
     "desktop_qt/app.py": "desktop_qt_arky desktop_catalog desktop_session desktop_worker ui_copy_style desktop_shutdown v65_desktop_window onboarding",
     "desktop_qt/adb_dialog.py": "desktop_qt_arky desktop_preflight desktop_controller desktop_session v65_desktop_window ui_copy_style",
@@ -181,7 +185,7 @@ GLOBAL = {
     "core/vision_session.py": ("F1", "invalidate note_capture vision_execution route_vision_execution", "vision_tracking"),
     "core/visual_evidence.py": ("F1", "evaluate evaluate_strict evaluate_pages truth", "visual_evidence"),
     "core/image_io.py": ("F1", "imread", "matcher unicode_paths"),
-    "core/content_target.py": ("F2", "task_action bind_task record_source begin_legacy_input clear discard_review _check_frame_age "
+    "core/content_target.py": ("F2", "task_action bind_task record_source clear discard_review _check_frame_age "
                                "_MAX_AGE_SECONDS", "content_target default_input_guards " + SAFETY),
     "core/runtime.py": ("F2", "_stop_if_requested check_stop check_landscape_input click swipe back capture capture_unguarded "
                         "set_capture_guard ensure_input_channel", "runtime default_input_guards " + SAFETY),

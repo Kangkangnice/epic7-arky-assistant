@@ -70,15 +70,12 @@ def send_input_click(point: tuple[int, int]) -> None:
 try:
     status.write_text("started\n", encoding="utf-8")
     window = Epic7PcWindow()
-    window.click((1612, 141))
+    window.click_content((1612, 89))
     sleep(4)
     capture(window, "23_live_filter_open_before_star3.png")
     status.write_text("filter_open_captured\n", encoding="utf-8")
-    rect = window._rect()
-    star_point = (
-        rect.left + round(1148 * rect.width / window.reference_size[0]),
-        rect.top + round(613 * rect.height / window.reference_size[1]),
-    )
+    rect = window._validated_rect(window._find_window())
+    star_point = (rect.left + 1112, rect.top + 585)
     send_input_click(star_point)
     with status.open("a", encoding="utf-8") as stream:
         stream.write(f"mouse_after_star3={pyautogui.position()} point={star_point}\n")

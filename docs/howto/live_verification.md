@@ -57,7 +57,7 @@ python -m auto_game_unified.main --daily --daily-tasks story:2,arena:1 --live --
 
 ## 维护者匿名统计试验（#308）
 
-仅独立候选开发分支使用，不是正式遥测。默认关闭；只有在启动助手之前，同时给当前进程设置
+仅维护者显式启用的隔离试验，不是正式遥测。默认关闭；只有在启动助手之前，同时给当前进程设置
 `ARKY_TELEMETRY_TEST=1`、`ARKY_TELEMETRY_TEST_ENDPOINT`（专用 arky-poc 项目
 的 telemetry-poc WebTracking URL）、`ARKY_TELEMETRY_TEST_ID`（32位小写十六进制
 随机试验编号）才启用。不得提交实际地址、账号或密钥，不授权正式玩家匿名入口。
@@ -67,6 +67,12 @@ python -m auto_game_unified.main --daily --daily-tasks story:2,arena:1 --live --
 
 数据由现有 GUI 和路线结构化结果产生，不读取账号、截图、原始日志、设备指纹或错误详情；
 随机安装 ID、事件 ID、日期、平台及固定枚举为试验最小字段。未确认的品牌/客户端/服务器填 unknown。
+安装 ID（`install_id`）由随机 UUID 生成，保存在独立的本地身份数据库，换试验编号、重启或 GUI/工作进程
+共用数据目录不会重复生成；不同数据目录独立。看板以 distinct install_id 统计活跃安装数，并非真实自然人数，
+不依赖游戏账号、电脑名或硬件指纹。事件 ID（`event_id`）用于补传去重，执行 ID（`execution_id`）对应一次
+路线开始与终态，二者不混用。原始日志包含试验标记及试验编号，不混入正式统计。
+采集日期、启动日期、版本、端、已确认的模拟器品牌/PC 客户端/服务器类别、路线、事件类别、结构化结果、
+环境错误类别、检测用途及收尾状态；无新增截图或 ADB 探测。
 异步 SQLite 队列仅为测试，允许故障时丢弃遥测，不影响业务。HTTP200 确认后删除待发送事件；
 SLS 为追加日志，重发保留 event_id，查询按 event_id 去重。测试队列独立于现有日志/诊断；
 关闭试验后可删除数据根目录下的 telemetry-test/，不能把试验队列恢复为生产数据。

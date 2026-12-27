@@ -324,14 +324,11 @@ def _build_runtime(
 class _ResumeWatch:
     """「回大厅」途中的接力观察窗。
 
-    每确认一帧稳定画面就被问一次；一旦探针认出本路线的接力点，记下落点并返回 True，
-    让 ``return_home`` 当场停止返回。只认第一次命中，之后一律 True（探针本身要跑模板
-    匹配，不重复烧算力）。
+    大厅已确认时只记确认结果，不执行路线探针。其他稳定页面由探针识别接力点，
+    命中后返回 True 并交还当前画面。
 
-    ``asked`` 记「探针**真的被执行过**多少帧」。``_enter_mode`` 靠它验证接线真的通：
-    探针挂上了、但启动流程忘了把它交给 ``return_home``，静态看一切正常，只有跑一遍
-    才现形。计数写在调用**之前**：探针抛异常时也该算问过（那属于判据的毛病，
-    不是接线的毛病，别把两种故障混成一条报错）。
+    ``asked`` 和 ``lobby_confirmed`` 共同校验入口接线，允许直接从已确认大厅开始，
+    但不允许跳过两项确认后直接进入导航。
     """
 
     def __init__(
@@ -345,6 +342,10 @@ class _ResumeWatch:
         self._navigator = navigator
         self.point: Optional[ResumePoint] = None
         self.asked = 0
+        self.lobby_confirmed = False
+
+    def mark_lobby_confirmed(self) -> None:
+        self.lobby_confirmed = True
 
     def __call__(self, screen: np.ndarray) -> bool:
         if self.point is not None:
@@ -463,12 +464,10 @@ def _enter_mode(
         return
     watch = _ResumeWatch(spec.resume_probe, machine, navigator)
     resume_screen = home_return(stop_probe=watch)
-    # 接线检查：`return_home` 的两条正常返回路径都在问过探针**之后**，
-    # 所以「返回了却没问过」只可能是接线断了（比如 stop_probe 忘了传）。
-    # 这时候探针等于白写 —— 人停在半路照样退回大厅重走，而日志里一片祥和。
-    if watch.asked == 0:
+    # 正常返回必须来自大厅确认或接力观察；大厅优先且不执行探针。
+    if watch.asked == 0 and not watch.lobby_confirmed:
         raise RuntimeError(
-            f"路线 {spec.name} 挂了接力探针，但「回大厅」途中一次都没问过它；"
+            f"路线 {spec.name} 未确认大厅，也未执行接力探针；"
             "接线断了（见 main._enter_mode）。"
         )
     point = watch.point

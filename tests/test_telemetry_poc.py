@@ -80,6 +80,56 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual(len({r["install_id"] for r in self.rows}), 1)
         self.assertIn("ENV-ADB-003", {r["error_category"] for r in self.rows})
 
+    def test_distinct_installations_stable_across_restart_and_trial(self):
+        from types import SimpleNamespace
+        outcome = SimpleNamespace(mode="shop_refresh", status="completed",
+                                  natural_end=False, closeout_warning=None, reached_target=lambda: True)
+        for root, trial in [(self.root / "A", "a"), (self.root / "A", "b"),
+                            (self.root / "B", "a")]:
+            with patch.dict(os.environ, TEST_ENV | {"ARKY_TELEMETRY_TEST_ID": trial * 32}), \
+                 patch.object(t, "_post", self.receive):
+                telemetry = t.route_session(root, "0.1.7", "emulator", True)
+                assert telemetry is not None
+                telemetry.start("shop_refresh")
+                telemetry.finish(outcome)
+                t.close()
+        unique = {row["event_id"]: row for row in self.rows}
+        starts = [row for row in unique.values() if row["event_kind"] == "route_start"]
+        ends = [row for row in unique.values() if row["event_kind"] == "route_end"]
+        self.assertEqual(len(starts), 3)
+        self.assertEqual(len(ends), 3)
+        self.assertEqual(len({row["install_id"] for row in starts}), 2)
+        self.assertEqual(len({row["execution_id"] for row in starts}), 3)
+        self.assertEqual({row["execution_id"] for row in starts},
+                         {row["execution_id"] for row in ends})
+        self.assertEqual(len({row["install_id"] for row in starts
+                              if row["poc_id"] == "b" * 32}
+                             & {row["install_id"] for row in starts
+                                if row["poc_id"] == "a" * 32}), 1)
+
+    def test_preflight_dimensions_flow_to_route_without_private_fields(self):
+        from types import SimpleNamespace
+        report = SimpleNamespace(brand="mumu", pc_client="steam", emulator_region="overseas",
+                                 emulator_package="private-package", adb_connection="private")
+        with patch.dict(os.environ, TEST_ENV):
+            context = t.request_context("emulator", report)
+            self.assertEqual(context, {"brand": "mumu", "pc_client": "unknown",
+                                       "server_group": "overseas"})
+        with patch.dict(os.environ, TEST_ENV | {t.CONTEXT_ENV: json.dumps(context | {"account": "private"})}), \
+             patch.object(t, "_post", self.receive):
+            t.environment_result(self.root, "0.1.7", "emulator", passed=True,
+                                 error_code=None, brand="mumu", recheck=False, server_group="overseas")
+            x = t.route_session(self.root, "0.1.7", "emulator", True)
+            assert x is not None
+            x.start("shop_refresh")
+            x.finish(SimpleNamespace(mode="shop_refresh", status="completed", natural_end=False,
+                                     closeout_warning=None, reached_target=lambda: True))
+            t.close()
+        self.assertEqual(len(self.rows), 3)
+        self.assertTrue(all(row["brand"] == "mumu" and row["server_group"] == "overseas"
+                            for row in self.rows))
+        self.assertNotIn("private", json.dumps(self.rows))
+
     def test_lost_ack_reuses_event_ids_for_sls_query_dedup(self):
         def commit_but_lose_ack(endpoint, body):
             self.receive(endpoint, body)

@@ -290,7 +290,8 @@ class PetAdoptionStateMachine:
 
     @staticmethod
     def _reference_match(match: Match, box: tuple[int, int, int, int]) -> Match:
-        return replace(match, center=(match.center[0] + box[0], match.center[1] + box[1]))
+        x, y, _, _ = frame_geometry.visible_reference_region(box)
+        return replace(match, center=(match.center[0] + x, match.center[1] + y))
 
     def _buy_button_highlight(self, screen: np.ndarray, point: tuple[int, int]) -> bool:
         if not self._content_pixels:
@@ -379,6 +380,15 @@ class PetAdoptionStateMachine:
 
     # ---- 动作构造 ----
 
+    def _capture_point(self, point: tuple[int, int]) -> tuple[int, int]:
+        """把参考坐标动作点收口到当前坐标域；原图模式越界即拒绝下发。"""
+        if not self._content_pixels:
+            return point
+        physical = frame_geometry.to_render_point(point)
+        if physical is None:
+            raise ValueError("宠物领养动作点落在游戏内容之外")
+        return physical
+
     def _action(
         self,
         name: str,
@@ -391,11 +401,12 @@ class PetAdoptionStateMachine:
     ) -> PetAdoptionAction:
         return PetAdoptionAction(
             name=name,
-            point=point,
+            point=self._capture_point(point),
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
             reason=reason,
+            content_pixels=self._content_pixels,
         )
 
     # ---- 各页决策 ----
@@ -869,11 +880,13 @@ class PetAdoptionRunner(ModeRunnerBase):
             if purchase not in self.machine.submitted_rows:
                 self.machine.submitted_rows.append(purchase)
         if action.name == "scroll-shop":
+            raw = self.machine._content_pixels
             self.runtime.swipe(
-                SHOP_SCROLL_START,
-                SHOP_SCROLL_END,
+                self.machine._capture_point(SHOP_SCROLL_START),
+                self.machine._capture_point(SHOP_SCROLL_END),
                 SHOP_SCROLL_DURATION_MS,
                 "pet-shop-scroll",
+                **({"content_pixels": True} if raw else {}),
             )
 
     def _log_cycle_completed(self) -> None:

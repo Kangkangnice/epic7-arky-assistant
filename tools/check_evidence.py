@@ -59,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
         print("1920×1080 游戏原图请明确指定 --content-pixels")
         return 2
     if args.content_pixels:
-        print("image_coordinate_space=game_content_px evidence_coordinate_space=legacy_canvas_px")
+        print("image_coordinate_space=game_content_px evidence_coordinate_space=game_content_px")
     reference_width, reference_height = REFERENCE_SIZE
     scale_x = screen.shape[1] / reference_width
     scale_y = screen.shape[0] / reference_height

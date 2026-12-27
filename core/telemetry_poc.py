@@ -8,6 +8,7 @@ import re
 import sqlite3
 import threading
 import uuid
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,9 @@ URL_RE = re.compile(r"https://arky-poc-[a-z0-9-]{1,48}\.cn-(?:hangzhou|shanghai|
 ID_RE = re.compile(r"[0-9a-f]{32}")
 ROUTES = frozenset("arena story expedition tower repeat side_story moonlight_theater hero_synthesis shop_refresh activity_story blacksmith world_boss knights_donation labyrinth_stone sanctuary achievement pet_adoption penguin_purchase craft_equipment community".split())
 BRANDS = frozenset("mumu ldplayer bluestacks nox memu androws avd".split())
+PC_CLIENTS = frozenset({"steam", "stove"})
+SERVER_GROUPS = frozenset({"cn", "overseas"})
+CONTEXT_ENV = "ARKY_TELEMETRY_TEST_CONTEXT"
 ENV_CODE = re.compile(r"ENV-(?:ADB|CAP|DPI|GAME|PC|SYS)-\d{3}|ENV-(?:ADB|PC)-INIT|ENV-UNKNOWN")
 MAX_ROWS = 256
 MAX_BATCH = 32
@@ -73,6 +77,29 @@ def _config() -> tuple[str, str] | None:
     return endpoint, poc_id
 
 
+def _dimensions(backend: str, values: dict[str, str]) -> dict[str, str]:
+    """Only transfer verified coarse enums; never transfer an emulator/device identity."""
+    brand = values.get("brand", "unknown")
+    client = values.get("pc_client", "unknown")
+    region = values.get("server_group", "unknown")
+    return {
+        "brand": brand if backend == "emulator" and brand in BRANDS else "unknown",
+        "pc_client": client if backend == "pc" and client in PC_CLIENTS else "unknown",
+        "server_group": region if region in SERVER_GROUPS else "unknown",
+    }
+
+
+def request_context(backend: str, report: Any) -> dict[str, str]:
+    """Read already-confirmed preflight metadata without discovering or probing again."""
+    if _config() is None or report is None:
+        return {}
+    return _dimensions(backend, {
+        "brand": getattr(report, "brand", ""),
+        "pc_client": getattr(report, "pc_client", ""),
+        "server_group": getattr(report, "emulator_region", "") or "",
+    })
+
+
 def _encode(rows: list[dict[str, str]]) -> bytes:
     return json.dumps({"__logs__": rows}, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
 
@@ -98,12 +125,14 @@ class Session:
         if self.stop.is_set() or kind not in {"app_start", "environment_check", "route_start", "route_end"}:
             return False
         allowed = {"brand", "route_id", "result", "error_category", "detection_id", "detection_purpose",
-                   "execution_id", "start_day", "stat_day", "closeout"}
+                   "execution_id", "start_day", "stat_day", "closeout", "pc_client", "server_group"}
         if not fields.keys() <= allowed or any(not isinstance(v, str) or len(v) > 64 for v in fields.values()):
             return False
         if fields.get("route_id", "none") not in ROUTES | {"none"}:
             return False
-        if fields.get("brand", "unknown") not in BRANDS | {"unknown"}:
+        if (fields.get("brand", "unknown") not in BRANDS | {"unknown"}
+                or fields.get("pc_client", "unknown") not in PC_CLIENTS | {"unknown"}
+                or fields.get("server_group", "unknown") not in SERVER_GROUPS | {"unknown"}):
             return False
         if fields.get("result", "none") not in {"none", "pass", "fail", "completed", "normal_end", "resource_limited", "user_stop", "error_safe_stop", "awaiting_confirmation", "interrupted"}:
             return False
@@ -121,8 +150,8 @@ class Session:
             "stat_day": _day(), "version": self.version,
             "platform": platform if platform in {"pc", "emulator"} else "unknown",
             "brand": "unknown", "pc_client": "unknown", "server_group": "unknown",
-            "game_channel": "unknown", "event_kind": kind, "route_id": "none",
-            "result": "none", "error_category": "none", "count": "1", **fields,
+            "event_kind": kind, "route_id": "none",
+            "result": "none", "error_category": "none", **fields,
         }
         try:
             self.queue.put_nowait(row)
@@ -138,8 +167,17 @@ class Session:
             CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY,v TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pending(id TEXT PRIMARY KEY,day TEXT NOT NULL,row BLOB NOT NULL);
         """)
-        c.execute("INSERT OR IGNORE INTO meta VALUES('install_id',?)", (_id(),))
-        c.commit()
+        # The test queue is scoped to one trial; installation identity is not.
+        # A single SQLite transaction makes concurrent GUI/worker startup agree.
+        previous = c.execute("SELECT v FROM meta WHERE k='install_id'").fetchone()
+        with closing(sqlite3.connect(self.path.parent / "identity.sqlite", timeout=3)) as identity:
+            with identity:
+                identity.execute("CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY,v TEXT NOT NULL)")
+                identity.execute("INSERT OR IGNORE INTO meta VALUES('install_id',?)",
+                                 (previous[0] if previous and ID_RE.fullmatch(previous[0]) else _id(),))
+                install = identity.execute("SELECT v FROM meta WHERE k='install_id'").fetchone()[0]
+        with c:
+            c.execute("INSERT OR REPLACE INTO meta VALUES('install_id',?)", (install,))
         return c
 
     def _store(self, c: sqlite3.Connection) -> None:
@@ -249,26 +287,29 @@ def app_started(data_root: Path, version: str) -> None:
 
 
 def environment_result(data_root: Path, version: str, backend: str, *, passed: bool,
-                       error_code: str | None, brand: str, recheck: bool) -> None:
+                       error_code: str | None, brand: str, recheck: bool,
+                       pc_client: str = "", server_group: str = "") -> None:
     s = _session(data_root, version)
     if s is not None:
         s.offer("environment_check", backend, result="pass" if passed else "fail",
                 error_category="none" if passed else error_code if error_code and ENV_CODE.fullmatch(error_code) else "ENV-UNKNOWN",
-                brand=brand if brand in BRANDS and backend == "emulator" else "unknown",
-                detection_id=_id(), detection_purpose="pre_run" if recheck else "manual")
+                detection_id=_id(), detection_purpose="pre_run" if recheck else "manual",
+                **_dimensions(backend, {"brand": brand, "pc_client": pc_client, "server_group": server_group}))
 
 
 class RouteTelemetry:
-    def __init__(self, session: Session, backend: str):
+    def __init__(self, session: Session, backend: str, dimensions: dict[str, str] | None = None):
         self.session = session
         self.backend = backend
+        self.dimensions = _dimensions(backend, dimensions or {})
         self.active: dict[str, tuple[str, str]] = {}
 
     def start(self, route: str) -> None:
         if route not in ROUTES:
             return
         eid, day = _id(), _day()
-        if self.session.offer("route_start", self.backend, route_id=route, execution_id=eid, start_day=day):
+        if self.session.offer("route_start", self.backend, route_id=route, execution_id=eid, start_day=day,
+                              **self.dimensions):
             self.active[route] = (eid, day)
 
     def finish(self, outcome: Any) -> None:
@@ -285,8 +326,17 @@ class RouteTelemetry:
         error = {"error_safe_stop": "unknown", "awaiting_confirmation": "receipt_unclear", "interrupted": "unknown"}.get(result, "none")
         self.session.offer("route_end", self.backend, route_id=outcome.mode, execution_id=key[0], start_day=key[1],
                            stat_day=key[1], result=result, error_category=error,
-                           closeout="unconfirmed" if outcome.closeout_warning else "unknown")
+                           closeout="unconfirmed" if outcome.closeout_warning else "unknown",
+                           **self.dimensions)
 
 def route_session(data_root: Path, version: str, backend: str, live: bool) -> RouteTelemetry | None:
     s = _session(data_root, version) if live else None
-    return RouteTelemetry(s, backend) if s is not None else None
+    if s is None:
+        return None
+    try:
+        context = json.loads(os.environ.get(CONTEXT_ENV, "{}"))
+        if not isinstance(context, dict) or any(not isinstance(v, str) for v in context.values()):
+            context = {}
+    except (TypeError, ValueError):
+        context = {}
+    return RouteTelemetry(s, backend, context)

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.games.epic7.evidence.diagnostics import (
     save_runtime_evidence_diagnostic,
 )
@@ -341,7 +341,16 @@ def test_original_landscape_evidence_matches_archived_sanctuary_and_exports_spac
         with matching_backend(backend):
             before = inspect_profile(original, profile, profile.template_root)
             after = inspect_profile(raw, profile, profile.template_root, content_pixels=True)
-            assert before == after
+            assert before.pages == after.pages
+            assert before.atom_truths == after.atom_truths
+            assert before.strict_pages == after.strict_pages
+            for key, old in before.atoms.items():
+                measured = after.atoms[key]
+                assert measured.score == old.score and measured.scale == old.scale
+                assert measured.reference_size == frame_geometry.RENDER_SIZE
+                assert measured.region == frame_geometry.clip_legacy_region_to_render(old.region)
+                if old.center is not None:
+                    assert measured.center == frame_geometry.to_render_point(old.center)
             assert after.atoms["forest_row"].score >= .99
             assert after.pages["sanctuary.home"].value == "SAFE"
             runtime = FakeRuntime(tmp_path / backend)
@@ -355,13 +364,13 @@ def test_original_landscape_evidence_matches_archived_sanctuary_and_exports_spac
         path = output.parent / "screen.png"
         np.testing.assert_array_equal(cv2.cvtColor(imread(path), cv2.COLOR_BGR2RGB), raw)
         payload = json.loads(output.read_text(encoding="utf-8"))
-        assert payload["evidence"]["atoms"]["forest_row"]["center"] == [1786, 312]
-        assert payload["evidence"]["atoms"]["forest_row"]["region"] == [1650, 280, 280, 70]
+        assert payload["evidence"]["atoms"]["forest_row"]["center"] == [1786, 260]
+        assert payload["evidence"]["atoms"]["forest_row"]["region"] == [1650, 228, 270, 70]
         assert payload["evidence"]["pages"]["sanctuary.home"]["state"] == "SAFE"
         assert payload["image_coordinate_space"] == "game_content_px"
-        assert payload["evidence_coordinate_space"] == "legacy_canvas_px"
+        assert payload["evidence_coordinate_space"] == "game_content_px"
         assert _failure_summary(payload, output.parent, tmp_path, ())["image_coordinate_space"] == "game_content_px"
-        assert all(row["coordinate_space"] == "legacy_canvas_px" for row in _top_scores(payload))
+        assert all(row["coordinate_space"] == "game_content_px" for row in _top_scores(payload))
 
 
 def test_raw_diagnostics_rejects_full_or_padding_only_windows_without_allocating(tmp_path, monkeypatch):
@@ -444,7 +453,7 @@ def test_buffered_report_separates_original_evidence_from_legacy_operation_frame
     with ZipFile(output) as bundle:
         payload = json.loads(bundle.read(f"{output.stem}/report.json"))
         assert payload["failure"]["image_coordinate_space"] == "game_content_px"
-        assert payload["failure"]["evidence_coordinate_space"] == "legacy_canvas_px"
+        assert payload["failure"]["evidence_coordinate_space"] == "game_content_px"
         operation = payload["operations"][-1]
         operation_image = cv2.imdecode(np.frombuffer(bundle.read(f"{output.stem}/" + operation["image"]), np.uint8), 1)
         evidence_path = f'frames/{payload["failure"]["evidence_dir"]}/screen.png'

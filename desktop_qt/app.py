@@ -86,7 +86,6 @@ from auto_game_unified.desktop.catalog import (
     grouped_routes,
     route_by_name,
     routes_in_group,
-    visible_backends,
 )
 from auto_game_unified.core.build_identity import current_build_identity
 from auto_game_unified.desktop.controller import DesktopController
@@ -95,12 +94,16 @@ from auto_game_unified.core.pc_window_recovery import WindowSession, configure_d
 from auto_game_unified.desktop.diagnostics import (
     append_preflight_log, environment_log_lines, environment_summary, export_diagnostics, recorded_preflight,
 )
+from auto_game_unified.desktop.environment_selection import (
+    EnvironmentCandidate,
+    discover_environment_targets,
+    verify_environment_target,
+)
 from auto_game_unified.desktop.graceful_exit import EmulatorQuitGate
 from auto_game_unified.desktop.onboarding import has_consent, record_consent
 from auto_game_unified.desktop.preflight import (
     PreflightReport,
     PreflightStatus,
-    detect_environment,
     preflight_failure_hint,
     run_preflight,
     template_root_for_backend,
@@ -133,7 +136,6 @@ from auto_game_unified.desktop_qt.style import (
     HEADING,
     PixelBackground,
     PixelCheckBox as CheckBox,
-    PixelComboBox as ComboBox,
     PixelPanel,
     apply_c1_palette,
     apply_pixel_style,
@@ -325,6 +327,7 @@ def _metrics_html(rows: tuple[_ResultRow, ...]) -> str:
 class _Bridge(QObject):
     """后台线程 → 主线程的唯一通道（PySide6 跨线程 emit 自动走 queued connection）。"""
 
+    discovery_done = Signal(object)      # (EnvironmentCandidate, ...) 或 Exception
     check_done = Signal(object)          # (backend, PreflightReport) 或 Exception
     start_done = Signal(object, object)  # (PreflightReport 或 None, Exception 或 None)
     update_done = Signal(object)         # UpdateInfo 或 None
@@ -375,6 +378,7 @@ class QtDesktopWindow(FluentWindow):
         self.template_root = Path(template_root)
         self._session_path = session.session_path(self.data_root)
         self._bridge = _Bridge()
+        self._bridge.discovery_done.connect(self._on_discovery_done)
         self._bridge.check_done.connect(self._on_check_done)
         self._bridge.start_done.connect(self._on_start_done)
         self._bridge.update_done.connect(self._on_update_done)
@@ -596,12 +600,9 @@ class QtDesktopWindow(FluentWindow):
         layout.setContentsMargins(t.SPACE_MD, 4, t.SPACE_MD, 4)
         layout.setSpacing(t.SPACE_SM)
         layout.addWidget(_panel_title("运行环境", card))
-        self.backend_combo = ComboBox(card)
-        self.backend_combo.setAccessibleName("游戏窗口")
-        for backend in visible_backends():
-            self.backend_combo.addItem(BACKEND_LABELS[backend], userData=backend)
-        self.backend_combo.currentIndexChanged.connect(self._on_backend_changed)
-        layout.addWidget(self.backend_combo)
+        self.backend_label = BodyLabel("自动识别", card)
+        self.backend_label.setAccessibleName("运行环境识别结果")
+        layout.addWidget(self.backend_label)
         self.status_icon = _icon_label("pending", card, 16)
         self.status_label = BodyLabel("等待环境检测", card)
         self.status_label.setWordWrap(False)
@@ -1479,10 +1480,7 @@ class QtDesktopWindow(FluentWindow):
                 box.setChecked(bool(selectable) and selected == len(selectable))
             for mode, spin in self._route_spins.items():
                 spin.setValue(self.controller.cycles[mode])
-            target = self.backend_combo.findData(backend)
-            if target >= 0:
-                self.backend_combo.setCurrentIndex(target)
-            self.hint_label.setToolTip(STARTUP_HINTS.get(backend, ""))
+            self._refresh_backend_label()
             if self._detail_usage:
                 self._show_usage_detail()
             elif self._detail_mode is not None:
@@ -1516,11 +1514,10 @@ class QtDesktopWindow(FluentWindow):
         # 等于让读者先去找它、再去读日志。
         self.log_stop_button.setVisible(running)
         self._refresh_diagnostic_button()
-        self.restore_border_button.setVisible(self._can_restore_border())
+        self.restore_border_button.setVisible(not self._checking and self._can_restore_border())
         self.restore_border_button.setEnabled(not running and not self._checking)
         self.check_button.setEnabled(not running and not self._checking)
         editable = not running and not self._checking
-        self.backend_combo.setEnabled(editable)
         # 运行期间锁定本次选择与次数。
         self.shutdown_switch.setEnabled(editable)
         self.clear_plan_button.setEnabled(editable and bool(self.controller.selection))
@@ -1880,24 +1877,17 @@ class QtDesktopWindow(FluentWindow):
             save,
         ).exec()
 
-    def _on_backend_changed(self, index: int) -> None:
-        if self._suspend_events or index < 0:
-            return
-        backend = self.backend_combo.itemData(index)
-        if self.autoclicker.running:
-            self._notify("warning", "连点器正在运行", "先停止连点器，再切换游戏环境。")
-            self._sync_from_controller()
-            return
-        try:
-            self.controller.select_backend(backend)
-        except Exception as error:
-            self._notify("error", "无法切换运行环境", str(error))
-            self._sync_from_controller()
-            return
-        self._set_environment_status("pending", "等待环境检测")
-        self._append_log(f"运行环境已切换为 {BACKEND_LABELS.get(backend, backend)}。")
-        self._sync_from_controller()
-        self._save_session()
+    def _refresh_backend_label(self) -> None:
+        report = self.controller.preflight_report
+        self.backend_label.setText(
+            BACKEND_LABELS[self.controller.selected_backend]
+            if report is not None and report.can_start else "自动识别"
+        )
+        self.hint_label.setToolTip(
+            STARTUP_HINTS.get(self.controller.selected_backend, "")
+            if report is not None else
+            "启动游戏后检测环境。检测到两个运行环境时，再选择本次运行环境。"
+        )
 
     def _pc_window_for_check(self) -> Epic7PcWindow:
         if self._pc_session_error is not None:
@@ -1923,6 +1913,7 @@ class QtDesktopWindow(FluentWindow):
             self._refresh_actions()
             return
         self.controller.clear_preflight()
+        self._refresh_backend_label()
         self._append_log("窗口边框已恢复，游戏回到带标题栏的普通窗口。")
         self._set_environment_status("pending", "等待环境检测")
         self._notify("success", "窗口边框已恢复", "请重新检测环境。")
@@ -1935,31 +1926,94 @@ class QtDesktopWindow(FluentWindow):
             self._notify("warning", "连点器正在运行", "先停止连点器，再检测环境。")
             return
         self._checking = True
+        self.controller.clear_preflight()
+        self._refresh_backend_label()
         self._set_environment_status("running", "正在检测游戏环境……")
         self._log_preflight("环境检测开始")
         self._refresh_actions()
-        backend = self.controller.selected_backend
         connection = self.controller.adb_connection
-
-        # 自动探测其他平台时，不能用隐藏的前台设置激活游戏。
-        input_mode = self.controller.pc_input_mode if backend == "pc" else PC_INPUT_BACKGROUND
-
-        def probe(target: str) -> PreflightReport:
-            return recorded_preflight(
-                self.data_root, target, "manual",
-                lambda: run_preflight(
-                    window_backend=target, adb_connection=connection if target == "emulator" else None,
-                    pc_input_mode=input_mode, pc_window_factory=self._pc_window_for_check,
-                    pc_manual_check=True,
-                ),
-            )
 
         def job() -> None:
             try:
-                result: object = detect_environment(backend, connection, probe)
+                result: object = discover_environment_targets(
+                    self.data_root, connection, pc_window_factory=self._pc_window_for_check,
+                )
             except Exception as error:  # noqa: BLE001 —— 报进界面，不让线程静默死掉
                 result = error
-            self._bridge.check_done.emit(result)
+            self._bridge.discovery_done.emit(result)
+
+        threading.Thread(target=job, name="epic7-qt-environment-discovery", daemon=True).start()
+
+    def _choose_environment(self, candidates: tuple[EnvironmentCandidate, ...]) -> EnvironmentCandidate | None:
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("选择运行环境")
+        dialog.setText("已检测到 PC 客户端和安卓模拟器，请选择本次运行环境。")
+        buttons = {
+            dialog.addButton(BACKEND_LABELS[item.backend], QMessageBox.ButtonRole.AcceptRole): item
+            for item in candidates
+        }
+        cancel = dialog.addButton(QMessageBox.StandardButton.Cancel)
+        cancel.setText("取消")
+        dialog.setEscapeButton(cancel)
+        dialog.exec()
+        return buttons.get(dialog.clickedButton())
+
+    def _on_discovery_done(self, result: object) -> None:
+        if self._close_after_check or isinstance(result, Exception):
+            self._on_check_done(result)
+            return
+        candidates = tuple(result)
+        preferred = self.controller.selected_backend
+        # 同一端存在多个合法目标时保持原有关闭额外实例的安全边界。
+        conflict = next(
+            (item for item in candidates if item.report.error_code == "ENV-GAME-003"),
+            None,
+        )
+        if conflict is not None:
+            self._on_check_done((conflict.backend, conflict.report))
+            return
+        available = tuple(item for item in candidates if item.available)
+        if not available:
+            failure = next((item for item in candidates if item.backend == preferred), None)
+            failure = failure or next(iter(candidates), None)
+            if failure is None:
+                self._on_check_done(RuntimeError("未检测到可用的游戏环境"))
+                return
+            messages = [failure.report.message]
+            for item in candidates:
+                if item is failure:
+                    continue
+                report = item.report
+                summary = f"另测{BACKEND_LABELS[item.backend]}失败 [{report.error_code or 'ENV-UNKNOWN'}] {report.message}"
+                if report.detection_id:
+                    summary += f"（检测编号={report.detection_id}）"
+                messages.append(summary)
+            report = replace(failure.report, message=" ".join(messages))
+            self._on_check_done((failure.backend, report))
+            return
+        candidate = available[0] if len(available) == 1 else self._choose_environment(available)
+        if self._close_after_check:
+            self._on_check_done(None)
+            return
+        if candidate is None:
+            self._checking = False
+            self.controller.clear_preflight()
+            self._set_environment_status("pending", "等待环境检测")
+            self._append_log("已取消运行环境选择。")
+            self._sync_from_controller()
+            return
+        input_mode = self.controller.pc_input_mode if preferred == "pc" else PC_INPUT_BACKGROUND
+
+        def job() -> None:
+            try:
+                report = verify_environment_target(
+                    self.data_root, candidate, pc_input_mode=input_mode, pc_manual_check=True,
+                )
+            except Exception as error:  # noqa: BLE001 —— 报进界面，不让线程静默死掉
+                report = PreflightReport(
+                    PreflightStatus.BLOCK, str(error), error_code="ENV-UNKNOWN",
+                )
+            self._bridge.check_done.emit((candidate.backend, report))
 
         threading.Thread(target=job, name="epic7-qt-preflight", daemon=True).start()
 
@@ -1979,13 +2033,17 @@ class QtDesktopWindow(FluentWindow):
             result = PreflightReport(PreflightStatus.BLOCK, str(result), error_code="ENV-UNKNOWN")
         self._show_preflight_result(result)
         self._sync_from_controller()
+        if result.can_start:
+            self._save_session()
 
     def _show_preflight_result(self, result: PreflightReport, *, recheck: bool = False) -> None:
         self.controller.apply_preflight(result)
         telemetry_poc.environment_result(
             self.data_root, PRODUCT_VERSION, self.controller.selected_backend,
             passed=result.can_start, error_code=result.error_code, brand=result.brand, recheck=recheck,
+            pc_client=result.pc_client, server_group=result.emulator_region or "",
         )
+        self._refresh_backend_label()
         stage = "运行环境复检" if recheck else "环境检测"
         self._log_preflight(f"{stage}{result.status.value}：{result.message}")
         if result.detection_id:

@@ -394,6 +394,27 @@ class ExpeditionResumedBattleTests(unittest.TestCase):
         self.assertEqual(1, supervisor.run.call_args.kwargs["cycle"])
         self.assertIs(ExpeditionState.RESULT, machine.state)
 
+    def test_resumed_battle_with_hidden_ui_hands_off_without_recovery(self):
+        machine = new_machine(ExpeditionState.BATTLE)
+        machine.resume_from(ExpeditionState.BATTLE)
+        runtime = mock.MagicMock()
+        runtime.dry_run = False
+        runtime.capture.return_value = np.zeros((1132, 1982, 3), np.uint8)
+        supervisor = mock.MagicMock()
+
+        def finish(_observe, *, cycle):
+            machine.completed_cycles = cycle
+            return BattleOutcome.RESULT_REACHED
+
+        supervisor.run.side_effect = finish
+        runner = ExpeditionRunner(
+            machine, runtime, sleep=lambda _seconds: None, battle_supervisor=supervisor,
+        )
+        self.assertEqual(1, runner.run(max_cycles=1))
+        supervisor.run.assert_called_once()
+        runtime.click.assert_not_called()
+        self.assertIs(ExpeditionState.RESULT, machine.state)
+
     def test_a_non_battle_resume_point_never_reaches_the_supervisor(self):
         """接力落在业务页（不是局内）时，第一帧拿到的是普通动作，不该交战斗监督。"""
         for name in ("home", "posters", "team", "result"):
@@ -420,6 +441,10 @@ class ExpeditionResumeEntryTests(unittest.TestCase):
         def fake_return_home(*, stop_probe=None):
             """照 ``Epic7Navigator.return_home`` 的语义：每帧问一次，命中就停。"""
             for screen in screens:
+                if observer.observe(screen).name == "lobby":
+                    if stop_probe is not None:
+                        stop_probe.mark_lobby_confirmed()
+                    return screen
                 if stop_probe is not None and stop_probe(screen):
                     return screen
             return screens[-1]

@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from auto_game_unified.tools import legacy_frame_archive
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
@@ -50,7 +50,7 @@ class SharedBattleControlsTests(unittest.TestCase):
         self.assertEqual(BattleControls.AUTO_CONTROLS, observe_battle_controls(screen))
         self.assertTrue(battle_controls_module.battle_scene_visible(screen))
 
-    def test_live_arena_skill_animation_keeps_battle_scene_visible(self):
+    def test_live_arena_skill_animation_without_skill_controls_is_inconclusive(self):
         screen = load_fixture(
             "epic7_arena", "battle_skill_animation_live_20260825"
         )
@@ -59,7 +59,7 @@ class SharedBattleControlsTests(unittest.TestCase):
             BattleControls.TRANSITION,
             observe_battle_controls(screen),
         )
-        self.assertTrue(battle_controls_module.battle_scene_visible(screen))
+        self.assertFalse(battle_controls_module.battle_scene_visible(screen))
 
     def test_each_mode_stable_battle_has_shared_scene_evidence(self):
         for group, name in (
@@ -291,21 +291,21 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_battle_crops_keep_existing_states_and_cross_padding_dimensions(monkeypatch):
+def test_battle_crops_keep_existing_states_and_visible_dimensions(monkeypatch):
     from auto_game_unified.core import frame_geometry
 
-    original = frame_geometry.crop_at_legacy_region
+    original = frame_geometry.read_content_roi
     sizes = []
 
     def checked(frame, box):
-        x, y, w, h = box
+        x, y, w, h = box.rect
         result = original(frame, box)
-        assert np.array_equal(result, frame[y:y + h, x:x + w])
-        sizes.append(result.shape[:2])
+        assert np.array_equal(result.pixels, frame[y:y + h, x:x + w])
+        sizes.append(result.pixels.shape[:2])
         return result
 
     with monkeypatch.context() as patcher:
-        patcher.setattr(frame_geometry, "crop_at_legacy_region", checked)
+        patcher.setattr(frame_geometry, "read_content_roi", checked)
         frames = [
             load_fixture("epic7_story", "battle_auto_on_live_20260809"),
             load_fixture("epic7_arena", "battle_manual_stuck_live_20260814"),
@@ -316,9 +316,9 @@ def test_battle_crops_keep_existing_states_and_cross_padding_dimensions(monkeypa
             BattleControls.AUTO_CONTROLS, BattleControls.MANUAL_CONTROLS, BattleControls.TRANSITION,
         ]
         assert [battle_controls_module.battle_scene_visible(frame) for frame in frames] == [
-            True, True, True, False,
+            True, True, False, False,
         ]
-    assert (192, 520) in sizes and (120, 140) in sizes
+    assert sizes == [(192, 520)] * 7
 
 
 class RawBattleControlsTests(unittest.TestCase):
@@ -371,19 +371,20 @@ class RawBattleControlsTests(unittest.TestCase):
                 )
                 self.assertFalse(battle_scene_visible_content(render))
 
-    def test_raw_structure_preserves_local_padding_without_admitting_result_pages(self):
+    def test_raw_control_probe_reads_only_control_roi(self):
         def inspect_fixture(legacy, visible):
             render = frame_geometry.render_view(legacy)
             self.assertFalse(legacy[:52].any() or legacy[:, 1920:].any())
             sizes = []
-            real_read = frame_geometry.render_roi_for_legacy_region
+            real_read = frame_geometry.read_content_roi
 
             def check_patch(raw, region):
                 self.assertIs(raw, render)
-                x, y, width, height = region
+                x, y, width, height = region.rect
                 roi = real_read(raw, region)
                 self.assertIsNotNone(roi)
-                np.testing.assert_array_equal(roi.pixels, legacy[y:y + height, x:x + width])
+                self.assertTrue(np.shares_memory(raw, roi.pixels))
+                np.testing.assert_array_equal(roi.pixels, raw[y:y + height, x:x + width])
                 sizes.append(roi.pixels.shape[:2])
                 return roi
 
@@ -391,14 +392,14 @@ class RawBattleControlsTests(unittest.TestCase):
                 patch.object(cv2, "resize", side_effect=AssertionError("no raw frame stretch")),
                 patch.object(legacy_frame_archive, "embed_render_frame",
                              side_effect=AssertionError("no padded canvas allocation")),
-                patch.object(frame_geometry, "render_roi_for_legacy_region", check_patch),
+                patch.object(frame_geometry, "read_content_roi", check_patch),
             ):
                 self.assertEqual(visible, battle_scene_visible_content(render))
 
-            self.assertEqual([(192, 520), (120, 140), (780, 140)], sizes)
+            self.assertEqual([(192, 520)], sizes)
 
         for name, visible in (
-            ("battle_skill_animation_live_20260825", True),
+            ("battle_skill_animation_live_20260825", False),
             ("result_victory_pc_live_20261101", False),
         ):
             with self.subTest(fixture=name):
@@ -431,3 +432,40 @@ class RawBattleControlsTests(unittest.TestCase):
                 self.assertEqual(expected, observe_battle_controls_content(render))
                 if expected is BattleControls.AUTO_CONTROLS:
                     self.assertEqual(BattleControls.AUTO_CONTROLS, observe_battle_controls(legacy))
+
+
+def test_hudless_and_non_battle_artwork_cannot_confirm_battle():
+    cases = (
+        ("epic7_story", "skill_animation_live_20260813"),
+        ("epic7_world_boss", "battle_skill_anim"),
+        ("epic7_arena", "battle_auto_off_enemy_turn_live_20260826"),
+        ("epic7_blacksmith", "emu_09_skill_panel_01"),
+        ("epic7_blacksmith", "emu_10_skill_upgraded_01"),
+        ("epic7_blacksmith", "emu_11_skills_no_arrow_01"),
+        ("epic7_blacksmith", "emu_reward_one_14"),
+        ("epic7_blacksmith", "pc_reward_two_20261214"),
+        ("epic7_blacksmith", "pc_skill_panel_20261213"),
+        ("epic7_blacksmith", "pc_skills_1123"),
+        ("epic7_community", "item_detail_live_20261006"),
+        ("epic7_community", "post_detail_live_20261006"),
+        ("epic7_community", "post_detail_shifted_live_20261126"),
+        ("epic7_community", "stranger_account_page_live_20261018"),
+        ("epic7_community", "tasks_fresh_live_20261006"),
+        ("epic7_navigation", "activity_web_promo_blue_selected_live_20261123"),
+        ("epic7_navigation", "arena_entry_spring_label_20261221"),
+        ("epic7_navigation", "lobby_spectator_live_20261122"),
+        ("epic7_penguin_purchase", "forest_pc_live_20261204"),
+        ("epic7_repeat", "main_story_replay"),
+        ("epic7_repeat", "replay"),
+        ("epic7_side_story", "episode_countdown_ended_live_20261126"),
+        ("epic7_side_story", "episode_countdown_live_20261112"),
+        ("epic7_side_story", "scene"),
+        ("epic7_side_story", "scene_without_arrow"),
+    )
+    for group, name in cases:
+        legacy = load_fixture(group, name)
+        assert not battle_controls_module.battle_scene_visible(legacy), (group, name)
+        if legacy.shape == (1132, 1982, 3):
+            assert not battle_scene_visible_content(frame_geometry.render_view(legacy)), (group, name)
+        elif legacy.shape == (1080, 1920, 3):
+            assert not battle_scene_visible_content(legacy), (group, name)

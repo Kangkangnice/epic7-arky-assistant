@@ -24,12 +24,12 @@ from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed, StaminaExhausted
 from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
+    visible_auto_glyph,
     BattleControls,
     battle_scene_visible,
     battle_scene_visible_content,
     observe_battle_controls,
     observe_battle_controls_content,
-    resolve_auto_state,
 )
 from auto_game_unified.games.epic7.pre_battle import (
     PreBattleMode,
@@ -308,7 +308,7 @@ class ExpeditionStateMachine:
     def _measure_match(self, screen, region, read):
         if not self._content_pixels:
             return read(screen, region, self._REFERENCE_SIZE)
-        x, y, w, h = region
+        x, y, w, h = frame_geometry.visible_reference_region(region)
         with trace_reference_window(screen, screen, region) as pixels:
             match = read(pixels, (0, 0, w, h), (w, h))
         if match is None:
@@ -373,6 +373,8 @@ class ExpeditionStateMachine:
         if atom is not None and (atom.strict_native or self._vision_profile.strict_native):
             if not self._content_pixels:
                 return read_profile_atom(screen, atom, template).candidate
+            if name == "auto_off":
+                template = visible_auto_glyph(template)
             return self._measure_match(
                 screen, atom.region,
                 lambda pixels, region, size: read_profile_atom(
@@ -699,6 +701,15 @@ class ExpeditionStateMachine:
     def _confirm_page(self, label: str) -> None:
         self._confirmed_page = label
 
+    def _capture_point(self, point: tuple[int, int]) -> tuple[int, int]:
+        """把参考坐标动作点收口到当前坐标域；原图模式越界即拒绝下发。"""
+        if not self._content_pixels:
+            return point
+        physical = frame_geometry.to_render_point(point)
+        if physical is None:
+            raise ValueError("远征动作点落在游戏内容之外")
+        return physical
+
     def _action(
         self,
         name: str,
@@ -711,13 +722,14 @@ class ExpeditionStateMachine:
     ) -> ExpeditionAction:
         return ExpeditionAction(
             name,
-            point,
+            self._capture_point(point),
             source_page=source_page,
             target_pages=tuple(state_label(item) for item in target_states),
             reason=reason,
             source_state=self.state,
             target_states=target_states,
             starts_battle=starts_battle,
+            content_pixels=self._content_pixels,
         )
 
     def commit(self, action: ExpeditionAction, target: ExpeditionState) -> None:
@@ -790,18 +802,14 @@ class ExpeditionStateMachine:
         pre_battle = self._observe_pre_battle(screen, battle_start)
         auto = self._locate(screen, "auto_off")
         auto_score = "无" if auto is None else f"{auto.score:.4f}"
-        # 布局（强证据）与图标（弱证据）的合并规则见 `resolve_auto_state` 的 docstring。
-        # Only the original-pixel layout can authorize an automatic toggle.
-        # An isolated icon on an unrelated or dim frame is not enough.
-        resolved = controls if self._content_pixels else resolve_auto_state(controls, auto is not None)
+        # 自动开关要求明确布局；单独命中的图标不构成战斗控制证据。
+        resolved = controls
         auto_state = {
             BattleControls.AUTO_CONTROLS: AutoBattleState.AUTO,
             BattleControls.MANUAL_CONTROLS: AutoBattleState.MANUAL,
             BattleControls.TRANSITION: AutoBattleState.UNKNOWN,
         }[resolved]
         auto_evidence = f"布局={controls.value} 自动关图标={auto_score}"
-        if resolved is not controls:
-            auto_evidence += " 来源=右上角自动关闭图标"
         result = self._locate(screen, "result_confirm")
         if self._content_pixels:
             valid = valid_game_frame_content(screen)
@@ -815,18 +823,19 @@ class ExpeditionStateMachine:
             result_visible=result is not None,
             frame_valid=valid,
             auto_state=auto_state,
+            content_pixels=self._content_pixels,
             auto_point=(
-                auto.center
+                self._capture_point(auto.center)
                 if auto is not None and auto_state is AutoBattleState.MANUAL
                 and (not self._content_pixels or (result is None and pre_battle.mode is PreBattleMode.UNKNOWN))
                 else None
             ),
             business_progress=progressing,
             allowed_action=(
-                ("switch-to-normal-battle", pre_battle.switch_point)
+                ("switch-to-normal-battle", self._capture_point(pre_battle.switch_point))
                 if pre_battle.mode is PreBattleMode.QUICK
                 and pre_battle.switch_point is not None
-                else ("battle-start", battle_start.center)
+                else ("battle-start", self._capture_point(battle_start.center))
                 if pre_battle.mode is PreBattleMode.NORMAL
                 and battle_start is not None
                 else None

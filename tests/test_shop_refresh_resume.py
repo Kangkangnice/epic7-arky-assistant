@@ -85,7 +85,7 @@ def test_lobby_entry_and_popups_are_not_resume_points():
 def test_other_routes_pages_are_not_shop_resume_points():
     """别条路线的页面不能被商店判据吃掉（跨路线负例的代表帧）。"""
 
-    machine = _machine()
+    machine = ShopRefreshStateMachine(1, observer=build_shop_refresh_observer(TEMPLATES), content_pixels=True)
     others = (
         ("epic7_navigation", "lobby"),
         ("epic7_navigation", "lobby_fodder"),
@@ -101,7 +101,9 @@ def test_other_routes_pages_are_not_shop_resume_points():
     )
 
     for group, name in others:
-        found = _probe(machine, group, name)
+        screen = _screen(group, name)
+        raw = screen if screen.shape == (1080, 1920, 3) else frame_geometry.render_view(screen)
+        found = detect_resume_point(machine, raw)
 
         assert found is None, f"{group}/{name} 被误判成秘密商店页"
 

@@ -445,12 +445,11 @@ def _resume_probe(
 
 
 def _build_world_boss(
-    template_root: Path, state: str, *, content_pixels: bool = False,
+    template_root: Path, state: str,
 ) -> WorldBossStateMachine:
     return WorldBossStateMachine(
         template_root / "world_boss",
         initial_state=WorldBossState(state),
-        content_pixels=content_pixels,
     )
 
 
@@ -1286,7 +1285,7 @@ MODE_SPECS = {
         default_state=WorldBossState.HOME.value,
         states=frozenset(state.value for state in WorldBossState),
         build_machine=_build_world_boss,
-        build_content_machine=partial(_build_world_boss, content_pixels=True),
+        build_content_machine=_build_world_boss,
         runner_type=WorldBossRunner,
         # 每天固定 2 次（主页「剩余/上限」就是 2），用户明确要求「不要让我选择次数」。
         default_cycles=2,

@@ -1202,7 +1202,7 @@ def test_real_partial_ui_veto_and_full_canvas_contract(raw):
         ("epic7_story/skill_animation_live_20260813.png", BattleUiPresence.NOT_RECOGNIZED),
     ):
         image = read_rgb_fixture(root / name)
-        screen = frame_geometry.render_view(image) if raw else image
+        screen = (image if image.shape == (1080, 1920, 3) else frame_geometry.render_view(image)) if raw else (legacy_frame_archive.embed_render_frame(image) if image.shape == (1080, 1920, 3) else image)
         assert probe_partial_battle_ui(screen, raw) is expected
         assert probe_partial_battle_ui(screen[:500], raw) is BattleUiPresence.UNAVAILABLE
 

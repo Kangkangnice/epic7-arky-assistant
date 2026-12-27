@@ -893,6 +893,8 @@ def test_opening_resume_unknown_clicks_once_and_then_only_observes(raw, destinat
 
     def read(name):
         frame = np.asarray(Image.open(ROOT / "tests" / "fixtures" / name).convert("RGB"))[:1132, :1982]
+        if frame.shape == (1080, 1920, 3):
+            return frame.copy() if raw else legacy_frame_archive.embed_render_frame(frame)
         return frame_geometry.render_view(frame).copy() if raw else frame
 
     unknown = read("epic7_world_boss/battle_skill_anim.png")
@@ -987,7 +989,8 @@ def test_no_resume_authorization_keeps_normal_return_action(monkeypatch):
     """无接力授权时 unknown 仍走普通回大厅流程，不发送新中心点击。"""
     unknown = np.asarray(
         Image.open(ROOT / "tests" / "fixtures" / "epic7_world_boss" / "battle_skill_anim.png").convert("RGB")
-    )[:1132, :1982]
+    )
+    unknown = legacy_frame_archive.embed_render_frame(unknown)
     clicks, backs = [], []
     runtime, sleep = _sequence_runtime(
         [unknown, unknown, LOBBY_FRAME, LOBBY_FRAME], clicks=clicks, backs=backs

@@ -438,10 +438,14 @@ class TowerResumeEntryTests(unittest.TestCase):
         captured: dict[str, TowerStateMachine] = {}
         observer = real_navigator()
 
-        def fake_return_home(*, stop_probe=None):
+        def fake_return_home(*, stop_probe=None, original_closeout_page=None):
             """照 `Epic7Navigator.return_home` 的语义：每帧问一次，命中就停。"""
+            self.assertTrue(callable(original_closeout_page))
             for screen in screens:
-                if observer.observe(screen).name == "lobby":
+                page = observer.observe(screen).name
+                if page == "unknown":
+                    page = original_closeout_page(screen) or page
+                if page == "lobby":
                     if stop_probe is not None:
                         stop_probe.mark_lobby_confirmed()
                     return screen

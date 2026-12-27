@@ -799,7 +799,7 @@ def test_raw_priority_popups_keep_their_real_page_ahead_of_lower_evidence(backen
     from auto_game_unified.core.frame_geometry import render_view
 
     screenshot = _list_frame(group, fixture)
-    report = check.inspect_native_lobby_battle(render_view(screenshot), backend=backend)
+    report = check.inspect_native_lobby_battle(screenshot if screenshot.shape == (1080, 1920, 3) else render_view(screenshot), backend=backend)
     assert report["reference_page"] == report["shadow_page"] == page
     assert report["page_matches_reference"]
     assert report["status"] == "not_on_lobby"

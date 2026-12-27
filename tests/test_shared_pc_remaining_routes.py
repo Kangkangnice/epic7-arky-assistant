@@ -724,7 +724,7 @@ def test_world_boss_default_two_battle_receipts(monkeypatch, tmp_path, backend):
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "world_boss", stages, backend=backend
+        monkeypatch, tmp_path, "world_boss", stages, backend=backend, original=True
     )
     assert result.completed_cycles == 2
     assert result.resource_exhausted is True

@@ -117,7 +117,7 @@ def test_default_sanctuary_arrival_retains_archive_decision_and_trace(navigator,
 ])
 def test_default_worldboss_arrival_preserves_priority(navigator, monkeypatch, fixture, expected):
     archived = read_rgb_fixture(FIXTURES / "epic7_world_boss" / fixture, crop_to_reference=False)
-    canvas = legacy_frame_archive.embed_render_frame(frame_geometry.render_view(archived))
+    canvas = legacy_frame_archive.embed_render_frame(archived if archived.shape == (1080, 1920, 3) else frame_geometry.render_view(archived))
     with monkeypatch.context() as legacy:
         legacy.setattr(frame_geometry, "canonical_render_view", lambda _: None)
         baseline = navigator.observe(canvas)

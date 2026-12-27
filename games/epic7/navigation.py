@@ -890,10 +890,10 @@ class Epic7Navigator:
         "craft_home_tab": (10, 160, 120, 120),
         # 骑士团主页的「世界首领战」入口图标（骷髅盾牌）。排他性实测：本页 0.9890，
         # 跨页最高 0.4210（远征海报）。
-        "worldboss_entry": KNIGHTS_ENTRY_REGION,
+        "worldboss_entry": (KNIGHTS_ENTRY_REGION[0], KNIGHTS_ENTRY_REGION[1] + frame_geometry.LEGACY_TOP, *KNIGHTS_ENTRY_REGION[2:]),
         # 世界首领战主页右下角「选择队伍」按钮。⚠️ 这里复用 evidence/world_boss.py
         # 的锚点图（不是 navigation 目录下的第二份），避免同一个控件维护两份模板。
-        "lobby_worldboss_select_team": WORLD_BOSS_REGIONS["select_team_button"],
+        "lobby_worldboss_select_team": (WORLD_BOSS_REGIONS["select_team_button"][0], WORLD_BOSS_REGIONS["select_team_button"][1] + frame_geometry.LEGACY_TOP, REFERENCE_SIZE[0] - WORLD_BOSS_REGIONS["select_team_button"][0], WORLD_BOSS_REGIONS["select_team_button"][3]),
         # 圣域主页右侧第一行「精灵之森」：**只给 ``observe()`` 判页用**，不是点击目标
         # （点它是 ``sanctuary.py`` 状态机的事）。复用 evidence 那边的区域定义。
         "sanctuary_forest_row": (1650, 280, 270, 70),

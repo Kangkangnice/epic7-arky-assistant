@@ -20,7 +20,7 @@ from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.matcher import find_best_template, matching_backend
 from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, StaminaExhausted
 from auto_game_unified.games.epic7.battle_controls import battle_scene_visible
-from auto_game_unified.tests.fixture_images import ARCHIVED_WORLD_BOSS_CLICK_POINTS as CLICK_POINTS
+from auto_game_unified.tests.fixture_images import WORLD_BOSS_EXPECTED_CLICK_POINTS as CLICK_POINTS
 from auto_game_unified.games.epic7.world_boss import (
     BATTLE_SKIP_REGION,
     BATTLE_SKIP_THRESHOLD,
@@ -66,7 +66,7 @@ def fixture(name: str) -> np.ndarray:
 
 
 def blank() -> np.ndarray:
-    return np.zeros((1132, 1982, 3), dtype=np.uint8)
+    return np.zeros((1080, 1920, 3), dtype=np.uint8)
 
 
 def test_current_level_reward_is_a_battle_result_and_can_open_chests():
@@ -79,10 +79,10 @@ def test_current_level_reward_is_a_battle_result_and_can_open_chests():
             action = machine.next_action(screen)
             assert action is not None and action.name == "open-all-chests"
             assert abs(action.point[0] - 960) <= 5
-            assert abs(action.point[1] - 993) <= 5
+            assert abs(action.point[1] - 941) <= 5
 
             hidden_title = screen.copy()
-            hidden_title[175:335, 720:1285] = 0
+            hidden_title[123:283, 720:1285] = 0
             assert machine.observe_page(hidden_title) is not WorldBossState.LEVEL_REWARD
 
 
@@ -94,8 +94,8 @@ def darkened(image: np.ndarray, scale: float) -> np.ndarray:
 def test_current_level_reward_rejects_dim_or_displaced_action():
     screen = fixture("level_reward_pc_live_20261203")
     displaced = screen.copy()
-    displaced[910:1040, 750:1180] = 0
-    displaced[850:980, 750:1180] = screen[910:1040, 750:1180]
+    displaced[858:988, 750:1180] = 0
+    displaced[798:928, 750:1180] = screen[858:988, 750:1180]
     with matching_backend("pc"):
         machine = WorldBossStateMachine(build_world_boss_templates(TEMPLATES))
         assert machine.observe_page(displaced) is WorldBossState.LEVEL_REWARD
@@ -275,9 +275,9 @@ class WorldBossAttemptsReadTests(unittest.TestCase):
         """读不出数字时退回颜色判据；这一帧绿条还在 ⇒ 仍然去点「选择队伍」。"""
 
         screen = fixture("worldboss_home_2of2_live_20261127").copy()
-        patch = screen[1038:1082, 1555:1680]
+        patch = screen[986:1030, 1555:1680]
         # 把数字区抹成一片平色：切不出字形，但按钮本体（页面识别用的）没动。
-        screen[1038:1082, 1555:1680] = patch.reshape(-1, 3).mean(axis=0).astype(np.uint8)
+        screen[986:1030, 1555:1680] = patch.reshape(-1, 3).mean(axis=0).astype(np.uint8)
 
         self.assertIsNone(read_select_team_attempts(screen, self.digits))
         machine = WorldBossStateMachine(TEMPLATES)
@@ -292,7 +292,7 @@ class WorldBossWeeklyChestTests(unittest.TestCase):
     """
 
     #: 宝箱 #1（27,500,000）实测中心（画布坐标）。
-    CHEST_POINT = (1657, 372)
+    CHEST_POINT = (1657, 320)
 
     def test_claimable_chest_is_found_at_the_measured_centre(self):
         machine = WorldBossStateMachine(TEMPLATES)
@@ -498,7 +498,7 @@ class WorldBossWeeklyChest2Tests(unittest.TestCase):
     """
 
     #: 宝箱 #2 实测中心（画布坐标，由亮度峰值定位，见 `runtime_logs/_wb_chest2_assets.py`）。
-    CHEST2_POINT = (1824, 527)
+    CHEST2_POINT = (1824, 475)
 
     def _find2(self, name: str):
         machine = WorldBossStateMachine(TEMPLATES)
@@ -768,7 +768,7 @@ class WorldBossRunnerTests(unittest.TestCase):
         supervisor.run.return_value = BattleOutcome.RESULT_REACHED
         runner = WorldBossRunner(
             machine,
-            Runtime(blank, lambda _: None),
+            Runtime(blank, lambda _: None, raw_landscape_capture=True, landscape_input_is_content=True),
             sleep=lambda _: None,
             battle_supervisor=supervisor,
         )
@@ -785,7 +785,7 @@ class WorldBossRunnerTests(unittest.TestCase):
         supervisor.run.return_value = BattleOutcome.PRE_BATTLE_BUSINESS
         runner = WorldBossRunner(
             machine,
-            Runtime(blank, lambda _: None),
+            Runtime(blank, lambda _: None, raw_landscape_capture=True, landscape_input_is_content=True),
             sleep=lambda _: None,
             battle_supervisor=supervisor,
         )
@@ -801,7 +801,7 @@ class WorldBossRunnerTests(unittest.TestCase):
         machine.preview.side_effect = StaminaExhausted("no leaves")
         runner = WorldBossRunner(
             machine,
-            Runtime(blank, lambda _: None, emit=lambda _: None),
+            Runtime(blank, lambda _: None, emit=lambda _: None, raw_landscape_capture=True, landscape_input_is_content=True),
             sleep=lambda _: None,
         )
 
@@ -817,6 +817,7 @@ class WorldBossRunnerTests(unittest.TestCase):
         action = WorldBossAction(
             "stamina_confirm",
             (1, 1),
+            content_pixels=True,
             # ⚠️ 替身动作必须**照着真状态机的形状**造：本路线已打开转场契约机器强制
             # （``_REQUIRE_TRANSITION_CONTRACT``），只带名称与坐标的空洞动作会在
             # 发出去之前被拦下。这里补的判据与 ``_handle_stamina`` 里那条一致。
@@ -828,7 +829,7 @@ class WorldBossRunnerTests(unittest.TestCase):
         clicks = []
         runner = WorldBossRunner(
             machine,
-            Runtime(blank, clicks.append, emit=lambda _: None),
+            Runtime(blank, clicks.append, emit=lambda _: None, raw_landscape_capture=True, landscape_input_is_content=True),
             sleep=lambda _: None,
         )
         runner._ACTION_RETRY_SECONDS = 0
@@ -855,7 +856,7 @@ class WorldBossRunnerTests(unittest.TestCase):
                 lambda: fixture("worldboss_home_exhausted"),
                 clicks.append,
                 emit=logs.append,
-            ),
+            raw_landscape_capture=True, landscape_input_is_content=True),
             sleep=lambda _: None,
         )
 
@@ -888,7 +889,7 @@ class WorldBossRunnerTests(unittest.TestCase):
                 lambda: fixture("worldboss_home_exhausted"),
                 lambda _point: None,
                 emit=logs.append,
-            ),
+            raw_landscape_capture=True, landscape_input_is_content=True),
             sleep=lambda _: None,
         )
 
@@ -930,7 +931,7 @@ class WorldBossRunnerTests(unittest.TestCase):
                     emit=logs.append,
                     diagnostic_dir=Path(directory),
                     monotonic=lambda: clock.now,
-                ),
+                raw_landscape_capture=True, landscape_input_is_content=True),
                 sleep=clock.sleep,
             )
 
@@ -980,7 +981,7 @@ class WorldBossRunnerTests(unittest.TestCase):
                     emit=logs.append,
                     diagnostic_dir=Path(directory),
                     monotonic=lambda: clock.now,
-                ),
+                raw_landscape_capture=True, landscape_input_is_content=True),
                 sleep=clock.sleep,
             )
 
@@ -1009,7 +1010,7 @@ class WorldBossRunnerTests(unittest.TestCase):
     def test_reward_runner_waits_for_opened_receipt_before_closing(self):
         before = fixture("level_reward_pc_live_20261203")
         waiting = before.copy()
-        waiting[945:1045, 750:1170] = 0
+        waiting[893:993, 750:1170] = 0
         opened = fixture("level_reward_opened_pc_live_20261205")
         # 原奖励按钮持续可用，覆盖一次公共5秒补点后再模拟开箱回执。
         held = 10
@@ -1035,7 +1036,7 @@ class WorldBossRunnerTests(unittest.TestCase):
 
         runner = WorldBossRunner(
             machine,
-            Runtime(clock.capture, record, emit=lambda _: None, monotonic=lambda: clock.now),
+            Runtime(clock.capture, record, emit=lambda _: None, monotonic=lambda: clock.now, raw_landscape_capture=True, landscape_input_is_content=True),
             sleep=clock.sleep,
         )
 
@@ -1086,7 +1087,7 @@ class WorldBossRunnerTests(unittest.TestCase):
                 emit=lambda _: None,
                 monotonic=lambda: clock.now,
                 diagnostic_dir=Path(workspace),
-            )
+            raw_landscape_capture=True, landscape_input_is_content=True)
             runner = WorldBossRunner(machine, runtime, sleep=clock.sleep)
             runner._TIMEOUT_SECONDS = {
                 WorldBossState.LEVEL_REWARD: 8,
@@ -1125,7 +1126,7 @@ class WorldBossRunnerTests(unittest.TestCase):
                 clicks.append,
                 dry_run=True,
                 emit=logs.append,
-            ),
+            raw_landscape_capture=True, landscape_input_is_content=True),
             sleep=lambda _: None,
         )
 
@@ -1149,7 +1150,7 @@ class WorldBossRunnerTests(unittest.TestCase):
                     lambda _: None,
                     dry_run=True,
                     diagnostic_dir=Path(directory),
-                ),
+                raw_landscape_capture=True, landscape_input_is_content=True),
                 sleep=sleeps.append,
             )
 
@@ -1248,7 +1249,7 @@ class WorldBossTeamConfigTwoStageTests(unittest.TestCase):
                 emit=lambda _: None,
                 diagnostic_dir=Path(diagnostics) if diagnostics else None,
                 monotonic=lambda: clock.now,
-            ),
+            raw_landscape_capture=True, landscape_input_is_content=True),
             sleep=clock.sleep,
             poll_seconds=poll_seconds,
             battle_supervisor=supervisor,
@@ -1482,7 +1483,7 @@ class WorldBossBattleScreenTests(unittest.TestCase):
 
     #: 「跳过 」的实测点击中心（画布坐标）。用户 1920×1080 实拍截图按
     #: ``core/window.py::_legacy_canvas`` 的 (0,+52) 偏移还原后量的亮像素包围盒中心。
-    SKIP_POINT = (1631, 97)
+    SKIP_POINT = (1631, 45)
 
     def test_live_battle_frame_is_recognised_as_the_battle_page(self):
         machine = WorldBossStateMachine(TEMPLATES)
@@ -1605,7 +1606,7 @@ class WorldBossBattleScreenTests(unittest.TestCase):
                 clicks.append,
                 emit=lambda _: None,
                 monotonic=lambda: clock.now,
-            ),
+            raw_landscape_capture=True, landscape_input_is_content=True),
             sleep=clock.sleep,
         )
 
@@ -1692,7 +1693,7 @@ class WorldBossBattleScreenTests(unittest.TestCase):
                 clicks.append,
                 emit=lambda _: None,
                 monotonic=lambda: clock.now,
-            ),
+            raw_landscape_capture=True, landscape_input_is_content=True),
             sleep=clock.sleep,
         )
 
@@ -1760,7 +1761,7 @@ class WorldBossTransitionContractTests(unittest.TestCase):
     def _runner(machine: WorldBossStateMachine | None = None) -> WorldBossRunner:
         return WorldBossRunner(
             machine if machine is not None else WorldBossStateMachine(TEMPLATES),
-            Runtime(blank, lambda _: None, emit=lambda _: None),
+            Runtime(blank, lambda _: None, emit=lambda _: None, raw_landscape_capture=True, landscape_input_is_content=True),
             sleep=lambda _: None,
         )
 
@@ -1821,7 +1822,7 @@ def test_reported_cycles_uses_battles_done_when_cycles_stay_zero():
 
     runner = WorldBossRunner(
         WorldBossStateMachine(TEMPLATES),
-        Runtime(blank, lambda _: None, emit=lambda _: None),
+        Runtime(blank, lambda _: None, emit=lambda _: None, raw_landscape_capture=True, landscape_input_is_content=True),
         sleep=lambda _: None,
     )
     runner.battles_done = 2

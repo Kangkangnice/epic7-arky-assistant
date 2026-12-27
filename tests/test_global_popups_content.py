@@ -44,7 +44,9 @@ CAPTURES = (
 @pytest.mark.parametrize(("expected", "name", "positive_profiles"), CAPTURES)
 def test_original_pixels_preserve_popup_identity_and_close_match(profile, expected, name, positive_profiles, monkeypatch):
     screen = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
-    raw = frame_geometry.render_view(screen).copy()
+    raw = screen.copy() if screen.shape == (1080, 1920, 3) else frame_geometry.render_view(screen).copy()
+    if screen.shape == (1080, 1920, 3):
+        screen = legacy_frame_archive.embed_render_frame(screen)
 
     def forbid_canvas(*_args):
         pytest.fail("native popup matching must not construct a full reference canvas")
@@ -74,7 +76,8 @@ def test_original_pixels_preserve_popup_identity_and_close_match(profile, expect
 def test_original_pixels_cannot_accept_a_single_popup_anchor(profile, case, sample, removed):
     _, locate, load, folder, title_region, close_region = case
     _, name, _ = sample
-    raw = frame_geometry.render_view(read_rgb_fixture(FIXTURES / name, crop_to_reference=False)).copy()
+    frame = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
+    raw = frame.copy() if frame.shape == (1080, 1920, 3) else frame_geometry.render_view(frame).copy()
     rectangle = title_region if removed == "title" else close_region
     clipped = frame_geometry.clip_legacy_region_to_render(rectangle)
     assert clipped is not None
@@ -143,7 +146,9 @@ def test_popup_reader_rejects_crossing_legacy_region_without_synthesizing_paddin
 @pytest.mark.parametrize("name", ["knights_signin_popup.png", "knights_signin_popup_pc_live_20261108.png"])
 def test_raw_knights_signin_preserves_literal_ocr_fallback(profile, name, monkeypatch):
     screen = read_rgb_fixture(FIXTURES / "epic7_world_boss" / name, crop_to_reference=False)
-    raw = frame_geometry.render_view(screen).copy()
+    raw = screen.copy() if screen.shape == (1080, 1920, 3) else frame_geometry.render_view(screen).copy()
+    if screen.shape == (1080, 1920, 3):
+        screen = legacy_frame_archive.embed_render_frame(screen)
     templates = popups.load_knights_signin_templates(TEMPLATES / "navigation")
     # Disable only the primary template path; real OCR still has to read the
     # title and verify the position of the close candidate from actual pixels.

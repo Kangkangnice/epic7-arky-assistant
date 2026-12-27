@@ -44,7 +44,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "world_boss"
 
-REFERENCE_WIDTH, REFERENCE_HEIGHT = 1982, 1132
+REFERENCE_WIDTH, REFERENCE_HEIGHT = 1920, 1080
 
 # 能落脚的画面 -> （中文页面名, 要拨过去的状态）。
 RESUMABLE_FIXTURES: dict[str, tuple[str, WorldBossState]] = {
@@ -122,29 +122,24 @@ ALL_FIXTURES = tuple(RESUMABLE_FIXTURES) + KNIGHTS_HOME_FIXTURES + REFUSED_FIXTU
 
 
 def _screen(group: str, name: str) -> np.ndarray:
-    """夹具读成 RGB，并裁到基准尺寸。
-
-    - **RGB**：模板是 ``load_template`` 解出来的 RGB，色序必须一致。
-    - **裁到基准**：宽高比必须与 1982×1132 一致，否则匹配层直接抛
-      「画面宽高比与模板基准不一致」。本路线的 18 张夹具本来就都是基准尺寸，
-      这里统一裁只是不给自己留坑。
-    """
+    """Load original game RGB; other modules may still supply canonical archive fixtures."""
+    from auto_game_unified.core import frame_geometry
     bgr = cv2.imread(str(FIXTURES / group / f"{name}.png"), cv2.IMREAD_COLOR)
     assert bgr is not None, f"夹具不存在：{group}/{name}.png"
-    bgr = bgr[:REFERENCE_HEIGHT, :REFERENCE_WIDTH]
-    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    return rgb if rgb.shape == (1080, 1920, 3) else frame_geometry.render_view(rgb[:1132, :1982])
 
 
 def _wb(name: str) -> np.ndarray:
     return _screen("epic7_world_boss", name)
 
 
-def _machine(backend: str = "emulator", *, content_pixels: bool = False) -> WorldBossStateMachine:
+def _machine(backend: str = "emulator") -> WorldBossStateMachine:
     """按后端取状态机：``pc`` 会优先读 ``pc/`` 下的覆盖图。"""
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
     root = resolve_template_dir(TEMPLATES.parent, backend)
-    return WorldBossStateMachine(root / "world_boss", content_pixels=content_pixels)
+    return WorldBossStateMachine(root / "world_boss")
 
 
 def _machine_for(name: str) -> WorldBossStateMachine:
@@ -271,24 +266,13 @@ def test_both_result_branches_click_the_same_button():
     那时候必须换判据（而不是继续猜）。
     """
 
-    from auto_game_unified.core import frame_geometry
-
     assert CLICK_POINTS["open-level-reward"] == CLICK_POINTS["confirm-result"]
-
-    for content_pixels in (False, True):
-        machine = _machine(content_pixels=content_pixels)
-        level_reward_opened = _wb("level_reward_opened_pc_live_20261205")
-        battle_result = _wb("battle_result")
-        if content_pixels:
-            level_reward_opened = frame_geometry.render_view(level_reward_opened)
-            battle_result = frame_geometry.render_view(battle_result)
-        assert machine.next_action(level_reward_opened).name == "confirm-level-reward"
-        action = machine.next_action(battle_result)
-
-        assert action is not None
-        assert action.name == "confirm-result"
-        point = action.point if content_pixels else frame_geometry.to_render_point(action.point)
-        assert point == CLICK_POINTS["open-level-reward"]
+    machine = _machine()
+    assert machine.next_action(_wb("level_reward_opened_pc_live_20261205")).name == "confirm-level-reward"
+    action = machine.next_action(_wb("battle_result"))
+    assert action is not None and action.name == "confirm-result"
+    assert action.point == CLICK_POINTS["open-level-reward"]
+    assert action.content_pixels
 
 
 # ---- 3. 判据与运行期同源 ----

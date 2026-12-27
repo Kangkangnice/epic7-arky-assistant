@@ -100,8 +100,9 @@ def shop_fixture(name: str):
 
 
 def world_boss_fixture(name: str):
+    from auto_game_unified.tests.legacy_frame_archive import embed_render_frame
     path = ROOT / "tests" / "fixtures" / "epic7_world_boss" / f"{name}.png"
-    return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    return embed_render_frame(cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB))
 
 
 class NavigationTests(unittest.TestCase):
@@ -4072,7 +4073,7 @@ def test_original_lobby_guard_distinguishes_competing_pages(backend, directory, 
         crop_to_reference=False,
     )
     if archived.shape == (1132, 1982, 3):
-        render = frame_geometry.render_view(archived)
+        render = archived if archived.shape == (1080, 1920, 3) else frame_geometry.render_view(archived)
     else:
         render = archived.copy()
         frame_geometry.require_render_frame(render)

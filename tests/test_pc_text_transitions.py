@@ -86,7 +86,7 @@ def test_world_boss_changes_from_opening_chests_to_confirming_opened_rewards():
         before = frame("epic7_world_boss", "level_reward_pc_live_20261203")
         opened = frame("epic7_world_boss", "level_reward_opened_pc_live_20261205")
         disabled = before.copy()
-        button = disabled[941:1058, 800:1120]
+        button = disabled[889:1006, 800:1120]
         button[:] = cv2.cvtColor(cv2.cvtColor(button, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
         assert machine.next_action(disabled) is None
         assert machine.next_action(before).name == "open-all-chests"
@@ -94,8 +94,8 @@ def test_world_boss_changes_from_opening_chests_to_confirming_opened_rewards():
         assert machine.observe_page(opened) is WorldBossState.LEVEL_REWARD
         action = machine.next_action(opened)
         assert action.name == "confirm-level-reward"
-        assert 910 < action.point[0] < 1010 and 970 < action.point[1] < 1020
-        opened[940:1050, 755:1158] = 0
+        assert 910 < action.point[0] < 1010 and 918 < action.point[1] < 968
+        opened[888:998, 755:1158] = 0
         assert machine.next_action(opened) is None
 
 

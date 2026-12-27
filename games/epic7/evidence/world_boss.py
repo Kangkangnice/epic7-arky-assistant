@@ -2,7 +2,7 @@
 
 本模块只放资源、区域、阈值和页面判据；业务决策在 ``games/epic7/world_boss.py``。
 
-## 页面互斥标定（185 张1982×1132夹具）
+## 页面互斥证据
 
 六个基础锚点的正例与跨路线最高反例：
 
@@ -62,8 +62,8 @@ from auto_game_unified.core.visual_evidence import VisualKind
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 
-REFERENCE_SIZE = (1982, 1132)
-KNIGHTS_ENTRY_REGION = (380, 620, 180, 140)
+REFERENCE_SIZE = (1920, 1080)
+KNIGHTS_ENTRY_REGION = (380, 568, 180, 140)
 KNIGHTS_ENTRY_THRESHOLD = 0.85
 SELECT_TEAM_TEXT = "选择队伍"
 
@@ -78,31 +78,31 @@ DEFAULT_THRESHOLD = 0.80
 
 REGIONS = {
     # 骑士团主页 / 世界首领战主页的标题栏同处左上角。
-    "knights_title": (0, 30, 500, 180),
-    "worldboss_title": (0, 30, 500, 180),
+    "knights_title": (0, 0, 500, 158),
+    "worldboss_title": (0, 0, 500, 158),
     # 右下角「选择队伍」按钮。窗口要容得下 303x37 的模板滑动，
     # 又不能让搜索范围爬回队伍页的「组成战斗队伍」（中心 1631）那一带。
-    "select_team_button": (1450, 990, 532, 130),
+    "select_team_button": (1450, 938, 470, 130),
     # 同一个右下角按钮的第二种长相：次数用完/未开放时显示「管理辅助队伍」。
     # 沿用 select_team_button 的搜索区，真帧得分 1.0000，其他本路线夹具 ≤0.5253。
-    "manage_support_team": (1450, 990, 532, 130),
+    "manage_support_team": (1450, 938, 470, 130),
     # 「选择辅助队伍」页面标题，在标题栏下面一条。
-    "team_select_title": (0, 140, 520, 140),
+    "team_select_title": (0, 88, 520, 140),
     # 配置队伍页左下角「自动配置」按钮。**注意**：体力弹窗是盖在这一页上的对话框，
     # 弹窗出现时本锚点仍有 0.9995（模板匹配对压暗不敏感），所以这一页必须
     # ``forbidden=("stamina_popup",)`` 才能与弹窗分开（见 _PAGES）。
-    "team_config_auto": (100, 1000, 300, 110),
+    "team_config_auto": (100, 948, 300, 110),
     # 「战斗级别奖励」弹窗标题（弹窗本体在画面中上部）。
-    "level_reward_title": (600, 120, 800, 160),
+    "level_reward_title": (600, 68, 800, 160),
     # 结算页右上角「战斗结果」，避开右下角的确认按钮（跨路线共用，不可独占）。
     # 面板半透明、底色随战斗画面变（2026-12-10 A+ 帧仅 0.51~0.55），
     # ``_locate`` 会在原样/低通都不过阈时改用该区的前景白字确认身份。
-    "result_title": (1400, 50, 400, 110),
+    "result_title": (1400, 0, 400, 108),
     # 行动力不足弹窗（与 story 共用同一套模板，复用它的搜索区域）。
-    "stamina_popup": (400, 200, 1200, 700),
+    "stamina_popup": (400, 148, 1200, 700),
     # 「世界首领辅助队伍奖励」弹窗标题，用来把压暗的主页叠层排除在 home 之外。
     # 区域与阈值沿用 global_popups 中该弹窗的双锚点判据（标题那一条）。
-    "support_reward_popup": (700, 262, 520, 80),
+    "support_reward_popup": (700, 210, 520, 80),
 }
 
 THRESHOLDS = {key: DEFAULT_THRESHOLD for key in REGIONS}

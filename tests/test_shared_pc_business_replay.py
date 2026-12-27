@@ -903,7 +903,7 @@ def test_world_boss_default_two_battles_receipt_and_closeout(
     _replay_world_boss(monkeypatch, tmp_path, backend)
 
 
-def _replay_world_boss(monkeypatch, tmp_path, backend, *, raw_landscape_capture=False):
+def _replay_world_boss(monkeypatch, tmp_path, backend, *, raw_landscape_capture=True):
     first_home = Stage(
         "world_boss_home_two_attempts",
         _frame("epic7_world_boss", "worldboss_home_2of2_live_20261127"),

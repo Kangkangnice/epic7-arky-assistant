@@ -553,7 +553,7 @@ def test_landscape_frame_still_goes_through_the_guard():
 
 
 def _world_boss_screen(name: str) -> np.ndarray:
-    return np.asarray(Image.open(WORLD_BOSS_FIXTURES / name).convert("RGB"))
+    return legacy_frame_archive.embed_render_frame(np.asarray(Image.open(WORLD_BOSS_FIXTURES / name).convert("RGB")))
 
 
 

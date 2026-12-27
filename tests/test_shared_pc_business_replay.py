@@ -1395,19 +1395,13 @@ def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_return
 ])
 def test_knights_donation_original_preserves_pc_receipts_and_stock_guard(fixture, expected):
     frame = _frame("epic7_knights_donation_pc", fixture)
-    content = frame_geometry.render_view(frame)
+    frame_geometry.require_render_frame(frame)
     spec = get_mode("knights_donation")
-    assert spec.build_content_machine is not None
     with matcher.matching_backend("pc"):
-        legacy = spec.build_machine(TEMPLATES, spec.default_state)
         native = spec.build_content_machine(TEMPLATES, spec.default_state)
-        assert legacy.observe_page(frame) == native.observe_page(content)
-        decision = native.next_action(content)
-        previous = legacy.next_action(frame)
-        assert previous is not None and (previous.name, previous.point) == expected
+        decision = native.next_action(frame)
         assert decision is not None and decision.content_pixels
         assert (decision.name, decision.point) == (expected[0], frame_geometry.to_render_point(expected[1]))
-        assert replace(decision, point=previous.point, content_pixels=False, reason=previous.reason) == previous
         if decision.name == "scroll-support":
             from unittest.mock import Mock
             from auto_game_unified.games.epic7.knights_donation import KnightsDonationRunner

@@ -4065,7 +4065,11 @@ def test_original_lobby_guard_distinguishes_competing_pages(backend, directory, 
         Path(__file__).parent / "fixtures" / directory / (name + ".png"),
         crop_to_reference=False,
     )
-    render = frame_geometry.render_view(archived[:1132, :1982])
+    if archived.shape == (1132, 1982, 3):
+        render = frame_geometry.render_view(archived)
+    else:
+        render = archived.copy()
+        frame_geometry.require_render_frame(render)
 
     def forbid(*_):
         pytest.fail("original navigation veto must not create an old canvas or issue input")
@@ -4075,7 +4079,10 @@ def test_original_lobby_guard_distinguishes_competing_pages(backend, directory, 
         build_navigation_templates(TEMPLATES), Runtime(lambda: None, forbid, emit=lambda _: None),
     )
     with matcher.matching_backend(backend):
-        baseline = nav.observe(archived[:1132, :1982])
+        baseline = (
+            nav.observe(archived) if archived.shape == (1132, 1982, 3)
+            else nav._observe_page(archived, content_render=archived)
+        )
         if name == "worldboss_home_pc_live_20261103":
             assert nav._locate(render, "lobby_worldboss_select_team", content_render=render) is None
         original = nav.observe_navigation_blocker_content(render)

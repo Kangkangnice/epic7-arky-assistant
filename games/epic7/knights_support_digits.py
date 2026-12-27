@@ -23,8 +23,8 @@ from auto_game_unified.core.matcher import best_match, load_template
 from auto_game_unified.core.recognition_trace import record_observation
 from auto_game_unified.games.epic7.shared_text import _read_region
 
-# 与 matcher 同口径的基准画布（所有区域常量都按这个口径量）。
-REFERENCE_SIZE = (1982, 1132)
+# 与 matcher 同口径的原图画布（所有区域常量都按这个口径量）。
+REFERENCE_SIZE = (1920, 1080)
 
 # 「持有：N」文字带：**相对按钮匹配中心**的偏移。
 # 实测（基准口径）：字形顶边在 中心-101、高 21~24 ⇒ 占 中心-101 .. 中心-79。

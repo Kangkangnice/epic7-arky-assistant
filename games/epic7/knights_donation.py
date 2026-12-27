@@ -179,10 +179,10 @@ def request_button_relative_v(
 # 满额整串模板供回归使用；主流程以 `read_support_limit_used` 的已用点数判定。
 # 模板正例：`runtime_diagnostics/epic7_knights_donation/20260925_213803_468044_knights_support-one_stuck.png`。
 # 字形裁框标定：画布 x 1244..1350、y 199..221。
-SUPPORT_LIMIT_BOX = (1242, 197, 110, 27)
+SUPPORT_LIMIT_BOX = (1242, 145, 110, 27)
 # 搜索区：套住右上角那一整行、不越到别的区域（左侧的进度图标留在框外，
 # 图标在不同帧里会变颜色，把它包进来只会平白多一个变量）。
-SUPPORT_LIMIT_REGION = (1150, 175, 280, 70)
+SUPPORT_LIMIT_REGION = (1150, 123, 280, 70)
 #
 # 阈值 0.90 由**全库实测**定（``runtime_logs/_kd_limit_build_assets.py``，
 # 257 张基准尺寸夹具）：
@@ -353,9 +353,7 @@ class KnightsDonationStateMachine:
         templates: KnightsDonationTemplates | Path,
         *,
         initial_state: KnightsDonationState = KnightsDonationState.RESOURCE_SUPPORT,
-        content_pixels: bool = False,
     ) -> None:
-        self._content_pixels = content_pixels
         self.templates = (
             build_knights_donation_templates(templates)
             if is_template_root(templates)
@@ -408,13 +406,8 @@ class KnightsDonationStateMachine:
     def _visual_region(
         self, screen: np.ndarray, region: tuple[int, int, int, int],
     ) -> tuple[tuple[int, int, int, int], tuple[int, int]]:
-        if not self._content_pixels:
-            return region, REFERENCE_SIZE
         frame_geometry.require_render_frame(screen)
-        content = frame_geometry.clip_legacy_region_to_render(region)
-        if content is None or content[2:] != region[2:]:
-            raise UnrecognizedScreen("骑士团捐赠识别区超出原图")
-        return content, frame_geometry.RENDER_SIZE
+        return region, frame_geometry.RENDER_SIZE
 
     def _exact_text(
         self, screen: np.ndarray, region: tuple[int, int, int, int], literal: str,
@@ -511,7 +504,7 @@ class KnightsDonationStateMachine:
         return KnightsDonationAction(
             name=name,
             point=point,
-            content_pixels=self._content_pixels,
+            content_pixels=True,
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
@@ -639,14 +632,8 @@ class KnightsDonationStateMachine:
         保持既有真实亮态、灰态和淡入比例门槛。
         """
         region = self.templates.evidence.atom("request_support_button").region
-        if self._content_pixels:
-            box, size = self._visual_region(screen, region)
-            ratio = relative_value_ratio(screen, box, size, percentile=99.9)
-            # Match the reference threshold denominator without allocating blank margins.
-            if ratio is not None:
-                ratio *= (REFERENCE_SIZE[0] * REFERENCE_SIZE[1]) / (size[0] * size[1])
-        else:
-            ratio = request_button_relative_v(screen, region)
+        box, size = self._visual_region(screen, region)
+        ratio = relative_value_ratio(screen, box, size, percentile=99.9)
         if ratio is None:
             raise UnrecognizedScreen("骑士团请求支援亮度未知，不能判可点或已请求")
         return ratio >= REQUEST_BUTTON_ALIVE_RATIO
@@ -708,11 +695,8 @@ class KnightsDonationStateMachine:
             # 真滑动过的行已经不在原来的 y 上，继续按 y 挑只会把同一笔再提交一次。
             return None
         # 待确认事务结算后读取 N/200；超过 170 或无法读取均结束支援环节。
-        if self._content_pixels:
-            box, size = self._visual_region(screen, SUPPORT_LIMIT_REGION)
-            used = read_support_limit_used(screen, region=box, reference_size=size)
-        else:
-            used = read_support_limit_used(screen)
+        box, size = self._visual_region(screen, SUPPORT_LIMIT_REGION)
+        used = read_support_limit_used(screen, region=box, reference_size=size)
         if self.support_closed or used is None or used > SUPPORT_LIMIT_STOP_AT:
             if used is None:
                 evidence = (
@@ -814,12 +798,10 @@ class KnightsDonationStateMachine:
         """双端共用 OCR 读取同行持有量与需求。
         无法读取的字段为 None；digit_glyphs 仅供回归。
         """
-        if self._content_pixels:
-            frame_geometry.require_render_frame(screen)
-            if not frame_geometry.is_content_point(button_center):
-                return RowNumbers(None, None)
-            return read_row_numbers_ocr(screen, button_center, reference_size=frame_geometry.RENDER_SIZE)
-        return read_row_numbers_ocr(screen, button_center, reference_size=REFERENCE_SIZE)
+        frame_geometry.require_render_frame(screen)
+        if not frame_geometry.is_content_point(button_center):
+            return RowNumbers(None, None)
+        return read_row_numbers_ocr(screen, button_center, reference_size=frame_geometry.RENDER_SIZE)
 
     @staticmethod
     def _skipped_note(short_rows: list[str]) -> str:
@@ -903,11 +885,8 @@ class KnightsDonationStateMachine:
         )
 
     def _at_weekly_tasks(self, screen: np.ndarray):
-        if self._content_pixels:
-            box, size = self._visual_region(screen, DOT_ZONES["milestone"])
-            dot = find_dot(screen, "milestone", reference_size=size, region=box)
-        else:
-            dot = find_dot(screen, "milestone", reference_size=self._REFERENCE_SIZE)
+        box, size = self._visual_region(screen, DOT_ZONES["milestone"])
+        dot = find_dot(screen, "milestone", reference_size=size, region=box)
         if dot is not None:
             point = milestone_claim_point(dot)
             return self._action(
@@ -931,7 +910,7 @@ class KnightsDonationStateMachine:
 
     def original_closeout_page(self, screen: np.ndarray) -> str | None:
         if (
-            self._content_pixels and self.completed_cycles
+            self.completed_cycles
             and self.observe_page(screen) is KnightsDonationState.WEEKLY_TASKS
         ):
             return state_label(KnightsDonationState.WEEKLY_TASKS)
@@ -1100,8 +1079,8 @@ class KnightsDonationRunner(ModeRunnerBase):
         if action.name != "scroll-support":
             return
         self.runtime.swipe(
-            frame_geometry.point_for_capture(SUPPORT_SWIPE_START, content_pixels=action.content_pixels),
-            frame_geometry.point_for_capture(SUPPORT_SWIPE_END, content_pixels=action.content_pixels),
+            SUPPORT_SWIPE_START,
+            SUPPORT_SWIPE_END,
             SUPPORT_SWIPE_DURATION_MS,
             "knights-support-scroll",
             **coordinate_kwargs(action),

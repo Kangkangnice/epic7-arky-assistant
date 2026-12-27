@@ -65,10 +65,15 @@ def _screen(group: str, name: str) -> np.ndarray:
 
     - **RGB**：模板是 ``load_template`` 解出来的 RGB，色序必须一致。
     """
+    from auto_game_unified.core import frame_geometry
     bgr = cv2.imread(str(FIXTURES / group / f"{name}.png"), cv2.IMREAD_COLOR)
     assert bgr is not None, f"夹具不存在：{group}/{name}.png"
-    bgr = bgr[:REFERENCE_HEIGHT, :REFERENCE_WIDTH]
-    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    if rgb.shape[:2] == (REFERENCE_HEIGHT, REFERENCE_WIDTH):
+        content = frame_geometry.canonical_render_view(rgb)
+        rgb = content if content is not None else frame_geometry.render_view(rgb)
+    frame_geometry.require_render_frame(rgb)
+    return rgb
 
 
 def _knights(name: str) -> np.ndarray:

@@ -138,17 +138,6 @@ class _Input(ctypes.Structure):
     _fields_ = [("type", wintypes.DWORD), ("data", _InputUnion)]
 
 
-def _shell_fullscreen_running() -> bool:
-    if platform.system() != "Windows":
-        return False
-    state = ctypes.c_int(0)
-    try:
-        hr = ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
-    except (AttributeError, OSError):
-        return False
-    return hr == 0 and state.value in (2, 3, 4)
-
-
 def _is_process_elevated(pid: int) -> bool:
     kernel32 = ctypes.windll.kernel32
     advapi32 = ctypes.windll.advapi32
@@ -536,8 +525,6 @@ class Epic7PcWindow:
 
     def can_restore_fitted_window(self) -> bool:
         """Whether this desktop session holds a fitted borderless window to restore."""
-        if _shell_fullscreen_running():
-            return False
         session = current_session()
         if session is None or not session.owns_window:
             return False
@@ -551,10 +538,6 @@ class Epic7PcWindow:
 
     def restore_desktop_window(self) -> None:
         """Revoke access and restore only the original, still-marked game window."""
-        if _shell_fullscreen_running():
-            raise RuntimeError(
-                "PC 游戏处于游戏内全屏模式，未恢复窗口边框：请在游戏设置 → 分辨率 → 将「全屏」设为关后重试"
-            )
         session = current_session()
         if session is None or not session.owns_window:
             return
@@ -661,11 +644,6 @@ class Epic7PcWindow:
 
     def _check_display_mode(self, hwnd) -> WindowRect | None:
         """Return a verified managed client, never accept an external fullscreen window."""
-        if _shell_fullscreen_running():
-            raise RuntimeError(
-                "PC 游戏处于游戏内全屏模式：请在游戏设置 → 分辨率 → 将「全屏」设为关"
-                "（或按 Alt+Enter 切换）后重新检测环境"
-            )
         session = current_session()
         record = session.read() if session is not None else None
         pinned = self._assert_task_binding(hwnd)

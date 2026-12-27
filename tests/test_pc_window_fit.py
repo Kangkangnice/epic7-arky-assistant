@@ -176,14 +176,29 @@ def managed_window(request, tmp_path, monkeypatch):
             configure_desktop_session(None)
 
 
-def test_managed_fit_preflight_recheck_and_restoration(managed_window):
+@pytest.mark.parametrize("notification_state", [2, 3, 4])
+def test_managed_fit_preflight_recheck_and_restoration(managed_window, monkeypatch, notification_state):
+    import ctypes
+    from unittest.mock import Mock
+
     from auto_game_unified.desktop.preflight import run_preflight
 
     game, session, window = managed_window
+    notification = 5
+
+    def query_state(ref):
+        ctypes.cast(ref, ctypes.POINTER(ctypes.c_int)).contents.value = notification
+        return 0
+
+    shell_query = Mock(side_effect=query_state)
+    monkeypatch.setattr(ctypes.windll.shell32, "SHQueryUserNotificationState", shell_query)
     report = run_preflight(window_backend="pc", pc_window_factory=lambda: game, platform_name="Windows")
     assert report.can_start, report.message
     record = session.read()
     assert record.phase == "ready"
+    # Windows may change its notification state after a successful detection.
+    notification = notification_state
+    assert game.can_restore_fitted_window()
     assert game.ensure_render_size().after == _DISPLAY
     assert session.read() == record
     game.click_content((1919, 1079))
@@ -197,6 +212,7 @@ def test_managed_fit_preflight_recheck_and_restoration(managed_window):
     assert window.marker is None
     game.restore_desktop_window()
     game._user32.SetWindowPlacement.assert_called_once()
+    shell_query.assert_not_called()
 
 
 def test_unverified_window_class_is_not_converted(managed_window):

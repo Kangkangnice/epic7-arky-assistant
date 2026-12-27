@@ -472,3 +472,18 @@ def test_overseas_arena_state_text_selects_actual_consumers(old, new):
     result = source("core/matcher.py", old, new)
     assert {"matcher", "vision_session", "vision_backend_scope", "navigation", "arena_evidence", "epic7_arena"} <= result.tests
     assert not result.unknown and not result.full
+
+
+@pytest.mark.parametrize("path", [
+    ".github/workflows/cnb-release-mirror.yml",
+    "tools/cnb_mirror_release.mjs",
+    "tools/tests/cnb_mirror_release.test.mjs",
+])
+def test_cnb_release_mirror_selects_executable_node_regression(path):
+    result = scope.select([path])
+    assert {"cnb_release_mirror", "cloud_scope"} <= result.tests
+    assert not result.unknown and not result.full
+    assert ci.decision(result, "submit") == "targeted"
+    picked, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert "test_cnb_release_mirror.py" in picked
+    assert not warnings

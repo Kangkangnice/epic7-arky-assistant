@@ -33,6 +33,6 @@ CNB 免费对象存储配额为顶级组织共享的 100 GiB；当前定价未�
 
 ## 验证
 
-运行 `node tools/tests/cnb_mirror_release.test.mjs`，只用 Mock 输入，不实际访问网络或读取令牌。官方 OpenAPI / CDN 实际响应、网络异常和配额状态仍需在首次受控的正式试传确认；未知 CDN host/响应字段保守失败，不放宽安全校验。
+运行 `node tools/tests/cnb_mirror_release.test.mjs`（Node.js 20 或更新版），只用 Mock 输入，不实际访问网络或读取令牌。Python 定向门禁 `tests/test_cnb_release_mirror.py` 会实际调用同一 Node 测试；缺少 Node 时该测试失败，不跳过。官方 OpenAPI / CDN 实际响应、网络异常和配额状态仍需在首次受控的正式试传确认；未知 CDN host/响应字段保守失败，不放宽安全校验。
 
 参考 [CNB 附件插件](https://cnb.cool/cnb/plugins/cnbcool/attachments)、[一条龙](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/blob/main/tools/ci/sync_github_release_to_cnb.py)、[NekoFin](https://github.com/lonzzi/nekofin/blob/main/.github/scripts/cnb-release.cjs)。

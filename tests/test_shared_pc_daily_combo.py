@@ -14,7 +14,6 @@ import pytest
 from auto_game_unified import main
 from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, matcher
-from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
 from auto_game_unified.tests.test_achievement import category_frame, load
 from auto_game_unified.tests.test_epic7_side_story_countdown import (
@@ -45,7 +44,7 @@ def test_daily_original_assembly(monkeypatch, backend):
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
     ("raw", "bad_probe", "reminder"),
-    [(False, False, "on"), (True, False, "off"), (True, True, "off")],
+    [(None, False, "on"), (True, False, "off"), (True, True, "off")],
     ids=["current", "original-only", "original-probe-rejects-legacy"],
 )
 def test_real_daily_combo_waits_for_lobby_before_next_route(
@@ -81,13 +80,13 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         # 分类切换必须有对应的真实高亮，底图来自同一份灰页。
         greys = [category_frame(grey, index) for index in range(4)]
         achievement_steps = [
-            (achievement_lobby, (1795, 55, 1985, 165)),
-            (achievement_menu, (1395, 750, 1485, 850)),
-            (page, (1696, 1041, 1720, 1065)),
-            (reward, (959, 893, 983, 917)),
-            (greys[0], (83, 332, 99, 348)),
-            (greys[1], (83, 452, 99, 468)),
-            (greys[2], (83, 572, 99, 588)),
+            (achievement_lobby, (1795, 3, 1919, 113)),
+            (achievement_menu, (1395, 698, 1485, 798)),
+            (page, (1696, 989, 1720, 1013)),
+            (reward, (959, 841, 983, 865)),
+            (greys[0], (83, 280, 99, 296)),
+            (greys[1], (83, 400, 99, 416)),
+            (greys[2], (83, 520, 99, 536)),
             (greys[3], None),
         ]
         achievement_action_count = len(achievement_steps) - 1
@@ -103,14 +102,14 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         lobby = navigation_fixture("lobby")
         quick_menu = navigation_fixture("quick_menu_over_lobby")
         sanctuary_stages = [
-            (lobby, "进入圣域", (55, 285, 125, 395)),
-            (frame("epic7_sanctuary", "home"), "open-forest", (1700, 250, 1900, 390)),
-            (frame("epic7_sanctuary", "forest_two_claimable_00"), "claim-row", (1480, 400, 1660, 490)),
-            (frame("epic7_sanctuary", "popup_penguin"), "dismiss-claim", (900, 790, 1030, 900)),
-            (frame("epic7_sanctuary", "forest_after_penguin"), "claim-row", (1480, 575, 1660, 665)),
-            (frame("epic7_sanctuary", "popup_spring"), "dismiss-claim", (900, 790, 1030, 900)),
-            (frame("epic7_sanctuary", "forest_all_done"), "open-quick-menu", (1780, 35, 1930, 165)),
-            (quick_menu, "go-tavern", (1580, 850, 1830, 1070)),
+            (lobby, "进入圣域", (55, 233, 125, 343)),
+            (frame("epic7_sanctuary", "home"), "open-forest", (1700, 198, 1900, 338)),
+            (frame("epic7_sanctuary", "forest_two_claimable_00"), "claim-row", (1480, 348, 1660, 438)),
+            (frame("epic7_sanctuary", "popup_penguin"), "dismiss-claim", (900, 738, 1030, 848)),
+            (frame("epic7_sanctuary", "forest_after_penguin"), "claim-row", (1480, 523, 1660, 613)),
+            (frame("epic7_sanctuary", "popup_spring"), "dismiss-claim", (900, 738, 1030, 848)),
+            (frame("epic7_sanctuary", "forest_all_done"), "open-quick-menu", (1780, 0, 1919, 113)),
+            (quick_menu, "go-tavern", (1580, 798, 1830, 1018)),
             (lobby, None, None),
         ]
 
@@ -123,9 +122,9 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         stage_index = 0
         target = minutes_page()
         countdown_stages = [
-            (lobby, "进入支线故事", (1700, 350, 1910, 550)),
-            (story_hub_page(), "open_sub_story_list", (1600, 280, 1820, 460)),
-            (list_page(), "enter_normal_sub_story", (1750, 680, 1910, 850)),
+            (lobby, "进入支线故事", (1700, 298, 1910, 498)),
+            (story_hub_page(), "open_sub_story_list", (1600, 228, 1820, 408)),
+            (list_page(), "enter_normal_sub_story", (1750, 628, 1910, 798)),
             (target, None, None),
             (lobby, None, None),
         ]
@@ -211,66 +210,48 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
 
     build_achievement()
     factories: list[str] = []
-    if raw is not False:
-        window = Mock()
+    window = Mock()
 
-        def device_capture():
-            screen = capture()
-            if bad_probe and factories[-1] == "daily_probe":
-                return screen
-            return frame_geometry.render_view(screen)
+    def device_capture():
+        screen = capture()
+        if bad_probe and factories[-1] == "daily_probe":
+            return screen
+        return screen if screen.shape == (1080, 1920, 3) else frame_geometry.render_view(screen)
 
-        window.capture_content.side_effect = device_capture
-        window.capture.side_effect = AssertionError("round requested a padded device capture")
+    window.capture_content.side_effect = device_capture
+    window.capture.side_effect = AssertionError("round requested a padded device capture")
 
-        def physical_click(point):
-            reference = frame_geometry.to_legacy_point(point)
-            assert reference is not None
-            click(reference)
+    window.click_content.side_effect = click
+    window.swipe_content.side_effect = lambda *args: pytest.fail(f"非预期滑动：{args}")
+    window.back.side_effect = back
+    monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
+    monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main, "_make_stop_requested", lambda *_: None)
+    real_factory = main._build_runtime
 
-        window.click_content.side_effect = physical_click
-        window.swipe_content.side_effect = lambda *args: pytest.fail(f"非预期滑动：{args}")
-        window.back.side_effect = back
-        monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
-        monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
-        monkeypatch.setattr(main, "_make_stop_requested", lambda *_: None)
-        real_factory = main._build_runtime
-
-        def build_runtime(mode, *args, **kwargs):
-            if raw is True:
-                assert kwargs.get("raw_landscape_capture") is True, mode
-            factories.append(mode)
-            runtime = real_factory(mode, *args, **kwargs)
-            monkeypatch.setattr(runtime, "_emit", logs.append)
-            monkeypatch.setattr(runtime, "_monotonic", clock)
-            monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
-            real_capture = runtime.capture
-
-            def read():
-                screen = real_capture()
-                frame_geometry.require_render_frame(screen)
-                return screen
-
-            monkeypatch.setattr(runtime, "capture", read)
-            return runtime
-
-        def forbid_full_canvas(*_args):
-            pytest.fail("组合路线恢复了完整旧画布")
-
-        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_full_canvas)
-        monkeypatch.setattr(main, "_build_runtime", build_runtime)
-    else:
-        runtime = Runtime(
-            capture=capture,
-            click=click,
-            back=back,
-            swipe=lambda *args: pytest.fail(f"非预期滑动：{args}"),
-            emit=logs.append,
-            monotonic=clock,
-            diagnostic_dir=tmp_path,
-        )
+    def build_runtime(mode, *args, **kwargs):
+        if raw is True:
+            assert kwargs.get("raw_landscape_capture") is True, mode
+        factories.append(mode)
+        runtime = real_factory(mode, *args, **kwargs)
+        monkeypatch.setattr(runtime, "_emit", logs.append)
+        monkeypatch.setattr(runtime, "_monotonic", clock)
         monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
-        monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
+        real_capture = runtime.capture
+
+        def read():
+            screen = real_capture()
+            frame_geometry.require_render_frame(screen)
+            return screen
+
+        monkeypatch.setattr(runtime, "capture", read)
+        return runtime
+
+    def forbid_full_canvas(*_args):
+        pytest.fail("组合路线恢复了完整旧画布")
+
+    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_full_canvas)
+    monkeypatch.setattr(main, "_build_runtime", build_runtime)
     register_source = matcher.register_template_source
 
     def track_read(image, filename):
@@ -308,12 +289,11 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
     assert "奖励种类和数量未读取" not in output
     assert "成就领取决策" not in output
     assert "照料未见可用态" not in output
-    if raw is not False:
-        expected_factories = ["achievement", "daily_probe", "sanctuary"]
-        if reminder == "on":
-            expected_factories.extend(["daily_probe", "side_story"])
-        assert factories == expected_factories, output
-        window.capture.assert_not_called()
+    expected_factories = ["achievement", "daily_probe", "sanctuary"]
+    if reminder == "on":
+        expected_factories.extend(["daily_probe", "side_story"])
+    assert factories == expected_factories, output
+    window.capture.assert_not_called()
     if reminder == "off":
         assert "支线倒计时提醒已关闭" in output
         assert countdown_inputs == 0
@@ -321,7 +301,7 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
     else:
         assert "支线刷新倒计时：剩余 11 天 51 分" in output
         assert countdown_inputs == 3
-        assert countdown_points == [(1808, 439), (1712, 367), (1842, 767)]
+        assert countdown_points == [(1808, 387), (1712, 315), (1842, 715)]
         assert "back" in actions
     assert sum("发起点击 动作=claim-all " in line for line in logs) == 1
     # 成就段：先领一次、关一次奖励，再 3 次 switch-class 落在 3 个不同分类图标上，

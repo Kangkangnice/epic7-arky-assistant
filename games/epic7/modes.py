@@ -487,14 +487,13 @@ def _build_sanctuary(
 
 
 def _build_achievement(
-    template_root: Path, state: str, *, content_pixels: bool = False,
+    template_root: Path, state: str,
 ) -> AchievementStateMachine:
     # 与圣域反过来：成就的模板根是 templates/achievement，但 story 的跳过图在
     # templates/story/，所以工厂吃**总根**，由 build_achievement_templates 自己拼。
     return AchievementStateMachine(
         build_achievement_templates(template_root),
         initial_state=AchievementState(state),
-        content_pixels=content_pixels,
     )
 
 
@@ -1545,7 +1544,7 @@ MODE_SPECS = {
             if state is not AchievementState.DONE
         ),
         build_machine=_build_achievement,
-        build_content_machine=partial(_build_achievement, content_pixels=True),
+        build_content_machine=_build_achievement,
         runner_type=AchievementRunner,
         # 一天领一遍就够，领完当天不会再长出来 ⇒ 不给用户选次数。
         cycles_editable=False,

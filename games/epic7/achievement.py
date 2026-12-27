@@ -26,8 +26,6 @@ from auto_game_unified.core.recognition_trace import trace_content_search
 from auto_game_unified.games.epic7.evidence.achievement import (
     CLASS_COUNT,
     CLASS_ICON_POINTS,
-    CONTENT_CLASS_POINTS,
-    CONTENT_REGIONS,
     CLAIM_ALL_GREEN_MIN,
     REGIONS,
     SHARED_TEXT_ANCHORS,
@@ -49,7 +47,7 @@ from auto_game_unified.games.epic7.story import (
 from auto_game_unified.games.epic7.template_paths import is_pc
 from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 
-REFERENCE_SIZE = frame_geometry.REFERENCE_SIZE
+REFERENCE_SIZE = frame_geometry.RENDER_SIZE
 
 
 class AchievementState(Enum):
@@ -121,11 +119,8 @@ class AchievementStateMachine:
         self,
         templates: AchievementTemplates,
         initial_state: AchievementState = AchievementState.PAGE,
-        *,
-        content_pixels: bool = False,
     ) -> None:
         self.templates = templates
-        self.content_pixels = content_pixels
         self.state = initial_state
         # 业务进度：只在「4 个分类全都没有角标」那一刻 +1，且只加一次
         # （主循环每帧都会再问一次 next_action，不加锁会重复计数）。
@@ -155,19 +150,18 @@ class AchievementStateMachine:
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
         atom = self.templates.evidence.atom(name)
         template = getattr(self.templates, name)
-        if self.content_pixels:
-            region = frame_geometry.ContentSearchRegion(CONTENT_REGIONS[name])
-            with trace_content_search(screen, region) as local:
-                size = (local.shape[1], local.shape[0])
-                match = self._locate_window(local, name, template, atom.threshold, (0, 0, *size), size)
-            if match is None:
-                return None
-            x, y = region.rect[:2]
-            point = (x + match.center[0], y + match.center[1])
-            if not frame_geometry.is_content_point(point):
-                return None
-            return Match(point, match.score, match.scale)
-        return self._locate_window(screen, name, template, atom.threshold, atom.region, atom.reference_size)
+        region = frame_geometry.ContentSearchRegion(atom.region)
+        with trace_content_search(screen, region) as local:
+            size = (local.shape[1], local.shape[0])
+            match = self._locate_window(local, name, template, atom.threshold, (0, 0, *size), size)
+        if match is None:
+            return None
+        x, y = region.rect[:2]
+        point = (x + match.center[0], y + match.center[1])
+        if not frame_geometry.is_content_point(point):
+            return None
+        return Match(point, match.score, match.scale)
+
 
     @staticmethod
     def _locate_window(
@@ -188,9 +182,7 @@ class AchievementStateMachine:
     def _story_skip(self, screen: np.ndarray, *, confirm: bool) -> Match | None:
         reader = find_story_skip_confirm if confirm else find_story_skip_button
         template = self.templates.story_skip_confirm if confirm else self.templates.story_skip
-        if self.content_pixels:
-            return reader(screen, template, content_render=screen)
-        return reader(screen, template)
+        return reader(screen, template, content_render=screen)
 
     def observe_page(self, screen: np.ndarray) -> Optional[AchievementState]:
         """弹窗优先于整页 —— 半透明遮罩下整页元素照样能命中高分。"""
@@ -285,7 +277,7 @@ class AchievementStateMachine:
             return RouteAction(
                 "close-reward-popup",
                 match.center,
-                content_pixels=self.content_pixels,
+                content_pixels=True,
                 source_page="获得成就奖励",
                 target_pages=("成就页", "效果升级"),
                 reason="关掉成就奖励弹窗",
@@ -298,7 +290,7 @@ class AchievementStateMachine:
             return RouteAction(
                 "close-effect-popup",
                 match.center,
-                content_pixels=self.content_pixels,
+                content_pixels=True,
                 source_page="效果升级",
                 target_pages=("成就页", "剧情播放"),
                 reason="关掉效果升级弹窗",
@@ -311,7 +303,7 @@ class AchievementStateMachine:
             return RouteAction(
                 "skip-story",
                 match.center,
-                content_pixels=self.content_pixels,
+                content_pixels=True,
                 source_page="剧情播放",
                 target_pages=("跳过剧情确认", "效果升级"),
                 reason="跳过效果升级的剧情",
@@ -324,7 +316,7 @@ class AchievementStateMachine:
             return RouteAction(
                 "confirm-skip-story",
                 match.center,
-                content_pixels=self.content_pixels,
+                content_pixels=True,
                 source_page="跳过剧情确认",
                 target_pages=("效果升级", "成就页"),
                 reason="确认跳过剧情",
@@ -333,7 +325,7 @@ class AchievementStateMachine:
         return self._page_action(screen)
 
     def _page_action(self, screen: np.ndarray) -> Optional[RouteAction]:
-        selected = selected_class_index(screen, content_pixels=True) if self.content_pixels else selected_class_index(screen)
+        selected = selected_class_index(screen)
         if selected is None:
             return None
         pending = self._pending_switch
@@ -348,7 +340,7 @@ class AchievementStateMachine:
         self._visited.add(selected)
 
         # ① 领取优先（用户口径：先把所有红点领完，再看效果升级）
-        green = claim_all_green_ratio(screen, content_pixels=True) if self.content_pixels else claim_all_green_ratio(screen)
+        green = claim_all_green_ratio(screen)
         if green is None:
             raise UnrecognizedScreen("成就页「全部领取」颜色判据未知，不能跳过当前分类")
         if green >= CLAIM_ALL_GREEN_MIN or self.templates.shared_only:
@@ -360,7 +352,7 @@ class AchievementStateMachine:
                 return RouteAction(
                     "claim-all",
                     match.center,
-                    content_pixels=self.content_pixels,
+                    content_pixels=True,
                     source_page="成就页",
                     target_pages=("获得成就奖励", "成就页"),
                     in_page_evidence=f"全部领取可点（绿色占比 {green:.3f}）",
@@ -374,7 +366,7 @@ class AchievementStateMachine:
             return RouteAction(
                 "claim-effect-upgrade",
                 effect.center,
-                content_pixels=self.content_pixels,
+                content_pixels=True,
                 source_page="成就页",
                 target_pages=("剧情播放", "效果升级", "成就页"),
                 in_page_evidence=f"持续效果上升可点（{effect.score:.3f}）",
@@ -391,12 +383,12 @@ class AchievementStateMachine:
             return None
 
         # 切换至另一个未访问分类；重复点击当前分类不能提供切换证据。
-        dots = class_dots(screen, content_pixels=True) if self.content_pixels else class_dots(screen)
+        dots = class_dots(screen)
         index = self._pick_class(dots)
         action = RouteAction(
             "switch-class",
-            (CONTENT_CLASS_POINTS if self.content_pixels else CLASS_ICON_POINTS)[index],
-            content_pixels=self.content_pixels,
+            CLASS_ICON_POINTS[index],
+            content_pixels=True,
             source_page="成就页",
             in_page_evidence=(
                 f"第 {index + 1} 个分类待进入（角标 {sorted(dots)} / "

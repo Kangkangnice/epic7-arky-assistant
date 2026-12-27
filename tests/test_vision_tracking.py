@@ -55,11 +55,11 @@ def test_nested_vision_execution_has_no_shared_profile():
 def test_actual_pc_lobby_navigation_records_profile_without_input():
     frame = matcher.load_template(str(
         ROOT / "tests/fixtures/epic7_achievement_pc/lobby_pc_live_20261108.png"
-    ))[:1132, :1982]
+    ))
     clicks = []
     logs = []
     with vision_execution("pc") as tracker:
-        runtime = Runtime(lambda: frame, clicks.append, emit=logs.append)
+        runtime = Runtime(lambda: frame, clicks.append, emit=logs.append, raw_landscape_capture=True, landscape_input_is_content=True)
         runtime.vision_tracker = tracker
         root = resolve_template_dir(ROOT / "games/epic7/templates", "pc")
         navigator = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)

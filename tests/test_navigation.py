@@ -4081,13 +4081,10 @@ def test_original_lobby_guard_distinguishes_competing_pages(backend, directory, 
 
     monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     nav = Epic7Navigator(
-        build_navigation_templates(TEMPLATES), Runtime(lambda: None, forbid, emit=lambda _: None),
+        build_navigation_templates(TEMPLATES), Runtime(lambda: None, forbid, emit=lambda _: None, raw_landscape_capture=archived.shape == (1080, 1920, 3)),
     )
     with matcher.matching_backend(backend):
-        baseline = (
-            nav.observe(archived) if archived.shape == (1132, 1982, 3)
-            else nav._observe_page(archived, content_render=archived)
-        )
+        baseline = nav.observe(archived)
         if name == "worldboss_home_pc_live_20261103":
             assert nav._locate(render, "lobby_worldboss_select_team", content_render=render) is None
         original = nav.observe_navigation_blocker_content(render)

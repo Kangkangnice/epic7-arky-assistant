@@ -45,7 +45,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from auto_game_unified.core.frame_geometry import (
-    ContentSearchRegion, REFERENCE_SIZE, clip_legacy_region_to_render, is_content_point,
+    ContentSearchRegion, is_content_point, require_render_frame,
 )
 from auto_game_unified.core.matcher import Match, find_all_templates, load_template, locate_with_fallback
 from auto_game_unified.core.recognition_trace import trace_content_search, trace_reference_window
@@ -73,21 +73,21 @@ HUNT_TABS: tuple[tuple[str, str, str, int], ...] = (
     ("azimanak", "阿吉玛纳克", "暗讨伐", 751),
     ("caides", "卡戴斯", "光讨伐", 901),
 )
-HUNT_TAB_Y = 215
+HUNT_TAB_Y = 163
 
 # 六个部位：上方武器 → 顺时针 项链 / 戒指 → 下方鞋子 → 铠甲 → 头盔。
 SLOT_POINTS: tuple[tuple[str, str, int, int], ...] = (
-    ("weapon", "武器", 762, 379),
-    ("helmet", "头盔", 521, 506),
-    ("armor", "铠甲", 527, 763),
-    ("necklace", "项链", 982, 506),
-    ("ring", "戒指", 982, 758),
-    ("boots", "鞋子", 749, 897),
+    ("weapon", "武器", 762, 327),
+    ("helmet", "头盔", 521, 454),
+    ("armor", "铠甲", 527, 711),
+    ("necklace", "项链", 982, 454),
+    ("ring", "戒指", 982, 706),
+    ("boots", "鞋子", 749, 845),
 )
 
 # 「制作次数」里的「10」。控件位置固定，用固定坐标（来源页身份由页面判据把关）。
-QTY_10_POINT = (1857, 797)
-_ORIGINAL_QUANTITY_REGION = ContentSearchRegion.from_legacy((1670, 720, 250, 145))
+QTY_10_POINT = (1857, 745)
+_ORIGINAL_QUANTITY_REGION = ContentSearchRegion((1670, 668, 250, 145))
 
 TIDY_MODES = ("none", "sell", "extract")
 
@@ -384,10 +384,8 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
         templates: CraftEquipmentTemplates | Path | TemplateDir,
         *,
         plan: CraftPlan | None = None,
-        content_pixels: bool = False,
     ) -> None:
         super().__init__(plan or CraftPlan())
-        self._content_pixels = content_pixels
         self._original_confirm_armed = False
         self.templates = (
             templates if isinstance(templates, CraftEquipmentTemplates)
@@ -398,17 +396,11 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
 
     # ---- 视觉判据 ----
 
-    def _locate(self, screen: np.ndarray, name: str, *, content_pixels: bool = False) -> Optional[Match]:
+    def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
+        require_render_frame(screen)
         atom = self.templates.evidence.atom(name)
-        if not content_pixels:
-            return self._locate_window(screen, name, atom.region, atom.reference_size)
-        if atom.reference_size != REFERENCE_SIZE:
-            raise ValueError("original craft anchors require the declared reference geometry")
-        visible = clip_legacy_region_to_render(atom.region)
-        if visible is None:
-            raise UnrecognizedScreen("装备制作识别区超出原图")
-        x, y, w, h = visible
-        with trace_content_search(screen, ContentSearchRegion(visible)) as pixels:
+        x, y, w, h = atom.region
+        with trace_content_search(screen, ContentSearchRegion(atom.region)) as pixels:
             match = self._locate_window(pixels, name, (0, 0, w, h), (w, h))
         if match is None:
             return None
@@ -438,22 +430,15 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
         return match
 
     def _required(self, screen: np.ndarray, name: str) -> Match:
-        match = (
-            self._locate(screen, name, content_pixels=True)
-            if self._content_pixels else self._locate(screen, name)
-        )
+        match = self._locate(screen, name)
         if match is None:
             raise UnrecognizedScreen(
                 f"装备制作未识别到所需控件：{name}；已停止，未点击目标控件"
             )
         return match
 
-    def _visible_result_title(self, screen: np.ndarray, *, content_pixels: bool) -> bool:
+    def _visible_result_title(self, screen: np.ndarray) -> bool:
         title = self.templates.evidence.atom("result_title")
-        if not content_pixels:
-            return find_foreground_white_text(
-                screen, title.region, title.title_literal, title.reference_size,
-            ) is not None
         # The OCR region stays unchanged; brightness reads pixels on both sides of its center.
         x, y, w, h = title.region
         with trace_reference_window(screen, screen, (x - 32, y - 12, w + 64, h + 24)) as pixels:
@@ -461,37 +446,34 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
                 pixels, (32, 12, w, h), title.title_literal, (w + 64, h + 24),
             ) is not None
 
-    def _observe_page(self, screen: np.ndarray, *, content_pixels: bool) -> Optional[CraftPage]:
+    def _observe_page(self, screen: np.ndarray) -> Optional[CraftPage]:
         profile = self.templates.evidence
-        flags = {
-            key: (self._locate(screen, key, content_pixels=True)
-                  if content_pixels else self._locate(screen, key)) is not None
-            for key in profile.atoms
-        }
+        flags = {key: self._locate(screen, key) is not None for key in profile.atoms}
         if not flags["result_title"] and (flags["again_button_plain"] or flags["quick_select_button"]):
-            flags["result_title"] = self._visible_result_title(screen, content_pixels=content_pixels)
+            flags["result_title"] = self._visible_result_title(screen)
         for page_key, page in _PAGE_STATES:
             if profile.page(page_key).evaluate(flags) is EvidenceState.SAFE:
                 return page
         return None
 
     def observe_page(self, screen: np.ndarray) -> Optional[CraftPage]:
-        return self._observe_page(screen, content_pixels=self._content_pixels)
+        return self._observe_page(screen)
 
     def original_closeout_page(self, screen: np.ndarray) -> str | None:
-        if not self._content_pixels or not self.completed_cycles:
+        if not self.completed_cycles:
             return None
         page = self.observe_page(screen)
         return page.value if page in (CraftPage.RESULT, CraftPage.TIDY) else None
 
     def locate_original_hunt(self, screen: np.ndarray) -> tuple[tuple[int, int], bool] | None:
         """Find the planned hunt control and confirm its state on one original RGB frame."""
-        if self._observe_page(screen, content_pixels=True) not in (CraftPage.HOME, CraftPage.SELECTED):
+        if self._observe_page(screen) not in (CraftPage.HOME, CraftPage.SELECTED):
             return None
         return self._locate_hunt_control(screen)
 
     def _locate_hunt_control(self, screen: np.ndarray) -> tuple[tuple[int, int], bool] | None:
-        region = ContentSearchRegion.from_legacy((210, 151, 790, 130))
+        require_render_frame(screen)
+        region = ContentSearchRegion((210, 99, 790, 130))
         x, y, _, _ = region.rect
         controls: list[tuple[str, tuple[int, int], bool]] = []
         with trace_content_search(screen, region) as pixels:
@@ -524,7 +506,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
 
     def locate_original_slot(self, screen: np.ndarray) -> tuple[tuple[int, int], bool] | None:
         """Read the planned slot's center and selection from the six-card layout."""
-        page = self._observe_page(screen, content_pixels=True)
+        page = self._observe_page(screen)
         if page not in (CraftPage.HOME, CraftPage.SELECTED):
             return None
         hunt = self._locate_hunt_control(screen)
@@ -581,7 +563,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
 
     def locate_original_quantity_change(self, screen: np.ndarray) -> tuple[int, int] | None:
         """Return an original-content target only for a positively confirmed 1 → 10 switch."""
-        if self._observe_page(screen, content_pixels=True) is not CraftPage.SELECTED:
+        if self._observe_page(screen) is not CraftPage.SELECTED:
             return None
         return self._locate_quantity_control(screen)
 
@@ -602,24 +584,16 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
 
     def observe_original(self, screen: np.ndarray) -> Observation:
         """Read original pixels without admitting inputs or modifying progress."""
-        page = self._observe_page(screen, content_pixels=True) or CraftPage.UNKNOWN
+        page = self._observe_page(screen) or CraftPage.UNKNOWN
         return Observation(
             page,
             quantity_is_ten=page is CraftPage.SELECTED and self._locate(
-                screen, "qty_10_selected", content_pixels=True,
+                screen, "qty_10_selected",
             ) is not None,
         )
 
     def observation(self, screen: np.ndarray) -> Observation:
-        if self._content_pixels:
-            return self.observe_original(screen)
-        page = self.observe_page(screen) or CraftPage.UNKNOWN
-        if page is not CraftPage.SELECTED:
-            return Observation(page)
-        return Observation(
-            page,
-            quantity_is_ten=self._locate(screen, "qty_10_selected") is not None,
-        )
+        return self.observe_original(screen)
 
     # ---- 动作构造 ----
 
@@ -636,7 +610,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
         return RouteAction(
             name=name,
             point=point,
-            content_pixels=self._content_pixels,
+            content_pixels=True,
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
@@ -712,16 +686,16 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
         self.state = page
         self._confirmed_page = page.value
 
-        if self._content_pixels and page is CraftPage.RESULT:
+        if page is CraftPage.RESULT:
             self._original_confirm_armed = False
             if not self._craft_issued and not self.completed_cycles and not self._final_tidy_pending:
                 raise UnrecognizedScreen("装备制作没有本次运行的提交记录；不使用历史结果")
-        if self._content_pixels and page is CraftPage.TIDY:
+        if page is CraftPage.TIDY:
             if not self.completed_cycles and not self._final_tidy_pending:
                 raise UnrecognizedScreen("装备制作没有本次运行的制作回执；不处理历史装备")
         native_point: tuple[int, int] | None = None
         if (
-            self._content_pixels and page in (CraftPage.HOME, CraftPage.SELECTED)
+            page in (CraftPage.HOME, CraftPage.SELECTED)
             and not self._craft_issued and not self._final_tidy_pending
         ):
             step, native_point = self._original_setup_step(screen, page)
@@ -791,10 +765,10 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
                 target_pages=(CraftPage.CONFIRM.value,),
                 reason="点右下绿色「制作」，进入次数确认弹窗",
             )
-            self._original_confirm_armed = self._content_pixels
+            self._original_confirm_armed = True
             return action
         if step == "confirm-craft":
-            if self._content_pixels and not self._original_confirm_armed:
+            if not self._original_confirm_armed:
                 raise UnrecognizedScreen("装备制作没有本轮已确认的目标与数量；不提交制作")
             action = self._by_template(
                 screen,
@@ -848,7 +822,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
             self.mark_issued(step)
             return action
         if step == "confirm-sell":
-            if self._content_pixels and (plan.tidy != "sell" or not self._tidy_action_issued):
+            if plan.tidy != "sell" or not self._tidy_action_issued:
                 raise UnrecognizedScreen("装备制作没有本轮对应的整理请求；不提交整理")
             action = self._by_template(
                 screen,
@@ -861,7 +835,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
             self.mark_issued(step)
             return action
         if step == "confirm-extract":
-            if self._content_pixels and (plan.tidy != "extract" or not self._tidy_action_issued):
+            if plan.tidy != "extract" or not self._tidy_action_issued:
                 raise UnrecognizedScreen("装备制作没有本轮对应的整理请求；不提交整理")
             action = self._by_template(
                 screen,
@@ -874,7 +848,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
             self.mark_issued(step)
             return action
         if step == "again":
-            if self._content_pixels and not self.completed_cycles:
+            if not self.completed_cycles:
                 raise UnrecognizedScreen("装备制作没有本次运行确认的制作回执；不重新制作")
             action = self._by_template(
                 screen,
@@ -884,10 +858,10 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
                 target_pages=(CraftPage.CONFIRM.value,),
                 reason="结果页点「重新制作」，直接弹回次数确认",
             )
-            self._original_confirm_armed = self._content_pixels
+            self._original_confirm_armed = True
             return action
         if step == "again-from-tidy":
-            if self._content_pixels and not self.completed_cycles:
+            if not self.completed_cycles:
                 raise UnrecognizedScreen("装备制作没有本次运行确认的制作回执；不重新制作")
             action = self._by_template(
                 screen,
@@ -897,7 +871,7 @@ class CraftEquipmentStateMachine(CraftEquipmentMachine):
                 target_pages=(CraftPage.CONFIRM.value,),
                 reason="整理完成后点「重新制作」，直接弹回次数确认",
             )
-            self._original_confirm_armed = self._content_pixels
+            self._original_confirm_armed = True
             return action
         raise UnrecognizedScreen(f"装备制作遇到未登记的动作 {step}；已安全停止")
 
@@ -1028,7 +1002,7 @@ class CraftEquipmentRunner(ModeRunnerBase):
         return state_label(state)
 
     def _stable_action_signature(self, preview_action, outcome) -> str:
-        if self.machine._content_pixels and preview_action is not None:
+        if preview_action is not None:
             return f"{preview_action.name}:{preview_action.source_page}:{preview_action.point}"
         return super()._stable_action_signature(preview_action, outcome)
 

@@ -41,8 +41,10 @@ def navigator(request):
 def test_workshop_exact_interior_roi_and_navigation(navigator, name, craft):
     screen = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
     if screen.shape == (1080, 1920, 3):
-        assert navigator._locate(screen, "craft_home_tab", content_render=screen) is None
-        assert navigator._observe_page(screen, content_render=screen).name != "craft_home"
+        after = navigator._observe_page(screen, content_render=screen)
+        located = navigator._locate(screen, "craft_home_tab", content_render=screen)
+        assert (located is not None) is craft
+        assert (after.name == "craft_home") is craft
         return
     render = frame_geometry.render_view(screen).copy()
     result = navigator._locate(screen, "craft_home_tab")
@@ -56,7 +58,8 @@ def test_workshop_exact_interior_roi_and_navigation(navigator, name, craft):
 
 def test_workshop_anchor_cannot_read_padded_window_or_legacy_pixels(navigator, monkeypatch):
     screen = read_rgb_fixture(FIXTURES / CASES[0][0], crop_to_reference=False)
-    render = frame_geometry.render_view(screen).copy()
+    render = screen.copy()
+    frame_geometry.require_render_frame(render)
 
     def forbidden(*_args, **_kwargs):
         pytest.fail("strict craft tab must not reconstruct even a local padded window")

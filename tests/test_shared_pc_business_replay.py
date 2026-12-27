@@ -754,17 +754,12 @@ def test_craft_equipment_default_ten_item_receipt_and_closeout(
     home = _frame("epic7_craft_equipment", "home")
     stages = _quick_menu_entry(
         Stage(
-            "craft_home_select_hunt",
-            home,
-            (_click("select-hunt", (230, 160, 370, 280)),),
-        ),
-        region=CRAFT_ENTRY,
-    ) + (
-        Stage(
             "craft_home_select_slot",
             home,
             (_click("select-slot", (690, 325, 835, 440)),),
         ),
+        region=CRAFT_ENTRY,
+    ) + (
         Stage(
             "quantity_one",
             _frame("epic7_craft_equipment", "qty_1"),
@@ -788,13 +783,14 @@ def test_craft_equipment_default_ten_item_receipt_and_closeout(
     ) + _closeout(Stage("craft_home_after_result", home))
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "craft_equipment", stages, backend=backend, runtime_content_capture=True
+        monkeypatch, tmp_path, "craft_equipment", stages, backend=backend,
+        runtime_content_capture=True, raw_landscape_capture=None,
     )
     assert result.completed_cycles == 1
     assert result.note == "已制作 10 件双足飞龙·武器，共 1 轮，整理方式=不整理"
     assert result.closeout_warning is None
     assert [action for _, action in observed] == [
-        "打开快捷菜单", "进入钢铁工坊", "select-hunt",
+        "打开快捷菜单", "进入钢铁工坊",
         "select-slot", "set-quantity-10", "open-confirm", "confirm-craft",
         "受控返回大厅", "open-quick-menu", "go-tavern",
     ]

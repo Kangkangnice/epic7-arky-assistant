@@ -68,6 +68,8 @@ RESOURCE_ROUTES = (
 )
 
 BLACK = np.zeros((1132, 1982, 3), dtype=np.uint8)
+NATIVE_BLACK = np.zeros((1080, 1920, 3), dtype=np.uint8)
+NATIVE_ROUTES = frozenset({"penguin_purchase", "blacksmith", "craft_equipment"})
 
 
 @pytest.mark.parametrize("mode", RESOURCE_ROUTES)
@@ -79,7 +81,7 @@ def test_an_unrecognised_screen_never_yields_a_click(mode: str) -> None:
     machine = spec.build_machine(build_source(mode), spec.default_state)
 
     try:
-        action = machine.next_action(BLACK)
+        action = machine.next_action(NATIVE_BLACK if mode in NATIVE_ROUTES else BLACK)
     except UnrecognizedScreen:
         return
 

@@ -960,9 +960,12 @@ class Epic7PcWindow:
         if session is not None and record is not None:
             monitor = record.binding.monitor
             if not resize_denied and previous_target is not None:
+                requested_width, requested_height = previous_target
                 state = stable_geometry(
                     lambda: self._geometry(hwnd, monitor), self._sleep,
-                    lambda g: g.outer.size == previous_target and can_convert_window(g),
+                    lambda g: (g.outer.width <= requested_width
+                               and g.outer.height <= requested_height
+                               and can_convert_window(g)),
                     attempts=_RESIZE_CHECKS,
                 )
                 if state is not None:

@@ -5,6 +5,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
 from auto_game_unified.core.battle_supervisor import AutoBattleState
 from auto_game_unified.core.matcher import find_best_template, matching_backend
@@ -21,7 +22,7 @@ from auto_game_unified.games.epic7.evidence.expedition import (
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
-SIZE = (1132, 1982, 3)
+SIZE = (1080, 1920, 3)
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -66,13 +67,18 @@ def screen_with(*items: tuple[np.ndarray, tuple[int, int]]) -> np.ndarray:
     screen = np.zeros(SIZE, dtype=np.uint8)
     for template, (x, y) in items:
         height, width = template.shape[:2]
+        # 调用点仍按历史参考坐标声明，这里统一换算到 1920×1080 原图坐标域。
+        y -= frame_geometry.LEGACY_TOP
         screen[y : y + height, x : x + width] = template
     return screen
 
 
 def recorded_screen(name: str, group: str = "epic7_expedition") -> np.ndarray:
     path = ROOT / "tests" / "fixtures" / group / f"{name}.png"
-    return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    frame = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    if frame.shape[:2] == (frame_geometry.REFERENCE_SIZE[1], frame_geometry.REFERENCE_SIZE[0]):
+        return frame[frame_geometry.LEGACY_TOP : frame_geometry.LEGACY_TOP + 1080, :1920].copy()
+    return frame
 
 
 def real_machine(state=ExpeditionState.HOME) -> ExpeditionStateMachine:
@@ -156,7 +162,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         action = machine.next_action(screen)
 
         self.assertEqual("select-first-poster", action.name)
-        self.assertEqual((1074, 292), action.point)
+        self.assertEqual((1074, 240), action.point)
 
     def test_bottom_right_global_embark_is_never_a_poster(self):
         machine = self.machine(ExpeditionState.POSTERS)
@@ -177,7 +183,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         machine = self.machine(ExpeditionState.HOME)
         screen = screen_with(
             (TEMPLATES.poster_embark, (517, 750)),
-            (TEMPLATES.back, (0, 0)),
+            (TEMPLATES.back, (0, 52)),
         )
 
         action = machine.next_action(screen)
@@ -191,7 +197,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         machine = self.machine(ExpeditionState.POSTERS)
         screen = screen_with(
             (TEMPLATES.expedition_list, (1100, 100)),
-            (TEMPLATES.back, (0, 0)),
+            (TEMPLATES.back, (0, 52)),
         )
 
         self.assertIsNone(machine.next_action(screen))
@@ -243,9 +249,11 @@ class ExpeditionStateMachineTests(unittest.TestCase):
     # ---- 「阶段:N」槽位读取：选择优先级 / 回退 / 锁定与未知 ----------------------
 
     def _slot_patch(self, frame, cx, cy):
+        cy -= frame_geometry.LEGACY_TOP
         return frame[cy - 41 : cy + 41, cx - 55 : cx + 55].copy()
 
     def _paint_slot(self, frame, cx, cy, patch):
+        cy -= frame_geometry.LEGACY_TOP
         frame[cy - 41 : cy + 41, cx - 55 : cx + 55] = patch
 
     def _emu_slot_materials(self):
@@ -271,7 +279,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
 
         self.assertEqual("select-difficulty-3", action.name)
         self.assertEqual(1115, action.point[0])
-        self.assertLessEqual(abs(action.point[1] - 728), 6)
+        self.assertLessEqual(abs(action.point[1] - 676), 6)
 
     def test_falls_back_to_phase_two_when_three_and_one_are_locked(self):
         emu, available, _selected, locked, _blank = self._emu_slot_materials()
@@ -284,7 +292,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
 
         self.assertEqual("select-difficulty-2", action.name)
         self.assertEqual(960, action.point[0])
-        self.assertLessEqual(abs(action.point[1] - 728), 6)
+        self.assertLessEqual(abs(action.point[1] - 676), 6)
 
     def test_preselected_one_does_not_override_available_three(self):
         _emu, available, _selected, _locked, _blank = self._emu_slot_materials()
@@ -340,7 +348,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
 
     def test_matching_confirm_text_with_grey_surface_cannot_submit(self):
         frame = recorded_screen("difficulty_pc_live_20261205_phase1").copy()
-        strip = frame[962:983, 1083:1167]
+        strip = frame[910:931, 1083:1167]
         strip[:] = cv2.cvtColor(strip, cv2.COLOR_RGB2GRAY)[:, :, None]
         machine = real_machine(ExpeditionState.DIFFICULTY)
 
@@ -466,7 +474,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         )
 
         self.assertEqual("wake-campfire-ui", action.name)
-        self.assertEqual((1000, 600), action.point)
+        self.assertEqual((1000, 548), action.point)
         self.assertEqual(ExpeditionState.OUTCOME, machine.state)
         self.assertTrue(machine.is_in_state(
             screen_with((TEMPLATES.campfire_idle, (800, 150))),
@@ -481,7 +489,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         )
 
         self.assertEqual("wake-campfire-ui", action.name)
-        self.assertEqual((1000, 600), action.point)
+        self.assertEqual((1000, 548), action.point)
         self.assertEqual(ExpeditionState.RECRUIT_RETURN, machine.state)
         self.assertTrue(machine.is_in_state(
             screen_with((TEMPLATES.campfire_idle, (800, 150))),
@@ -519,7 +527,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         positive = fixture_dir / "empty_posters_live.png"
         screen = cv2.cvtColor(cv2.imread(str(positive)), cv2.COLOR_BGR2RGB)
         match = find_best_template(
-            screen, templates.empty_posters, region=region, reference_size=(1982, 1132)
+            screen, templates.empty_posters, region=region, reference_size=(1920, 1080)
         )
         self.assertIsNotNone(match)
         self.assertGreater(match.score, 0.88)
@@ -530,7 +538,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
             with self.subTest(fixture=path.name):
                 other = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
                 best = find_best_template(
-                    other, templates.empty_posters, region=region, reference_size=(1982, 1132)
+                    other, templates.empty_posters, region=region, reference_size=(1920, 1080)
                 )
                 self.assertLess(best.score, 0.88)
 
@@ -631,7 +639,7 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         action = machine.next_action(recorded_screen("campfire_idle"))
 
         self.assertEqual("wake-campfire-ui", action.name)
-        self.assertEqual((1000, 600), action.point)
+        self.assertEqual((1000, 548), action.point)
 
     def test_current_highlighted_public_recruit_button_is_recognized(self):
         templates = build_expedition_templates(
@@ -753,7 +761,8 @@ def _navigator():
 def _live_screen(path: Path) -> np.ndarray:
     raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
     assert raw is not None, f"读不到现场帧 {path}"
-    return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)[:1132, :1982]
+    rgb = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
+    return rgb if rgb.shape == (1080, 1920, 3) else frame_geometry.render_view(rgb).copy()
 
 
 class PcSeasonEntryTests(unittest.TestCase):
@@ -790,23 +799,13 @@ class PcSeasonEntryTests(unittest.TestCase):
 
 
 def test_content_actions_land_on_physical_points():
-    from auto_game_unified.core import frame_geometry
-
-    archived = recorded_screen("posters")
-    raw = frame_geometry.render_view(archived)
     templates = build_expedition_templates(
         ROOT / "games" / "epic7" / "templates" / "expedition"
     )
-    legacy = ExpeditionStateMachine(templates, initial_state=ExpeditionState.POSTERS)
-    native = ExpeditionStateMachine(
-        templates, initial_state=ExpeditionState.POSTERS, content_pixels=True
-    )
+    machine = ExpeditionStateMachine(templates, initial_state=ExpeditionState.POSTERS)
 
-    expected = legacy.next_action(archived)
-    actual = native.next_action(raw)
+    action = machine.next_action(recorded_screen("posters"))
 
-    assert expected is not None and actual is not None
-    assert actual.name == expected.name == "select-first-poster"
-    assert actual.content_pixels is True
-    assert actual.point == frame_geometry.to_render_point(expected.point)
-    assert frame_geometry.is_content_point(actual.point)
+    assert action is not None and action.name == "select-first-poster"
+    assert action.content_pixels is True
+    assert frame_geometry.is_content_point(action.point)

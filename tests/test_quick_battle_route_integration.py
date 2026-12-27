@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import AutoBattleState
 
 from auto_game_unified.games.epic7.arena import (
@@ -40,14 +41,14 @@ def fixture(group: str, name: str) -> np.ndarray:
 def test_quick_page_is_a_shared_pre_battle_action_for_supervised_routes():
     quick = fixture("epic7_arena", "quick_battle_selected_live_20260826")
     machines = (
-        ArenaStateMachine(build_templates(TEMPLATES)),
-        StoryStateMachine(build_story_templates(TEMPLATES / "story")),
-        RepeatStateMachine(build_repeat_templates(TEMPLATES / "repeat")),
-        ExpeditionStateMachine(TEMPLATES / "expedition"),
+        (ArenaStateMachine(build_templates(TEMPLATES)), quick),
+        (StoryStateMachine(build_story_templates(TEMPLATES / "story")), quick),
+        (RepeatStateMachine(build_repeat_templates(TEMPLATES / "repeat")), quick),
+        (ExpeditionStateMachine(TEMPLATES / "expedition"), frame_geometry.render_view(quick)),
     )
 
-    for machine in machines:
-        observation = machine.observe_battle(quick, None)
+    for machine, frame in machines:
+        observation = machine.observe_battle(frame, None)
         assert observation.pre_battle_visible is True
         assert observation.allowed_action is not None
         assert observation.allowed_action[0] == "switch-to-normal-battle"
@@ -115,9 +116,11 @@ def test_normal_pages_keep_each_route_start_action():
 
 def test_supervised_route_quick_pages_switch_before_the_real_battle_start():
     quick = fixture("epic7_arena", "quick_battle_selected_live_20260826")
+    raw_quick = frame_geometry.render_view(quick)
     cases = (
         (
             ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.TEAM),
+            quick,
             "switch-to-normal-battle",
             (ArenaState.TEAM, ArenaState.BATTLE),
             False,
@@ -128,6 +131,7 @@ def test_supervised_route_quick_pages_switch_before_the_real_battle_start():
                 build_story_templates(TEMPLATES / "story"),
                 initial_state=StoryState.TEAM,
             ),
+            quick,
             "switch_to_normal_battle",
             (StoryState.TEAM,),
             False,
@@ -138,6 +142,7 @@ def test_supervised_route_quick_pages_switch_before_the_real_battle_start():
                 build_repeat_templates(TEMPLATES / "repeat"),
                 initial_state=RepeatState.TEAM,
             ),
+            quick,
             "switch-to-normal-battle",
             (),
             False,
@@ -148,6 +153,7 @@ def test_supervised_route_quick_pages_switch_before_the_real_battle_start():
                 TEMPLATES / "expedition",
                 initial_state=ExpeditionState.TEAM,
             ),
+            raw_quick,
             "switch-to-normal-battle",
             (ExpeditionState.TEAM, ExpeditionState.BATTLE),
             False,
@@ -155,8 +161,8 @@ def test_supervised_route_quick_pages_switch_before_the_real_battle_start():
         ),
     )
 
-    for machine, action_name, target_states, starts_battle, final_state in cases:
-        action = machine.next_action(quick)
+    for machine, frame, action_name, target_states, starts_battle, final_state in cases:
+        action = machine.next_action(frame)
         assert action is not None
         assert action.name == action_name
         assert tuple(getattr(action, "target_states", ())) == target_states
@@ -259,17 +265,18 @@ def test_arena_quick_option_does_not_change_supervisor_allowed_action():
 
 def test_simulator_routes_require_confirmed_battle_ui_before_auto_toggle():
     enemy_turn = fixture("epic7_arena", "battle_auto_off_enemy_turn_live_20260826")
+    raw_enemy_turn = frame_geometry.render_view(enemy_turn)
     cases = (
-        (ArenaStateMachine(build_templates(TEMPLATES)),
+        (ArenaStateMachine(build_templates(TEMPLATES)), enemy_turn,
          "epic7_arena", "battle_manual_stuck_live_20260814"),
-        (StoryStateMachine(build_story_templates(TEMPLATES / "story")),
+        (StoryStateMachine(build_story_templates(TEMPLATES / "story")), enemy_turn,
          "epic7_story", "battle_manual_skill_variant_live_20260815"),
-        (ExpeditionStateMachine(TEMPLATES / "expedition"),
+        (ExpeditionStateMachine(TEMPLATES / "expedition"), raw_enemy_turn,
          "epic7_expedition", "battle_manual_waiting_live"),
     )
 
-    for machine, group, name in cases:
-        unknown = machine.observe_battle(enemy_turn, None)
+    for machine, turn, group, name in cases:
+        unknown = machine.observe_battle(turn, None)
         assert unknown.battle_visible is False
         assert unknown.auto_state is AutoBattleState.UNKNOWN
         assert unknown.auto_point is None

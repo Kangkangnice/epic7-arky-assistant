@@ -323,7 +323,10 @@ class ExpeditionRunnerTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             runner = ExpeditionRunner(
                 machine,
-                Runtime(capture, clicks.append, diagnostic_dir=Path(directory)),
+                Runtime(
+                    capture, clicks.append, diagnostic_dir=Path(directory),
+                    raw_landscape_capture=True, landscape_input_is_content=True,
+                ),
                 sleep=clock.sleep,
                 poll_seconds=1,
                 now=clock.now,
@@ -395,13 +398,18 @@ class ExpeditionRunnerTests(unittest.TestCase):
             ),
             initial_state=ExpeditionState.POSTERS,
         )
+        runtime = Runtime(
+            lambda: screen, clicks.append,
+            raw_landscape_capture=True, landscape_input_is_content=True,
+        )
         runner = ExpeditionRunner(
             machine,
-            Runtime(lambda: screen, clicks.append),
+            runtime,
             sleep=clock.sleep,
             poll_seconds=1,
             now=clock.now,
         )
+        runtime.capture()
         action = machine.next_action(screen)
 
         with self.assertRaisesRegex(RuntimeError, "未稳定进入"):

@@ -104,7 +104,9 @@ def _load(directory: Path, name: str) -> np.ndarray:
     image = np.asarray(
         Image.open(directory / f"{Path(name).stem}.png").convert("RGB")
     )
-    return image[:1132, :1982]
+    if image.shape[:2] == (1132, 1982):
+        return image[52:1132, :1920].copy()
+    return image
 
 
 def expedition_fixture(name: str) -> np.ndarray:
@@ -123,7 +125,12 @@ def real_navigator() -> Epic7Navigator:
     """只用来跑 observe() 的真导航器（capture 不会被调用）。"""
     return Epic7Navigator(
         build_navigation_templates(TEMPLATES),
-        Runtime(lambda: np.zeros((1132, 1982, 3), np.uint8), lambda _point: None),
+        Runtime(
+            lambda: np.zeros((1080, 1920, 3), np.uint8),
+            lambda _point: None,
+            raw_landscape_capture=True,
+            landscape_input_is_content=True,
+        ),
     )
 
 
@@ -399,7 +406,7 @@ class ExpeditionResumedBattleTests(unittest.TestCase):
         machine.resume_from(ExpeditionState.BATTLE)
         runtime = mock.MagicMock()
         runtime.dry_run = False
-        runtime.capture.return_value = np.zeros((1132, 1982, 3), np.uint8)
+        runtime.capture.return_value = np.zeros((1080, 1920, 3), np.uint8)
         supervisor = mock.MagicMock()
 
         def finish(_observe, *, cycle):
@@ -546,9 +553,16 @@ class ExpeditionResumeNavigationTests(unittest.TestCase):
         starting_frame, capture = named_frame_replay(navigation_fixture, (current, *after))
         clicks: list[tuple[int, int]] = []
 
+        runtime = Runtime(
+            capture,
+            clicks.append,
+            raw_landscape_capture=True,
+            landscape_input_is_content=True,
+        )
+        runtime.capture()
         navigator = Epic7Navigator(
             build_navigation_templates(TEMPLATES),
-            Runtime(capture, clicks.append),
+            runtime,
             sleep=lambda _seconds: None,
             transition_frames=8,
         )

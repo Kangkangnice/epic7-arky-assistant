@@ -32,6 +32,13 @@ def _forbidden(*_args, **_kwargs):
     pytest.fail("read-only expedition landing must not capture, click or pad the frame")
 
 
+def _render(frame):
+    return (
+        frame.copy() if frame.shape == (1080, 1920, 3)
+        else frame_geometry.render_view(frame).copy()
+    )
+
+
 @pytest.fixture(params=["pc", "emulator"])
 def navigator(request):
     profile = request.param
@@ -45,10 +52,14 @@ def navigator(request):
 def test_expedition_home_strict_original_archive(navigator, name, label, monkeypatch):
     n, profile = navigator
     legacy = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
-    raw = frame_geometry.render_view(legacy).copy()
+    raw = _render(legacy)
+    is_raw = legacy.shape == raw.shape
+    if is_raw:
+        monkeypatch.setattr(n.runtime, "raw_landscape_capture", True)
+    content_render = legacy if is_raw else raw
     monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
     before = n.observe(legacy)
-    after = n._observe_page(legacy, content_render=raw)
+    after = n._observe_page(legacy, content_render=content_render)
     assert after.name == before.name
     # The narrower search ROI may change the last bits of OpenCV normalization.
     assert after.confidence == pytest.approx(before.confidence, rel=0, abs=1e-6)
@@ -57,7 +68,7 @@ def test_expedition_home_strict_original_archive(navigator, name, label, monkeyp
         label = "unknown"
     assert after.name == label
     reference = n._locate(legacy, "expedition_home")
-    candidate = n._locate(raw, "expedition_home", content_render=raw)
+    candidate = n._locate(content_render, "expedition_home", content_render=content_render)
     if label == "expedition_home":
         assert candidate is not None and reference is not None
         assert candidate.center == reference.center
@@ -73,7 +84,7 @@ def test_expedition_home_strict_original_archive(navigator, name, label, monkeyp
 def test_expedition_home_only_reconstructs_bounded_search_window(navigator, monkeypatch):
     n, _ = navigator
     legacy = read_rgb_fixture(FIXTURES / CASES[0][0], crop_to_reference=False)
-    render = frame_geometry.render_view(legacy).copy()
+    render = _render(legacy)
     monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
     expected = n._REGIONS["expedition_home"]
     read = frame_geometry.render_roi_for_legacy_region

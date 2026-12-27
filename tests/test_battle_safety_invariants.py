@@ -28,7 +28,8 @@ def adapter_case():
             path = ROOT / RESULT_FIXTURES[mode]
             image = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
         else:
-            image = np.zeros((1132, 1982, 3), dtype=np.uint8)
+            size = (1080, 1920, 3) if mode == "expedition" else (1132, 1982, 3)
+            image = np.zeros(size, dtype=np.uint8)
         return machine, image
 
     return build
@@ -41,10 +42,12 @@ def runner_case(tmp_path):
         spec = get_mode(mode)
         machine = spec.build_machine(template_root, spec.default_state)
         runtime = Runtime(
-            lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
+            lambda: np.zeros((1080, 1920, 3) if mode == "expedition" else (1132, 1982, 3), dtype=np.uint8),
             lambda point: None,
             diagnostic_dir=tmp_path / mode,
             emit=lambda line: None,
+            raw_landscape_capture=mode == "expedition",
+            landscape_input_is_content=mode == "expedition",
         )
         return spec.runner_type(machine, runtime)
 
@@ -636,15 +639,20 @@ def test_expedition_quick_switch_then_real_start_confirms_once(tmp_path, backend
     )
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
-    quick = _load_battle_matrix_fixture(
+    def raw_frame(frame: np.ndarray) -> np.ndarray:
+        if frame.shape[:2] == (1132, 1982):
+            return frame[52:1132, :1920].copy()
+        return frame
+
+    quick = raw_frame(_load_battle_matrix_fixture(
         "epic7_arena", "quick_battle_selected_live_20260826"
-    )
-    team = _load_battle_matrix_fixture("epic7_expedition", "team")
-    battle = _load_battle_matrix_fixture("epic7_expedition", "battle")
-    popup = _load_battle_matrix_fixture(
+    ))
+    team = raw_frame(_load_battle_matrix_fixture("epic7_expedition", "team"))
+    battle = raw_frame(_load_battle_matrix_fixture("epic7_expedition", "battle"))
+    popup = raw_frame(_load_battle_matrix_fixture(
         "epic7_global", "battle_start_confirm_emulator_live_20261129"
-    )
-    blank = np.zeros((1132, 1982, 3), dtype=np.uint8)
+    ))
+    blank = np.zeros((1080, 1920, 3), dtype=np.uint8)
     frames = iter(
         [
             quick, quick,
@@ -674,26 +682,27 @@ def test_expedition_quick_switch_then_real_start_confirms_once(tmp_path, backend
         monotonic=now,
         diagnostic_dir=tmp_path / backend,
         emit=logs.append,
+        raw_landscape_capture=True,
+        landscape_input_is_content=True,
     )
     original_click = runtime.click
 
-    def record(point, action):
+    def record(point, action, **kwargs):
         clicks.append((point, action))
-        original_click(point, action)
+        original_click(point, action, **kwargs)
 
     runtime.click = record
     templates = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
-    runtime.set_capture_guard(
-        Epic7GlobalPopupGuard(
-            load_network_reconnect_templates(ROOT / "games/epic7/templates/global"),
-            battle_start_confirm_templates=load_battle_start_confirm_templates(
-                templates / "global"
-            ),
-            sleep=sleep,
-            now=now,
-            poll_seconds=0.1,
-        )
+    guard = Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(ROOT / "games/epic7/templates/global"),
+        battle_start_confirm_templates=load_battle_start_confirm_templates(
+            templates / "global"
+        ),
+        sleep=sleep,
+        now=now,
+        poll_seconds=0.1,
     )
+    runtime.set_capture_guard(guard.handle_original)
 
     machine = ExpeditionStateMachine(
         templates / "expedition", initial_state=ExpeditionState.TEAM

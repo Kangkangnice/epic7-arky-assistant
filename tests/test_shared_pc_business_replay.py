@@ -1079,9 +1079,8 @@ def _replay_repeat_battle(monkeypatch, tmp_path, backend, *, raw):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("raw", (False,))
-def test_expedition_battle_to_result_receipt(monkeypatch, tmp_path, backend, raw):
-    _replay_expedition_battle_receipt(monkeypatch, tmp_path, backend, raw=raw)
+def test_expedition_battle_to_result_receipt(monkeypatch, tmp_path, backend):
+    _replay_expedition_battle_receipt(monkeypatch, tmp_path, backend, raw=None)
 
 
 def _replay_expedition_battle_receipt(monkeypatch, tmp_path, backend, *, raw, manual=False):
@@ -1090,7 +1089,7 @@ def _replay_expedition_battle_receipt(monkeypatch, tmp_path, backend, *, raw, ma
     战斗页自动已开 ⇒ 生产合同是「不点、只等」，写成等待型分段；结算、胜利结算、
     返回主页三处回执与 ``completed_cycles`` 全部由真实 Runner 的状态提交产出。
     """
-    if raw is True:
+    if raw is not False:
         _forbid_original_replay_canvas(monkeypatch)
     start = (
         Stage(
@@ -1157,13 +1156,10 @@ def test_expedition_original_difficulty_receipt_matches_archived_screen(backend,
     spec = get_mode("expedition")
     assert spec.build_content_machine is not None
     with matcher.matching_backend(backend):
-        legacy = spec.build_machine(TEMPLATES, "difficulty")
-        native = spec.build_content_machine(TEMPLATES, "difficulty")
-        previous = legacy.next_action(frame)
-        assert previous is not None and previous.name == expected
-        assert previous.point == (1125, 945)
-        observation = native.next_action(frame_geometry.render_view(frame))
-        assert observation == replace(previous, point=(1125, 893), content_pixels=True)
+        machine = spec.build_content_machine(TEMPLATES, "difficulty")
+        action = machine.next_action(frame)
+        assert action is not None and action.name == expected
+        assert action.point == (1125, 893)
 
 
 def _replay_expedition_empty_posters(monkeypatch, tmp_path, backend, *, raw):

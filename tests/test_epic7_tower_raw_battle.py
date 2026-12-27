@@ -20,6 +20,8 @@ EVIDENCE = tower.TowerContentBattleEvidence
 def read_archive(group, name):
     with Image.open(ROOT / "tests/fixtures" / group / (name + ".png")) as image:
         old = np.array(image.convert("RGB"))
+    if old.shape[:2] == (geometry.RENDER_SIZE[1], geometry.RENDER_SIZE[0]):
+        return legacy_frame_archive.embed_render_frame(old)
     assert not old[:geometry.LEGACY_TOP].any()
     assert not old[:, geometry.RENDER_SIZE[0]:].any()
     return old

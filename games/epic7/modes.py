@@ -283,12 +283,11 @@ def _build_story(
 
 
 def _build_expedition(
-    template_root: Path, state: str, *, content_pixels: bool = False,
+    template_root: Path, state: str,
 ) -> ExpeditionStateMachine:
     return ExpeditionStateMachine(
         template_root / "expedition",
         initial_state=ExpeditionState(state),
-        content_pixels=content_pixels,
     )
 
 
@@ -892,7 +891,7 @@ MODE_SPECS = {
         default_state=ExpeditionState.HOME.value,
         states=frozenset(state.value for state in ExpeditionState),
         build_machine=_build_expedition,
-        build_content_machine=partial(_build_expedition, content_pixels=True),
+        build_content_machine=_build_expedition,
         original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=ExpeditionRunner,
         # 开局不无脑回大厅：导航链四级（战斗菜单/赛季菜单/远征主页）都开放接力，

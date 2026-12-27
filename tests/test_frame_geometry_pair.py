@@ -321,10 +321,13 @@ def test_account_overlay_archive_blocks_before_comparing_underlying_lobby(backen
 def test_route_home_pair_uses_only_original_landing_evidence(backend, expected, first, second, code, monkeypatch, capsys):
     from auto_game_unified.tools import frame_geometry_pair
 
-    frames = iter([
-        frame_geometry.render_view(read_rgb_fixture(FIXTURES / name, crop_to_reference=False))
-        for name in (first, second)
-    ])
+    def raw_view(name):
+        frame = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
+        if frame.shape[:2] == (frame_geometry.RENDER_SIZE[1], frame_geometry.RENDER_SIZE[0]):
+            return frame
+        return frame_geometry.render_view(frame)
+
+    frames = iter([raw_view(name) for name in (first, second)])
     monkeypatch.setattr(frame_geometry_pair, "_capture_pair", lambda _backend: observe_content_pair(
         lambda: (next(frames), "offline target", perf_counter()),
     ))

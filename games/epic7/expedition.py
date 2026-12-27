@@ -1,6 +1,6 @@
 """Fail-closed automation for Epic Seven expeditions."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Optional
@@ -9,12 +9,10 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.recognition_trace import trace_reference_window
 from auto_game_unified.core.battle_supervisor import (
     AutoBattleState,
     BattleConfig,
     BattleObservation,
-    valid_game_frame,
     valid_game_frame_content,
 )
 from auto_game_unified.core.matcher import (
@@ -22,13 +20,11 @@ from auto_game_unified.core.matcher import (
 )
 from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed, StaminaExhausted
-from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
+from auto_game_unified.core.supervisor import meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
     visible_auto_glyph,
     BattleControls,
-    battle_scene_visible,
     battle_scene_visible_content,
-    observe_battle_controls,
     observe_battle_controls_content,
 )
 from auto_game_unified.games.epic7.pre_battle import (
@@ -55,7 +51,6 @@ from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.evidence.expedition import (
     POSTERS_TITLE,
     POSTERS_TITLE_REGION,
-    REFERENCE_SIZE as EXPEDITION_REFERENCE_SIZE,
     REGIONS as EXPEDITION_REGIONS,
     THRESHOLDS as EXPEDITION_THRESHOLDS,
     build_expedition_evidence,
@@ -141,7 +136,7 @@ DIFFICULTY_AVAILABLE_RED_MIN = 100
 DIFFICULTY_LOCKED_RED_VALUE_RANGE = (40, 120)
 DIFFICULTY_LOCKED_RED_MIN = 60
 # 「阶段:N」标签：两个客户端的字号/位置相差约 40px，用一个够宽的限定区；冒号两种写法都收。
-DIFFICULTY_LABEL_REGION = (700, 715, 600, 205)
+DIFFICULTY_LABEL_REGION = (700, 663, 600, 205)
 DIFFICULTY_LABEL_COLONS = (":", "：")
 
 
@@ -247,7 +242,6 @@ def build_expedition_templates(template_dir: Path) -> ExpeditionTemplates:
 
 
 class ExpeditionStateMachine:
-    _REFERENCE_SIZE = EXPEDITION_REFERENCE_SIZE
     _THRESHOLD = 0.88
     # 营地待机锚点受动画和色彩影响：标定最低约 0.835，门槛为 0.82。
     # 其余锚点用 0.88；标定帧的出发按钮得分为 1.0。
@@ -264,9 +258,7 @@ class ExpeditionStateMachine:
         templates: ExpeditionTemplates | Path,
         *,
         initial_state: ExpeditionState = ExpeditionState.HOME,
-        content_pixels: bool = False,
     ) -> None:
-        self._content_pixels = content_pixels
         self.templates = (
             build_expedition_templates(templates)
             if is_template_root(templates)
@@ -306,47 +298,26 @@ class ExpeditionStateMachine:
         self._confirmed_page = ""
 
     def _measure_match(self, screen, region, read):
-        if not self._content_pixels:
-            return read(screen, region, self._REFERENCE_SIZE)
-        x, y, w, h = frame_geometry.visible_reference_region(region)
-        with trace_reference_window(screen, screen, region) as pixels:
-            match = read(pixels, (0, 0, w, h), (w, h))
-        if match is None:
-            return None
-        center = (match.center[0] + x, match.center[1] + y)
-        if frame_geometry.to_render_point(center) is None:
-            return None
-        return replace(match, center=center)
+        frame_geometry.require_render_frame(screen)
+        return read(screen, region, frame_geometry.RENDER_SIZE)
 
     def _pixel_window(self, screen, left, top, right, bottom):
-        if not self._content_pixels:
-            return screen[top:bottom, left:right]
-        roi = frame_geometry.render_roi_for_legacy_region(
-            screen, (left, top, right - left, bottom - top), clip_reference=True,
-        )
-        return roi.pixels if roi is not None else screen[:0, :0]
+        return screen[top:bottom, left:right]
 
     def _button_color(self, screen, point, read):
-        if not self._content_pixels:
-            return read(screen, point, self._REFERENCE_SIZE)
         frame_geometry.require_render_frame(screen)
-        original = frame_geometry.to_render_point(point)
-        return original is not None and read(screen, original, frame_geometry.RENDER_SIZE)
+        return read(screen, point, frame_geometry.RENDER_SIZE)
 
     def _observe_pre_battle(self, screen, normal_start):
         detector = self.templates.quick_battle
-        if not self._content_pixels or detector is None:
+        if detector is None:
             return observe_pre_battle(detector, screen, normal_start=normal_start)
         return detector.observe(screen, normal_start=normal_start, content_pixels=True)
 
     def _battle_visible(self, screen: np.ndarray) -> bool:
-        if self._content_pixels:
-            return battle_scene_visible_content(screen)
-        return battle_scene_visible(screen)
+        return battle_scene_visible_content(screen)
 
     def original_closeout_page(self, screen: np.ndarray) -> str | None:
-        if not self._content_pixels:
-            return None
         # After an observed cycle, HOME is the expected terminal. Empty posters
         # are a separate read-only terminal that cannot authorize gameplay input.
         if self.completed_cycles and self.is_in_state(screen, ExpeditionState.HOME):
@@ -358,6 +329,7 @@ class ExpeditionStateMachine:
         return None
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
+        frame_geometry.require_render_frame(screen)
         template = getattr(self.templates, name)
         if template is None:
             # 只有白名单里的模板才允许缺席；其余是**配置错误**，必须出声。
@@ -371,16 +343,9 @@ class ExpeditionStateMachine:
             return None
         atom = self._vision_profile.atoms.get(name)
         if atom is not None and (atom.strict_native or self._vision_profile.strict_native):
-            if not self._content_pixels:
-                return read_profile_atom(screen, atom, template).candidate
             if name == "auto_off":
                 template = visible_auto_glyph(template)
-            return self._measure_match(
-                screen, atom.region,
-                lambda pixels, region, size: read_profile_atom(
-                    pixels, replace(atom, region=region, reference_size=size), template,
-                ).candidate,
-            )
+            return read_profile_atom(screen, atom, template).candidate
         if name == "public_recruit":
             return self._locate_bright_foreground(screen, template, name)
         # ⚠️ 只对已验证可用文字补偿的锚点调用 ``locate_with_fallback``：
@@ -495,9 +460,8 @@ class ExpeditionStateMachine:
     def _difficulty_popup(self, screen: np.ndarray) -> DifficultyPopup:
         title = self._difficulty_title_match(screen)
         confirm = self._locate(screen, "difficulty_confirm")
-        ref_w, ref_h = self._REFERENCE_SIZE
-        width, height = self._REFERENCE_SIZE if self._content_pixels else screen.shape[1::-1]
-        sx, sy = width / ref_w, height / ref_h
+        width, height = frame_geometry.RENDER_SIZE
+        sx, sy = 1, 1
         if title is None:
             return DifficultyPopup(
                 title=None,
@@ -609,7 +573,7 @@ class ExpeditionStateMachine:
         if self._locate(screen, "empty_posters") is not None:
             return True
         return self._posters_title_visible(screen) and self._measure_match(
-            screen, (820, 506, 280, 39),
+            screen, (820, 454, 280, 39),
             lambda pixels, region, size: find_exact_text(pixels, region, "未持有通缉传单。", size),
         ) is not None
 
@@ -702,13 +666,10 @@ class ExpeditionStateMachine:
         self._confirmed_page = label
 
     def _capture_point(self, point: tuple[int, int]) -> tuple[int, int]:
-        """把参考坐标动作点收口到当前坐标域；原图模式越界即拒绝下发。"""
-        if not self._content_pixels:
-            return point
-        physical = frame_geometry.to_render_point(point)
-        if physical is None:
+        """原图动作点越界即拒绝下发。"""
+        if not frame_geometry.is_content_point(point):
             raise ValueError("远征动作点落在游戏内容之外")
-        return physical
+        return point
 
     def _action(
         self,
@@ -729,7 +690,7 @@ class ExpeditionStateMachine:
             source_state=self.state,
             target_states=target_states,
             starts_battle=starts_battle,
-            content_pixels=self._content_pixels,
+            content_pixels=True,
         )
 
     def commit(self, action: ExpeditionAction, target: ExpeditionState) -> None:
@@ -794,10 +755,7 @@ class ExpeditionStateMachine:
         screen: np.ndarray,
         previous_screen: np.ndarray | None,
     ) -> BattleObservation:
-        controls = (
-            observe_battle_controls_content(screen) if self._content_pixels
-            else observe_battle_controls(screen)
-        )
+        controls = observe_battle_controls_content(screen)
         battle_start = self._locate(screen, "battle_start")
         pre_battle = self._observe_pre_battle(screen, battle_start)
         auto = self._locate(screen, "auto_off")
@@ -811,23 +769,19 @@ class ExpeditionStateMachine:
         }[resolved]
         auto_evidence = f"布局={controls.value} 自动关图标={auto_score}"
         result = self._locate(screen, "result_confirm")
-        if self._content_pixels:
-            valid = valid_game_frame_content(screen)
-            progressing = valid and meaningful_change_content(previous_screen, screen)
-        else:
-            valid = valid_game_frame(screen)
-            progressing = valid and meaningful_change(previous_screen, screen)
+        valid = valid_game_frame_content(screen)
+        progressing = valid and meaningful_change_content(previous_screen, screen)
         return BattleObservation(
             pre_battle_visible=pre_battle.mode is not PreBattleMode.UNKNOWN,
             battle_visible=self._battle_visible(screen),
             result_visible=result is not None,
             frame_valid=valid,
             auto_state=auto_state,
-            content_pixels=self._content_pixels,
+            content_pixels=True,
             auto_point=(
                 self._capture_point(auto.center)
                 if auto is not None and auto_state is AutoBattleState.MANUAL
-                and (not self._content_pixels or (result is None and pre_battle.mode is PreBattleMode.UNKNOWN))
+                and result is None and pre_battle.mode is PreBattleMode.UNKNOWN
                 else None
             ),
             business_progress=progressing,
@@ -1006,7 +960,7 @@ class ExpeditionStateMachine:
                 )
             if self._locate(screen, "campfire_idle") is not None:
                 return self._action(
-                    "wake-campfire-ui", (1000, 600),
+                    "wake-campfire-ui", (1000, 548),
                     source_page="公开招募结果",
                     target_states=(ExpeditionState.OUTCOME,),
                     reason="营地UI未推进，尝试唤醒",
@@ -1032,7 +986,7 @@ class ExpeditionStateMachine:
         if self.state == ExpeditionState.RECRUIT_RETURN:
             if self._locate(screen, "campfire_idle") is not None:
                 return self._action(
-                    "wake-campfire-ui", (1000, 600),
+                    "wake-campfire-ui", (1000, 548),
                     source_page="招募后返回",
                     target_states=(ExpeditionState.RECRUIT_RETURN,),
                     reason="营地UI未推进，尝试唤醒",

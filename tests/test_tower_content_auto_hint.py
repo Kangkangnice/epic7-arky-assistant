@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.tests.fixture_images import ARCHIVED_BATTLE_CONTROLS
 from auto_game_unified.core import frame_geometry as geometry
 from auto_game_unified.core.matcher import matching_backend
@@ -18,7 +19,10 @@ TEMPLATES = ROOT / "games/epic7/templates"
 
 def load(group, name):
     with Image.open(ROOT / "tests/fixtures" / group / (name + ".png")) as image:
-        return np.array(image.convert("RGB"))
+        frame = np.array(image.convert("RGB"))
+    if frame.shape[:2] == (geometry.RENDER_SIZE[1], geometry.RENDER_SIZE[0]):
+        return legacy_frame_archive.embed_render_frame(frame)
+    return frame
 
 
 @pytest.fixture(params=("pc", "emulator"))

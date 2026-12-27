@@ -55,7 +55,11 @@ def navigator(request):
 @pytest.mark.parametrize(("name", "landed"), CASES)
 def test_tower_home_content_archives(navigator, name, landed, monkeypatch):
     full = _read(name)
-    raw = frame_geometry.render_view(full).copy()
+    if full.shape[:2] == (frame_geometry.RENDER_SIZE[1], frame_geometry.RENDER_SIZE[0]):
+        raw = full.copy()
+        full = legacy_frame_archive.embed_render_frame(raw)
+    else:
+        raw = frame_geometry.render_view(full).copy()
     before = navigator.observe(full)
     assert (before.name == "tower_home") is landed
     hybrid = navigator._observe_page(full, content_render=raw)

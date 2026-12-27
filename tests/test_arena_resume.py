@@ -52,6 +52,7 @@ from auto_game_unified.games.epic7.navigation import (
     build_navigation_templates,
 )
 from auto_game_unified.games.epic7.shop_refresh import detect_resume_point as detect_shop_resume_point
+from auto_game_unified.tests import legacy_frame_archive
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,7 +90,10 @@ def navigation_fixture(name: str) -> np.ndarray:
 
 
 def expedition_fixture(name: str) -> np.ndarray:
-    return _load(EXPEDITION_FIXTURES, name)
+    image = _load(EXPEDITION_FIXTURES, name)
+    if image.shape[:2] == (1080, 1920):
+        return legacy_frame_archive.embed_render_frame(image)
+    return image
 
 
 def new_machine() -> ArenaStateMachine:

@@ -2472,7 +2472,7 @@ def test_original_battle_start_is_foreground_evidence_not_an_action(monkeypatch)
         popups_module.OriginalPopupEvidence("confirmed", "battle_start_confirm")
     )
     team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))[:1132, :1982]
-    assert guard.inspect_original(frame_geometry.render_view(team)).name != "battle_start_confirm"
+    assert guard.inspect_original(team).name != "battle_start_confirm"
     missing_choice = screen.copy()
     missing_choice[780:930, 1090:1490] = 0
     assert guard.inspect_original(frame_geometry.render_view(missing_choice)).name != "battle_start_confirm"

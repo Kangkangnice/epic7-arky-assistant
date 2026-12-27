@@ -41,20 +41,20 @@ def test_expedition_confirms_the_opened_nonempty_list_and_offers_a_single_card()
         machine.state = ExpeditionState.POSTERS
         action = machine.next_action(opened)
         assert action.name == "select-first-poster"
-        assert 420 < action.point[0] < 620 and 710 < action.point[1] < 785
+        assert 420 < action.point[0] < 620 and 658 < action.point[1] < 733
         dimmed = opened.copy()
-        dimmed[700:807, 410:625] //= 4
+        dimmed[648:755, 410:625] //= 4
         assert machine.is_in_state(dimmed, ExpeditionState.POSTERS)
         assert machine.next_action(dimmed) is None
         multiple = opened.copy()
-        multiple[700:807, 760:975] = opened[700:807, 410:625]
+        multiple[648:755, 760:975] = opened[648:755, 410:625]
         assert machine.next_action(multiple).name == "select-first-poster"
         difficulty = frame("epic7_expedition", "difficulty_3_selected")
         overlay = cv2.addWeighted(difficulty, 0.5, opened, 0.5, 0)
         assert machine.is_in_state(overlay, ExpeditionState.DIFFICULTY)
         assert not machine.is_in_state(overlay, ExpeditionState.POSTERS)
         assert machine.next_action(overlay) is None
-        opened[700:800, 410:625] = 0
+        opened[648:748, 410:625] = 0
         assert machine.is_in_state(opened, ExpeditionState.POSTERS)
         assert machine.next_action(opened) is None
 

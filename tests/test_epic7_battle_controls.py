@@ -23,7 +23,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def load_fixture(group: str, name: str) -> np.ndarray:
     path = ROOT / "tests" / "fixtures" / group / f"{name}.png"
-    return np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+    frame = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+    if frame.shape[:2] == (1080, 1920):
+        return legacy_frame_archive.embed_render_frame(frame)
+    return frame
 
 
 class SharedBattleControlsTests(unittest.TestCase):

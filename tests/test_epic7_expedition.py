@@ -636,6 +636,57 @@ class ExpeditionStateMachineTests(unittest.TestCase):
         self.assertEqual("wake-campfire-ui", action.name)
         self.assertEqual((1000, 548), action.point)
 
+    def test_public_recruit_derived_mask_keeps_exact_original_measurements(self):
+        from auto_game_unified.core.matcher import find_template, matching_backend
+        from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+        region = (800, 848, 500, 232)
+        x, y, w, h = region
+        lower = np.array([0, 0, 145])
+        upper = np.array([179, 105, 255])
+
+        def bright(pixels):
+            return cv2.inRange(cv2.cvtColor(pixels, cv2.COLOR_RGB2HSV), lower, upper)
+
+        for backend in ("emulator", "pc"):
+            with self.subTest(backend=backend), matching_backend(backend):
+                root = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
+                machine = ExpeditionStateMachine(build_expedition_templates(root / "expedition"),
+                                                 initial_state=ExpeditionState.OUTCOME)
+                template = machine.templates.public_recruit
+                negatives = (
+                    "battle", "battle_auto_already_on_live", "battle_manual_waiting_live", "campfire_idle",
+                    "difficulty_3_selected", "difficulty_pc_live_20261205_phase1", "empty_posters_live",
+                    "expedition_list", "home", "home_changed_badge", "home_pc_live_20261204", "posters",
+                    "posters_nonempty_pc_live_20261205", "public_confirm", "ready", "recruited",
+                    "result", "team", "victory_popup_live",
+                )
+                for name, expected in (("outcome_public", 1.0),
+                                       ("outcome_public_highlighted", .9139097332954407),
+                                       *((name, None) for name in negatives)):
+                    with self.subTest(frame=name):
+                        frame = recorded_screen(name)
+                        derived = bright(frame)
+                        local = bright(frame[y:y+h, x:x+w])
+                        np.testing.assert_array_equal(derived[y:y+h, x:x+w], local)
+                        # Full-size grayscale is not a game original, even
+                        # though its valid source was an original RGB frame.
+                        self.assertIsNone(find_template(derived, bright(template), .85, region, (1920, 1080)))
+                        actual = machine._locate_bright_foreground(frame, template, "public_recruit")
+                        independent = find_template(local, bright(template), .85, (0, 0, w, h), (w, h))
+                        if expected is None:
+                            self.assertIsNone(actual)
+                            self.assertIsNone(independent)
+                        else:
+                            self.assertIsNotNone(actual)
+                            self.assertEqual((1062, 993), actual.center)
+                            self.assertAlmostEqual(expected, actual.score, places=5)
+                            self.assertIsNotNone(independent)
+                            self.assertEqual(actual.center, (x+independent.center[0], y+independent.center[1]))
+                            self.assertAlmostEqual(actual.score, independent.score, places=6)
+                        with self.assertRaises(ValueError):
+                            machine._locate_bright_foreground(derived, template, "public_recruit")
+
     def test_current_highlighted_public_recruit_button_is_recognized(self):
         templates = build_expedition_templates(
             ROOT / "games" / "epic7" / "templates" / "expedition"

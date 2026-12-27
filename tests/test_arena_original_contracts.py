@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import cv2
+import numpy as np
 import pytest
 
 from auto_game_unified.core import frame_geometry
@@ -124,12 +125,16 @@ def test_arena_resume_navigation_entry_and_selected_contract(backend):
 
 
 @pytest.mark.parametrize("name", [
-    "list", "selected", "no_ticket", "battle", "arena_vs_confirm_pc_live_20261102",
+    "list", "selected", "synthetic_invalid_transport", "battle", "arena_vs_confirm_pc_live_20261102",
     "rank_confirm", "team", "npc_ranked_list_pc_live_20261203", "arena_purchase_popup_team_pc_live_20261102", "result",
 ])
 def test_non_original_historical_capture_is_rejected(name):
     """Deliberately feed invalid geometry; these files are never native positive fixtures."""
-    frame = cv2.cvtColor(imread(ARENA / f"{name}.png"), cv2.COLOR_BGR2RGB)
+    # The explicit synthetic case represents an invalid transport size, not
+    # a game screenshot. Historical scene files remain independently tested.
+    frame = (np.full((1132, 1982, 3), 127, dtype=np.uint8)
+             if name == "synthetic_invalid_transport"
+             else cv2.cvtColor(imread(ARENA / f"{name}.png"), cv2.COLOR_BGR2RGB))
     assert frame.shape != (1080, 1920, 3)
     machine = ArenaStateMachine(_templates("emulator"))
     with pytest.raises(ValueError):

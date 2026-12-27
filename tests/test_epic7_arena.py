@@ -356,18 +356,6 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         self.assertEqual(AutoBattleState.UNKNOWN, observation.auto_state)
         self.assertIsNone(observation.auto_point)
 
-    def test_ticket_popup_is_returned_as_pre_battle_business(self):
-        machine = ArenaStateMachine(
-            build_templates(TEMPLATES),
-            initial_state=ArenaState.BATTLE,
-        )
-
-        observation = machine.observe_battle(load_fixture("no_ticket"), None)
-
-        self.assertTrue(observation.pre_battle_business_visible)
-        self.assertEqual(AutoBattleState.UNKNOWN, observation.auto_state)
-        self.assertIsNone(observation.auto_point)
-
     def test_rank_promotion_requires_arrow_and_confirm_anchor(self):
         screen = load_fixture("rank_promotion_master")
         arrow = np.asarray(
@@ -517,8 +505,9 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         from auto_game_unified.core.matcher import matching_backend
         from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
-        # Separate real screenshot: friendship is on cooldown and the 30
-        # sky-stone offer is selected. Keep the older screenshot tests below.
+        # Real original screenshot: friendship is on cooldown and the 30
+        # sky-stone offer is selected. This consolidates the two equivalent
+        # pre-battle and rejection contracts, verified on both backends.
         frame = load_fixture("ticket_exhausted_popup")
         for backend in ("emulator", "pc"):
             with self.subTest(backend=backend), matching_backend(backend):
@@ -532,12 +521,6 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
                 self.assertIsNone(observation.auto_point)
                 with self.assertRaisesRegex(TicketExhausted, "旗帜已用尽：未识别到可购买的友情点报价"):
                     machine.next_action(frame)
-
-    def test_ticket_purchase_rejects_selected_sky_stone_offer(self):
-        machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.BATTLE)
-
-        with self.assertRaisesRegex(TicketExhausted, "旗帜已用尽：未识别到可购买的友情点报价"):
-            machine.next_action(load_fixture("no_ticket"))
 
     def test_ticket_purchase_rejects_missing_fixed_friendship_offer_evidence(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.BATTLE)

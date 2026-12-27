@@ -371,9 +371,12 @@ class ExpeditionStateMachine:
             cv2.cvtColor(template, cv2.COLOR_RGB2HSV), lower, upper
         )
 
-        def locate(pixels, region, size):
+        def locate(pixels, region, _size):
+            # _measure_match already requires the original RGB frame. This
+            # grayscale mask is a derived measurement raster, not another game
+            # capture; its physical pixels are unchanged and need no size mapping.
             mask = cv2.inRange(cv2.cvtColor(pixels, cv2.COLOR_RGB2HSV), lower, upper)
-            return find_template(mask, template_mask, 0.85, region=region, reference_size=size)
+            return find_template(mask, template_mask, 0.85, region=region)
 
         return self._measure_match(screen, self._REGIONS[name], locate)
 

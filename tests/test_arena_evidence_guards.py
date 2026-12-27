@@ -60,7 +60,7 @@ class ArenaEvidenceGuardTests(unittest.TestCase):
         threshold = self.machine._THRESHOLDS["result_rating"]
         offenders: list[str] = []
         invalid_history = {
-            "list", "selected", "no_ticket", "battle", "arena_vs_confirm_pc_live_20261102",
+            "list", "selected", "battle", "arena_vs_confirm_pc_live_20261102",
             "rank_confirm", "team", "npc_ranked_list_pc_live_20261203",
             "arena_purchase_popup_team_pc_live_20261102", "result",
         }
@@ -84,6 +84,11 @@ class ArenaEvidenceGuardTests(unittest.TestCase):
 
         self.assertEqual(35, len(valid_paths))
         self.assertEqual([], offenders)
+        # Explicit malformed transport negative, not a game fixture. Preserve
+        # invalid original-size rejection independently of retired evidence.
+        invalid = np.full((1132, 1982, 3), 127, dtype=np.uint8)
+        with self.assertRaises(ValueError):
+            self.machine.outcome_scores(invalid)
 
     def test_weekly_reward_dot_fixtures_stay_on_opposite_sides(self):
         claimable = fixture("weekly_reward_claimable_live_20261117")

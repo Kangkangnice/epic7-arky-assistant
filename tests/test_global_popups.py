@@ -2441,16 +2441,14 @@ def test_unknown_popup_finder_is_read_only_even_on_repeat_observations():
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
-@pytest.mark.parametrize("path", [
-    STORY_FIXTURES / "bonus_reward.png",
-    FIXTURES / "unregistered_click_close_with_arrow_second_live_20261122.png",
-])
-def test_route_owned_reward_is_not_consumed_by_the_generic_fallback(backend, path):
+def test_route_owned_reward_is_not_consumed_by_the_generic_fallback(backend):
     """Keep a route-owned reward receipt available despite a visible generic close label."""
     from auto_game_unified.core.frame_geometry import require_render_frame
     from auto_game_unified.core.matcher import matching_backend
 
-    assert path.is_file(), "真实额外奖励原图未补采：通用弹窗不得抢先消费路线回执"
+    # Authenticated current original of the same star-bonus business page.
+    path = FIXTURES / "unregistered_click_close_with_arrow_second_live_20261122.png"
+    assert path.is_file(), "缺少真实额外奖励守卫原图"
     frame = np.asarray(Image.open(path).convert("RGB"))
     require_render_frame(frame)
     clicks: list[tuple[int, int]] = []

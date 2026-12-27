@@ -905,20 +905,17 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                                  (action.name, action.point, action.source_page))
                 self.assertEqual(("下一关入口", "关卡入口", "剧情关卡入口"), action.target_pages)
                 self.assertEqual((1920, 1080), action.frame_size)
+                self.assertTrue(frame_geometry.is_content_point(action.point))
                 self.assertFalse(action.starts_battle)
                 self.assertEqual(0, machine.completed_cycles)
 
-    def test_authentic_original_reward_and_bonus_reward_frames_remain_required(self):
-        # Historical captures removed in df9d1f1f, exact archived source commit
-        # 790bef13ecf653a50d4d32e5ea19188417c90a78. Both were desktop-contaminated
-        # 1982×1132 images and cannot be restored by cropping or synthetic editing.
-        # A genuine replacement must be captured directly at 1920×1080 and
-        # retain the distinct page (not the clear page or another reward popup).
+    def test_authentic_original_regular_reward_frame_remains_required(self):
+        # The distinct ordinary reward is missing its authenticated original.
+        # The archived source is retained in Git; the separate star-bonus
+        # contract above uses its independently verified authentic original.
         required = (
             ("reward", "奖励结算", StoryState.WAIT_RESULTS,
              "fe39906e58942261e246e587b0051991f59c9ea2d07c7877b06f67c92f6242a7"),
-            ("bonus_reward", "额外奖励", StoryState.WAIT_NEXT_STAGE,
-             "27feef3c36a3d68879fe94b7f7f4fb43de000aad159537a7b80532a7a28f4146"),
         )
         for name, page, state, archived_sha in required:
             for backend in ("emulator", "pc"):

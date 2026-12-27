@@ -34,7 +34,7 @@ from .pc_capture_gdi import GdiCapture, GdiCaptureError, is_invalid_rgb
 
 from .pc_window_fit import (
     Binding, Placement, Recovery, Rect as WindowRect, WindowState, can_convert_window,
-    remove_decorations, stable_geometry,
+    fitted_rect, remove_decorations, stable_geometry,
 )
 from .pc_window_recovery import WindowApproval, WindowSession, current_session
 
@@ -562,7 +562,7 @@ class Epic7PcWindow:
                     # The game has restored window decorations since takeover; keep the user's placement.
                     self._clear_record(session, record)
                     return
-                if not self._user32.IsIconic(hwnd) and self._outer_rect(hwnd) != record.binding.monitor:
+                if not self._user32.IsIconic(hwnd) and self._outer_rect(hwnd) != fitted_rect(record.binding.monitor):
                     raise RuntimeError("游戏窗口位置或尺寸已被修改，未覆盖当前窗口设置")
             session.write(replace(record, phase="restore"))
             self._change_style(hwnd, _GWL_STYLE, (record.style & ~dynamic) | (style & dynamic))
@@ -693,14 +693,14 @@ class Epic7PcWindow:
         session.write(record)
         self._change_style(hwnd, _GWL_STYLE, style)
         self._change_style(hwnd, _GWL_EXSTYLE, exstyle)
-        target = record.binding.monitor
+        target = fitted_rect(record.binding.monitor)
         flags = _SWP_NOZORDER | _SWP_NOACTIVATE | _SWP_FRAMECHANGED | _SWP_NOCOPYBITS
 
         def observe() -> WindowState:
             self._check_capture_stop()
             if not self._owned(record) or self._binding(hwnd) != record.binding:
                 raise RuntimeError("PC 游戏窗口身份或显示器已变化，已停止调整")
-            return self._geometry(hwnd, target)
+            return self._geometry(hwnd, record.binding.monitor)
 
         def move(width: int, height: int) -> None:
             self._check_capture_stop()
@@ -745,7 +745,7 @@ class Epic7PcWindow:
         record = session.read()
         if record is None or record.phase != "verify" or not self._owned(record):
             raise RuntimeError("PC 窗口尚未进入校准验证，无法触发画布重绘")
-        target = record.binding.monitor
+        target = fitted_rect(record.binding.monitor)
         flags = _SWP_NOZORDER | _SWP_NOACTIVATE | _SWP_FRAMECHANGED | _SWP_NOCOPYBITS
 
         def move(width: int, height: int) -> None:
@@ -760,7 +760,7 @@ class Epic7PcWindow:
             self._sleep(0.2)
             move(*target.size)
             stable_geometry(
-                lambda: self._geometry(hwnd, target), self._sleep,
+                lambda: self._geometry(hwnd, record.binding.monitor), self._sleep,
                 lambda g: g.outer == g.client == target and g.style == record.fitted_style
                 and g.exstyle == record.fitted_exstyle,
                 attempts=_RESIZE_CHECKS,
@@ -959,9 +959,10 @@ class Epic7PcWindow:
             )
         if session is not None and record is not None:
             monitor = record.binding.monitor
-            if not resize_denied and previous_target == RENDER_SIZE:
+            if not resize_denied and previous_target is not None:
                 state = stable_geometry(
-                    lambda: self._geometry(hwnd, monitor), self._sleep, can_convert_window,
+                    lambda: self._geometry(hwnd, monitor), self._sleep,
+                    lambda g: g.outer.size == previous_target and can_convert_window(g),
                     attempts=_RESIZE_CHECKS,
                 )
                 if state is not None:

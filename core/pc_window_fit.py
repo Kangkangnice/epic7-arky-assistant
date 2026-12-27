@@ -48,16 +48,33 @@ class WindowState:
         return self.style & WS_CAPTION == WS_CAPTION
 
 
+def fitted_rect(monitor: Rect) -> Rect:
+    """Use the monitor origin but retain the native-size client rectangle."""
+    return Rect(monitor.left, monitor.top, *RENDER_SIZE)
+
+
 def can_convert_window(state: WindowState) -> bool:
-    """Use only positive evidence of a frame-limited resize at 1080p."""
+    """Require a measured decorated-frame limit on either monitor axis."""
     outer_w, outer_h = state.outer.size
     client_w, client_h = state.client.size
-    return (
+    if not (
         state.has_caption and not state.style & WS_POPUP
-        and state.monitor.size == RENDER_SIZE
-        and state.outer.size == state.monitor.size
+        and state.monitor.covers(fitted_rect(state.monitor))
+        and state.monitor.covers(state.outer) and state.outer.covers(state.client)
         and 0 < client_w <= outer_w and 0 < client_h <= outer_h
-        and (client_w, client_h) != RENDER_SIZE
+        and state.client.size != RENDER_SIZE
+    ):
+        return False
+    requested = tuple(
+        native + outer - client
+        for native, outer, client in zip(RENDER_SIZE, state.outer.size, state.client.size, strict=True)
+    )
+    limited = tuple(min(needed, available)
+                    for needed, available in zip(requested, state.monitor.size, strict=True))
+    return state.outer.size == limited and any(
+        needed > available and client < native
+        for needed, available, client, native
+        in zip(requested, state.monitor.size, state.client.size, RENDER_SIZE, strict=True)
     )
 
 
@@ -126,5 +143,6 @@ class Recovery:
             self.phase == "ready" and marker_present and self.binding == binding
             and state.style == self.fitted_style and state.exstyle == self.fitted_exstyle
             and state.monitor == binding.monitor
-            and state.client == state.outer == binding.monitor
+            and state.monitor.covers(fitted_rect(binding.monitor))
+            and state.client == state.outer == fitted_rect(binding.monitor)
         )

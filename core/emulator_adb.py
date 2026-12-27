@@ -1258,12 +1258,17 @@ class AdbEmulatorClient:
         # Task input requires one unscaled landscape default display.
         # Refuse absent or conflicting display/focus records rather than guessing
         # which display was captured or allowing Android to choose the tap target.
+        # When the optional top-focus field is absent, require the same unique
+        # focused WindowState on display 0 and the single viewport below.
         guard += (
             'window_dump=$(dumpsys window) || guard_fail 44; '
             'focus=$(printf "%s\\n" "$window_dump" | grep -E "^ *mCurrentFocus=") || guard_fail 44; '
-            'top=$(printf "%s\\n" "$window_dump" | grep -E "^ *mTopFocusedDisplayId=") || guard_fail 44; '
-            'case "$top" in *mTopFocusedDisplayId=0) ;; *) guard_fail 44;; esac; '
-            '[ "$(printf "%s\\n" "$top" | wc -l)" -eq 1 ] || guard_fail 44; '
+            'top=$(printf "%s\\n" "$window_dump" | grep -E "^ *mTopFocusedDisplayId="); top_status=$?; '
+            'case "$top_status" in '
+            '0) case "$top" in *mTopFocusedDisplayId=0) ;; *) guard_fail 44;; esac; '
+            '[ "$(printf "%s\\n" "$top" | wc -l)" -eq 1 ] || guard_fail 44;; '
+            '1) ;; '
+            '*) guard_fail 44;; esac; '
             '[ "$(printf "%s\\n" "$focus" | wc -l)" -eq 1 ] || guard_fail 44; '
             f'case "$focus" in *" {target.package}/"*) ;; *) guard_fail 44;; esac; '
         )

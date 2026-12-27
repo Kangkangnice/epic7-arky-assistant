@@ -1,0 +1,52 @@
+name: CNB release mirror
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Exact published GitHub release tag
+        required: true
+        type: string
+      check_only:
+        description: Verify source ZIP only (no CNB writes)
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: cnb-release-mirror
+  cancel-in-progress: false
+jobs:
+  mirror:
+    if: >-
+      github.repository == 'Kangkangnice/epic7-arky-assistant' &&
+      ((github.event_name == 'release' && github.event.release.draft == false && github.event.release.prerelease == false) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.release_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Test mirror safeguards (offline)
+        run: node tools/tests/cnb_mirror_release.test.mjs
+      - name: Verify source only
+        if: github.event_name == 'workflow_dispatch' && inputs.check_only
+        env:
+          ARKY_CNB_RUN: 'true'
+          CHECK_ONLY: 'true'
+        run: node tools/cnb_mirror_release.mjs
+      - name: Mirror exact release
+        if: github.event_name == 'release' || !inputs.check_only
+        env:
+          ARKY_CNB_RUN: 'true'
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CHECK_ONLY: 'false'
+          PROMOTE_LATEST: ${{ github.event_name == 'release' }}
+        run: node tools/cnb_mirror_release.mjs

@@ -82,7 +82,7 @@
 2. **失败诊断包与排查流程**。怎样从现场、日志和分数找到第一个故障。[失败诊断包与排查流程](INCIDENT_TRIAGE.md)
 3. **实机闭环验证**。如何确认环境、权限与可用资源，跑一轮并留证。[实机闭环验证](howto/live_verification.md)
 4. **路线验收记录与自检**。怎样填写业务结果、链接原始证据并核对适用范围。[路线验收记录与自检](howto/route_acceptance.md)
-5. **发布手册**。怎样核对候选版本、支持声明、工件及回退。[发布手册](howto/release.md)
+5. **发布手册**。怎样核对候选版本、支持声明、工件及回退。[发布手册](howto/release.md) · [CNB 国内安装包镜像](howto/cnb-release-mirror.md)
 6. **安全、许可与协作**。依次读[安全政策](../SECURITY.md)、[项目许可](../LICENSE)、[素材与商标声明](../NOTICE.md)、[社区行为准则](../CODE_OF_CONDUCT.md)。
 
 ## 第六部分 架构决策与参考材料

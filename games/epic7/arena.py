@@ -3325,8 +3325,7 @@ class ArenaRunner(TransactionalRunnerBase):
             # 局部遮罩（红点被压暗但标题仍在）靠断网文案排除：真机帧 0.9992，
             # 正常列表 / 可领 / 已领帧全部 None（全库 218 张扫描见 global_popups）。
             network_match = (
-                find_network_retry(screen, self.machine.templates.network_templates,
-                                   content_render=screen)
+                find_network_retry(screen, self.machine.templates.network_templates)
                 if self.machine.templates.network_templates is not None
                 else None
             )

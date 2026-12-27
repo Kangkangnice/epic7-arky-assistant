@@ -372,16 +372,10 @@ def _build_hero_synthesis(
     )
 
 
-def _build_shop_refresh(
-    template_root: Path, state: str, *, content_pixels: bool = False,
-) -> ShopRefreshStateMachine:
+def _build_shop_refresh(template_root: Path, state: str) -> ShopRefreshStateMachine:
     if state != ShopPhase.SCAN_TOP.value:
         raise ValueError(f"刷书签起始阶段无效：{state}")
-    return ShopRefreshStateMachine(
-        1,
-        observer=build_shop_refresh_observer(template_root),
-        content_pixels=content_pixels,
-    )
+    return ShopRefreshStateMachine(1, observer=build_shop_refresh_observer(template_root))
 
 
 def _resume_probe(
@@ -536,16 +530,8 @@ def _build_craft_equipment(
     )
 
 
-def _build_moonlight_theater(
-    template_root: Path, state: str, *, content_pixels: bool = False,
-) -> MoonlightStateMachine:
-    # 模板子目录是 templates/moonlight_theater；两张复用图由证据档案用相对路径
-    # （../side_story、../sanctuary）指过去，本目录里没有副本。
-    return MoonlightStateMachine(
-        template_root / "moonlight_theater",
-        initial_state=MoonlightState(state),
-        content_pixels=content_pixels,
-    )
+def _build_moonlight_theater(template_root: Path, state: str) -> MoonlightStateMachine:
+    return MoonlightStateMachine(template_root / "moonlight_theater", initial_state=MoonlightState(state))
 
 
 # 路线级实跑闸门在创建 Runtime 前执行；选项钩子负责构造参数翻译。
@@ -1084,7 +1070,7 @@ MODE_SPECS = {
         default_state=MoonlightState.ENTRY.value,
         states=frozenset(state.value for state in MoonlightState),
         build_machine=_build_moonlight_theater,
-        build_content_machine=partial(_build_moonlight_theater, content_pixels=True),
+        build_content_machine=_build_moonlight_theater,
         original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=MoonlightRunner,
         reward_notice_guard=False,  # 观览奖励是路线自己的完成回执。
@@ -1170,7 +1156,7 @@ MODE_SPECS = {
         default_state=ShopPhase.SCAN_TOP.value,
         states=frozenset({ShopPhase.SCAN_TOP.value}),
         build_machine=_build_shop_refresh,
-        build_content_machine=partial(_build_shop_refresh, content_pixels=True),
+        build_content_machine=_build_shop_refresh,
         runner_type=ShopRefreshRunner,
         # 默认**不付费刷新**（0 次）：秘密商店自己会随时间自动刷新，每天进去扫一遍、
         # 把自动刷出来的目标商品买掉即可 —— 0 次不花天空石，所以是安全默认值。

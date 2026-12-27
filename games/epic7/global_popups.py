@@ -14,12 +14,10 @@ from auto_game_unified.core.matcher import (
 )
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.recognition_trace import (
-    require_reference_window_source,
     trace_content_search,
-    trace_reference_window,
 )
 from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
-from .shared_text import ExactTextTraceSource, confirm_text_template, find_exact_text
+from .shared_text import confirm_text_template, find_exact_text
 
 if TYPE_CHECKING:
     from auto_game_unified.core.runtime import Runtime
@@ -364,13 +362,13 @@ class BattleStartConfirmTemplates:
     never_again: np.ndarray | None
 
 
-_REFERENCE_SIZE = frame_geometry.REFERENCE_SIZE
+_REFERENCE_SIZE = frame_geometry.RENDER_SIZE
 
 # 已知弹窗点击预算的唯一常量，失败文案及回归应引用它。
 # 实测点击时间 1/4/7/10 秒，25 秒熔断；保留 adb 偶发丢点容错。
 _MAX_POPUP_CLICKS = 4
 
-_MESSAGE_REGION = (700, 450, 600, 180)
+_MESSAGE_REGION = (700, 398, 600, 180)
 # 文案排他门槛，标定跨页最高 0.5543。
 _NETWORK_THRESHOLD = 0.88
 # 重试按钮只决定点击位置，不参与模板文案判定。
@@ -379,19 +377,19 @@ _NETWORK_THRESHOLD = 0.88
 _NETWORK_RETRY_BUTTON_THRESHOLD = 0.88
 # 亲密度提升弹窗是内容驱动高度的居中弹窗（有无「解锁的附加功能」会改变总高度），
 # 标题和关闭提示会随整体上下移动；只按标题文本找锚点，不再写死标题/关闭提示绝对坐标。
-# 标定：长版（2026-08-15，标题 y273~318）1.0，短版（2026-12-16，标题 y349~394）0.931。
-_INTIMACY_TITLE_REGION = (820, 160, 640, 360)
+# 两种布局均可依据标题定位正文区。
+_INTIMACY_TITLE_REGION = (820, 108, 640, 360)
 # 标题中心 → 弹窗正文区（"轻触后关闭"，点正文即可关闭）。
-# 长版落 (1135,475)、短版落 (1135,552)，均在弹窗正文内，不依赖下方内容块或关闭提示位置。
+# 点击正文区，不依赖下方内容块或关闭提示位置。
 _INTIMACY_BODY_OFFSET_Y = 180
-_FRIENDSHIP_TITLE_REGION = (600, 150, 800, 180)
-_FRIENDSHIP_CLOSE_REGION = (750, 840, 450, 190)
+_FRIENDSHIP_TITLE_REGION = (600, 98, 800, 180)
+_FRIENDSHIP_CLOSE_REGION = (750, 788, 450, 190)
 _FRIENDSHIP_ANCHOR_THRESHOLD = 0.55
-_FRIEND_REQUEST_TITLE_REGION = (650, 240, 700, 160)
-_FRIEND_REQUEST_CANCEL_REGION = (550, 720, 500, 230)
+_FRIEND_REQUEST_TITLE_REGION = (650, 188, 700, 160)
+_FRIEND_REQUEST_CANCEL_REGION = (550, 668, 500, 230)
 # 骑士团签到弹窗：标题在面板上部，「点击关闭」在面板下部（面板会盖住骑士团主页）。
-_KNIGHTS_SIGNIN_TITLE_REGION = (700, 260, 600, 90)
-_KNIGHTS_SIGNIN_CLOSE_REGION = (860, 810, 280, 70)
+_KNIGHTS_SIGNIN_TITLE_REGION = (700, 208, 600, 90)
+_KNIGHTS_SIGNIN_CLOSE_REGION = (860, 758, 280, 70)
 # ⚠️ 阈值 0.80 是按「标题锚点」定的，不是按关闭点 —— 关闭点单独不可靠：
 # 全库 187 张实测「点击关闭」这四个字在 hero 的 imprint_sss_warning_popup 上能拿
 # **0.9986**、imprint_result_popup 0.9908、reward_popup 0.9846、expedition
@@ -406,42 +404,42 @@ _KNIGHTS_SIGNIN_THRESHOLD = 0.80
 # 与签到弹窗同理：标题锚点排他、关闭点不排他（hero/reward_popup 上单独 0.9996），
 # 必须**双锚点同时命中**。实测弹窗帧 title=1.0000 / close=1.0000；
 # 跨页标题最高只有 0.3240，签到弹窗在这张图上标题仅 0.3220 ⇒ 两者互不误触。
-_GIFT_SUPPORT_TITLE_REGION = (700, 260, 600, 90)
-_GIFT_SUPPORT_CLOSE_REGION = (860, 810, 300, 80)
+_GIFT_SUPPORT_TITLE_REGION = (700, 208, 600, 90)
+_GIFT_SUPPORT_CLOSE_REGION = (860, 758, 300, 80)
 _GIFT_SUPPORT_THRESHOLD = 0.80
 # 每周骑士团点数奖励须同时命中专有标题及关闭点。
 # 标定正例均1.0000，跨页标题最高0.3376；关闭控件在英雄奖励页可达0.9996。
-_KNIGHTS_WEEKLY_REWARD_TITLE_REGION = (700, 260, 600, 90)
-_KNIGHTS_WEEKLY_REWARD_CLOSE_REGION = (860, 810, 300, 80)
+_KNIGHTS_WEEKLY_REWARD_TITLE_REGION = (700, 208, 600, 90)
+_KNIGHTS_WEEKLY_REWARD_CLOSE_REGION = (860, 758, 300, 80)
 _KNIGHTS_WEEKLY_REWARD_THRESHOLD = 0.80
 # 世界首领辅助队伍奖励需标题及关闭点同时命中。
 # 280帧标定：标题正例1.0000、跨页最高0.3320；关闭跨页0.8993。
 # 标题非文字区域均值6.3，使用原样比较。
-_WORLDBOSS_SUPPORT_TITLE_REGION = (700, 262, 520, 80)
-_WORLDBOSS_SUPPORT_CLOSE_REGION = (860, 770, 300, 90)
+_WORLDBOSS_SUPPORT_TITLE_REGION = (700, 210, 520, 80)
+_WORLDBOSS_SUPPORT_CLOSE_REGION = (860, 718, 300, 90)
 _WORLDBOSS_SUPPORT_THRESHOLD = 0.80
 # 段位升级奖励是段位提升之后独立的模态通知。
 # 关闭控件跨页可达0.9852，标题反例最高0.4675，须双锚点。
 # 305张横屏帧标定：双锚点正例1.0000，负例 min 最高0.2993，门槛0.88。
-_ARENA_RANK_REWARD_TITLE_REGION = (820, 285, 360, 80)
-_ARENA_RANK_REWARD_CLOSE_REGION = (860, 795, 280, 110)
+_ARENA_RANK_REWARD_TITLE_REGION = (820, 233, 360, 80)
+_ARENA_RANK_REWARD_CLOSE_REGION = (860, 743, 280, 110)
 _ARENA_RANK_REWARD_THRESHOLD = 0.88
 # 竞技场战斗记录是入场时的防守战绩或段位变动通知。
 # 标题 y242~285，比升级奖励高约59px，关闭区域与升级奖励共用。
-_BATTLE_RECORD_TITLE_REGION = (820, 226, 360, 80)
+_BATTLE_RECORD_TITLE_REGION = (820, 174, 360, 80)
 _BATTLE_RECORD_CLOSE_REGION = _ARENA_RANK_REWARD_CLOSE_REGION
 _BATTLE_RECORD_THRESHOLD = 0.88
 # 每周排名开始通知：标题 y206~257，关闭文字 y900~945，分别限定 ROI。
-_WEEKLY_RANK_START_TITLE_REGION = (740, 180, 500, 120)
-_WEEKLY_RANK_START_CLOSE_REGION = (820, 850, 340, 130)
+_WEEKLY_RANK_START_TITLE_REGION = (740, 128, 500, 120)
+_WEEKLY_RANK_START_CLOSE_REGION = (820, 798, 340, 130)
 _WEEKLY_RANK_START_THRESHOLD = 0.88
 # 每周排名选择奖励：标题 y307 附近，卡片 y575~702，领取文字 y837 附近。
-_WEEKLY_RANK_SELECT_TITLE_REGION = (740, 275, 460, 110)
+_WEEKLY_RANK_SELECT_TITLE_REGION = (740, 223, 460, 110)
 # 左天空石、右神秘奖励，两张卡片必须均处于搜索范围；交叉分0.3273。
-_WEEKLY_RANK_SELECT_CARD_REGION = (735, 535, 430, 200)
-_WEEKLY_RANK_SELECT_CONFIRM_REGION = (820, 800, 300, 100)
+_WEEKLY_RANK_SELECT_CARD_REGION = (735, 483, 430, 200)
+_WEEKLY_RANK_SELECT_CONFIRM_REGION = (820, 748, 300, 100)
 # 亮度判据的区域：正好框住「领取选择的奖励」这六个字（不掺按钮底色）。
-_WEEKLY_RANK_SELECT_CONFIRM_TEXT_REGION = (853, 831, 213, 38)
+_WEEKLY_RANK_SELECT_CONFIRM_TEXT_REGION = (853, 779, 213, 38)
 _WEEKLY_RANK_SELECT_THRESHOLD = 0.88
 # 未选中灰字标定 p99=153、白像素占比0；白字门槛0.01。
 # 白字只用于领取按钮亮态，选择意图还须核对卡片选中状态。
@@ -450,12 +448,12 @@ _WEEKLY_RANK_SELECT_LUMA = 170
 _WEEKLY_RANK_SELECT_SPREAD = 60
 # 骑士团成长Rank提升：长标题432×54，关闭点 y1033 附近；
 # 使用独立 ROI，避免与较低矮的段位奖励弹窗混淆。
-_KNIGHTS_GROWTH_TITLE_REGION = (720, 160, 500, 90)
-_KNIGHTS_GROWTH_CLOSE_REGION = (880, 995, 220, 90)
+_KNIGHTS_GROWTH_TITLE_REGION = (720, 108, 500, 90)
+_KNIGHTS_GROWTH_CLOSE_REGION = (880, 943, 220, 90)
 _KNIGHTS_GROWTH_THRESHOLD = 0.88
 # 宠物礼物角标位于快捷菜单，不是模态弹窗；本体即点击目标。
 # 213张夹具标定：自身1.0000、次高0.5017，门槛0.80。
-_PET_GIFT_BADGE_REGION = (1500, 300, 300, 220)
+_PET_GIFT_BADGE_REGION = (1500, 248, 300, 220)
 _PET_GIFT_THRESHOLD = 0.80
 
 # 网络失败分三类：横屏断线重试、竖屏社区网络异常、横屏 WebView 网络错误。
@@ -463,10 +461,8 @@ _PET_GIFT_THRESHOLD = 0.80
 # 断线模板在此帧最高0.3147/0.3619，低于0.88。
 # 标定：两张正例长条/X均1.0000，加载中长条0.2455/0.2450、X0.9970；
 # 正常网页长条0.2161、X0.9739，227张横屏负例长条最高0.4908。
-_WEB_NETWORK_MESSAGE_REGION = (560, 500, 860, 190)
-_WEB_ERROR_CLOSE_REGION = (1790, 20, 192, 140)
-# 原图按可见交集重定；不再用右侧 62px、顶部 32px 的空白带参与匹配。
-_WEB_ERROR_CLOSE_CONTENT_REGION = frame_geometry.ContentSearchRegion((1790, 0, 130, 108))
+_WEB_NETWORK_MESSAGE_REGION = (560, 448, 860, 190)
+_WEB_ERROR_CLOSE_REGION = (1790, 0, 130, 108)
 # 门槛取 0.80，比别的弹窗那两档（0.82 / 0.88）都宽，是**故意的** —— 代价不对称：
 #   漏掉长条 ⇒ 网页加载不完整、整条社区路线进不去（就是今天的形状，代价最大）；
 #   误命中   ⇒ 在正常网页上点一下 X，把网页关掉，导航重试一次即可恢复。
@@ -667,34 +663,17 @@ def load_web_network_error_templates(
 def find_intimacy_level_up_dismiss(
     screen: np.ndarray,
     templates: IntimacyLevelUpTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """按标题文本找锚点，返回标题下方正文区的相对点击点。
 
-    同一种弹窗会因内容块（有无「解锁的附加功能」）改变高度并整体垂直居中：
-    长版标题在 y≈295，短版在 y≈372（1982×1132 基准）。只按标题锚定、点击点
-    用相对标题的固定偏移（换算屏幕比例），不依赖下方关闭提示的绝对位置。
+    同一种弹窗会因内容块改变高度并整体垂直居中；只按标题锚定，点击点采用正文区
+    的固定相对偏移，不依赖下方关闭提示的绝对位置。
     """
+    frame_geometry.require_render_frame(screen)
     lower = np.array([0, 0, 100])
     upper = np.array([179, 100, 255])
-    ref_x, ref_y, ref_width, ref_height = _INTIMACY_TITLE_REGION
-    if content_render is None:
-        scale_x = screen.shape[1] / _REFERENCE_SIZE[0]
-        scale_y = screen.shape[0] / _REFERENCE_SIZE[1]
-        x, y, width, height = (
-            round(ref_x * scale_x),
-            round(ref_y * scale_y),
-            round(ref_width * scale_x),
-            round(ref_height * scale_y),
-        )
-        search = frame_geometry.crop_at_legacy_region(screen, (x, y, width, height))
-    else:
-        region = frame_geometry.ContentSearchRegion.from_legacy(_INTIMACY_TITLE_REGION)
-        frame_geometry.require_content_search(content_render, region)
-        left, top, width, height = region.rect
-        search = content_render[top:top + height, left:left + width]
-        x, y, scale_y = ref_x, ref_y, 1.0
+    x, y, ref_width, ref_height = _INTIMACY_TITLE_REGION
+    search = screen[y:y+ref_height, x:x+ref_width]
     search_hsv = cv2.cvtColor(search, cv2.COLOR_RGB2HSV)
     template_hsv = cv2.cvtColor(templates.title, cv2.COLOR_RGB2HSV)
     match = find_template(
@@ -707,15 +686,12 @@ def find_intimacy_level_up_dismiss(
         return None
     title_x = x + match.center[0]
     title_y = y + match.center[1]
-    offset_y = round(_INTIMACY_BODY_OFFSET_Y * scale_y)
-    return Match((title_x, title_y + offset_y), match.score)
+    return Match((title_x, title_y + _INTIMACY_BODY_OFFSET_Y), match.score)
 
 
 def find_network_retry(
     screen: np.ndarray,
     templates: NetworkReconnectTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """识别断线提示并返回本次可用的重试位置。
 
@@ -725,9 +701,7 @@ def find_network_retry(
     全屏横带的中心可能位于文案与按钮之间，因此不能把中心点击等同于重试成功。
     模板文案未命中时，精确文字兜底必须同时定位「点击重试」，否则返回 None。
     """
-    if content_render is not None and templates.retry_button is not None:
-        raise ValueError("network retry template requires whole reference frame competition")
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     for message_template in (
         templates.message,
         templates.message_alt,
@@ -746,10 +720,8 @@ def find_network_retry(
                 )
                 if retry is not None:
                     return Match(retry.center, message.score)
-            # Keep the legacy fallback's semantic point; the center of the
-            # content frame has a different location once padding is removed.
-            width, height = _REFERENCE_SIZE if content_render is not None else (screen.shape[1], screen.shape[0])
-            return Match((width // 2, height // 2), message.score)
+            # 确认断线文案后使用已标定的安全重试点，而非用画面尺寸推导落点。
+            return Match((991, 514), message.score)
     if templates.message is None:
         return None
     message = reader.confirm(
@@ -758,26 +730,16 @@ def find_network_retry(
     )
     if message is None:
         return None
-    retry = reader.exact((700, 650, 520, 140), "点击重试", white_text=True)
+    retry = reader.exact((700, 598, 520, 140), "点击重试", white_text=True)
     return Match(retry.center, min(message.score, retry.score)) if retry is not None else None
 
 
 class _PopupRegionReader:
-    """Use the existing local evidence rules, returning reference-frame Match centers.
+    """Use bounded original-frame evidence and return physical game points."""
 
-    Explicit content readers do not need a full reference frame. Production
-    literal OCR reads fully contained game pixels without changing scaling or
-    recognition trace coordinates; other legacy cases retain their source.
-    A legacy region supplied with ``content_render`` must lie entirely inside
-    the original game content; cross-edge controls use an explicit
-    ``ContentSearchRegion`` instead of synthesized padding.
-    """
-
-    def __init__(self, screen: np.ndarray, content_render: np.ndarray | None) -> None:
+    def __init__(self, screen: np.ndarray) -> None:
+        frame_geometry.require_render_frame(screen)
         self.screen = screen
-        self.content_render = content_render
-        if content_render is not None:
-            require_reference_window_source(screen, content_render)
 
     @staticmethod
     def _content_region(
@@ -785,37 +747,21 @@ class _PopupRegionReader:
     ) -> frame_geometry.ContentSearchRegion:
         if isinstance(region, frame_geometry.ContentSearchRegion):
             return region
-        rect = frame_geometry.clip_legacy_region_to_render(region)
-        if rect is None or rect[2:] != region[2:]:
-            raise ValueError("popup search region must lie entirely within original game content")
-        return frame_geometry.ContentSearchRegion(rect)
+        return frame_geometry.ContentSearchRegion(region)
 
     def _window(
         self,
         region: tuple[int, int, int, int] | frame_geometry.ContentSearchRegion,
         read: Callable[[np.ndarray, tuple[int, int, int, int], tuple[int, int]], Match | None],
     ) -> Match | None:
-        if self.content_render is None:
-            if isinstance(region, frame_geometry.ContentSearchRegion):
-                raise ValueError("content search region requires an original frame")
-            return read(self.screen, region, _REFERENCE_SIZE)
         native = self._content_region(region)
         left, top, width, height = native.rect
-        if self.screen is self.content_render:
-            window = trace_content_search(self.content_render, native)
-        else:
-            window = trace_reference_window(
-                self.screen, self.content_render,
-                (left, top + frame_geometry.LEGACY_TOP, width, height),
-            )
-        with window as pixels:
+        with trace_content_search(self.screen, native) as pixels:
             match = read(pixels, (0, 0, width, height), (width, height))
         if match is None:
             return None
-        center = frame_geometry.to_legacy_point(
-            (left + int(match.center[0]), top + int(match.center[1])),
-        )
-        if center is None:
+        center = left + int(match.center[0]), top + int(match.center[1])
+        if not frame_geometry.is_content_point(center):
             raise ValueError("popup match is outside original game content")
         return Match(center, match.score, match.scale)
 
@@ -856,25 +802,6 @@ class _PopupRegionReader:
         options = {"white_text": True} if white_text else {}
         if prefer_white_mask:
             options["prefer_white_mask"] = True
-        width, height = _REFERENCE_SIZE
-        if (self.content_render is None and self.screen.shape == (height, width, 3)
-                and self.screen.dtype == np.uint8):
-            # Read the complete game ROI while preserving the captured frame's
-            # coordinates for recognition trace and any authorized click.
-            clipped = frame_geometry.clip_legacy_region_to_render(region)
-            if clipped is not None and clipped[2:] == region[2:]:
-                view, origin = frame_geometry.crop_at_content_region(self.screen, clipped)
-                _, _, w, h = region
-                match = find_exact_text(
-                    view, (0, 0, w, h), literal, (w, h),
-                    trace_source=ExactTextTraceSource(self.screen, origin, _REFERENCE_SIZE),
-                    **options,
-                )
-                if match is None:
-                    return None
-                x, y = origin
-                cx, cy = match.center
-                return Match((x + cx, y + cy), match.score, match.scale)
         return self._window(region, lambda view, box, size: find_exact_text(
             view, box, literal, size, **options,
         ))
@@ -884,30 +811,15 @@ def find_friendship_points_popup_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close anchor only when both friendship-popup anchors exist."""
+    frame_geometry.require_render_frame(screen)
     lower = np.array([0, 0, 120])
     upper = np.array([179, 110, 255])
 
     def locate(template: np.ndarray, region: tuple[int, int, int, int]):
-        scale_x = 1.0 if content_render is not None else screen.shape[1] / _REFERENCE_SIZE[0]
-        scale_y = 1.0 if content_render is not None else screen.shape[0] / _REFERENCE_SIZE[1]
-        ref_x, ref_y, ref_width, ref_height = region
-        x, y, width, height = (
-            round(ref_x * scale_x),
-            round(ref_y * scale_y),
-            round(ref_width * scale_x),
-            round(ref_height * scale_y),
-        )
-        if content_render is None:
-            search = frame_geometry.crop_at_legacy_region(screen, (x, y, width, height))
-        else:
-            roi = frame_geometry.render_roi_for_legacy_region(content_render, region)
-            if roi is None:
-                raise ValueError("friendship popup search region is outside game content")
-            search = roi.pixels
+        x, y, ref_width, ref_height = frame_geometry.ContentSearchRegion(region).rect
+        search = screen[y:y+ref_height, x:x+ref_width]
         search_hsv = cv2.cvtColor(search, cv2.COLOR_RGB2HSV)
         template_hsv = cv2.cvtColor(template, cv2.COLOR_RGB2HSV)
         match = find_template(
@@ -931,10 +843,8 @@ def _read_friend_request(
     screen: np.ndarray,
     title_template: np.ndarray,
     cancel_template: np.ndarray,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> tuple[Match | None, Match | None]:
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     title = reader.locate(title_template, 0.82, _FRIEND_REQUEST_TITLE_REGION)
     if title is None:
         return None, None
@@ -945,11 +855,9 @@ def find_friend_request_cancel(
     screen: np.ndarray,
     title_template: np.ndarray,
     cancel_template: np.ndarray,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return Cancel only when both friend-request popup anchors are present."""
-    title, cancel = _read_friend_request(screen, title_template, cancel_template, content_render=content_render)
+    title, cancel = _read_friend_request(screen, title_template, cancel_template)
     if title is None or cancel is None:
         return None
     return Match(cancel.center, min(title.score, cancel.score))
@@ -957,8 +865,8 @@ def find_friend_request_cancel(
 
 # 领取支援物品独立于赠送支援及世界首领辅助奖励；交叉标题分0.4572/0.2150，
 # 对应关闭点0.6551/0.7082，故需专有标题证据。
-_GIFT_CLAIM_TITLE_REGION = (760, 250, 460, 120)
-_GIFT_CLAIM_CLOSE_REGION = (830, 800, 320, 120)
+_GIFT_CLAIM_TITLE_REGION = (760, 198, 460, 120)
+_GIFT_CLAIM_CLOSE_REGION = (830, 748, 320, 120)
 _GIFT_CLAIM_THRESHOLD = 0.85
 
 
@@ -982,8 +890,6 @@ def _find_shared_template_notice_close(
     title_text: str,
     close_region: tuple[int, int, int, int],
     threshold: float,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Shared close candidate plus exact foreground title and literal close OCR.
 
@@ -991,18 +897,10 @@ def _find_shared_template_notice_close(
     first as a cheap prefilter; only run OCR when a visual candidate exists.
     A unique OCR label must agree spatially with every above-threshold hit.
     """
-    reader = _PopupRegionReader(screen, content_render)
-    original_title_region, original_close_region = title_region, close_region
+    reader = _PopupRegionReader(screen)
     reference_size = _REFERENCE_SIZE
-    if content_render is not None:
-        frame_geometry.require_render_frame(content_render)
-        raw_title = frame_geometry.clip_legacy_region_to_render(title_region)
-        raw_close = frame_geometry.clip_legacy_region_to_render(close_region)
-        if (raw_title is None or raw_close is None
-                or raw_title[2:] != title_region[2:] or raw_close[2:] != close_region[2:]):
-            raise ValueError("shared notice regions must be entirely within original game content")
-        screen, reference_size = content_render, frame_geometry.RENDER_SIZE
-        title_region, close_region = raw_title, raw_close
+    frame_geometry.require_content_search(screen, frame_geometry.ContentSearchRegion(title_region))
+    frame_geometry.require_content_search(screen, frame_geometry.ContentSearchRegion(close_region))
     attempts = [(MATCH_MODE_RAW, 1.0), (MATCH_MODE_SMOOTH, 1.0)]
     attempts.extend((MATCH_MODE_SMOOTH, scale) for scale in SCALE_FALLBACK_STEPS)
     candidates = []
@@ -1020,30 +918,15 @@ def _find_shared_template_notice_close(
             break
     if not candidates:
         return None
-    if content_render is not None:
-        # The matcher candidates and the action both return to route reference
-        # coordinates, while OCR attributes its own region to the real capture.
-        lifted = []
-        for hit in candidates:
-            center = frame_geometry.to_legacy_point(hit.center)
-            if center is None:
-                raise ValueError("shared notice match is outside original game content")
-            lifted.append(Match(center, hit.score, hit.scale))
-        candidates = lifted
-        title = reader.exact(original_title_region, title_text)
-        close = reader.exact(original_close_region, "点击关闭") if title is not None else None
-    else:
-        title = find_exact_text(screen, title_region, title_text, reference_size)
-        close = find_exact_text(screen, close_region, "点击关闭", reference_size) if title is not None else None
+    title = reader.exact(title_region, title_text)
+    close = reader.exact(close_region, "点击关闭") if title is not None else None
     if title is None:
         return None
     if close is None:
         raise SharedNoticeCloseUnconfirmed(f"「{title_text}」弹窗的关闭标签无法确认，已停止输入")
-    sx = screen.shape[1] / reference_size[0]
-    sy = screen.shape[0] / reference_size[1]
     if any(
-        abs(hit.center[0] - close.center[0]) > template.shape[1] * sx / 2
-        or abs(hit.center[1] - close.center[1]) > template.shape[0] * sy / 2
+        abs(hit.center[0] - close.center[0]) > template.shape[1] / 2
+        or abs(hit.center[1] - close.center[1]) > template.shape[0] / 2
         for hit in candidates
     ):
         raise SharedNoticeCloseUnconfirmed(f"「{title_text}」弹窗关闭位置冲突，已停止输入")
@@ -1065,16 +948,14 @@ def load_gift_claim_templates(template_dir: Path) -> GiftClaimTemplates | None:
 def find_gift_claim_close(
     screen: np.ndarray,
     templates: GiftClaimTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close control only when both 领取支援物品 anchors are present."""
     if templates.title is None:
         return _find_shared_template_notice_close(
             screen, templates.close, _GIFT_CLAIM_TITLE_REGION, "领取支援物品",
-            _GIFT_CLAIM_CLOSE_REGION, _GIFT_CLAIM_THRESHOLD, content_render=content_render,
+            _GIFT_CLAIM_CLOSE_REGION, _GIFT_CLAIM_THRESHOLD,
         )
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     title = reader.locate(templates.title, _GIFT_CLAIM_THRESHOLD, _GIFT_CLAIM_TITLE_REGION)
     if title is None:
         return None
@@ -1086,10 +967,8 @@ def find_gift_claim_close(
 
 # 账号 Rank 提升使用不含可变等级及行动力数字的固定标题和底部箭头。
 # 素材标定来源为 PC 帧；不据此宣称双端实机验收。
-_ACCOUNT_RANK_UP_TITLE_REGION = (600, 920, 800, 120)
-_ACCOUNT_RANK_UP_CLOSE_REGION = (760, 1000, 460, 140)
-# 原图止于第 1080 行：底部 8px 不在游戏内容内，按实际可见 132 行声明。
-_ACCOUNT_RANK_UP_CLOSE_CONTENT_REGION = frame_geometry.ContentSearchRegion((760, 948, 460, 132))
+_ACCOUNT_RANK_UP_TITLE_REGION = (600, 868, 800, 120)
+_ACCOUNT_RANK_UP_CLOSE_REGION = (760, 948, 460, 132)
 _ACCOUNT_RANK_UP_THRESHOLD = 0.85
 
 
@@ -1115,19 +994,12 @@ def load_account_rank_up_templates(
 def _read_account_rank_up(
     screen: np.ndarray,
     templates: AccountRankUpTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> tuple[bool, Match | None]:
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     title = reader.locate(templates.title, _ACCOUNT_RANK_UP_THRESHOLD, _ACCOUNT_RANK_UP_TITLE_REGION)
     if title is None:
         return False, None
-    close_region = (
-        _ACCOUNT_RANK_UP_CLOSE_REGION
-        if content_render is None
-        else _ACCOUNT_RANK_UP_CLOSE_CONTENT_REGION
-    )
-    close = reader.locate(templates.close, _ACCOUNT_RANK_UP_THRESHOLD, close_region)
+    close = reader.locate(templates.close, _ACCOUNT_RANK_UP_THRESHOLD, _ACCOUNT_RANK_UP_CLOSE_REGION)
     if close is None:
         return True, None
     return True, Match(close.center, min(title.score, close.score))
@@ -1136,17 +1008,15 @@ def _read_account_rank_up(
 def find_account_rank_up_close(
     screen: np.ndarray,
     templates: AccountRankUpTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close control only when both 账号 Rank 提升 anchors are present."""
-    return _read_account_rank_up(screen, templates, content_render=content_render)[1]
+    return _read_account_rank_up(screen, templates)[1]
 
 
 # 账号升等小窗不同于整屏 Rank 提升；交叉模板分0.72/0.51。
 # 使用固定正文及关闭控件，排除变化的行动力上限数字。
-_ACCOUNT_LEVEL_UP_TITLE_REGION = (700, 430, 600, 120)
-_ACCOUNT_LEVEL_UP_CLOSE_REGION = (860, 700, 300, 150)
+_ACCOUNT_LEVEL_UP_TITLE_REGION = (700, 378, 600, 120)
+_ACCOUNT_LEVEL_UP_CLOSE_REGION = (860, 648, 300, 150)
 _ACCOUNT_LEVEL_UP_THRESHOLD = 0.85
 
 
@@ -1166,15 +1036,13 @@ def load_smith_upgrade_templates(template_dir: Path) -> SmithUpgradeTemplates:
 def find_smith_upgrade_close(
     screen: np.ndarray,
     templates: SmithUpgradeTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """只有专属标题和底部「轻触后关闭」同时出现，才返回关闭证据。"""
-    reader = _PopupRegionReader(screen, content_render)
-    title = reader.locate(templates.title, 0.85, (690, 200, 520, 140))
+    reader = _PopupRegionReader(screen)
+    title = reader.locate(templates.title, 0.85, (690, 148, 520, 140))
     if title is None:
         return None
-    close = reader.locate(templates.close, 0.85, (810, 1040, 300, 90))
+    close = reader.locate(templates.close, 0.85, (810, 988, 300, 90))
     if close is None:
         return None
     return Match(close.center, min(title.score, close.score))
@@ -1202,10 +1070,8 @@ def load_account_level_up_templates(
 def _read_account_level_up(
     screen: np.ndarray,
     templates: AccountLevelUpTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> tuple[bool, Match | None]:
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     title = reader.locate(templates.title, _ACCOUNT_LEVEL_UP_THRESHOLD, _ACCOUNT_LEVEL_UP_TITLE_REGION)
     if title is None:
         return False, None
@@ -1218,16 +1084,14 @@ def _read_account_level_up(
 def find_account_level_up_close(
     screen: np.ndarray,
     templates: AccountLevelUpTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close control only when both 账号升等 anchors are present."""
-    return _read_account_level_up(screen, templates, content_render=content_render)[1]
+    return _read_account_level_up(screen, templates)[1]
 
 
 # 支线故事解锁通知的正文和插画可变，只使用固定标题及关闭点双锚点。
-_SIDE_STORY_NOTICE_TITLE_REGION = (760, 240, 460, 120)
-_SIDE_STORY_NOTICE_CLOSE_REGION = (830, 840, 320, 120)
+_SIDE_STORY_NOTICE_TITLE_REGION = (760, 188, 460, 120)
+_SIDE_STORY_NOTICE_CLOSE_REGION = (830, 788, 320, 120)
 _SIDE_STORY_NOTICE_THRESHOLD = 0.85
 
 
@@ -1254,17 +1118,14 @@ def load_side_story_notice_templates(
 def find_side_story_notice_close(
     screen: np.ndarray,
     templates: SideStoryNoticeTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close control only when both 支线故事通知 anchors are present."""
     if templates.title is None:
         return _find_shared_template_notice_close(
             screen, templates.close, _SIDE_STORY_NOTICE_TITLE_REGION, "支线故事通知",
             _SIDE_STORY_NOTICE_CLOSE_REGION, _SIDE_STORY_NOTICE_THRESHOLD,
-            content_render=content_render,
-        )
-    reader = _PopupRegionReader(screen, content_render)
+            )
+    reader = _PopupRegionReader(screen)
     title = reader.locate(
         templates.title,
         _SIDE_STORY_NOTICE_THRESHOLD,
@@ -1284,8 +1145,8 @@ def find_side_story_notice_close(
 
 # 获得奖励通知的正文及奖励图标可变，使用固定标题与关闭双锚点。
 # bonus_reward 在该通知样本仅0.7724，低于0.80，不可混用。
-_REWARD_NOTICE_TITLE_REGION = (800, 240, 500, 120)
-_REWARD_NOTICE_CLOSE_REGION = (830, 780, 320, 120)
+_REWARD_NOTICE_TITLE_REGION = (800, 188, 500, 120)
+_REWARD_NOTICE_CLOSE_REGION = (830, 728, 320, 120)
 _REWARD_NOTICE_THRESHOLD = 0.85
 
 
@@ -1310,17 +1171,14 @@ def load_reward_notice_templates(template_dir: Path) -> RewardNoticeTemplates | 
 def find_reward_notice_close(
     screen: np.ndarray,
     templates: RewardNoticeTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close control only when both 获得奖励 anchors are present."""
     if templates.title is None:
         return _find_shared_template_notice_close(
             screen, templates.close, _REWARD_NOTICE_TITLE_REGION, "获得奖励",
             _REWARD_NOTICE_CLOSE_REGION, _REWARD_NOTICE_THRESHOLD,
-            content_render=content_render,
-        )
-    reader = _PopupRegionReader(screen, content_render)
+            )
+    reader = _PopupRegionReader(screen)
     title = reader.locate(
         templates.title,
         _REWARD_NOTICE_THRESHOLD,
@@ -1342,8 +1200,6 @@ def find_knights_signin_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close anchor only when both knights-signin popup anchors exist.
 
@@ -1354,7 +1210,7 @@ def find_knights_signin_close(
     两个锚点都命中才算，避免「点击关闭」这四个字在别的弹窗上撞车。
     实测弹窗帧上双锚点都是 1.0000，弹窗关闭后标题掉到 0.1799、关闭点掉到 0.3012。
     """
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     title = reader.locate(title_template, _KNIGHTS_SIGNIN_THRESHOLD, _KNIGHTS_SIGNIN_TITLE_REGION)
     if title is not None:
         close = reader.locate(close_template, _KNIGHTS_SIGNIN_THRESHOLD, _KNIGHTS_SIGNIN_CLOSE_REGION)
@@ -1371,8 +1227,6 @@ def find_gift_support_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close anchor only when both gift-support popup anchors exist.
 
@@ -1385,7 +1239,7 @@ def find_gift_support_close(
     所以必须靠标题把「点击关闭」的乱命中挡掉。
     实测弹窗帧双锚点都是 1.0000。
     """
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     title = reader.locate(title_template, _GIFT_SUPPORT_THRESHOLD, _GIFT_SUPPORT_TITLE_REGION)
     if title is None:
         return None
@@ -1399,8 +1253,6 @@ def find_knights_weekly_reward_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """Return the close anchor only when both weekly-reward popup anchors exist.
 
@@ -1412,7 +1264,7 @@ def find_knights_weekly_reward_close(
     但「点击关闭」这四个字单独不排他（hero/reward_popup 上 0.9996），
     所以必须靠标题把「点击关闭」的乱命中挡掉。实测弹窗帧双锚点都是 1.0000。
     """
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     title = reader.locate(title_template, _KNIGHTS_WEEKLY_REWARD_THRESHOLD, _KNIGHTS_WEEKLY_REWARD_TITLE_REGION)
     if title is None:
         return None
@@ -1426,8 +1278,6 @@ def find_worldboss_support_reward_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认「世界首领辅助队伍奖励」弹窗，命中就返回底部「点击关闭」那行灰字的中心。
 
@@ -1438,7 +1288,7 @@ def find_worldboss_support_reward_close(
     ``reward_popup`` 上是 0.8993、``popup_spring`` / ``popup_penguin_*`` 都是 0.8991
     —— 那是游戏里通用的一条灰字控件，**单独用会在别的领奖弹窗上乱点**。
     """
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     title = reader.locate(title_template, _WORLDBOSS_SUPPORT_THRESHOLD, _WORLDBOSS_SUPPORT_TITLE_REGION)
     if title is None:
         return None
@@ -1469,30 +1319,9 @@ def find_generic_click_close(
 
     落点含 ``_GENERIC_CLOSE_ARROW_OFFSET_Y`` 下移：灰字本身不响应点击，下方 ∨ 才是开关。
     """
+    frame_geometry.require_render_frame(screen)
     match = _locate_text(
-        screen,
-        close_template,
-        _GENERIC_CLOSE_THRESHOLD,
-        reference_size=_REFERENCE_SIZE,
-    )
-    if match is None:
-        return None
-    offset = round(_GENERIC_CLOSE_ARROW_OFFSET_Y * screen.shape[0] / _REFERENCE_SIZE[1])
-    return Match((match.center[0], match.center[1] + offset), match.score)
-
-
-
-def find_generic_close_content(
-    render: np.ndarray, close_template: np.ndarray
-) -> Match | None:
-    """Reuse the existing close template/offset on native game pixels.
-
-    Return the physical game point so callers declare content_pixels=True.
-    Never scale the 1920px game into the old padded canvas.
-    """
-    frame_geometry.require_render_frame(render)
-    match = _locate_text(
-        render, close_template, _GENERIC_CLOSE_THRESHOLD,
+        screen, close_template, _GENERIC_CLOSE_THRESHOLD,
         reference_size=frame_geometry.RENDER_SIZE,
     )
     if match is None:
@@ -1506,7 +1335,6 @@ def find_arena_rank_reward_close(
     close_template: np.ndarray,
     *,
     shared_only: bool = False,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认「竞技场段位升级奖励」弹窗，命中就返回底部「点击关闭」那行字的中心。
 
@@ -1517,7 +1345,7 @@ def find_arena_rank_reward_close(
     而「点击关闭」这四个字是游戏里通用的一条灰字 —— 全库实测最像的到 **0.9852**
     （`reward_popup.png` 一类领奖弹窗），单锚点会在它们上面乱点。
     """
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     if shared_only or overseas_text_enabled():
         title = reader.confirm(title_template, _ARENA_RANK_REWARD_TITLE_REGION, "升级奖励")
         if title is None:
@@ -1539,14 +1367,12 @@ def find_knights_growth_rank_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认「骑士团成长Rank提升」弹窗，命中就返回底部「点击关闭」那行字的中心。
 
     与「段位升级奖励」同一条分工：标题排他（全库次高 0.3210）、关闭点给位置。
     """
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     title = reader.locate(title_template, _KNIGHTS_GROWTH_THRESHOLD, _KNIGHTS_GROWTH_TITLE_REGION)
     if title is None:
         return None
@@ -1560,8 +1386,6 @@ def find_battle_record_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认「战斗记录」弹窗，命中就返回底部「点击关闭」那行字的中心。
 
@@ -1570,7 +1394,7 @@ def find_battle_record_close(
     为什么必须双锚点：标题「战斗记录」排他（真帧 1.0000 / 其余横屏帧最高 0.2388），
     而「点击关闭」是通用灰字（同一行控件在全库最像的到 0.9852），单锚点会乱点。
     """
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     title = reader.locate(title_template, _BATTLE_RECORD_THRESHOLD, _BATTLE_RECORD_TITLE_REGION)
     if title is None:
         return None
@@ -1584,15 +1408,13 @@ def find_weekly_rank_start_close(
     screen: np.ndarray,
     title_template: np.ndarray,
     close_template: np.ndarray,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认「新的每周排名开始！」弹窗，命中就返回底部「点击关闭」的中心。
 
     双锚点：标题排他，关闭点给位置。ROI 与「战斗记录」/「段位奖励」都不同 ——
     这一层的标题更高、关闭按钮更低，照抄别层会两边都切掉。
     """
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     title = reader.locate(title_template, _WEEKLY_RANK_START_THRESHOLD, _WEEKLY_RANK_START_TITLE_REGION)
     if title is None:
         return None
@@ -1603,31 +1425,22 @@ def find_weekly_rank_start_close(
 
 
 def _weekly_rank_patch(
-    screen: np.ndarray, region: tuple[int, int, int, int], content_render: np.ndarray | None,
+    screen: np.ndarray, region: tuple[int, int, int, int],
 ) -> np.ndarray:
-    if content_render is None:
-        return frame_geometry.crop_at_legacy_region(screen, region)
-    roi = frame_geometry.render_roi_for_legacy_region(content_render, region)
-    if roi is None:
-        raise ValueError("weekly rank search region is outside game content")
-    return roi.pixels
+    frame_geometry.require_render_frame(screen)
+    x, y, width, height = frame_geometry.ContentSearchRegion(region).rect
+    return screen[y:y+height, x:x+width]
 
 
 def _weekly_rank_select_confirm_lit(
-    screen: np.ndarray, *, content_render: np.ndarray | None = None,
+    screen: np.ndarray,
 ) -> bool:
     """「领取选择的奖励」按钮文字是否已经变白（等价于「已经选中了某个奖励」）。
 
     只看这一小块文字区域的白像素占比。未选中时文字是灰的：标定帧实测 p99 亮度只有 153、白像素占比 0.0000；选中后文字转白，占比会成片出现。
     """
     x, y, w, h = _WEEKLY_RANK_SELECT_CONFIRM_TEXT_REGION
-    scale_x = 1.0 if content_render is not None else screen.shape[1] / _REFERENCE_SIZE[0]
-    scale_y = 1.0 if content_render is not None else screen.shape[0] / _REFERENCE_SIZE[1]
-    if abs(scale_x - scale_y) > 0.02:
-        raise RuntimeError("画面宽高比与模板基准不一致")
-    x, y = round(x * scale_x), round(y * scale_y)
-    w, h = round(w * scale_x), round(h * scale_y)
-    patch = _weekly_rank_patch(screen, (x, y, w, h), content_render).astype(np.int16)
+    patch = _weekly_rank_patch(screen, (x, y, w, h)).astype(np.int16)
     luma = patch.mean(axis=2)
     spread = patch.max(axis=2) - patch.min(axis=2)
     lit = (luma > _WEEKLY_RANK_SELECT_LUMA) & (spread < _WEEKLY_RANK_SELECT_SPREAD)
@@ -1635,23 +1448,17 @@ def _weekly_rank_select_confirm_lit(
 
 
 def _find_weekly_rank_choice_title(
-    screen: np.ndarray, *, content_render: np.ndarray | None = None,
+    screen: np.ndarray,
 ) -> Match | None:
-    if content_render is None:
-        return find_exact_text(screen, (710, 265, 540, 105), "每周排名选择奖励", _REFERENCE_SIZE)
-    return _PopupRegionReader(screen, content_render).exact((710, 265, 540, 105), "每周排名选择奖励")
+    return _PopupRegionReader(screen).exact((710, 213, 540, 105), "每周排名选择奖励")
 
 
 def _weekly_rank_reward_selected(
-    screen: np.ndarray, *, mystic: bool, content_render: np.ndarray | None = None,
+    screen: np.ndarray, *, mystic: bool,
 ) -> bool:
     # The selected reward has a long gold border above the card.
-    sx = 1.0 if content_render is not None else screen.shape[1] / _REFERENCE_SIZE[0]
-    sy = 1.0 if content_render is not None else screen.shape[0] / _REFERENCE_SIZE[1]
     left = 965 if mystic else 715
-    x, x_end = round(left * sx), round((left + 230) * sx)
-    y, y_end = round(515 * sy), round(560 * sy)
-    strip = _weekly_rank_patch(screen, (x, y, x_end - x, y_end - y), content_render)
+    strip = _weekly_rank_patch(screen, (left, 463, 230, 45))
     if not strip.size:
         return False
     hsv = cv2.cvtColor(strip, cv2.COLOR_RGB2HSV)
@@ -1662,16 +1469,12 @@ def _weekly_rank_reward_selected(
 def _read_weekly_rank_select_title(
     screen: np.ndarray,
     title_template: np.ndarray,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> tuple[Match | None, bool]:
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     title = reader.locate(title_template, _WEEKLY_RANK_SELECT_THRESHOLD, _WEEKLY_RANK_SELECT_TITLE_REGION)
     if title is not None:
         return title, False
-    if content_render is None:
-        return _find_weekly_rank_choice_title(screen), True
-    return reader.exact((710, 265, 540, 105), "每周排名选择奖励"), True
+    return _find_weekly_rank_choice_title(screen), True
 
 
 def find_weekly_rank_select_action(
@@ -1679,7 +1482,6 @@ def find_weekly_rank_select_action(
     templates: WeeklyRankSelectTemplates,
     *,
     reward: str = "diamond",
-    content_render: np.ndarray | None = None,
 ) -> tuple[Match, str] | None:
     """认「每周排名选择奖励」弹窗，返回**这一次该点哪里**和动作名。
 
@@ -1689,24 +1491,23 @@ def find_weekly_rank_select_action(
     - 按钮文字还灰 ⇒ 返回天空石卡片中心，动作 ``select-weekly-rank-diamond``；
     - 按钮文字已白 ⇒ 返回领取按钮中心，动作 ``claim-weekly-rank-select``。
     """
-    # Even with an original frame, Match centers remain in route reference coordinates.
-    reader = _PopupRegionReader(screen, content_render)
-    title, updated = _read_weekly_rank_select_title(screen, templates.title, content_render=content_render)
+    reader = _PopupRegionReader(screen)
+    title, updated = _read_weekly_rank_select_title(screen, templates.title)
     if title is None:
         return None
     confirm = reader.template(
         templates.confirm, _WEEKLY_RANK_SELECT_THRESHOLD, _WEEKLY_RANK_SELECT_CONFIRM_REGION,
     )
     if confirm is None and updated:
-        confirm = reader.confirm(templates.confirm, (700, 790, 620, 130), "领取选择的奖励")
+        confirm = reader.confirm(templates.confirm, (700, 738, 620, 130), "领取选择的奖励")
     if confirm is None:
         return None
     wish_mystic = reward == "mystic"
     # 领取须确认目标卡已选中、另一张未选中；白字按钮不等于选择证据。
-    selected_wish = _weekly_rank_reward_selected(screen, mystic=wish_mystic, content_render=content_render)
-    selected_other = _weekly_rank_reward_selected(screen, mystic=not wish_mystic, content_render=content_render)
+    selected_wish = _weekly_rank_reward_selected(screen, mystic=wish_mystic)
+    selected_other = _weekly_rank_reward_selected(screen, mystic=not wish_mystic)
     if (
-        _weekly_rank_select_confirm_lit(screen, content_render=content_render)
+        _weekly_rank_select_confirm_lit(screen)
         and selected_wish
         and not selected_other
     ):
@@ -1715,7 +1516,7 @@ def find_weekly_rank_select_action(
     card_template = templates.mystic if wish_mystic else templates.sky_stone
     card = reader.template(card_template, _WEEKLY_RANK_SELECT_THRESHOLD, _WEEKLY_RANK_SELECT_CARD_REGION)
     if card is None and updated:
-        region = (995, 535, 175, 200) if wish_mystic else (735, 535, 205, 200)
+        region = (995, 483, 175, 200) if wish_mystic else (735, 483, 205, 200)
         card = reader.template(card_template, _WEEKLY_RANK_SELECT_THRESHOLD, region, mode=MATCH_MODE_SMOOTH)
     if card is None:
         return None
@@ -1728,8 +1529,6 @@ def find_weekly_rank_select_action(
 def find_web_network_error_close(
     screen: np.ndarray,
     templates: WebNetworkErrorTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认网页的「网络错误」长条，命中就返回**网页容器右上角那颗 X** 当点击点。
 
@@ -1751,16 +1550,11 @@ def find_web_network_error_close(
     长条是**判据**（认事），X 是**定位**（认点），X 换皮肤只会让定位失败（返回 None，
     保守不动手），不会让判据失真。
     """
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     message = reader.template(templates.message, _WEB_NETWORK_THRESHOLD, _WEB_NETWORK_MESSAGE_REGION)
     if message is None:
         return None
-    close_region = (
-        _WEB_ERROR_CLOSE_REGION
-        if content_render is None
-        else _WEB_ERROR_CLOSE_CONTENT_REGION
-    )
-    close = reader.template(templates.close, _WEB_ERROR_CLOSE_THRESHOLD, close_region)
+    close = reader.template(templates.close, _WEB_ERROR_CLOSE_THRESHOLD, _WEB_ERROR_CLOSE_REGION)
     if close is None:
         # 长条在、X 却定位不到 ⇒ **不动手**（返回 None 让上层照旧失败并留诊断），
         # 而不是退回一个猜的坐标：这一点旁边就是屏幕右边缘，点偏了没有第二次机会。
@@ -1771,8 +1565,6 @@ def find_web_network_error_close(
 def find_pet_gift_badge(
     screen: np.ndarray,
     badge_template: np.ndarray,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认「宠物小屋礼物角标」，返回点击点（角标中心）。
 
@@ -1781,7 +1573,7 @@ def find_pet_gift_badge(
     ``_PET_GIFT_BADGE_REGION`` 上方的注释）。
     点它一下 → 礼物领取、角标消失；不点则一直挂着，每天回家都会看见。
     """
-    return _PopupRegionReader(screen, content_render).template(
+    return _PopupRegionReader(screen).template(
         badge_template, _PET_GIFT_THRESHOLD, _PET_GIFT_BADGE_REGION,
     )
 
@@ -1922,7 +1714,7 @@ class Epic7GlobalPopupGuard:
         templates = self.tutorial_skip_templates
         if templates is None:
             return False
-        title, close = _read_tutorial_skip_controls(render, templates, content_render=render)
+        title, close = _read_tutorial_skip_controls(render, templates)
         if title is not None and close is None:
             raise SharedNoticeCloseUnconfirmed("「跳过教学」的关闭标签无法确认")
         return title is not None
@@ -1942,7 +1734,6 @@ class Epic7GlobalPopupGuard:
             # retry template is configured; never skip that competing guard.
             return OriginalPopupEvidence("not_covered", "network", "whole-frame-retry-template")
 
-        kwargs = {"content_render": render}
         paired = (
             ("knights_signin", find_knights_signin_close, self.knights_signin_templates),
             ("gift_support", find_gift_support_close, self.gift_support_templates),
@@ -1950,20 +1741,20 @@ class Epic7GlobalPopupGuard:
             ("worldboss_support_reward", find_worldboss_support_reward_close, self.worldboss_support_reward_templates),
         )
         options = (
-            ("network", lambda: find_network_retry(render, self.templates, **kwargs)),
+            ("network", lambda: find_network_retry(render, self.templates)),
             ("equipment_bag_full", lambda: self.equipment_bag_full_templates is not None
-             and find_equipment_bag_full_close(render, self.equipment_bag_full_templates, **kwargs)),
+             and find_equipment_bag_full_close(render, self.equipment_bag_full_templates)),
             ("web_network_error", lambda: self.web_network_error_templates is not None
-             and find_web_network_error_close(render, self.web_network_error_templates, **kwargs)),
+             and find_web_network_error_close(render, self.web_network_error_templates)),
             ("tutorial_skip", lambda: self._inspect_original_tutorial_skip(render)),
             ("battle_start_confirm", lambda: self.battle_start_confirm_templates is not None
-             and find_battle_start_confirm(render, self.battle_start_confirm_templates, **kwargs)),
+             and find_battle_start_confirm(render, self.battle_start_confirm_templates)),
             ("date_change", lambda: self.date_change_templates is not None
-             and find_date_change_close(render, self.date_change_templates, **kwargs)),
+             and find_date_change_close(render, self.date_change_templates)),
             ("login_reward", lambda: self.login_reward_templates is not None
-             and find_login_reward_close(render, self.login_reward_templates, **kwargs)),
+             and find_login_reward_close(render, self.login_reward_templates)),
             ("intimacy", lambda: self.intimacy_templates is not None
-             and find_intimacy_level_up_dismiss(render, self.intimacy_templates, **kwargs)),
+             and find_intimacy_level_up_dismiss(render, self.intimacy_templates)),
         )
         for name, read in options:
             try:
@@ -1974,13 +1765,13 @@ class Epic7GlobalPopupGuard:
         # The friend request must not hide a higher-priority friendship notice.
         friendship = self.friendship_templates
         if friendship is not None and find_friendship_points_popup_close(
-            render, friendship.title, friendship.close, **kwargs,
+            render, friendship.title, friendship.close,
         ):
             return OriginalPopupEvidence("confirmed", "friendship_points")
         request = self.friend_request_templates
         if request is not None:
             title, cancel = _read_friend_request(
-                render, request.title, request.cancel, content_render=render,
+                render, request.title, request.cancel,
             )
             if title is not None:
                 if cancel is None:
@@ -1994,26 +1785,26 @@ class Epic7GlobalPopupGuard:
         for name, read, templates in notices:
             if templates is not None:
                 try:
-                    if read(render, templates, **kwargs):
+                    if read(render, templates):
                         return OriginalPopupEvidence("confirmed", name)
                 except SharedNoticeCloseUnconfirmed:
                     return OriginalPopupEvidence("unsafe", name, "close-not-confirmed")
         smith_upgrade = self.smith_upgrade_templates
-        if smith_upgrade is not None and find_smith_upgrade_close(render, smith_upgrade, **kwargs):
+        if smith_upgrade is not None and find_smith_upgrade_close(render, smith_upgrade):
             return OriginalPopupEvidence("confirmed", "smith_upgrade")
         for name, read, templates in paired:
-            if templates is not None and read(render, templates.title, templates.close, **kwargs):
+            if templates is not None and read(render, templates.title, templates.close):
                 return OriginalPopupEvidence("confirmed", name)
         account_rank = self.account_rank_up_templates
         if account_rank is not None:
-            title, close = _read_account_rank_up(render, account_rank, content_render=render)
+            title, close = _read_account_rank_up(render, account_rank)
             if title:
                 if close is None:
                     return OriginalPopupEvidence("unsafe", "account_rank_up", "close-not-confirmed")
                 return OriginalPopupEvidence("confirmed", "account_rank_up")
         account_level = self.account_level_up_templates
         if account_level is not None:
-            title, close = _read_account_level_up(render, account_level, content_render=render)
+            title, close = _read_account_level_up(render, account_level)
             if title:
                 if close is None:
                     return OriginalPopupEvidence("unsafe", "account_level_up", "close-not-confirmed")
@@ -2022,7 +1813,7 @@ class Epic7GlobalPopupGuard:
         if rank is not None:
             try:
                 if find_arena_rank_reward_close(
-                    render, rank.title, rank.close, shared_only=rank.shared_only, **kwargs,
+                    render, rank.title, rank.close, shared_only=rank.shared_only,
                 ):
                     return OriginalPopupEvidence("confirmed", "arena_rank_reward")
             except SharedNoticeCloseUnconfirmed:
@@ -2032,22 +1823,22 @@ class Epic7GlobalPopupGuard:
             ("weekly_rank_start", find_weekly_rank_start_close, self.weekly_rank_start_templates),
             ("knights_growth_rank", find_knights_growth_rank_close, self.knights_growth_rank_templates),
         ):
-            if templates is not None and read(render, templates.title, templates.close, **kwargs):
+            if templates is not None and read(render, templates.title, templates.close):
                 return OriginalPopupEvidence("confirmed", name)
         select = self.weekly_rank_select_templates
         if select is not None:
-            title, _ = _read_weekly_rank_select_title(render, select.title, content_render=render)
+            title, _ = _read_weekly_rank_select_title(render, select.title)
             if title is not None:
                 return OriginalPopupEvidence("unsafe", "weekly_rank_select", "reward-choice-unchecked")
         gift = self.pet_gift_templates
-        if gift is not None and find_pet_gift_badge(render, gift.badge, **kwargs):
+        if gift is not None and find_pet_gift_badge(render, gift.badge):
             return OriginalPopupEvidence("confirmed", "pet_gift")
         generic = self.worldboss_support_reward_templates
         if generic is not None and _locate_text(
             render, generic.close, _GENERIC_CLOSE_THRESHOLD, reference_size=frame_geometry.RENDER_SIZE,
         ) is not None:
             # The untyped label can veto entry, but it neither identifies an
-            # actionable popup nor supplies the legacy arrow offset.
+            # actionable popup nor supplies the fixed arrow offset.
             return OriginalPopupEvidence("unsafe", "unknown_popup", "untyped-close-label")
         return OriginalPopupEvidence("not_covered", reason="unverified-foreground")
 
@@ -2056,7 +1847,7 @@ class Epic7GlobalPopupGuard:
         try:
             frame_geometry.require_render_frame(screen)
             match, *_ = self._find_popup(
-                screen, allow_battle_start=True, content_render=screen,
+                screen, allow_battle_start=True,
             )
         except (ValueError, SharedNoticeCloseUnconfirmed):
             return True
@@ -2070,23 +1861,17 @@ class Epic7GlobalPopupGuard:
         )
 
     def _find_light_popup(
-        self, screen: np.ndarray, *, content_render: np.ndarray | None = None,
+        self, screen: np.ndarray,
     ) -> tuple[Match | None, str | None, str | None, str | None, str | None]:
         """秘密商店专用快速检查：网络重连、网页网络错误、日期变更、登录奖励。
 
         由商店 Runner 显式启用；首次完整检查和离店公共守卫由运行作用域控制。
         这四类之外的通知不在此分支检查，不能把它当成其他路线的完整守卫。
         """
-        if content_render is not None:
-            require_reference_window_source(screen, content_render)
-        options = {} if content_render is None else {"content_render": content_render}
-        native_only = content_render is not None and screen.shape[:2] == content_render.shape[:2]
+        frame_geometry.require_render_frame(screen)
         if self.templates.retry_button is not None:
-            if native_only:
-                raise ValueError("custom network retry requires legacy full-frame evidence")
-            match = find_network_retry(screen, self.templates)
-        else:
-            match = find_network_retry(screen, self.templates, **options)
+            raise ValueError("custom network retry not supported by this popup guard")
+        match = find_network_retry(screen, self.templates)
         if match is not None:
             return (
                 match,
@@ -2097,7 +1882,7 @@ class Epic7GlobalPopupGuard:
             )
         if self.web_network_error_templates is not None:
             match = find_web_network_error_close(
-                screen, self.web_network_error_templates, **options,
+                screen, self.web_network_error_templates,
             )
             if match is not None:
                 return (
@@ -2109,7 +1894,7 @@ class Epic7GlobalPopupGuard:
                 )
         if self.date_change_templates is not None:
             with capture_part("date_change"):
-                match = find_date_change_close(screen, self.date_change_templates, prefer_white_mask=True, **options)
+                match = find_date_change_close(screen, self.date_change_templates, prefer_white_mask=True)
             if match is not None:
                 return (
                     match,
@@ -2120,7 +1905,7 @@ class Epic7GlobalPopupGuard:
                 )
         if self.login_reward_templates is not None:
             with capture_part("login_reward"):
-                match = find_login_reward_close(screen, self.login_reward_templates, prefer_white_mask=True, **options)
+                match = find_login_reward_close(screen, self.login_reward_templates, prefer_white_mask=True)
             if match is not None:
                 return (
                     match,
@@ -2136,8 +1921,7 @@ class Epic7GlobalPopupGuard:
         screen: np.ndarray,
         *,
         allow_battle_start: bool = True,
-        content_render: np.ndarray | None = None,
-        light: bool = False,
+            light: bool = False,
     ) -> tuple[Match | None, str | None, str | None, str | None, str | None]:
         """按优先级返回首个命中的弹窗（匹配点, 标识, 动作, 诊断标签, 失败文案）。
 
@@ -2145,26 +1929,17 @@ class Epic7GlobalPopupGuard:
         「不再显示」**点下去就是提交开战**，所以只有本轮已发出开战动作、正在等这
         一局的路线才拿得到它（见 ``Runtime.note_battle_entry_committed``）。
 
-        ``content_render`` opts into matching bounded controls from original pixels.
-        Returned Match points stay in the route reference coordinates.
+        匹配、返回点击点均使用同一幅原图。
 
         ``light`` 仅用于秘密商店作用域，限制为该路线登记的四类通知；
         默认 False 保持公共完整检查。
         """
         if light:
-            return self._find_light_popup(screen, content_render=content_render)
-        if content_render is not None:
-            require_reference_window_source(screen, content_render)
-        options = {} if content_render is None else {"content_render": content_render}
-        native_only = content_render is not None and screen.shape[:2] == content_render.shape[:2]
-        # Custom full-image retry evidence preserves its whole-canvas competition.
-        # The first argument is still the compatible frame when one is available.
+            return self._find_light_popup(screen)
+        frame_geometry.require_render_frame(screen)
         if self.templates.retry_button is not None:
-            if native_only:
-                raise ValueError("custom network retry requires legacy full-frame evidence")
-            match = find_network_retry(screen, self.templates)
-        else:
-            match = find_network_retry(screen, self.templates, **options)
+            raise ValueError("custom network retry not supported by this popup guard")
+        match = find_network_retry(screen, self.templates)
         if match is not None:
             return (
                 match,
@@ -2176,7 +1951,6 @@ class Epic7GlobalPopupGuard:
         if self.equipment_bag_full_templates is not None:
             match = find_equipment_bag_full_close(
                 screen, self.equipment_bag_full_templates,
-                **options,
             )
             if match is not None:
                 return (
@@ -2189,7 +1963,6 @@ class Epic7GlobalPopupGuard:
         if self.web_network_error_templates is not None:
             match = find_web_network_error_close(
                 screen, self.web_network_error_templates,
-                **options,
             )
             if match is not None:
                 return (
@@ -2201,7 +1974,7 @@ class Epic7GlobalPopupGuard:
                 )
         # 日期变更优先于登录奖励；居中模态剧情窗也由共享守卫处理。
         if self.uncontrollable_templates is not None:
-            match = find_uncontrollable_close(screen, self.uncontrollable_templates, **options)
+            match = find_uncontrollable_close(screen, self.uncontrollable_templates)
             if match is not None:
                 return (
                     match,
@@ -2212,7 +1985,7 @@ class Epic7GlobalPopupGuard:
                 )
         # 解锁教学遮罩可能覆盖准备战斗及返回输入；360张反例最高0.4323。
         if self.tutorial_unlock_templates is not None:
-            match = find_tutorial_unlock_skip(screen, self.tutorial_unlock_templates, **options)
+            match = find_tutorial_unlock_skip(screen, self.tutorial_unlock_templates)
             if match is not None:
                 return (
                     match,
@@ -2223,7 +1996,7 @@ class Epic7GlobalPopupGuard:
                 )
         # 跳过教学控件覆盖快捷菜单位置，须先关闭再进入菜单。
         if self.tutorial_skip_templates is not None:
-            point = find_tutorial_skip_point(screen, self.tutorial_skip_templates, **options)
+            point = find_tutorial_skip_point(screen, self.tutorial_skip_templates)
             if point is not None:
                 return (
                     point,
@@ -2239,7 +2012,6 @@ class Epic7GlobalPopupGuard:
         if allow_battle_start and self.battle_start_confirm_templates is not None:
             match = find_battle_start_confirm(
                 screen, self.battle_start_confirm_templates,
-                **options,
             )
             if match is not None:
                 return (
@@ -2251,7 +2023,7 @@ class Epic7GlobalPopupGuard:
                 )
         if self.date_change_templates is not None:
             with capture_part("date_change"):
-                match = find_date_change_close(screen, self.date_change_templates, **options)
+                match = find_date_change_close(screen, self.date_change_templates)
             if match is not None:
                 return (
                     match,
@@ -2262,7 +2034,7 @@ class Epic7GlobalPopupGuard:
                 )
         if self.login_reward_templates is not None:
             with capture_part("login_reward"):
-                match = find_login_reward_close(screen, self.login_reward_templates, **options)
+                match = find_login_reward_close(screen, self.login_reward_templates)
             if match is not None:
                 return (
                     match,
@@ -2272,7 +2044,7 @@ class Epic7GlobalPopupGuard:
                     f"「获得登录奖励」弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.intimacy_templates is not None:
-            match = find_intimacy_level_up_dismiss(screen, self.intimacy_templates, **options)
+            match = find_intimacy_level_up_dismiss(screen, self.intimacy_templates)
             if match is not None:
                 return (
                     match,
@@ -2286,7 +2058,6 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.friendship_templates.title,
                 self.friendship_templates.close,
-                **options,
             )
             if match is not None:
                 return (
@@ -2301,7 +2072,6 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.friend_request_templates.title,
                 self.friend_request_templates.cancel,
-                **options,
             )
             if match is not None:
                 return (
@@ -2314,7 +2084,6 @@ class Epic7GlobalPopupGuard:
         if self.side_story_notice_templates is not None:
             match = find_side_story_notice_close(
                 screen, self.side_story_notice_templates,
-                **options,
             )
             if match is not None:
                 return (
@@ -2325,7 +2094,7 @@ class Epic7GlobalPopupGuard:
                     f"支线故事通知点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.reward_notice_templates is not None:
-            match = find_reward_notice_close(screen, self.reward_notice_templates, **options)
+            match = find_reward_notice_close(screen, self.reward_notice_templates)
             if match is not None:
                 return (
                     match,
@@ -2341,11 +2110,10 @@ class Epic7GlobalPopupGuard:
                 or self.gift_support_templates is None
                 or find_gift_support_close(
                     screen, self.gift_support_templates.title, self.gift_support_templates.close,
-                    **options,
                 ) is None
             )
         ):
-            match = find_gift_claim_close(screen, self.gift_claim_templates, **options)
+            match = find_gift_claim_close(screen, self.gift_claim_templates)
             if match is not None:
                 return (
                     match,
@@ -2355,7 +2123,7 @@ class Epic7GlobalPopupGuard:
                     f"领取支援物品弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.account_rank_up_templates is not None:
-            match = find_account_rank_up_close(screen, self.account_rank_up_templates, **options)
+            match = find_account_rank_up_close(screen, self.account_rank_up_templates)
             if match is not None:
                 return (
                     match,
@@ -2365,7 +2133,7 @@ class Epic7GlobalPopupGuard:
                     f"账号Rank提升弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.account_level_up_templates is not None:
-            match = find_account_level_up_close(screen, self.account_level_up_templates, **options)
+            match = find_account_level_up_close(screen, self.account_level_up_templates)
             if match is not None:
                 return (
                     match,
@@ -2375,7 +2143,7 @@ class Epic7GlobalPopupGuard:
                     f"账号升等弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.smith_upgrade_templates is not None:
-            match = find_smith_upgrade_close(screen, self.smith_upgrade_templates, **options)
+            match = find_smith_upgrade_close(screen, self.smith_upgrade_templates)
             if match is not None:
                 return (
                     match,
@@ -2389,7 +2157,6 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.knights_signin_templates.title,
                 self.knights_signin_templates.close,
-                **options,
             )
             if match is not None:
                 return (
@@ -2404,7 +2171,6 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.gift_support_templates.title,
                 self.gift_support_templates.close,
-                **options,
             )
             if match is not None:
                 return (
@@ -2419,7 +2185,6 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.knights_weekly_reward_templates.title,
                 self.knights_weekly_reward_templates.close,
-                **options,
             )
             if match is not None:
                 return (
@@ -2434,7 +2199,6 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.worldboss_support_reward_templates.title,
                 self.worldboss_support_reward_templates.close,
-                **options,
             )
             if match is not None:
                 return (
@@ -2450,7 +2214,6 @@ class Epic7GlobalPopupGuard:
                 self.arena_rank_reward_templates.title,
                 self.arena_rank_reward_templates.close,
                 shared_only=self.arena_rank_reward_templates.shared_only,
-                **options,
             )
             if match is not None:
                 return (
@@ -2465,7 +2228,6 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.battle_record_templates.title,
                 self.battle_record_templates.close,
-                **options,
             )
             if match is not None:
                 return (
@@ -2480,7 +2242,6 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.weekly_rank_start_templates.title,
                 self.weekly_rank_start_templates.close,
-                **options,
             )
             if match is not None:
                 return (
@@ -2496,7 +2257,6 @@ class Epic7GlobalPopupGuard:
                     screen,
                     self.weekly_rank_select_templates,
                     reward=self.weekly_reward,
-                    **options,
                 )
                 if choice is not None:
                     match, action = choice
@@ -2507,14 +2267,13 @@ class Epic7GlobalPopupGuard:
                         "weekly_rank_select_failed",
                         f"每周排名选择奖励弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                     )
-                if _find_weekly_rank_choice_title(screen, **options) is not None:
+                if _find_weekly_rank_choice_title(screen) is not None:
                     raise SharedNoticeCloseUnconfirmed("竞技场「每周排名选择奖励」的当前奖励卡或领取按钮无法确认，已停止输入")
         if self.knights_growth_rank_templates is not None:
             match = find_knights_growth_rank_close(
                 screen,
                 self.knights_growth_rank_templates.title,
                 self.knights_growth_rank_templates.close,
-                **options,
             )
             if match is not None:
                 return (
@@ -2525,7 +2284,7 @@ class Epic7GlobalPopupGuard:
                     f"骑士团成长Rank提升弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
         if self.pet_gift_templates is not None:
-            match = find_pet_gift_badge(screen, self.pet_gift_templates.badge, **options)
+            match = find_pet_gift_badge(screen, self.pet_gift_templates.badge)
             if match is not None:
                 return (
                     match,
@@ -2536,45 +2295,25 @@ class Epic7GlobalPopupGuard:
                 )
         return None, None, None, None, None
 
-    def find_unknown_close(self, screen: np.ndarray, *, original_pixels: bool) -> tuple[int, int] | None:
-        """Read-only generic close capability for confirmed UNKNOWN pages only.
-
-        Original-pixel callers receive a physical game point; legacy canvas
-        callers keep the reference point for explicit compatibility replay.
-        """
+    def find_unknown_close(self, screen: np.ndarray) -> tuple[int, int] | None:
+        """Read-only physical close point for confirmed UNKNOWN pages only."""
         templates = self.worldboss_support_reward_templates
         if templates is None:
             return None
-        if original_pixels:
-            match = find_generic_close_content(screen, templates.close)
-            return None if match is None else match.center
         match = find_generic_click_close(screen, templates.close)
-        if match is None or frame_geometry.to_render_point(match.center) is None:
-            return None
-        return match.center
+        return None if match is None else match.center
 
     def __call__(
         self, runtime: "Runtime", screen: np.ndarray
     ) -> tuple[np.ndarray, bool]:
-        return self._handle(runtime, screen, original_pixels=False)
-
-    def handle_original(self, runtime: "Runtime", render: np.ndarray) -> tuple[np.ndarray, bool]:
-        """Explicit original-frame capture guard for routes that use bounded popup evidence.
-
-        Share the dispatch/recapture loop and preserve its reference action points.
-        The capture producer must keep the same domain throughout this call.
-        """
-        return self._handle(runtime, render, original_pixels=True)
+        return self._handle(runtime, screen)
 
     def _handle(
-        self, runtime: "Runtime", screen: np.ndarray, *, original_pixels: bool,
+        self, runtime: "Runtime", screen: np.ndarray,
     ) -> tuple[np.ndarray, bool]:
-        # 1080×1920 竖屏直接放行，
-        # 避免宽高比守卫失败。竖屏社区由 community_pages 独立识别。
-        # 横屏 WebView 网络错误与竖屏社区网络异常不是同一判据。
-        if not original_pixels and screen.shape[1] < screen.shape[0]:
+        # 1080×1920 竖屏社区由自己的页面判据处理。
+        if screen.shape == (1920, 1080, 3) and screen.dtype == np.uint8:
             return screen, False
-
         stable_frames = 0
         clicks = 0
         last_click_at: float | None = None
@@ -2589,7 +2328,7 @@ class Epic7GlobalPopupGuard:
         # 守卫**不认它、也不点它**（点「不再显示」= 替用户白打一场）。
         window_open = bool(getattr(runtime, "battle_entry_committed", False))
         allow_battle_start = window_open
-        if original_pixels and self.templates.retry_button is not None:
+        if self.templates.retry_button is not None:
             # No unsupported whole-image fallback can silently become a miss.
             raise SceneEvidenceUnconfirmed("原图弹窗尚不支持当前整图关闭判据，未发出输入")
         # 只有秘密商店 Runner 设置轻量标志；首次商店抓帧消耗完整检查标志。
@@ -2599,34 +2338,24 @@ class Epic7GlobalPopupGuard:
             runtime.popup_full_check_pending = False
             light = False
         while True:
-            # Bind each retry to its own capture. Historical inputs with real
-            # margin pixels cannot use a view that treats those pixels as zeros.
-            if original_pixels:
-                try:
-                    frame_geometry.require_render_frame(screen)
-                except ValueError as error:
-                    raise SceneEvidenceUnconfirmed("弹窗复核收到非横屏原图，停止后续输入") from error
-                content_render = screen
-            else:
-                content_render = frame_geometry.canonical_render_view(screen)
+            # 每次重试都绑定当次原图，错误几何立即停止输入。
+            try:
+                frame_geometry.require_render_frame(screen)
+            except ValueError as error:
+                raise SceneEvidenceUnconfirmed("弹窗复核收到非横屏原图，停止后续输入") from error
             match, popup, action, diagnostic_label, failure_message = self._find_popup(
                 screen,
                 allow_battle_start=allow_battle_start,
-                content_render=content_render,
                 light=light,
             )
             if match is None:
                 if active_popup is not None:
                     retry_recovered(runtime, f"弹窗处理 {active_popup}")
                 return screen, handled
-            if original_pixels:
-                input_point = frame_geometry.to_render_point(match.center)
-                if input_point is None:
-                    raise SceneEvidenceUnconfirmed("弹窗关闭点落在原图之外，未发出输入")
-                input_options: dict[str, bool] = {"content_pixels": True}
-            else:
-                input_point = match.center
-                input_options = {}
+            input_point = match.center
+            if not frame_geometry.is_content_point(input_point):
+                raise SceneEvidenceUnconfirmed("弹窗关闭点落在原图之外，未发出输入")
+            input_options: dict[str, bool] = {"content_pixels": True}
             handled = True
             if popup == "equipment_bag_full":
                 # 点掉这一层就**立刻收工**：背包满了，点掉也做不出下一件。
@@ -2715,34 +2444,30 @@ class Epic7GlobalPopupGuard:
 # 364张夹具标定标题负例最高0.5517/0.5703，门槛0.82。
 # 不使用屏幕中心猜测关闭点，避免点中奖励格子。
 
-# 两页的 ROI 都从 1982x1132 的 PC 真机帧上量：
-#   标题「变更日期」208x49 落在 (857,353)；「点击关闭」138x30 落在 (892,755)。
-#   标题「获得登录奖励」304x49 落在 (806,227)；「点击关闭」111x24 落在 (924,1081)。
-_DATE_CHANGE_TITLE_REGION = (800, 320, 400, 120)
+# PC 实机日期变更及登录奖励使用原图标题与关闭双锚点。
+_DATE_CHANGE_TITLE_REGION = (800, 268, 400, 120)
 # 「骑士团活动」页：标题在左上角（实测 bbox 103,152 215x42），关闭在底部中间偏右
 # （实测 bbox 933,1082 92x21）。两个区域都留了一圈余量。
-_KNIGHTS_ACTIVITY_TITLE_REGION = (60, 120, 340, 110)
-_KNIGHTS_ACTIVITY_CLOSE_REGION = (820, 1040, 400, 80)
+_KNIGHTS_ACTIVITY_TITLE_REGION = (60, 68, 340, 110)
+_KNIGHTS_ACTIVITY_CLOSE_REGION = (820, 988, 400, 80)
 # 「无法控制」剧情弹窗：标题居中（实测 bbox 872,175 约 190x48），关闭在弹窗底部
 # —— 与「骑士团活动」那颗「点击关闭」是同一个控件（实测都命中 (933,1082) 92x21）。
-_UNCONTROLLABLE_TITLE_REGION = (820, 150, 340, 110)
-_UNCONTROLLABLE_CLOSE_REGION = (820, 1040, 400, 80)
+_UNCONTROLLABLE_TITLE_REGION = (820, 98, 340, 110)
+_UNCONTROLLABLE_CLOSE_REGION = (820, 988, 400, 80)
 # 教学遮罩三锚点标定 bbox：黑框(880,810,260,170)，
 # 跳过教学(1605,50,315,100)，高亮图标(1050,975,160,140)。
-_TUTORIAL_TITLE_REGION = (850, 780, 620, 230)
-_TUTORIAL_SKIP_REGION = (1580, 30, 400, 150)
-# 原图按可见交集重定；不再补右侧 60px、顶部 30px 的空白带。
-_TUTORIAL_SKIP_CONTENT_REGION = frame_geometry.ContentSearchRegion((1580, 0, 340, 128))
-_TUTORIAL_HIGHLIGHT_REGION = (1020, 950, 240, 182)
+_TUTORIAL_TITLE_REGION = (850, 728, 620, 230)
+_TUTORIAL_SKIP_REGION = (1580, 0, 340, 128)
+_TUTORIAL_HIGHLIGHT_REGION = (1020, 898, 240, 182)
 # 高亮框有呼吸动画：4 张正例 0.7894~1.0000，全库反例最高 0.6148。
 # 它**只定位点击点、不参与判据**，所以给 0.70；判据仍是 title 的 0.82。
 _TUTORIAL_HIGHLIGHT_THRESHOLD = 0.70
-_DATE_CHANGE_CLOSE_REGION = (800, 720, 400, 110)
-_LOGIN_REWARD_TITLE_REGION = (760, 190, 480, 120)
-_LOGIN_REWARD_CLOSE_REGION = (860, 1040, 280, 90)
+_DATE_CHANGE_CLOSE_REGION = (800, 668, 400, 110)
+_LOGIN_REWARD_TITLE_REGION = (760, 138, 480, 120)
+_LOGIN_REWARD_CLOSE_REGION = (860, 988, 280, 90)
 # 开战确认标题限定在弹窗中部，排除队伍页右下同名按钮。
-_BATTLE_START_CONFIRM_TITLE_REGION = (830, 280, 340, 140)
-_BATTLE_START_CONFIRM_CLOSE_REGION = (1090, 780, 400, 150)
+_BATTLE_START_CONFIRM_TITLE_REGION = (830, 228, 340, 140)
+_BATTLE_START_CONFIRM_CLOSE_REGION = (1090, 728, 400, 150)
 # 标题门槛 0.82：与 friendship / side_story_notice 同档；跨页最高 0.5703，余量 0.25。
 _GAME_NOTICE_TITLE_THRESHOLD = 0.82
 # 关闭点门槛 0.85：它只定位、不判定，正例自匹配 1.0000，留 0.15 抗渲染差异。
@@ -2795,11 +2520,9 @@ def _find_titled_popup_close(
     close_template: np.ndarray,
     title_region: tuple[int, int, int, int],
     close_region: tuple[int, int, int, int],
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """标题成立且关闭点定位得到 ⇒ 返回关闭点；任一不成立 ⇒ None（不动手）。"""
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     title = reader.locate(title_template, _GAME_NOTICE_TITLE_THRESHOLD, title_region)
     if title is None:
         return None
@@ -2823,8 +2546,6 @@ def load_uncontrollable_templates(template_dir: Path) -> UncontrollableTemplates
 def find_uncontrollable_close(
     screen: np.ndarray,
     templates: UncontrollableTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """「无法控制」弹窗底部「✕ 点击关闭」；标题不成立就不动手。"""
     if templates.title is None or templates.close is None:
@@ -2835,7 +2556,6 @@ def find_uncontrollable_close(
         templates.close,
         _UNCONTROLLABLE_TITLE_REGION,
         _UNCONTROLLABLE_CLOSE_REGION,
-        content_render=content_render,
     )
 
 
@@ -2867,22 +2587,14 @@ def load_tutorial_skip_templates(template_dir: Path) -> TutorialSkipTemplates:
     )
 
 
-def _tutorial_skip_region(
-    content_render: np.ndarray | None,
-) -> tuple[int, int, int, int] | frame_geometry.ContentSearchRegion:
-    return _TUTORIAL_SKIP_REGION if content_render is None else _TUTORIAL_SKIP_CONTENT_REGION
-
-
 def _read_tutorial_skip_controls(
     screen: np.ndarray,
     templates: TutorialSkipTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> tuple[Match | None, Match | None]:
     if templates.button is None or templates.confirm is None:
         return None, None
-    reader = _PopupRegionReader(screen, content_render)
-    region = _tutorial_skip_region(content_render)
+    reader = _PopupRegionReader(screen)
+    region = _TUTORIAL_SKIP_REGION
     button = reader.template(templates.button, _GAME_NOTICE_CLOSE_THRESHOLD, region)
     if button is None:
         button = reader.confirm(
@@ -2898,11 +2610,9 @@ def _read_tutorial_skip_controls(
 def find_tutorial_skip_point(
     screen: np.ndarray,
     templates: TutorialSkipTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认「跳过教学」按钮 ⇒ 返回那个 ✕，仅标题存在不允许点击。"""
-    button, confirm = _read_tutorial_skip_controls(screen, templates, content_render=content_render)
+    button, confirm = _read_tutorial_skip_controls(screen, templates)
     if button is None or confirm is None:
         return None
     return Match(confirm.center, min(button.score, confirm.score))
@@ -2911,8 +2621,6 @@ def find_tutorial_skip_point(
 def find_tutorial_unlock_skip(
     screen: np.ndarray,
     templates: TutorialUnlockTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认出「轻触后解锁」遮罩 ⇒ 返回可点的关闭点；认不出 / 定位不到 ⇒ None。
 
@@ -2922,8 +2630,8 @@ def find_tutorial_unlock_skip(
     """
     if templates.title is None:
         return None
-    reader = _PopupRegionReader(screen, content_render)
-    region = _tutorial_skip_region(content_render)
+    reader = _PopupRegionReader(screen)
+    region = _TUTORIAL_SKIP_REGION
     title = reader.locate(
         templates.title,
         _GAME_NOTICE_TITLE_THRESHOLD,
@@ -3000,10 +2708,9 @@ def _find_shared_notice_close(
     close_region: tuple[int, int, int, int],
     close_text: str,
     *,
-    content_render: np.ndarray | None = None,
     prefer_white_mask: bool = False,
 ) -> Match | None:
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     title = reader.exact(title_region, title_text, prefer_white_mask=prefer_white_mask)
     if title is None:
         return None
@@ -3015,11 +2722,10 @@ def _find_shared_notice_close(
 
 
 def find_season_commission_close(
-    screen: np.ndarray, *, content_render: np.ndarray | None = None,
+    screen: np.ndarray,
 ) -> Match | None:
     return _find_shared_notice_close(
-        screen, (650, 180, 630, 135), "暗影情报商人全新委托", (810, 870, 300, 100), "点击关闭",
-        content_render=content_render,
+        screen, (650, 128, 630, 135), "暗影情报商人全新委托", (810, 818, 300, 100), "点击关闭",
     )
 
 
@@ -3027,7 +2733,6 @@ def find_date_change_close(
     screen: np.ndarray,
     templates: DateChangeTemplates,
     *,
-    content_render: np.ndarray | None = None,
     prefer_white_mask: bool = False,
 ) -> Match | None:
     """「日期变更，将前往大厅。」弹窗的「点击关闭」。"""
@@ -3035,7 +2740,7 @@ def find_date_change_close(
         return _find_shared_notice_close(
             screen, _DATE_CHANGE_TITLE_REGION, "变更日期",
             _DATE_CHANGE_CLOSE_REGION, "点击关闭",
-            content_render=content_render, prefer_white_mask=prefer_white_mask,
+            prefer_white_mask=prefer_white_mask,
         )
     if templates.title is None or templates.close is None:
         return None
@@ -3045,7 +2750,6 @@ def find_date_change_close(
         templates.close,
         _DATE_CHANGE_TITLE_REGION,
         _DATE_CHANGE_CLOSE_REGION,
-        content_render=content_render,
     )
 
 
@@ -3053,7 +2757,6 @@ def find_login_reward_close(
     screen: np.ndarray,
     templates: LoginRewardTemplates,
     *,
-    content_render: np.ndarray | None = None,
     prefer_white_mask: bool = False,
 ) -> Match | None:
     """「获得登录奖励」弹窗的「点击关闭」。"""
@@ -3061,7 +2764,7 @@ def find_login_reward_close(
         return _find_shared_notice_close(
             screen, _LOGIN_REWARD_TITLE_REGION, "获得登录奖励",
             _LOGIN_REWARD_CLOSE_REGION, "×点击关闭",
-            content_render=content_render, prefer_white_mask=prefer_white_mask,
+            prefer_white_mask=prefer_white_mask,
         )
     if templates.title is None or templates.close is None:
         return None
@@ -3071,15 +2774,12 @@ def find_login_reward_close(
         templates.close,
         _LOGIN_REWARD_TITLE_REGION,
         _LOGIN_REWARD_CLOSE_REGION,
-        content_render=content_render,
     )
 
 
 def find_battle_start_confirm(
     screen: np.ndarray,
     templates: BattleStartConfirmTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """「战斗开始」确认弹窗的「不再显示」——标题不成立就绝不动手。"""
     if templates.title is None or templates.never_again is None:
@@ -3090,7 +2790,6 @@ def find_battle_start_confirm(
         templates.never_again,
         _BATTLE_START_CONFIRM_TITLE_REGION,
         _BATTLE_START_CONFIRM_CLOSE_REGION,
-        content_render=content_render,
     )
 
 
@@ -3109,8 +2808,8 @@ class EquipmentBagFullTemplates:
 
 
 # 文案两行实测 420x67；关闭点「取消」在左半（620,796）。区域都留足余量。
-_EQUIPMENT_BAG_FULL_MESSAGE_REGION = (560, 450, 660, 190)
-_EQUIPMENT_BAG_FULL_CLOSE_REGION = (450, 660, 900, 180)
+_EQUIPMENT_BAG_FULL_MESSAGE_REGION = (560, 398, 660, 190)
+_EQUIPMENT_BAG_FULL_CLOSE_REGION = (450, 608, 900, 180)
 
 
 def load_equipment_bag_full_templates(
@@ -3129,8 +2828,6 @@ def load_equipment_bag_full_templates(
 def find_equipment_bag_full_close(
     screen: np.ndarray,
     templates: EquipmentBagFullTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """「装备背包已满」的关闭点；文案不成立就不动手。"""
     return _find_titled_popup_close(
@@ -3139,5 +2836,141 @@ def find_equipment_bag_full_close(
         templates.close,
         _EQUIPMENT_BAG_FULL_MESSAGE_REGION,
         _EQUIPMENT_BAG_FULL_CLOSE_REGION,
-        content_render=content_render,
     )
+
+def build_global_popup_guard(
+    template_root: Path, *, reward_notice_guard: bool, weekly_reward: str,
+    allow_battle_start_confirm: bool,
+) -> Epic7GlobalPopupGuard:
+    """Assemble the configured native popup guard without opening a game or input channel."""
+    from auto_game_unified.games.epic7.global_popups_pc import install_pc_only_popups
+
+    guard = (
+        Epic7GlobalPopupGuard(
+            load_network_reconnect_templates(template_root / "global"),
+            smith_upgrade_templates=load_smith_upgrade_templates(template_root / "global"),
+            intimacy_templates=load_intimacy_level_up_templates(
+                template_root / "global"
+            ),
+            friendship_templates=load_friendship_points_templates(
+                template_root / "global"
+            ),
+            friend_request_templates=load_friend_request_templates(
+                template_root / "story"
+            ),
+            # 「支线故事通知」（新支线解锁时弹一次，盖在结算页上 ⇒ 等待结算 45 秒无进展）。
+            side_story_notice_templates=load_side_story_notice_templates(
+                template_root / "global"
+            ),
+            # 「获得奖励」通知（星星/任务奖励发放时弹一次，盖住关卡入口）。
+            # ⚠️ 路线可声明关闭：英雄合成的「传送奖励」层、骑士团捐赠的
+            # 「支援成功奖励」层与它是同一套 UI，守卫抢在状态机之前点掉会让
+            # 对应动作的 target_pages 永远不成立（4 次重试后提前收工）。
+            # 路线的独立收据由路线声明控制，守卫不接管。
+            reward_notice_templates=(
+                load_reward_notice_templates(template_root / "global")
+                if reward_notice_guard
+                else None
+            ),
+            # 「领取支援物品」（骑士团支援资源领取后弹一次，盖住骑士团主页）。
+            gift_claim_templates=load_gift_claim_templates(
+                template_root / "global"
+            ),
+            # 「账号 Rank 提升」（账号升级时弹一次，盖住战斗画面与回家路径）。
+            account_rank_up_templates=load_account_rank_up_templates(
+                template_root / "global"
+            ),
+            # 「账号升等」（等级提升、行动力上限提高）——与上面那条是两层不同的弹窗。
+            account_level_up_templates=load_account_level_up_templates(
+                template_root / "global"
+            ),
+            # 骑士团签到弹窗（每天第一次进骑士团出现），模板放在 navigation 下，
+            # 与骑士团/世界首领战那两个导航锚点同目录。
+            knights_signin_templates=load_knights_signin_templates(
+                template_root / "navigation"
+            ),
+            # 「领取支援物品」弹窗（进骑士团时团员支援到账），同放 navigation 下。
+            gift_support_templates=load_gift_support_templates(
+                template_root / "navigation"
+            ),
+            # 「获得每周骑士团点数奖励」弹窗（每周一结算），同放 navigation 下。
+            knights_weekly_reward_templates=load_knights_weekly_reward_templates(
+                template_root / "navigation"
+            ),
+            # 辅助队伍借用奖励会遮挡世界首领战主页，由公共守卫处理。
+            worldboss_support_reward_templates=load_worldboss_support_reward_templates(
+                template_root / "navigation"
+            ),
+            # 首次晋级后的段位升级奖励，独立于段位提升弹窗。
+            arena_rank_reward_templates=load_arena_rank_reward_templates(
+                template_root / "navigation"
+            ),
+            # 进入竞技场时的防守战报及段位变动通知。
+            battle_record_templates=load_battle_record_templates(
+                template_root / "navigation"
+            ),
+            # 每周结算后进入竞技场时的排名重置通知。
+            weekly_rank_start_templates=load_weekly_rank_start_templates(
+                template_root / "navigation"
+            ),
+            # 每周排名奖励需先选卡片再领取，以领取按钮亮态为证据。
+            # weekly_reward 支持天空石或神秘书签，缺省为天空石。
+            weekly_rank_select_templates=load_weekly_rank_select_templates(
+                template_root / "navigation"
+            ),
+            weekly_reward=weekly_reward,
+            # 骑士团成长等级提升通知可能遮挡骑士团入口。
+            knights_growth_rank_templates=load_knights_growth_rank_templates(
+                template_root / "navigation"
+            ),
+            # 宠物小屋礼物角标（快捷菜单页，宠物送礼时挂出的小角标），放 global 下。
+            pet_gift_templates=load_pet_gift_templates(template_root / "global"),
+            # 「网页网络错误」那条黑底白字的长条（游戏内 WebView 上，横屏）。
+            # ⚠️ 放 **navigation** 下，与它管的那两张网页锚点
+            # （``web_activity_gate`` / ``web_community``）同目录 ——
+            # 它们说的是同一个 WebView 上的事，模板别散到两处去。
+            web_network_error_templates=load_web_network_error_templates(
+                template_root / "navigation"
+            ),
+            # 日期变更可能切回大厅；登录奖励需显式关闭，按可用证据装配守卫。
+            date_change_templates=load_date_change_templates(
+                template_root / "global"
+            ),
+            # 开战确认仅在已承诺开战的授权窗口处理，不由普通导航授权。
+            battle_start_confirm_templates=(
+                load_battle_start_confirm_templates(template_root / "global")
+                if allow_battle_start_confirm
+                else None
+            ),
+            # 骑士团整屏活动处理模板按实际资源装配。
+            knights_activity_templates=load_knights_activity_templates(
+                template_root / "global"
+            ),
+            # 「无法控制」剧情弹窗（主线关卡入口页会弹出，整页盖住）。
+            # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过。
+            uncontrollable_templates=load_uncontrollable_templates(
+                template_root / "global"
+            ),
+            # 「轻触后解锁」教学遮罩（主线 Episode 4 第 11 关；吞点击也吞 ESC）。
+            # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过。
+            tutorial_unlock_templates=load_tutorial_unlock_templates(
+                template_root / "global"
+            ),
+            # 新手账号大厅右上角的「跳过教学 ✕」（把快捷菜单蓝四格顶掉的那块）。
+            # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过。
+            tutorial_skip_templates=load_tutorial_skip_templates(
+                template_root / "global"
+            ),
+            login_reward_templates=load_login_reward_templates(
+                template_root / "global"
+            ),
+            # 「装备背包已满」：PC 用「确认」、模拟器用「取消」，两套图齐了。
+            # 文案区与关闭点区取两平台的并集，业务动作一致（关掉即按资源耗尽收工）。
+            equipment_bag_full_templates=load_equipment_bag_full_templates(
+                template_root / "global"
+            ),
+        )
+    )
+    # 两端共用解锁缘分等补充通知识别；模板目录按当前画像解析。
+    guard = install_pc_only_popups(guard, template_root / "global")
+    return guard

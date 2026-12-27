@@ -224,7 +224,7 @@ def verify_first_hop(backend: str) -> dict:
                     return {**report, "status": "arrival_blocked"}
                 if (guard.navigation_is_blocked(frame)
                         or navigator.observe_navigation_blocker_content(frame) is not None
-                        or find_season_commission_close(frame, content_render=frame) is not None):
+                        or find_season_commission_close(frame) is not None):
                     return {**report, "status": "arrival_blocked"}
                 original = navigator.observe_battle_menu_anchors_content(frame).name
                 if navigator.observe(frame).name != original:

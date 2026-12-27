@@ -905,7 +905,7 @@ def test_sanctuary_business_run_with_real_original_capture_guard(backend, monkey
     machine = sanctuary.SanctuaryStateMachine(templates / "sanctuary")
     guard = build_route_popup_guard(get_mode("sanctuary"), {}, templates, allow_battle_start_confirm=True)
     guard.sleep = lambda _: None
-    runtime.set_capture_guard(guard.handle_original)
+    runtime.set_capture_guard(guard)
     with matching_backend(backend):
         original = SanctuaryRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0)
         assert original.run(max_cycles=1) == 1

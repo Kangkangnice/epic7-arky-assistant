@@ -355,7 +355,7 @@ class MainStoryTests(unittest.TestCase):
                     )
 
                 runtime.set_capture_guard.assert_called_once_with(
-                    guard_type.return_value.handle_original
+                    guard_type.return_value
                 )
                 guard_type.assert_called_once_with(
                     network_templates,

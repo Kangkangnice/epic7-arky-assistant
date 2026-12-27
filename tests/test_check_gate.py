@@ -249,15 +249,70 @@ class TestLayerSelection(unittest.TestCase):
                 self.assertIn(unknown, " ".join(warnings))
 
     def test_pet_runner_fixture_and_shared_title_have_different_consumers(self):
-        tests = ["test_pet_adoption.py", "test_navigation.py", "test_safety_fail_closed.py"]
-        for path in ("games/epic7/pet_adoption.py", "tests/fixtures/epic7_pet_adoption/house.png"):
+        from auto_game_unified.tools.regression_scope import select
+
+        tests = ["test_pet_adoption.py", "test_navigation.py", "test_safety_fail_closed.py",
+                 "test_navigation_raw_capture.py", "test_navigation_original_regions.py",
+                 "test_navigation_plans.py"]
+        # Shop bottom is read by the pet route, not a navigation target fixture.
+        for path in ("games/epic7/pet_adoption.py", "tests/fixtures/epic7_pet_adoption/shop_bottom.png"):
             picked, _, _ = check_module.plan_tests([path], tests)
             self.assertIn("test_pet_adoption.py", picked)
             self.assertNotIn("test_navigation.py", picked)
+            self.assertNotIn("test_navigation_raw_capture.py", picked)
+            self.assertNotIn("test_navigation_original_regions.py", picked)
+        # test_navigation.test_original_lobby_guard_distinguishes_competing_pages
+        # reads both house pages directly. The two other named frames are read
+        # by test_navigation_raw_capture and test_navigation_original_regions.
+        for name, general in (("house", True), ("house_pc_live_20261203", True),
+                              ("house_loading_pc_live_20261203", False), ("adopt_popup_free", False)):
+            with self.subTest(fixture=name):
+                path = f"tests/fixtures/epic7_pet_adoption/{name}.png"
+                picked, _, warnings = check_module.plan_tests([path], tests)
+                self.assertEqual([], warnings)
+                remote = select([path])
+                self.assertFalse(remote.unknown)
+                required = {"pet_adoption", "navigation_raw_capture", "navigation_original_regions"}
+                if general:
+                    required.add("navigation")
+                self.assertTrue(required <= set(remote.tests))
+                self.assertTrue({f"test_{test}.py" for test in required} <= set(picked))
+                self.assertEqual(general, "test_navigation.py" in picked)
+                self.assertEqual(general, "navigation" in remote.tests)
+                self.assertNotIn("navigation_plans", remote.tests)
+                self.assertNotIn("test_navigation_plans.py", picked)
         picked, _, _ = check_module.plan_tests(["games/epic7/pet_adoption.py"], tests)
         self.assertIn("test_safety_fail_closed.py", picked)
         picked, _, _ = check_module.plan_tests(["games/epic7/templates/pet_adoption/house_title.png"], tests)
         self.assertIn("test_navigation.py", picked)
+
+    def test_native_shop_and_global_contract_fixture_scope(self):
+        from auto_game_unified.tools.regression_scope import select
+
+        tests = ["test_global_popup_original_contracts.py", "test_shop_refresh_original_observer.py",
+                 "test_pet_adoption.py", "test_navigation.py"]
+        cases = {
+            "tests/fixtures/epic7_global/original_expectations.json": "global_popup_original_contracts",
+            "tests/fixtures/epic7_shop_refresh/original_expectations.json": "shop_refresh_original_observer",
+            "tests/fixtures/epic7_global/network_reconnect.png": "global_popup_original_contracts",
+            "tests/fixtures/epic7_arena/weekly_rank_start_popup.png": "global_popup_original_contracts",
+            "tests/fixtures/epic7_arena/normal_battle_ready_live_20260826.png": "global_popup_original_contracts",
+            "tests/fixtures/epic7_world_boss/knights_home.png": "global_popup_original_contracts",
+            "tests/fixtures/epic7_navigation/lobby_animated_updated.png": "global_popup_original_contracts",
+            "tests/fixtures/epic7_story/team_quick_battle_live_20260918.png": "global_popup_original_contracts",
+            "games/epic7/global_popups_pc.py": "global_popup_original_contracts",
+        }
+        for path, expected in cases.items():
+            with self.subTest(path=path):
+                local, _, warnings = check_module.plan_tests([path], tests)
+                remote = select([path], contents=(
+                    lambda _: ("def install_pc_only_popups():\n    pass\n",
+                               "def install_pc_only_popups():\n    return None\n")
+                ) if path.endswith(".py") else None)
+                self.assertIn(f"test_{expected}.py", local)
+                self.assertIn(expected, remote.tests)
+                self.assertFalse(remote.unknown)
+                self.assertEqual([], warnings)
 
     def test_pr_can_bound_docs_roster_and_route_replay_together(self):
         from auto_game_unified.tools.regression_scope import select

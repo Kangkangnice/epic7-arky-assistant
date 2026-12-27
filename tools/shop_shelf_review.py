@@ -91,7 +91,7 @@ def review_native_shelf_descent(
     runtime = runner.runtime
     if type(runtime) is not ShelfReplayRuntime or not runtime.isolated() or runtime.planned_swipes:
         return ShelfScrollReview.PATH_UNCONFIRMED
-    if not runner._uses_original_capture() or runtime.dry_run:
+    if runtime.raw_landscape_capture is not True or runtime.dry_run:
         return ShelfScrollReview.PATH_UNCONFIRMED
     # No guard is run in the archive-only review, even if a caller mutates it.
     source = Runtime.capture_unguarded(runtime)

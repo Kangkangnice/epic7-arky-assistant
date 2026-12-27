@@ -85,7 +85,7 @@ def _inspect_expected_page_pair(
         # A route-owned title can identify a generic close label, never clear its veto.
         for index, frame in enumerate(frames):
             try:
-                notice = popups.find_season_commission_close(frame, content_render=frame)
+                notice = popups.find_season_commission_close(frame)
             except popups.SharedNoticeCloseUnconfirmed:
                 report["foreground"][index] = {
                     "status": "unsafe", "name": "season_commission", "reason": "close-not-confirmed",

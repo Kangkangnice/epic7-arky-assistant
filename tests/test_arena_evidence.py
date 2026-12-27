@@ -207,7 +207,7 @@ def test_shared_pc_arena_runner_preserves_notice_with_missing_close(monkeypatch,
     runtime.set_capture_guard(Epic7GlobalPopupGuard(
         load_network_reconnect_templates(root / "global"),
         arena_rank_reward_templates=load_arena_rank_reward_templates(root / "navigation"),
-    ).handle_original)
+    ))
     runner = ArenaRunner(machine, runtime, sleep=lambda seconds: pytest.fail("关闭点缺失时立即停"))
 
     with pytest.raises(SharedNoticeCloseUnconfirmed, match="升级奖励"):

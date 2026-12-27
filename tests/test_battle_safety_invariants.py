@@ -702,7 +702,7 @@ def test_expedition_quick_switch_then_real_start_confirms_once(tmp_path, backend
         now=now,
         poll_seconds=0.1,
     )
-    runtime.set_capture_guard(guard.handle_original)
+    runtime.set_capture_guard(guard)
 
     machine = ExpeditionStateMachine(
         templates / "expedition", initial_state=ExpeditionState.TEAM

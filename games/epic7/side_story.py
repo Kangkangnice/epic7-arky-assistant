@@ -64,7 +64,6 @@ from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import ResourceExhausted, Runtime, StaminaExhausted
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 from auto_game_unified.games.epic7.evidence.moonlight_theater import (
-    REFERENCE_SIZE as _MOONLIGHT_REFERENCE_SIZE,
     REGIONS as _MOONLIGHT_REGIONS,
     THRESHOLDS as _MOONLIGHT_THRESHOLDS,
 )
@@ -1554,12 +1553,10 @@ class SideStoryStateMachine(StoryStateMachine):
 
         if self.moonlight_free is not None:
             return
-        match = self._side_match(
-            screen, _MOONLIGHT_REGIONS["entry_free"], _MOONLIGHT_REFERENCE_SIZE,
-            lambda pixels, box, size: find_best_template(
-                pixels, self.side.moonlight_free, box, reference_size=size,
-            ),
-        )
+        region = ContentSearchRegion(_MOONLIGHT_REGIONS["entry_free"])
+        with trace_content_search(screen, region) as pixels:
+            width, height = region.rect[2:]
+            match = find_best_template(pixels, self.side.moonlight_free, (0, 0, width, height), reference_size=(width, height))
         if match is None:
             return
         self.moonlight_free = match.score >= _MOONLIGHT_THRESHOLDS["entry_free"]

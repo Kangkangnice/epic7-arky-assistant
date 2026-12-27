@@ -1,6 +1,7 @@
 """The production popup dispatch reads bounded controls without a full canvas."""
 
 from dataclasses import replace
+import json
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -8,7 +9,6 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.recognition_trace import recognition_scope
@@ -56,75 +56,59 @@ def _guard(backend: str) -> global_popups.Epic7GlobalPopupGuard:
         ("emulator", "equipment_bag_full_dismissed_emulator_live_20261118.png", None),
     ],
 )
-def test_actual_dispatch_matches_archived_full_frame(
-    backend: str, fixture: str, expected: str | None, monkeypatch: pytest.MonkeyPatch,
+def test_actual_dispatch_matches_frozen_native_result(
+    backend: str, fixture: str, expected: str | None,
 ) -> None:
-    legacy = _screen(fixture)
-    raw = frame_geometry.render_view(legacy)
-    assert not legacy[:frame_geometry.LEGACY_TOP].any()
-    assert not legacy[:, frame_geometry.RENDER_SIZE[0]:].any()
+    raw = _screen(fixture)
+    frame_geometry.require_render_frame(raw)
+    frozen = json.loads((FIXTURES / "original_expectations.json").read_text(encoding="utf-8"))[
+        f"{backend}/epic7_global/{fixture}"
+    ]["scan"]["True/False"]
     guard = _guard(backend)
-    baseline = guard._find_popup(legacy)
-    assert baseline[1] == expected
-
-    def no_full_frame(_):
-        pytest.fail("bounded dispatch must not materialize the legacy canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_full_frame)
-    actual = guard._find_popup(raw, content_render=raw)
-    if actual[0] is not None and baseline[0] is not None:
-        # Trimmed edge controls can move the score within 1e-5; center and action stay.
-        assert actual[0].center == baseline[0].center
-        assert abs(actual[0].score - baseline[0].score) < 1e-5
-        assert actual[1:] == baseline[1:]
-    else:
-        assert actual == baseline
-    legacy_actual = guard._find_popup(legacy, content_render=raw)
-    if actual[0] is None:
-        assert legacy_actual == actual
-    else:
-        assert legacy_actual[0].center == actual[0].center
+    with matching_backend(backend):
+        match, *meta = guard._find_popup(raw)
+    assert meta[0] == expected
+    assert meta == frozen["meta"]
+    assert (match is None) == (frozen["match"] is None)
+    if match is not None:
+        assert list(match.center) == frozen["match"]["center"]
+        assert match.score == pytest.approx(frozen["match"]["score"], abs=1e-5)
 
 
 def test_bound_dispatch_does_not_inherit_battle_start_permission() -> None:
-    legacy = _screen("battle_start_confirm_emulator_live_20261129.png")
-    raw = frame_geometry.render_view(legacy)
+    raw = _screen("battle_start_confirm_emulator_live_20261129.png")
     guard = _guard("emulator")
-    assert guard._find_popup(raw, content_render=raw, allow_battle_start=True)[1] == "battle_start_confirm"
-    assert guard._find_popup(raw, content_render=raw, allow_battle_start=False)[1] is None
+    assert guard._find_popup(raw, allow_battle_start=True)[1] == "battle_start_confirm"
+    assert guard._find_popup(raw, allow_battle_start=False)[1] is None
 
 
-def test_full_search_without_legacy_input_stops_instead_of_silently_cropping() -> None:
-    legacy = _screen("equipment_bag_full_dismissed_emulator_live_20261118.png")
-    raw = frame_geometry.render_view(legacy)
+def test_unsupported_custom_network_retry_fails_closed():
+    raw = _screen("equipment_bag_full_dismissed_emulator_live_20261118.png")
     guard = _guard("emulator")
-    assert guard._find_popup(raw, content_render=raw) == guard._find_popup(legacy)
+    assert guard._find_popup(raw)[0] is None
     assert guard.templates.message is not None
     guard.templates = replace(guard.templates, retry_button=guard.templates.message)
-    with pytest.raises(ValueError, match="custom network retry requires legacy"):
-        guard._find_popup(raw, content_render=raw)
-    assert guard._find_popup(legacy, content_render=raw) == guard._find_popup(legacy)
+    with pytest.raises(ValueError, match="custom network retry not supported"):
+        guard._find_popup(raw)
 
 
 def test_runtime_guard_binds_each_retry_to_its_own_frame(monkeypatch: pytest.MonkeyPatch) -> None:
     first = _screen("tutorial_skip_pc_live_20261106.png")
     second = first.copy()
     cleared = _screen("equipment_bag_full_dismissed_emulator_live_20261118.png")
-    assert not first[:frame_geometry.LEGACY_TOP].any()
-    assert not first[:, frame_geometry.RENDER_SIZE[0]:].any()
+    frame_geometry.require_render_frame(first)
     inputs = iter((first, second, cleared))
     clicks: list[tuple[int, int]] = []
     guard = _guard("pc")
     guard.sleep = lambda _: None
-    runtime = Runtime(lambda: next(inputs), clicks.append, emit=lambda _: None)
+    runtime = Runtime(lambda: next(inputs), clicks.append, emit=lambda _: None,
+                      raw_landscape_capture=True, landscape_input_is_content=True)
     runtime.set_capture_guard(guard)
     observed = []
     dispatch = guard._find_popup
 
     def check_source(screen, **kwargs):
-        raw = kwargs["content_render"]
-        if screen is first or screen is second:
-            assert raw is not None and np.shares_memory(screen, raw)
+        frame_geometry.require_render_frame(screen)
         observed.append(screen)
         return dispatch(screen, **kwargs)
 
@@ -133,17 +117,15 @@ def test_runtime_guard_binds_each_retry_to_its_own_frame(monkeypatch: pytest.Mon
         assert runtime.capture() is cleared
     assert len(observed) == 3
     assert observed[0] is first and observed[1] is second
-    assert clicks == [(1873, 104)]
-    assert {event["frame"] for event in trace.events if event["center"] == (1873, 104)} == {1, 2}
+    assert clicks == [(1873, 52)]
+    assert {event["frame"] for event in trace.events if event["center"] == (1873, 52)} == {1, 2}
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 def test_original_guard_is_runtime_entrypoint_and_uses_its_own_recaptures(backend, monkeypatch):
-    first = frame_geometry.render_view(_screen("tutorial_skip_pc_live_20261106.png")).copy()
+    first = _screen("tutorial_skip_pc_live_20261106.png").copy()
     second = first.copy()
-    cleared = frame_geometry.render_view(
-        _screen("equipment_bag_full_dismissed_emulator_live_20261118.png"),
-    ).copy()
+    cleared = _screen("equipment_bag_full_dismissed_emulator_live_20261118.png").copy()
     captures = iter((first, second, cleared))
     points = []
     runtime = Runtime(
@@ -152,13 +134,9 @@ def test_original_guard_is_runtime_entrypoint_and_uses_its_own_recaptures(backen
     )
     guard = _guard(backend)
     guard.sleep = lambda _: None
-    runtime.set_capture_guard(guard.handle_original)
+    runtime.set_capture_guard(guard)
     runtime.failure_history = Mock()
 
-    def forbidden(*_args, **_kwargs):
-        pytest.fail("original-frame popup guard must not generate a full canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     with matching_backend(backend), recognition_scope() as trace:
         assert runtime.capture() is cleared
     # The original input interface receives the content point once; no legacy projection remains.
@@ -173,11 +151,9 @@ def test_original_guard_is_runtime_entrypoint_and_uses_its_own_recaptures(backen
 
 
 def test_original_guard_clicks_stacked_popups_from_each_own_frame():
-    tutorial = frame_geometry.render_view(_screen("tutorial_skip_pc_live_20261106.png")).copy()
-    rank_up = frame_geometry.render_view(_screen("account_rank_up_pc_live_20261102.png")).copy()
-    cleared = frame_geometry.render_view(
-        _screen("equipment_bag_full_dismissed_emulator_live_20261118.png"),
-    ).copy()
+    tutorial = _screen("tutorial_skip_pc_live_20261106.png").copy()
+    rank_up = _screen("account_rank_up_pc_live_20261102.png").copy()
+    cleared = _screen("equipment_bag_full_dismissed_emulator_live_20261118.png").copy()
     captures = iter((tutorial, tutorial.copy(), rank_up, rank_up.copy(), cleared))
     points = []
     runtime = Runtime(
@@ -187,15 +163,11 @@ def test_original_guard_clicks_stacked_popups_from_each_own_frame():
     runtime.failure_history = Mock()
     guard = _guard("pc")
     guard.sleep = lambda _: None
-    runtime.set_capture_guard(guard.handle_original)
+    runtime.set_capture_guard(guard)
     with matching_backend("pc"):
         assert runtime.capture() is cleared
-    first_center = frame_geometry.to_render_point(
-        guard._find_popup(tutorial, content_render=tutorial)[0].center,
-    )
-    second_center = frame_geometry.to_render_point(
-        guard._find_popup(rank_up, content_render=rank_up)[0].center,
-    )
+    first_center = guard._find_popup(tutorial)[0].center
+    second_center = guard._find_popup(rank_up)[0].center
     assert first_center is not None and second_center is not None
     assert first_center != second_center
     assert points == [first_center, second_center]
@@ -208,12 +180,10 @@ def test_original_guard_clicks_stacked_popups_from_each_own_frame():
 
 def test_original_guard_bag_full_clicks_content_point_once():
     bag_screen = _screen("equipment_bag_full_emulator_live_20261118.png")
-    bag = frame_geometry.render_view(bag_screen).copy()
+    bag = bag_screen.copy()
     guard = _guard("emulator")
     guard.sleep = lambda _: None
-    expected = frame_geometry.to_render_point(
-        guard._find_popup(bag, content_render=bag, allow_battle_start=False)[0].center,
-    )
+    expected = guard._find_popup(bag, allow_battle_start=False)[0].center
     assert expected is not None
     captures = iter((bag, bag.copy()))
     points = []
@@ -222,7 +192,7 @@ def test_original_guard_bag_full_clicks_content_point_once():
         raw_landscape_capture=True, landscape_input_is_content=True,
     )
     runtime.failure_history = Mock()
-    runtime.set_capture_guard(guard.handle_original)
+    runtime.set_capture_guard(guard)
     with matching_backend("emulator"):
         runtime.capture()
     assert points == [expected]
@@ -233,18 +203,18 @@ def test_original_guard_bag_full_clicks_content_point_once():
     ]
 
 
-@pytest.mark.parametrize("failure", ["legacy_recap", "custom"])
+@pytest.mark.parametrize("failure", ["wrong_size_recap", "custom"])
 def test_original_guard_rejects_unsupported_capture_or_roi_without_input(failure):
     from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
 
-    legacy = _screen("tutorial_skip_pc_live_20261106.png")
-    original = frame_geometry.render_view(legacy)
-    captured = iter((original, legacy))
+    original = _screen("tutorial_skip_pc_live_20261106.png")
+    captured = iter((original, original[:-1]))
     points = []
-    runtime = Runtime(lambda: next(captured), points.append, emit=lambda _: None)
+    runtime = Runtime(lambda: next(captured), points.append, emit=lambda _: None,
+                      raw_landscape_capture=True, landscape_input_is_content=True)
     guard = _guard("pc")
     guard.sleep = lambda _: None
-    runtime.set_capture_guard(guard.handle_original)
+    runtime.set_capture_guard(guard)
     if failure == "custom":
         guard.templates = replace(guard.templates, retry_button=guard.templates.message)
     with matching_backend("pc"), pytest.raises(SceneEvidenceUnconfirmed):
@@ -253,38 +223,18 @@ def test_original_guard_rejects_unsupported_capture_or_roi_without_input(failure
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-def test_configured_bounded_guard_parity_on_global_archive(backend, monkeypatch):
-    from auto_game_unified.games.epic7.modes import get_mode
+def test_configured_guard_respects_route_reward_and_battle_ownership(backend):
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
-    from auto_game_unified.main import build_route_popup_guard
 
-    def forbid_embed(*_args, **_kwargs):
-        pytest.fail("bounded popup decisions must not allocate a complete canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_embed)
+    # The complete archive is replayed once by test_global_popup_original_contracts;
+    # this test verifies that configured exclusions cannot be replaced by a full guard.
     templates = resolve_template_dir(GLOBAL.parent, backend)
-    guard = build_route_popup_guard(get_mode("sanctuary"), {}, templates, allow_battle_start_confirm=True)
-    checked = 0
+    guard = global_popups.build_global_popup_guard(
+        templates, reward_notice_guard=False, weekly_reward="diamond", allow_battle_start_confirm=False,
+    )
+    assert guard.reward_notice_templates is None and guard.battle_start_confirm_templates is None
     with matching_backend(backend):
-        for path in sorted(FIXTURES.glob("*.png")):
-            legacy = _screen(path.name)
-            view = frame_geometry.canonical_render_view(legacy)
-            if view is None:
-                continue
-            raw = view.copy()
-            try:
-                expected = guard._find_popup(legacy, allow_battle_start=False)
-            except global_popups.SharedNoticeCloseUnconfirmed:
-                with pytest.raises(global_popups.SharedNoticeCloseUnconfirmed):
-                    guard._find_popup(raw, content_render=raw, allow_battle_start=False)
-            else:
-                actual = guard._find_popup(raw, content_render=raw, allow_battle_start=False)
-                if expected[0] is None:
-                    assert actual == expected, path.name
-                else:
-                    assert actual[0] is not None, path.name
-                    assert actual[0].center == expected[0].center, path.name
-                    assert abs(actual[0].score - expected[0].score) < 1e-5, path.name
-                    assert actual[1:] == expected[1:], path.name
-            checked += 1
-    assert checked >= 30
+        confirm = _screen("battle_start_confirm_emulator_live_20261129.png")
+        reward = _screen("reward_notice_pc_live_20261101.png")
+        assert guard._find_popup(confirm, allow_battle_start=True)[1] != "battle_start_confirm"
+        assert guard._find_popup(reward, allow_battle_start=False)[1] != "reward_notice"

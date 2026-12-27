@@ -43,7 +43,7 @@ ROUTES = {
     "achievement": "achievement",
     "community": "community community_pages community_numbers community_redeem_receipt community_original_channel",
     "craft_equipment": "epic7_craft_equipment",
-    "moonlight_theater": "moonlight_theater moonlight_receipt_content",
+    "moonlight_theater": "moonlight_theater moonlight_receipt_content moonlight_original_contracts",
 }
 TRANSACTION = "arena expedition tower"
 STAMINA = "story repeat world_boss side_story tower"
@@ -98,6 +98,9 @@ FILES = {
     "tests/fixtures/epic7_arena/original_expectations.json": ROUTES["arena"],
     "tests/fixtures/epic7_world_boss/original_expectations.json": ROUTES["world_boss"],
     "tests/fixtures/epic7_navigation/original_expectations.json": "navigation_original_regions navigation navigation_plans",
+    "tests/fixtures/epic7_global/original_expectations.json": "global_popup_original_contracts",
+    "tests/fixtures/epic7_shop_refresh/original_expectations.json": "shop_refresh_original_observer",
+    "tests/fixtures/epic7_moonlight_theater/original_expectations.json": "moonlight_original_contracts",
     "tests/fixtures/vision_text_mapping.json": (
         "vision_text_mapping vision_ocr pc_text_transitions "
         + " ".join(ROUTES[route] for route in ("craft_equipment", "moonlight_theater", "expedition", "story"))
@@ -204,13 +207,13 @@ GLOBAL = {
                                "_MAX_AGE_SECONDS", "content_target default_input_guards " + SAFETY),
     "core/runtime.py": ("F2", "_stop_if_requested check_stop check_landscape_input click swipe back capture capture_unguarded "
                         "set_capture_guard ensure_input_channel", "runtime default_input_guards " + SAFETY),
-    "games/epic7/global_popups.py": ("F2", "__call__ _find_popup", "global_popups " + SAFETY),
+    "games/epic7/global_popups.py": ("F2", "__call__ _find_popup", "global_popups global_popup_original_contracts " + SAFETY),
     "core/supervisor.py": ("F3", "can_retry record_retry admit update observe", "supervisor conclusion_gate"),
     "games/epic7/navigation.py": ("F3", "_observe_page observe navigate _transition _wait_for_page", "navigation"),
     "games/epic7/daily_tasks.py": ("F3", "ensure_at_lobby run_daily_tasks", "daily_tasks shared_pc_daily_combo"),
     "games/epic7/home_return.py": ("F3", "return_home_v2 _at_lobby", "finish_at_home home_return_failure"),
     "main.py": ("F3", "_run_daily_scoped _build_runtime",
-                "daily_tasks main_story manual_stop_propagation shared_pc_business_replay pc_window_background window_capture community default_input_guards"),
+                "daily_tasks main_story manual_stop_propagation shared_pc_business_replay pc_window_background window_capture community default_input_guards global_popup_original_contracts"),
 }
 # 测试执行和签发入口。单独的业务映射表由选测契约测试验证。
 EXECUTION = {
@@ -430,7 +433,7 @@ def _module(result, path, symbols):
     elif path == "games/epic7/modes.py":
         result.add("modes route_contract_wiring navigation_plans route_options desktop_catalog resume_contracts")
     elif path in {"games/epic7/global_popups.py", "games/epic7/global_popups_pc.py"}:
-        result.add("global_popups navigation shared_pc_safety_gates")
+        result.add("global_popups global_popup_original_contracts navigation shared_pc_safety_gates")
     elif path == "games/epic7/home_return.py":
         result.add("home_return_failure finish_at_home navigation")
     elif path == "core/visual_evidence.py":
@@ -456,7 +459,11 @@ def _asset(result, path):
     folder = parts[2].removeprefix("epic7_") if path.startswith("tests/") else parts[3]
     stem = PurePosixPath(path).stem
     result.add("project_layout template_paths")
-    if path in check.NAVIGATION_ORIGINAL_FIXTURES:
+    if path in check.GLOBAL_POPUP_CONTRACT_FIXTURES:
+        result.add("global_popup_original_contracts")
+    if path in check.PET_NAVIGATION_FIXTURE_TESTS:
+        result.add(" ".join(check.PET_NAVIGATION_FIXTURE_TESTS[path]))
+    elif path in check.NAVIGATION_ORIGINAL_FIXTURES:
         result.add("navigation_original_regions")
     if folder == "navigation":
         result.add("navigation navigation_plans navigation_original_regions")
@@ -473,7 +480,7 @@ def _asset(result, path):
     elif folder == "side_story_boss":
         _routes(result, "side_story")
     elif folder == "global":
-        result.add("global_popups navigation shared_pc_safety_gates")
+        result.add("global_popups global_popup_original_contracts navigation shared_pc_safety_gates")
     elif stem in CONTROLS and len(parts) == 4 and path.startswith("games/epic7/templates/"):
         _routes(result, CONTROLS[stem])
         result.add("navigation")

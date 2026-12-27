@@ -1326,12 +1326,10 @@ class Epic7Navigator:
             return PageObservation("invalid", 0.0)
 
         # Page-priority checks share the same exact windows as the popup guard.
-        popup_frame = {"content_render": screen}
         popup_close = find_friendship_points_popup_close(
             screen,
             self.templates.friendship_points_title,
             self.templates.friendship_points_close,
-            **popup_frame,
         )
         if popup_close is not None:
             return PageObservation("friendship_points_popup", popup_close.score)
@@ -1341,7 +1339,6 @@ class Epic7Navigator:
             screen,
             self.templates.knights_signin_title,
             self.templates.knights_signin_close,
-            **popup_frame,
         )
         if signin_close is not None:
             return PageObservation("knights_signin_popup", signin_close.score)
@@ -1352,7 +1349,6 @@ class Epic7Navigator:
             screen,
             self.templates.gift_support_title,
             self.templates.gift_support_close,
-            **popup_frame,
         )
         if gift_close is not None:
             return PageObservation("gift_support_popup", gift_close.score)
@@ -1363,7 +1359,6 @@ class Epic7Navigator:
             screen,
             self.templates.knights_weekly_reward_title,
             self.templates.knights_weekly_reward_close,
-            **popup_frame,
         )
         if weekly_reward_close is not None:
             return PageObservation(
@@ -1375,7 +1370,6 @@ class Epic7Navigator:
             screen,
             self.templates.worldboss_support_reward_title,
             self.templates.worldboss_support_reward_close,
-            **popup_frame,
         )
         if support_reward_close is not None:
             return PageObservation(
@@ -1388,7 +1382,6 @@ class Epic7Navigator:
             self.templates.arena_rank_reward_title,
             self.templates.arena_rank_reward_close,
             shared_only=self.templates.shared_only,
-            **popup_frame,
         )
         if reward_close is not None:
             return PageObservation("arena_rank_reward_popup", reward_close.score)
@@ -1411,7 +1404,7 @@ class Epic7Navigator:
             screen,
             self.templates.story_skip_confirm,
             self._story_thresholds["skip_confirm"],
-            **popup_frame,
+            content_render=screen,
         )
         if story_skip_confirm is not None:
             return PageObservation("story_skip_confirm", story_skip_confirm.score)
@@ -1419,7 +1412,7 @@ class Epic7Navigator:
             screen,
             self.templates.story_skip,
             self._story_thresholds["skip"],
-            **popup_frame,
+            content_render=screen,
         )
         if story_skip is not None:
             return PageObservation("story_playing", story_skip.score)
@@ -1449,7 +1442,7 @@ class Epic7Navigator:
             return PageObservation("craft_home", craft_tab.score)
 
         shop_observer = self.templates.shop_refresh_observer
-        shop_observation = shop_observer.observe(screen, content_pixels=True)
+        shop_observation = shop_observer.observe(screen)
         if shop_observation.page is ShopPage.SHOP:
             scores = shop_observation.scores or {}
             confidence = min(
@@ -1646,7 +1639,6 @@ class Epic7Navigator:
                 screen,
                 self.templates.friendship_points_title,
                 self.templates.friendship_points_close,
-                content_render=screen,
             )
             action = "关闭辅助英雄友情点数提示"
         if close is None:
@@ -1658,12 +1650,8 @@ class Epic7Navigator:
             f"置信度={close.score:.3f} 动作={action}"
         )
         with operation_basis(self.runtime, screen):
-            if observation.name == "arena_rank_promotion":
-                point = close.center
-            else:
-                # Shared popup output is migrated separately with global_popups.
-                point = frame_geometry.to_render_point(close.center)
-            if point is None or not frame_geometry.is_content_point(point):
+            point = close.center
+            if not frame_geometry.is_content_point(point):
                 raise RuntimeError(f"全局弹窗[{page_label(observation.name)}]关闭点落在原图之外")
             self.runtime.click(
                 point, action, content_pixels=True
@@ -2074,13 +2062,12 @@ class Epic7Navigator:
                 screen, observation = self._capture()
                 is_stable = stable.update(observation.name)
                 if is_stable and "season_menu" in targets and observation.name in ("unknown", "season_menu"):
-                    notice = find_season_commission_close(screen, content_render=screen)
+                    notice = find_season_commission_close(screen)
                     if notice is not None:
                         if commission_close_at is None:
                             with operation_basis(self.runtime, screen):
-                                # Shared popup output migration follows global_popups.
-                                point = frame_geometry.to_render_point(notice.center)
-                                if point is None:
+                                point = notice.center
+                                if not frame_geometry.is_content_point(point):
                                     raise SharedNoticeCloseUnconfirmed("暗影情报商人委托提示关闭点落在原图之外")
                                 self.runtime.click(
                                     point, "关闭暗影情报商人委托提示",

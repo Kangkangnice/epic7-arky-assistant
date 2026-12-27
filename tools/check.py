@@ -106,10 +106,11 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
         "pre_battle", "quick_battle", "story", "arena", "expedition", "repeat",
     ),
     "games/epic7/global_popups.py": (
-        "global_popups", "story", "repeat", "arena", "expedition", "side_story",
+        "global_popups", "global_popup_original_contracts", "story", "repeat", "arena", "expedition", "side_story",
         "moonlight_theater", "tower", "world_boss", "knights_donation",
         "labyrinth_stone", "sanctuary", "community", "hero",
     ),
+    "games/epic7/global_popups_pc.py": ("global_popups", "global_popup_original_contracts", "shared_pc_safety_gates"),
     "games/epic7/stamina.py": (
         "ticket_exhaustion", "story", "repeat", "arena", "world_boss", "tower",
     ),
@@ -153,6 +154,9 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tests/fixtures/epic7_arena/original_expectations.json": ("arena",),
     "tests/fixtures/epic7_world_boss/original_expectations.json": ("world_boss",),
     "tests/fixtures/epic7_navigation/original_expectations.json": ("navigation",),
+    "tests/fixtures/epic7_global/original_expectations.json": ("global_popup_original_contracts",),
+    "tests/fixtures/epic7_shop_refresh/original_expectations.json": ("shop_refresh_original_observer",),
+    "tests/fixtures/epic7_moonlight_theater/original_expectations.json": ("moonlight_original_contracts",),
     "tests/fixtures/vision_text_mapping.json": (
         "vision_text_mapping", "vision_ocr", "pc_text_transitions",
         "craft_equipment", "moonlight_theater", "expedition", "story",
@@ -196,7 +200,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "main.py": (
         "main_story", "desktop_worker", "desktop_session", "daily_tasks",
         "navigation", "modes", "route_metadata", "public_flow_verification",
-        "manual_stop_propagation", "ticket_exhaustion", "resume", "default_input_guards",
+        "manual_stop_propagation", "ticket_exhaustion", "resume", "default_input_guards", "global_popup_original_contracts",
     ),
 }
 
@@ -265,7 +269,7 @@ LAYOUT_TEST = "test_project_layout.py"
 #: 在英文路径的 CI 上看不出来的回归。
 UNICODE_PATH_GUARD_TEST = "test_unicode_path_guard.py"
 SHARED_TEMPLATE_TESTS = frozenset(ROUTE_KEYWORDS.values()) | {
-    "global_popups", "navigation", "template_paths", "safety_fail_closed", "desktop_preflight",
+    "global_popups", "global_popup_original_contracts", "navigation", "template_paths", "safety_fail_closed", "desktop_preflight",
 }
 NAVIGATION_TEMPLATE_FOLDERS = frozenset({
     "achievement", "repeat", "hero", "pet_adoption", "sanctuary",
@@ -413,7 +417,42 @@ NAVIGATION_ORIGINAL_FIXTURES = frozenset(
 )
 
 
+# These pet frames have direct test consumers, unlike ordinary pet route
+# fixtures. Exact filenames prevent a pet screenshot selecting unrelated
+# navigation plan or lobby contract modules through a broad keyword.
+PET_NAVIGATION_FIXTURE_TESTS = {
+    "tests/fixtures/epic7_pet_adoption/house.png": (
+        "navigation", "navigation_raw_capture", "navigation_original_regions",
+    ),
+    "tests/fixtures/epic7_pet_adoption/house_pc_live_20261203.png": (
+        "navigation", "navigation_raw_capture", "navigation_original_regions",
+    ),
+    "tests/fixtures/epic7_pet_adoption/house_loading_pc_live_20261203.png": (
+        "navigation_raw_capture", "navigation_original_regions",
+    ),
+    "tests/fixtures/epic7_pet_adoption/adopt_popup_free.png": (
+        "navigation_raw_capture", "navigation_original_regions",
+    ),
+}
+
+GLOBAL_POPUP_CONTRACT_FIXTURES = frozenset(
+    "tests/fixtures/" + name + ".png" for name in (
+        "epic7_arena/weekly_rank_start_popup", "epic7_arena/normal_battle_ready_live_20260826",
+        "epic7_world_boss/knights_home", "epic7_navigation/lobby_animated_updated",
+        "epic7_story/team_quick_battle_live_20260918",
+    )
+)
+
+
 def asset_test_keywords(path: str) -> set[str]:
+    if path in GLOBAL_POPUP_CONTRACT_FIXTURES:
+        folder = path.removeprefix("tests/fixtures/epic7_").partition("/")[0]
+        normal = set(SHARED_TEMPLATE_TESTS) if folder == "navigation" else route_consumer_tests(folder)
+        if path in NAVIGATION_ORIGINAL_FIXTURES:
+            normal.add("navigation_original_regions")
+        return normal | {"global_popup_original_contracts"}
+    if path in PET_NAVIGATION_FIXTURE_TESTS:
+        return {"pet_adoption", *(f"test_{name}.py" for name in PET_NAVIGATION_FIXTURE_TESTS[path])}
     if path in NAVIGATION_ORIGINAL_FIXTURES:
         folder = path.removeprefix("tests/fixtures/epic7_").partition("/")[0]
         return route_consumer_tests(folder) | {"navigation_original_regions"}

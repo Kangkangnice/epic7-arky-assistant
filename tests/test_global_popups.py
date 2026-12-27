@@ -5,7 +5,6 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.tools.lobby_battle_acceptance import make_lobby_battle_review
 from auto_game_unified.games.epic7 import global_popups as popups_module
 from auto_game_unified.games.epic7.global_popups import (
@@ -74,12 +73,19 @@ NAVIGATION_TEMPLATES = ROOT / "games" / "epic7" / "templates" / "navigation"
 KNIGHTS_PC_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_knights_donation_pc"
 
 
+def _original_runtime(*args, **kwargs):
+    kwargs.setdefault("raw_landscape_capture", True)
+    kwargs.setdefault("landscape_input_is_content", True)
+    return Runtime(*args, **kwargs)
+
+
 def load_screen(name: str = "network_reconnect.png") -> np.ndarray:
     return np.asarray(Image.open(FIXTURES / name).convert("RGB"))
 
 
-def _centre_of(screen: np.ndarray) -> tuple[int, int]:
-    return (screen.shape[1] // 2, screen.shape[0] // 2)
+def _network_retry_point(screen: np.ndarray) -> tuple[int, int]:
+    assert screen.shape == (1080, 1920, 3)
+    return (991, 514)
 
 
 @pytest.mark.parametrize(
@@ -100,7 +106,7 @@ def test_network_retry_points_at_the_screen_centre(fixture_name):
     match = find_network_retry(screen, templates)
 
     assert match is not None
-    assert match.center == _centre_of(screen)
+    assert match.center == _network_retry_point(screen)
     assert match.score >= 0.88
 
 
@@ -118,9 +124,9 @@ def test_account_rank_up_requires_both_anchors():
     )
     templates = load_account_rank_up_templates(TemplateDir(TEMPLATES, "pc"))
     without_title = screen.copy()
-    without_title[920:1040, 600:1400] = 0
+    without_title[868:988, 600:1400] = 0
     without_close = screen.copy()
-    without_close[1000:1140, 760:1220] = 0
+    without_close[948:1080, 760:1220] = 0
 
     assert find_account_rank_up_close(without_title, templates) is None
     assert find_account_rank_up_close(without_close, templates) is None
@@ -140,7 +146,7 @@ def test_account_level_up_is_dismissed_from_its_arrow():
     assert match is not None
     assert match.score >= 0.85
     assert 900 <= match.center[0] <= 1030, match.center
-    assert 730 <= match.center[1] <= 820, match.center
+    assert 678 <= match.center[1] <= 768, match.center
 
 
 def test_account_level_up_requires_both_anchors():
@@ -151,9 +157,9 @@ def test_account_level_up_requires_both_anchors():
     )
     templates = load_account_level_up_templates(TemplateDir(TEMPLATES, "emulator"))
     without_title = screen.copy()
-    without_title[430:550, 700:1300] = 0
+    without_title[378:498, 700:1300] = 0
     without_close = screen.copy()
-    without_close[700:850, 860:1160] = 0
+    without_close[648:798, 860:1160] = 0
 
     assert find_account_level_up_close(without_title, templates) is None
     assert find_account_level_up_close(without_close, templates) is None
@@ -178,9 +184,9 @@ def test_network_retry_only_needs_the_message_anchor():
     screen = load_screen()
     templates = load_network_reconnect_templates(TEMPLATES)
     without_message = screen.copy()
-    without_message[490:590, 730:1250] = 0
+    without_message[438:538, 730:1250] = 0
     without_retry = screen.copy()
-    without_retry[660:815, 820:1110] = 0
+    without_retry[608:763, 820:1110] = 0
 
     assert find_network_retry(without_message, templates) is None
     assert find_network_retry(without_retry, templates) is not None
@@ -195,19 +201,19 @@ def test_network_retry_catches_the_pairing_that_used_to_slip_through():
 
     assert match is not None
     assert round(match.score, 3) == 0.999
-    assert match.center == _centre_of(screen)
+    assert match.center == _network_retry_point(screen)
 
 
 def test_network_retry_rejects_normal_game_frames():
     templates = load_network_reconnect_templates(TEMPLATES)
     normal_paths = [
-        ROOT / "tests" / "fixtures" / "epic7_arena" / "battle.png",
-        ROOT / "tests" / "fixtures" / "epic7_arena" / "result.png",
-        ROOT / "tests" / "fixtures" / "epic7_arena" / "list.png",
+        ROOT / "tests" / "fixtures" / "epic7_arena" / "battle_auto_off_enemy_turn_live_20260826.png",
+        ROOT / "tests" / "fixtures" / "epic7_arena" / "result_victory_pc_live_20261101.png",
+        ROOT / "tests" / "fixtures" / "epic7_arena" / "weekly_reward_claimed_live_20261117.png",
     ]
 
     for path in normal_paths:
-        screen = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+        screen = np.asarray(Image.open(path).convert("RGB"))
         assert find_network_retry(screen, templates) is None
 
 
@@ -217,24 +223,23 @@ def test_shared_network_retry_prefers_the_visible_pc_retry_button():
 
     match = find_network_retry(screen, templates)
     assert match is not None
-    assert 900 <= match.center[0] <= 1030 and 685 <= match.center[1] <= 750
+    assert 900 <= match.center[0] <= 1030 and 633 <= match.center[1] <= 698
 
     screen_without_retry = screen.copy()
-    screen_without_retry[650:790, 700:1220] = 0
+    screen_without_retry[598:738, 700:1220] = 0
     assert find_network_retry(screen_without_retry, templates) is None
 
 
 def test_original_default_pc_network_observation_distinguishes_lobby():
-    from auto_game_unified.core import frame_geometry
 
     templates = load_network_reconnect_templates(resolve_template_dir(TEMPLATES, "pc"))
     guard = Epic7GlobalPopupGuard(templates)
-    disconnected = frame_geometry.render_view(load_screen("network_reconnect_pc_live_20261101.png"))
+    disconnected = load_screen("network_reconnect_pc_live_20261101.png")
     observation = guard.inspect_original(disconnected)
     assert (observation.status, observation.name) == ("confirmed", "network")
 
     lobby_path = ROOT / "tests/fixtures/epic7_navigation/lobby_bright_illustration_live_20261215.png"
-    lobby = frame_geometry.render_view(np.asarray(Image.open(lobby_path).convert("RGB")))
+    lobby = np.asarray(Image.open(lobby_path).convert("RGB"))
     observation = guard.inspect_original(lobby)
     assert (observation.status, observation.reason) == ("not_covered", "unverified-foreground")
 
@@ -250,10 +255,10 @@ def test_shared_relationship_unlock_requires_title_and_ok_on_pc():
 
     match = find_relationship_unlock_ok(screen, templates)
     assert match is not None
-    assert 800 <= match.center[0] <= 1100 and 780 <= match.center[1] <= 870
+    assert 800 <= match.center[0] <= 1100 and 728 <= match.center[1] <= 818
 
     without_ok = screen.copy()
-    without_ok[730:910, 760:1240] = 0
+    without_ok[678:858, 760:1240] = 0
     assert find_relationship_unlock_ok(without_ok, templates) is None
 
 
@@ -264,7 +269,7 @@ def test_intimacy_level_up_clicks_body_relative_to_title():
     match = find_intimacy_level_up_dismiss(screen, templates)
 
     assert match is not None
-    assert match.center == (1135, 475)
+    assert match.center == (1135, 423)
 
 
 def test_intimacy_level_up_compact_layout_clicks_body_relative_to_title():
@@ -274,7 +279,7 @@ def test_intimacy_level_up_compact_layout_clicks_body_relative_to_title():
     match = find_intimacy_level_up_dismiss(screen, templates)
 
     assert match is not None
-    assert match.center == (1135, 552)
+    assert match.center == (1135, 500)
 
 
 @pytest.mark.parametrize(
@@ -288,7 +293,7 @@ def test_intimacy_level_up_rejects_missing_title(fixture_name):
     screen = load_screen(fixture_name)
     templates = load_intimacy_level_up_templates(TEMPLATES)
     without_title = screen.copy()
-    without_title[150:460, 750:1550] = 0
+    without_title[98:408, 750:1550] = 0
 
     assert find_intimacy_level_up_dismiss(without_title, templates) is None
 
@@ -297,12 +302,12 @@ def test_intimacy_level_up_click_does_not_depend_on_dismiss_prompt():
     screen = load_screen("intimacy_level_up_live_20260815.png")
     templates = load_intimacy_level_up_templates(TEMPLATES)
     without_dismiss = screen.copy()
-    without_dismiss[820:980, 900:1400] = 0
+    without_dismiss[768:928, 900:1400] = 0
 
     match = find_intimacy_level_up_dismiss(without_dismiss, templates)
 
     assert match is not None
-    assert match.center == (1135, 475)
+    assert match.center == (1135, 423)
 
 
 def test_intimacy_level_up_rejects_normal_result_pages():
@@ -312,19 +317,19 @@ def test_intimacy_level_up_rejects_normal_result_pages():
     ]
 
     for path in normal_paths:
-        screen = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+        screen = np.asarray(Image.open(path).convert("RGB"))
         assert find_intimacy_level_up_dismiss(screen, templates) is None
 
 
 def test_friendship_points_popup_requires_title_and_close_anchor():
     popup = np.asarray(
         Image.open(STORY_FIXTURES / "friendship_points_popup.png").convert("RGB")
-    )[:1132, :1982]
+    )
     templates = load_friendship_points_templates(TEMPLATES)
     without_title = popup.copy()
-    without_title[150:330, 600:1400] = 0
+    without_title[98:278, 600:1400] = 0
     without_close = popup.copy()
-    without_close[840:1030, 750:1200] = 0
+    without_close[788:978, 750:1200] = 0
 
     match = find_friendship_points_popup_close(
         popup, templates.title, templates.close
@@ -332,7 +337,7 @@ def test_friendship_points_popup_requires_title_and_close_anchor():
 
     assert match is not None
     assert 750 <= match.center[0] <= 1200
-    assert 840 <= match.center[1] <= 1030
+    assert 788 <= match.center[1] <= 978
     assert (
         find_friendship_points_popup_close(
             without_title, templates.title, templates.close
@@ -357,24 +362,24 @@ def test_pc_friendship_points_popup_is_recognized_from_both_anchors():
 
     assert match is not None
     assert 900 <= match.center[0] <= 1020
-    assert 900 <= match.center[1] <= 1000
+    assert 848 <= match.center[1] <= 948
 
 
 def test_friend_request_requires_title_and_cancel_anchor():
     popup = np.asarray(
         Image.open(STORY_FIXTURES / "friend_request.png").convert("RGB")
-    )[:1132, :1982]
+    )
     templates = load_friend_request_templates(STORY_TEMPLATES)
     without_title = popup.copy()
-    without_title[240:400, 650:1350] = 0
+    without_title[188:348, 650:1350] = 0
     without_cancel = popup.copy()
-    without_cancel[720:950, 550:1050] = 0
+    without_cancel[668:898, 550:1050] = 0
 
     match = find_friend_request_cancel(popup, templates.title, templates.cancel)
 
     assert match is not None
     assert 650 <= match.center[0] <= 950
-    assert 790 <= match.center[1] <= 900
+    assert 738 <= match.center[1] <= 848
     assert find_friend_request_cancel(without_title, templates.title, templates.cancel) is None
     assert find_friend_request_cancel(without_cancel, templates.title, templates.cancel) is None
 
@@ -383,8 +388,7 @@ def test_friend_request_requires_title_and_cancel_anchor():
     ("pc", "friend_request_pc_live_20261101.png"),
     ("emulator", "friend_request.png"),
 ])
-def test_original_friend_request_blocks_without_legacy_canvas(backend, name, monkeypatch):
-    from auto_game_unified.core import frame_geometry
+def test_original_friend_request_requires_confirmed_cancel(backend, name, monkeypatch):
     from auto_game_unified.core.matcher import matching_backend
     from auto_game_unified.tools.frame_geometry_pair import _foreground_reader
 
@@ -392,49 +396,44 @@ def test_original_friend_request_blocks_without_legacy_canvas(backend, name, mon
     other_popup = load_screen("friendship_points_pc_20260830.png")
     guard = _foreground_reader(backend)
     with matching_backend(backend):
-        original, legacy_name, *_ = guard._find_popup(screen)
-        assert original is not None and legacy_name == "friend_request"
-        render = frame_geometry.render_view(screen)
+        original, popup_name, *_ = guard._find_popup(screen)
+        assert original is not None and popup_name == "friend_request"
+        render = screen
 
-        def no_legacy_canvas(*args, **kwargs):
-            pytest.fail("original foreground inspection reconstructed a legacy frame")
-
-        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_legacy_canvas)
         assert guard.inspect_original(render) == popups_module.OriginalPopupEvidence(
             "confirmed", "friend_request",
         )
         title, cancel = popups_module._read_friend_request(
             render, guard.friend_request_templates.title, guard.friend_request_templates.cancel,
-            content_render=render,
         )
         assert title is not None and cancel.center == original.center
         assert min(title.score, cancel.score) == pytest.approx(original.score, abs=1e-5)
         without_cancel = screen.copy()
-        without_cancel[720:950, 550:1050] = 0
-        assert guard.inspect_original(frame_geometry.render_view(without_cancel)) == (
+        without_cancel[668:898, 550:1050] = 0
+        assert guard.inspect_original(without_cancel) == (
             popups_module.OriginalPopupEvidence("unsafe", "friend_request", "close-not-confirmed")
         )
         without_title = screen.copy()
-        without_title[240:400, 650:1350] = 0
-        assert guard.inspect_original(frame_geometry.render_view(without_title)).name != "friend_request"
-        assert guard.inspect_original(frame_geometry.render_view(other_popup)).name != "friend_request"
+        without_title[188:348, 650:1350] = 0
+        assert guard.inspect_original(without_title).name != "friend_request"
+        assert guard.inspect_original(other_popup).name != "friend_request"
 
 
 def test_global_guard_dismisses_friendship_and_friend_request_popups():
     friendship = np.asarray(
         Image.open(STORY_FIXTURES / "friendship_points_popup.png").convert("RGB")
-    )[:1132, :1982]
+    )
     friend_request = np.asarray(
         Image.open(STORY_FIXTURES / "friend_request.png").convert("RGB")
-    )[:1132, :1982]
+    )
     normal = np.asarray(
-        Image.open(ROOT / "tests" / "fixtures" / "epic7_story" / "stage.png").convert("RGB")
-    )[:1132, :1982]
+        Image.open(ROOT / "tests" / "fixtures" / "epic7_story" / "stage_pc_live_20261101.png").convert("RGB")
+    )
     screens = iter([friendship, friendship, friend_request, friend_request, normal])
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -462,11 +461,11 @@ def test_guard_records_network_popup_retry_count():
     """网络提示重试操作须记录实际次数。"""
     popup = load_screen("network_disconnected_live_20261004.png")
     normal = np.asarray(
-        Image.open(ROOT / "tests" / "fixtures" / "epic7_story" / "stage.png").convert("RGB")
-    )[:1132, :1982]
+        Image.open(ROOT / "tests" / "fixtures" / "epic7_story" / "stage_pc_live_20261101.png").convert("RGB")
+    )
     # 每帧弹窗要连喂两次（守卫要 stable_frames>=2 才点击）。
     screens = iter([popup, popup, normal])
-    runtime = Runtime(lambda: next(screens), lambda _: None, emit=lambda _: None)
+    runtime = _original_runtime(lambda: next(screens), lambda _: None, emit=lambda _: None)
     runtime.set_capture_guard(
         Epic7GlobalPopupGuard(
             load_network_reconnect_templates(TEMPLATES),
@@ -525,16 +524,16 @@ def test_landscape_frame_still_goes_through_the_guard():
 
     用「骑士团签到弹窗」那张真横屏夹具：守卫应当认出来并点掉。
     """
-    popup = _world_boss_screen("knights_signin_popup.png")[:1132, :1982]
-    assert popup.shape[:2] == (1132, 1982)
+    popup = _world_boss_screen("knights_signin_popup.png")
+    assert popup.shape[:2] == (1080, 1920)
     normal = np.asarray(
-        Image.open(ROOT / "tests" / "fixtures" / "epic7_story" / "stage.png").convert("RGB")
-    )[:1132, :1982]
+        Image.open(ROOT / "tests" / "fixtures" / "epic7_story" / "stage_pc_live_20261101.png").convert("RGB")
+    )
     screens = iter([popup, popup, normal])
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens), clicks.append, monotonic=clock.now, emit=logs.append
     )
     runtime.set_capture_guard(
@@ -553,7 +552,7 @@ def test_landscape_frame_still_goes_through_the_guard():
 
 
 def _world_boss_screen(name: str) -> np.ndarray:
-    return legacy_frame_archive.embed_render_frame(np.asarray(Image.open(WORLD_BOSS_FIXTURES / name).convert("RGB")))
+    return np.asarray(Image.open(WORLD_BOSS_FIXTURES / name).convert("RGB"))
 
 
 
@@ -569,16 +568,16 @@ def test_knights_signin_popup_is_recognized_from_both_anchors():
     assert match is not None
     # 「点击关闭」实测中心 (961, 847)。
     assert 900 <= match.center[0] <= 1020
-    assert 820 <= match.center[1] <= 875
+    assert 768 <= match.center[1] <= 823
 
 
 def test_knights_signin_popup_requires_title_and_close_anchor():
     popup = _world_boss_screen("knights_signin_popup.png")
     templates = load_knights_signin_templates(NAVIGATION_TEMPLATES)
     without_title = popup.copy()
-    without_title[260:350, 700:1300] = 0
+    without_title[208:298, 700:1300] = 0
     without_close = popup.copy()
-    without_close[810:880, 860:1140] = 0
+    without_close[758:828, 860:1140] = 0
 
     assert find_knights_signin_close(
         without_title, templates.title, templates.close
@@ -611,7 +610,7 @@ def test_knights_signin_popup_rejects_unrelated_global_popups():
     others = [
         STORY_FIXTURES / "friendship_points_popup.png",
         STORY_FIXTURES / "friend_request.png",
-        STORY_FIXTURES / "stamina_popup_live_20260809.png",
+        STORY_FIXTURES / "stamina_popup_after_start_live_20260815.png",
         FIXTURES / "network_disconnected.png",
         FIXTURES / "intimacy_level_up_live_20260815.png",
     ]
@@ -619,7 +618,7 @@ def test_knights_signin_popup_rejects_unrelated_global_popups():
     for path in others:
         if not path.is_file():
             continue
-        screen = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+        screen = np.asarray(Image.open(path).convert("RGB"))
         assert find_knights_signin_close(
             screen, templates.title, templates.close
         ) is None, path.name
@@ -633,7 +632,7 @@ def test_global_guard_dismisses_knights_signin_popup():
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -654,7 +653,7 @@ def test_global_guard_dismisses_knights_signin_popup():
 
     assert np.array_equal(received, knights_home)
     assert len(clicks) == 1
-    assert clicks[0] == (961, 847)
+    assert clicks[0] == (961, 795)
     assert any("动作=close-knights-signin" in line for line in logs)
 
 
@@ -667,16 +666,16 @@ def test_gift_support_popup_is_recognized_from_both_anchors():
     assert match is not None
     # 「点击关闭」实测中心约 (959, 855)。
     assert 900 <= match.center[0] <= 1020
-    assert 830 <= match.center[1] <= 880
+    assert 778 <= match.center[1] <= 828
 
 
 def test_gift_support_popup_requires_title_and_close_anchor():
     popup = _world_boss_screen("gift_support_popup.png")
     templates = load_gift_support_templates(NAVIGATION_TEMPLATES)
     without_title = popup.copy()
-    without_title[260:350, 700:1300] = 0
+    without_title[208:298, 700:1300] = 0
     without_close = popup.copy()
-    without_close[810:890, 860:1160] = 0
+    without_close[758:838, 860:1160] = 0
 
     assert find_gift_support_close(
         without_title, templates.title, templates.close
@@ -713,7 +712,7 @@ def test_gift_support_popup_rejects_unrelated_global_popups():
     others = [
         STORY_FIXTURES / "friendship_points_popup.png",
         STORY_FIXTURES / "friend_request.png",
-        STORY_FIXTURES / "stamina_popup_live_20260809.png",
+        STORY_FIXTURES / "stamina_popup_after_start_live_20260815.png",
         FIXTURES / "network_disconnected.png",
         FIXTURES / "intimacy_level_up_live_20260815.png",
     ]
@@ -721,7 +720,7 @@ def test_gift_support_popup_rejects_unrelated_global_popups():
     for path in others:
         if not path.is_file():
             continue
-        screen = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+        screen = np.asarray(Image.open(path).convert("RGB"))
         assert find_gift_support_close(
             screen, templates.title, templates.close
         ) is None, path.name
@@ -735,7 +734,7 @@ def test_global_guard_dismisses_gift_support_popup():
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -757,7 +756,7 @@ def test_global_guard_dismisses_gift_support_popup():
     assert np.array_equal(received, knights_home)
     assert len(clicks) == 1
     assert 900 <= clicks[0][0] <= 1020
-    assert 830 <= clicks[0][1] <= 880
+    assert 778 <= clicks[0][1] <= 828
     assert any("动作=close-gift-support" in line for line in logs)
 
 
@@ -770,16 +769,16 @@ def test_knights_weekly_reward_popup_is_recognized_from_both_anchors():
     assert match is not None
     # 「点击关闭」实测中心 (959, 843)。
     assert 900 <= match.center[0] <= 1020
-    assert 820 <= match.center[1] <= 875
+    assert 768 <= match.center[1] <= 823
 
 
 def test_knights_weekly_reward_popup_requires_title_and_close_anchor():
     popup = _world_boss_screen("knights_weekly_reward_popup.png")
     templates = load_knights_weekly_reward_templates(NAVIGATION_TEMPLATES)
     without_title = popup.copy()
-    without_title[260:350, 700:1300] = 0
+    without_title[208:298, 700:1300] = 0
     without_close = popup.copy()
-    without_close[810:890, 860:1160] = 0
+    without_close[758:838, 860:1160] = 0
 
     assert find_knights_weekly_reward_close(
         without_title, templates.title, templates.close
@@ -821,7 +820,7 @@ def test_knights_weekly_reward_popup_rejects_unrelated_global_popups():
     others = [
         STORY_FIXTURES / "friendship_points_popup.png",
         STORY_FIXTURES / "friend_request.png",
-        STORY_FIXTURES / "stamina_popup_live_20260809.png",
+        STORY_FIXTURES / "stamina_popup_after_start_live_20260815.png",
         FIXTURES / "network_disconnected.png",
         FIXTURES / "intimacy_level_up_live_20260815.png",
     ]
@@ -829,7 +828,7 @@ def test_knights_weekly_reward_popup_rejects_unrelated_global_popups():
     for path in others:
         if not path.is_file():
             continue
-        screen = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+        screen = np.asarray(Image.open(path).convert("RGB"))
         assert find_knights_weekly_reward_close(
             screen, templates.title, templates.close
         ) is None, path.name
@@ -843,7 +842,7 @@ def test_global_guard_dismisses_knights_weekly_reward_popup():
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -865,7 +864,7 @@ def test_global_guard_dismisses_knights_weekly_reward_popup():
     assert np.array_equal(received, knights_home)
     assert len(clicks) == 1
     assert 900 <= clicks[0][0] <= 1020
-    assert 820 <= clicks[0][1] <= 875
+    assert 768 <= clicks[0][1] <= 823
     assert any("动作=close-knights-weekly-reward" in line for line in logs)
 
 
@@ -879,17 +878,17 @@ def test_knights_weekly_reward_pc_live_frame_is_consumed_by_the_guard():
     knights_home = np.asarray(Image.open(KNIGHTS_PC_FIXTURES.parent / "epic7_knights_donation" / "guild_home_no_dot.png").convert("RGB"))
     templates = load_knights_weekly_reward_templates(NAVIGATION_TEMPLATES)
 
-    match = find_knights_weekly_reward_close(popup, templates.title, templates.close, content_render=popup)
+    match = find_knights_weekly_reward_close(popup, templates.title, templates.close)
     assert match is not None
     # 识别结果使用参考坐标，实际点击落在原图 (959, 792)。
     assert 900 <= match.center[0] <= 1020
-    assert 820 <= match.center[1] <= 875
+    assert 768 <= match.center[1] <= 823
 
     screens = iter([popup, popup, knights_home])
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -902,13 +901,13 @@ def test_knights_weekly_reward_pc_live_frame_is_consumed_by_the_guard():
             knights_weekly_reward_templates=templates,
             sleep=clock.sleep,
             now=clock.now,
-        ).handle_original
+        )
     )
 
     received = runtime.capture()
 
     assert np.array_equal(received, knights_home)
-    assert clicks == [(match.center[0], match.center[1] - 52)]
+    assert clicks == [match.center]
     assert any("动作=close-knights-weekly-reward" in line for line in logs)
 
 
@@ -924,7 +923,7 @@ def test_worldboss_support_reward_popup_is_recognized_from_both_anchors():
     assert match is not None
     # 底部「点击关闭」实测中心 (960, 813)。
     assert 900 <= match.center[0] <= 1020
-    assert 780 <= match.center[1] <= 850
+    assert 728 <= match.center[1] <= 798
 
 
 def test_worldboss_support_reward_popup_requires_title_and_close_anchor():
@@ -932,9 +931,9 @@ def test_worldboss_support_reward_popup_requires_title_and_close_anchor():
     popup = _world_boss_screen("worldboss_support_reward_live_20261019.png")
     templates = load_worldboss_support_reward_templates(NAVIGATION_TEMPLATES)
     without_title = popup.copy()
-    without_title[262:342, 700:1220] = 0
+    without_title[210:290, 700:1220] = 0
     without_close = popup.copy()
-    without_close[770:860, 860:1160] = 0
+    without_close[718:808, 860:1160] = 0
 
     assert (
         find_worldboss_support_reward_close(
@@ -993,7 +992,7 @@ def test_worldboss_support_reward_title_is_exclusive_against_sibling_popups():
         Image.open(
             ROOT / "tests" / "fixtures" / "epic7_hero" / "reward_popup.png"
         ).convert("RGB")
-    )[:1132, :1982]
+    )
     assert (
         find_worldboss_support_reward_close(
             reward_popup, templates.title, templates.close
@@ -1010,7 +1009,7 @@ def test_global_guard_dismisses_worldboss_support_reward_popup():
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -1032,19 +1031,19 @@ def test_global_guard_dismisses_worldboss_support_reward_popup():
     assert np.array_equal(received, home)
     assert len(clicks) == 1
     assert 900 <= clicks[0][0] <= 1020
-    assert 780 <= clicks[0][1] <= 850
+    assert 728 <= clicks[0][1] <= 798
     assert any("动作=close-worldboss-support-reward" in line for line in logs)
 
 
 def test_global_guard_requires_two_frames_then_returns_recovered_screen():
     popup = load_screen("network_reconnect_navigation.png")
     normal = np.asarray(
-        Image.open(ROOT / "tests" / "fixtures" / "epic7_story" / "stage.png").convert("RGB")
-    )[:1132, :1982]
+        Image.open(ROOT / "tests" / "fixtures" / "epic7_story" / "stage_pc_live_20261101.png").convert("RGB")
+    )
     screens = iter([popup, popup, normal])
     clicks = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -1072,7 +1071,7 @@ def test_global_guard_requires_two_frames_then_returns_recovered_screen():
 # 整个角标就是要点的目标（理由见 global_popups.py 的 _PET_GIFT_BADGE_REGION 注释）。
 # 排他性由「区域限定 + 图形独特」保证，实测余量见那里的注释。
 
-PET_BADGE_BOX = (1630, 338, 96, 94)  # x, y, w, h —— 与模板裁剪一致
+PET_BADGE_BOX = (1630, 286, 96, 94)  # x, y, w, h —— 与模板裁剪一致
 
 
 def test_pet_gift_badge_is_recognized_on_the_quick_menu():
@@ -1084,7 +1083,7 @@ def test_pet_gift_badge_is_recognized_on_the_quick_menu():
     assert match is not None
     # 实测角标中心约 (1678, 385)。
     assert 1600 <= match.center[0] <= 1760
-    assert 330 <= match.center[1] <= 435
+    assert 278 <= match.center[1] <= 383
     assert match.score >= 0.95
 
 
@@ -1105,7 +1104,7 @@ def test_pet_gift_badge_rejects_unrelated_frames():
     templates = load_pet_gift_templates(TEMPLATES)
     others = [
         STORY_FIXTURES / "friendship_points_popup.png",
-        STORY_FIXTURES / "stamina_popup_live_20260809.png",
+        STORY_FIXTURES / "stamina_popup_after_start_live_20260815.png",
         FIXTURES / "network_disconnected.png",
         FIXTURES / "intimacy_level_up_live_20260815.png",
         WORLD_BOSS_FIXTURES / "knights_home.png",
@@ -1114,7 +1113,7 @@ def test_pet_gift_badge_rejects_unrelated_frames():
     for path in others:
         if not path.is_file():
             continue
-        screen = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+        screen = np.asarray(Image.open(path).convert("RGB"))
         assert find_pet_gift_badge(screen, templates.badge) is None, path.name
 
 
@@ -1128,7 +1127,7 @@ def test_global_guard_dismisses_pet_gift_badge():
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -1148,31 +1147,29 @@ def test_global_guard_dismisses_pet_gift_badge():
     assert np.array_equal(received, without)
     assert len(clicks) == 1
     assert 1600 <= clicks[0][0] <= 1760
-    assert 330 <= clicks[0][1] <= 435
+    assert 278 <= clicks[0][1] <= 383
     assert any("动作=claim-pet-gift" in line for line in logs)
 
 
 @pytest.mark.parametrize(
-    ("fixture_name", "legacy_point", "game_point"),
+    ("fixture_name", "game_point"),
     [
-        ("intimacy_level_up_live_20260815.png", (1135, 475), (1135, 423)),
-        ("intimacy_level_up_short_live_20261216.png", (1135, 552), (1135, 500)),
+        ("intimacy_level_up_live_20260815.png", (1135, 423)),
+        ("intimacy_level_up_short_live_20261216.png", (1135, 500)),
     ],
 )
 def test_global_guard_dismisses_intimacy_popup_before_returning_result_frame(
-    fixture_name, legacy_point, game_point,
+    fixture_name, game_point,
 ):
-    from auto_game_unified.core.frame_geometry import to_render_point
-
     popup = load_screen(fixture_name)
     normal = np.asarray(
         Image.open(ROOT / "tests" / "fixtures" / "epic7_repeat" / "results.png").convert("RGB")
-    )[:1132, :1982]
+    )
     screens = iter([popup, popup, normal])
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -1191,8 +1188,7 @@ def test_global_guard_dismisses_intimacy_popup_before_returning_result_frame(
 
     assert np.array_equal(received, normal)
     assert len(clicks) == 1
-    assert clicks == [legacy_point]
-    assert to_render_point(clicks[0]) == game_point
+    assert clicks == [game_point]
     assert any("动作=dismiss-intimacy-level-up" in line for line in logs)
 
 
@@ -1200,7 +1196,7 @@ def test_persistent_intimacy_popup_clicks_four_times_then_safely_stops(tmp_path)
     popup = load_screen("intimacy_level_up_live_20260815.png")
     clock = FakeClock()
     clicks: list[tuple[int, int]] = []
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: popup,
         clicks.append,
         monotonic=clock.now,
@@ -1232,7 +1228,7 @@ def test_global_guard_clicks_four_times_then_safely_stops_if_popup_persists(tmp_
     popup = load_screen()
     clock = FakeClock()
     clicks = []
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: popup,
         clicks.append,
         monotonic=clock.now,
@@ -1264,12 +1260,12 @@ def test_global_guard_clicks_four_times_then_safely_stops_if_popup_persists(tmp_
 def test_global_guard_allowance_resets_after_popup_disappears():
     popup = load_screen()
     normal = np.asarray(
-        Image.open(ROOT / "tests" / "fixtures" / "epic7_story" / "stage.png").convert("RGB")
-    )[:1132, :1982]
+        Image.open(ROOT / "tests" / "fixtures" / "epic7_story" / "stage_pc_live_20261101.png").convert("RGB")
+    )
     screens = iter([popup, popup, normal, popup, popup, normal])
     clicks = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -1291,7 +1287,7 @@ def test_global_guard_allowance_resets_after_popup_disappears():
 def test_global_guard_checks_manual_stop_while_waiting_on_popup():
     popup = load_screen()
     stop_states = iter([False, True])
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: popup,
         lambda _: None,
         stop_requested=lambda: next(stop_states),
@@ -1325,8 +1321,8 @@ def test_global_guard_checks_manual_stop_while_waiting_on_popup():
 # 实测裁剪框（与 `global_popups.py` 的 `_WEB_NETWORK_MESSAGE_REGION` /
 # `_WEB_ERROR_CLOSE_REGION` 对应）。⚠️ 这里**独立写死**，绝不从被测函数里取：
 # 否则函数挪到哪儿、断言就跟着挪到哪儿，反向注入违规会纹丝不动（已踩过）。
-WEB_BAR_BOX = (624, 550, 672, 84)
-WEB_CLOSE_BOX = (1852, 66, 54, 54)
+WEB_BAR_BOX = (624, 498, 672, 84)
+WEB_CLOSE_BOX = (1852, 14, 54, 54)
 
 
 def _erase(screen: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
@@ -1345,7 +1341,7 @@ def test_web_network_error_is_dismissed_from_the_top_right_close():
     assert match is not None
     # 圆钮实测中心 (1879, 93)。
     assert 1860 <= match.center[0] <= 1900
-    assert 75 <= match.center[1] <= 110
+    assert 23 <= match.center[1] <= 58
     assert match.score >= 0.99
 
 
@@ -1382,13 +1378,13 @@ def test_web_network_error_rejects_unrelated_landscape_frames():
         FIXTURES / "intimacy_level_up_live_20260815.png",
         FIXTURES / "pet_gift_live_20260928.png",
         WORLD_BOSS_FIXTURES / "knights_home.png",
-        STORY_FIXTURES / "stage.png",
+        STORY_FIXTURES / "stage_pc_live_20261101.png",
     ]
 
     for path in others:
         if not path.is_file():
             continue
-        screen = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+        screen = np.asarray(Image.open(path).convert("RGB"))
         assert find_web_network_error_close(screen, templates) is None, path.name
 
 
@@ -1416,7 +1412,7 @@ def test_global_guard_dismisses_web_network_error():
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -1438,7 +1434,7 @@ def test_global_guard_dismisses_web_network_error():
     assert np.array_equal(received, recovered)
     assert len(clicks) == 1
     assert 1860 <= clicks[0][0] <= 1900
-    assert 75 <= clicks[0][1] <= 110
+    assert 23 <= clicks[0][1] <= 58
     assert any("动作=dismiss-web-network-error" in line for line in logs)
 
 
@@ -1479,9 +1475,9 @@ def test_pc_arena_rank_reward_still_requires_both_anchors():
     popup = _global_screen("arena_rank_reward_pc_live_20261106.png")
     templates = load_arena_rank_reward_templates(PC_NAVIGATION_TEMPLATES)
     without_title = popup.copy()
-    without_title[285:365, 820:1180] = 0
+    without_title[233:313, 820:1180] = 0
     without_close = popup.copy()
-    without_close[795:905, 860:1140] = 0
+    without_close[743:853, 860:1140] = 0
 
     assert (
         find_arena_rank_reward_close(
@@ -1528,7 +1524,7 @@ def test_arena_rank_reward_popup_is_recognized_from_both_anchors():
     assert match is not None
     # 「点击关闭」实测中心 (961, 832)。
     assert 900 <= match.center[0] <= 1020
-    assert 800 <= match.center[1] <= 865
+    assert 748 <= match.center[1] <= 813
 
 
 def test_arena_rank_reward_popup_requires_title_and_close_anchor():
@@ -1536,9 +1532,9 @@ def test_arena_rank_reward_popup_requires_title_and_close_anchor():
     popup = _global_screen("arena_rank_reward_live_20261020.png")
     templates = load_arena_rank_reward_templates(NAVIGATION_TEMPLATES)
     without_title = popup.copy()
-    without_title[285:365, 820:1180] = 0
+    without_title[233:313, 820:1180] = 0
     without_close = popup.copy()
-    without_close[795:905, 860:1140] = 0
+    without_close[743:853, 860:1140] = 0
 
     assert (
         find_arena_rank_reward_close(
@@ -1571,7 +1567,7 @@ def test_arena_rank_reward_close_alone_is_not_exclusive():
         templates.close,
         popups_module._ARENA_RANK_REWARD_THRESHOLD,
         region=popups_module._ARENA_RANK_REWARD_CLOSE_REGION,
-        reference_size=(1982, 1132),
+        reference_size=(1920, 1080),
     )
     assert close_only is not None, "这行灰字在别的弹窗上应当仍然像"
     assert close_only.score > 0.90
@@ -1611,12 +1607,12 @@ def test_smith_upgrade_guard_stops_after_four_unconfirmed_clicks():
     popup = _smith_screen("emu_08_levelup_01.png")
     clock = FakeClock()
     clicks = []
-    runtime = Runtime(lambda: popup, clicks.append, monotonic=clock.now, raw_landscape_capture=True, landscape_input_is_content=True)
+    runtime = _original_runtime(lambda: popup, clicks.append, monotonic=clock.now, raw_landscape_capture=True, landscape_input_is_content=True)
     runtime.set_capture_guard(Epic7GlobalPopupGuard(
         load_network_reconnect_templates(TEMPLATES),
         smith_upgrade_templates=popups_module.load_smith_upgrade_templates(TEMPLATES),
         sleep=clock.sleep, now=clock.now,
-    ).handle_original)
+    ))
     with pytest.raises(RuntimeError, match="铁匠铺升级弹窗点击4次"):
         runtime.capture()
     assert len(clicks) == 4
@@ -1638,23 +1634,23 @@ def test_smith_upgrade_guard_requires_both_anchors_and_returns_underlying_page()
             screens = iter([popup, popup, recovered])
             clicks = []
             clock = FakeClock()
-            runtime = Runtime(screens.__next__, clicks.append, monotonic=clock.now, raw_landscape_capture=True, landscape_input_is_content=True)
+            runtime = _original_runtime(screens.__next__, clicks.append, monotonic=clock.now, raw_landscape_capture=True, landscape_input_is_content=True)
             guard = Epic7GlobalPopupGuard(
                 load_network_reconnect_templates(TEMPLATES), smith_upgrade_templates=templates,
                 sleep=clock.sleep, now=clock.now,
             )
-            runtime.set_capture_guard(guard.handle_original)
+            runtime.set_capture_guard(guard)
             assert runtime.capture() is recovered
             assert len(clicks) == 1
             assert 940 <= clicks[0][0] <= 980 and 1028 <= clicks[0][1] <= 1053
             for top, bottom in [(148, 288), (988, 1078)]:
                 partial = popup.copy()
                 partial[top:bottom] = 0
-                assert guard._find_popup(partial, content_render=partial)[0] is None
+                assert guard._find_popup(partial)[0] is None
             for other in ("emu_13_challenge_confirm_01.png", "emu_16_challenge_win_01.png",
                           "emu_09_skill_panel_01.png", "emu_05_storage_list_01.png"):
                 screen = _smith_screen(other)
-                assert guard._find_popup(screen, content_render=screen)[0] is None
+                assert guard._find_popup(screen)[0] is None
 
 
 @pytest.mark.parametrize(("backend", "popup_name", "normal_name"), [
@@ -1672,7 +1668,7 @@ def test_original_smith_upgrade_observation_requires_both_anchors(backend, popup
     )
     with matching_backend(backend):
         original = _smith_screen(popup_name)
-        observed = popups_module.find_smith_upgrade_close(original, templates, content_render=original)
+        observed = popups_module.find_smith_upgrade_close(original, templates)
         assert observed is not None
         assert 940 <= observed.center[0] <= 980
         evidence = guard.inspect_original(original)
@@ -1689,12 +1685,12 @@ def test_original_smith_upgrade_observation_requires_both_anchors(backend, popup
 def test_guard_dismisses_the_arena_rank_reward_popup():
     popup = _global_screen("arena_rank_reward_live_20261020.png")
     # 弹窗消掉之后落回的「对手详情/列表」那一页（1982x1132，见上一条的尺寸说明）。
-    recovered = _arena_screen("selected.png")
+    recovered = _arena_screen("weekly_reward_claimed_live_20261117.png")
     screens = iter([popup, popup, recovered])
     clicks = []
     logs = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -1716,7 +1712,7 @@ def test_guard_dismisses_the_arena_rank_reward_popup():
     assert np.array_equal(received, recovered)
     assert len(clicks) == 1
     assert 900 <= clicks[0][0] <= 1020
-    assert 800 <= clicks[0][1] <= 865
+    assert 748 <= clicks[0][1] <= 813
     assert any("动作=close-arena-rank-reward" in line for line in logs)
 
 
@@ -1733,7 +1729,7 @@ def test_battle_record_popup_is_recognized_from_both_anchors():
     assert match is not None
     # 「点击关闭」实测中心 (961, 879)。
     assert 900 <= match.center[0] <= 1020
-    assert 845 <= match.center[1] <= 915
+    assert 793 <= match.center[1] <= 863
 
 
 def test_battle_record_popup_requires_title_and_close_anchor():
@@ -1741,9 +1737,9 @@ def test_battle_record_popup_requires_title_and_close_anchor():
     popup = _global_screen("battle_record_live_20261030.png")
     templates = load_battle_record_templates(NAVIGATION_TEMPLATES)
     without_title = popup.copy()
-    without_title[226:306, 820:1180] = 0
+    without_title[174:254, 820:1180] = 0
     without_close = popup.copy()
-    without_close[795:905, 860:1140] = 0
+    without_close[743:853, 860:1140] = 0
 
     assert (
         find_battle_record_close(without_title, templates.title, templates.close)
@@ -1782,12 +1778,12 @@ def test_battle_record_popup_rejects_the_pages_around_it():
 def test_guard_dismisses_the_battle_record_popup():
     popup = _global_screen("battle_record_live_20261030.png")
     # 弹窗消掉之后落回的「对手详情」那一页。
-    recovered = _arena_screen("selected.png")
+    recovered = _arena_screen("weekly_reward_claimed_live_20261117.png")
     screens = iter([popup, popup, recovered])
     clicks = []
     logs = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -1809,7 +1805,7 @@ def test_guard_dismisses_the_battle_record_popup():
     assert np.array_equal(received, recovered)
     assert len(clicks) == 1
     assert 900 <= clicks[0][0] <= 1020
-    assert 845 <= clicks[0][1] <= 915
+    assert 793 <= clicks[0][1] <= 863
     assert any("动作=close-battle-record" in line for line in logs)
 
 
@@ -1827,7 +1823,7 @@ def test_knights_growth_rank_popup_is_recognized_from_both_anchors():
     # 「点击关闭」实测中心 (960, 1034)。它比段位奖励那层（y≈879）低得多 ——
     # 这层弹窗更高，所以关闭点在更下面。
     assert 900 <= match.center[0] <= 1020
-    assert 1000 <= match.center[1] <= 1070
+    assert 948 <= match.center[1] <= 1018
 
 
 def test_knights_growth_rank_popup_requires_title_and_close_anchor():
@@ -1835,9 +1831,9 @@ def test_knights_growth_rank_popup_requires_title_and_close_anchor():
     popup = _global_screen("knights_growth_rank_live_20261030.png")
     templates = load_knights_growth_rank_templates(NAVIGATION_TEMPLATES)
     without_title = popup.copy()
-    without_title[160:250, 720:1220] = 0
+    without_title[108:198, 720:1220] = 0
     without_close = popup.copy()
-    without_close[995:1085, 880:1100] = 0
+    without_close[943:1033, 880:1100] = 0
 
     assert (
         find_knights_growth_rank_close(without_title, templates.title, templates.close)
@@ -1870,14 +1866,14 @@ def test_guard_dismisses_the_knights_growth_rank_popup():
     # 弹窗消掉之后落回的大厅那一页。
     recovered = np.asarray(
         Image.open(
-            ROOT / "tests" / "fixtures" / "epic7_navigation" / "lobby.png"
+            ROOT / "tests" / "fixtures" / "epic7_navigation" / "lobby_animated_updated.png"
         ).convert("RGB")
     )
     screens = iter([popup, popup, recovered])
     clicks = []
     logs = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -1899,7 +1895,7 @@ def test_guard_dismisses_the_knights_growth_rank_popup():
     assert np.array_equal(received, recovered)
     assert len(clicks) == 1
     assert 900 <= clicks[0][0] <= 1020
-    assert 1000 <= clicks[0][1] <= 1070
+    assert 948 <= clicks[0][1] <= 1018
     assert any("动作=close-knights-growth-rank" in line for line in logs)
 
 
@@ -1946,7 +1942,7 @@ def test_tutorial_skip_button_is_recognised_on_emulator_and_points_at_the_cross(
     assert match is not None
     assert match.score >= 0.95
     assert abs(match.center[0] - 1873) <= 8, match.center
-    assert abs(match.center[1] - 104) <= 8, match.center
+    assert abs(match.center[1] - 52) <= 8, match.center
     # 点的是 ✕，不是「跳过教学」四个字（文字中心约在 x=1748）
     assert match.center[0] > 1820, match.center
 
@@ -1973,7 +1969,7 @@ def test_shared_tutorial_skip_on_pc_still_clicks_the_cross():
     match = find_tutorial_skip_point(screen, templates)
 
     assert match is not None
-    assert 1855 <= match.center[0] <= 1894 and 80 <= match.center[1] <= 122
+    assert 1855 <= match.center[0] <= 1894 and 28 <= match.center[1] <= 70
 
 
 
@@ -1990,7 +1986,7 @@ def test_weekly_rank_start_popup_is_recognized_from_both_anchors():
     assert match is not None
     # 这一层的「点击关闭」比别的弹窗低：中心约 (961, 936)。
     assert 900 <= match.center[0] <= 1020
-    assert 890 <= match.center[1] <= 970
+    assert 838 <= match.center[1] <= 918
 
 
 def test_weekly_rank_start_popup_requires_both_anchors():
@@ -1998,9 +1994,9 @@ def test_weekly_rank_start_popup_requires_both_anchors():
     popup = _arena_screen("weekly_rank_start_popup.png")
     templates = load_weekly_rank_start_templates(NAVIGATION_TEMPLATES)
     without_title = popup.copy()
-    without_title[180:300, 740:1240] = 0
+    without_title[128:248, 740:1240] = 0
     without_close = popup.copy()
-    without_close[850:980, 820:1160] = 0
+    without_close[798:928, 820:1160] = 0
 
     assert (
         find_weekly_rank_start_close(without_title, templates.title, templates.close)
@@ -2030,12 +2026,12 @@ def test_weekly_rank_start_popup_rejects_nearby_popups_and_pages():
 
 def test_guard_dismisses_weekly_rank_start_popup():
     popup = _arena_screen("weekly_rank_start_popup.png")
-    recovered = _arena_screen("selected.png")
+    recovered = _arena_screen("weekly_reward_claimed_live_20261117.png")
     screens = iter([popup, popup, recovered])
     clicks = []
     logs = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -2057,7 +2053,7 @@ def test_guard_dismisses_weekly_rank_start_popup():
     assert np.array_equal(received, recovered)
     assert len(clicks) == 1
     assert 900 <= clicks[0][0] <= 1020
-    assert 890 <= clicks[0][1] <= 970
+    assert 838 <= clicks[0][1] <= 918
     assert any("动作=close-weekly-rank-start" in line for line in logs)
 
 
@@ -2070,7 +2066,7 @@ def _lit_claim_confirm(frame: np.ndarray) -> np.ndarray:
     只抬亮度、不动形状 —— 真机上按钮可用时就是文字转白，形状不变。
     """
     lit = frame.astype(np.int16).copy()
-    lit[831:869, 853:1066] = np.clip(lit[831:869, 853:1066] + 70, 0, 255)
+    lit[779:817, 853:1066] = np.clip(lit[779:817, 853:1066] + 70, 0, 255)
     return lit.astype(np.uint8)
 
 
@@ -2085,7 +2081,7 @@ def test_weekly_rank_select_popup_points_at_the_diamond_card_first():
     assert action == "select-weekly-rank-diamond"
     # 左侧天空石卡片整块是 (773,575,127,127)，中心 (836,638)。
     assert 820 <= match.center[0] <= 850, match.center
-    assert 620 <= match.center[1] <= 655, match.center
+    assert 568 <= match.center[1] <= 603, match.center
 
 
 def test_current_weekly_rank_popup_respects_reward_preference_before_claim():
@@ -2103,7 +2099,7 @@ def test_current_weekly_rank_popup_submits_claim_only_once_when_receipt_stalls()
     popup = _arena_screen("weekly_rank_choice_selected_pc_live_20261203.png")
     clicks = []
     clock = FakeClock()
-    runtime = Runtime(lambda: popup, clicks.append, monotonic=clock.now, emit=lambda _: None)
+    runtime = _original_runtime(lambda: popup, clicks.append, monotonic=clock.now, emit=lambda _: None)
     runtime.set_capture_guard(Epic7GlobalPopupGuard(
         load_network_reconnect_templates(TEMPLATES),
         weekly_rank_select_templates=load_weekly_rank_select_templates(NAVIGATION_TEMPLATES),
@@ -2128,7 +2124,7 @@ def test_weekly_rank_select_popup_can_be_switched_to_the_mystic_card():
     assert action == "select-weekly-rank-mystic"
     # 右侧神秘奖励卡整块是 (1021,568,127,127)，中心约 (1084,631)。
     assert 1060 <= match.center[0] <= 1105, match.center
-    assert 610 <= match.center[1] <= 655, match.center
+    assert 558 <= match.center[1] <= 603, match.center
 
 
 def test_weekly_rank_select_popup_never_falls_back_to_the_other_card():
@@ -2136,7 +2132,7 @@ def test_weekly_rank_select_popup_never_falls_back_to_the_other_card():
     popup = _arena_screen("weekly_rank_select_popup.png")
     templates = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
     broken = popup.copy()
-    broken[535:735, 1000:1160] = 0     # 抹掉右侧神秘卡
+    broken[483:683, 1000:1160] = 0     # 抹掉右侧神秘卡
 
     assert find_weekly_rank_select_action(broken, templates, reward="mystic") is None
     assert find_weekly_rank_select_action(broken, templates) is not None
@@ -2164,7 +2160,7 @@ def test_weekly_rank_claim_rejects_both_cards_selected():
     popup = _arena_screen("weekly_rank_choice_selected_pc_live_20261203.png")
     both = popup.copy()
     # 把左卡的金边带复制到右卡同一高度，制造「两张都选中」。
-    both[515:560, 965:1195] = popup[515:560, 715:945]
+    both[463:508, 965:1195] = popup[463:508, 715:945]
     templates = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
 
     choice = find_weekly_rank_select_action(both, templates)
@@ -2179,11 +2175,11 @@ def test_weekly_rank_select_popup_needs_all_three_anchors():
     templates = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
 
     without_title = popup.copy()
-    without_title[275:385, 740:1200] = 0
+    without_title[223:333, 740:1200] = 0
     without_card = popup.copy()
-    without_card[535:735, 735:945] = 0
+    without_card[483:683, 735:945] = 0
     without_confirm = popup.copy()
-    without_confirm[800:900, 820:1120] = 0
+    without_confirm[748:848, 820:1120] = 0
 
     assert find_weekly_rank_select_action(without_title, templates) is None
     assert find_weekly_rank_select_action(without_card, templates) is None
@@ -2206,12 +2202,12 @@ def test_guard_selects_the_diamond_then_claims_the_reward():
     popup = _arena_screen("weekly_rank_select_popup.png")
     # 第二帧必须是「真的选中了卡」：亮按钮本身不是选中证据。
     selected = _arena_screen("weekly_rank_choice_selected_pc_live_20261203.png")
-    recovered = _arena_screen("selected.png")
+    recovered = _arena_screen("weekly_reward_claimed_live_20261117.png")
     screens = iter([popup, popup, selected, recovered])
     clicks = []
     logs = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -2235,9 +2231,9 @@ def test_guard_selects_the_diamond_then_claims_the_reward():
     assert np.array_equal(received, recovered)
     assert len(clicks) == 2, clicks
     assert 820 <= clicks[0][0] <= 850, clicks
-    assert 620 <= clicks[0][1] <= 655, clicks
+    assert 568 <= clicks[0][1] <= 603, clicks
     assert 900 <= clicks[1][0] <= 1020, clicks
-    assert 830 <= clicks[1][1] <= 875, clicks
+    assert 778 <= clicks[1][1] <= 823, clicks
     assert any("动作=select-weekly-rank-diamond" in line for line in logs)
     assert any("动作=claim-weekly-rank-select" in line for line in logs)
 
@@ -2254,7 +2250,7 @@ def test_equipment_bag_full_emulator_frame_closes_with_cancel():
 
     assert match is not None
     assert 590 <= match.center[0] <= 690, match.center  # 左侧那颗「取消」
-    assert 760 <= match.center[1] <= 830, match.center
+    assert 708 <= match.center[1] <= 778, match.center
 
 
 def test_equipment_bag_full_does_not_fire_on_an_unrelated_page():
@@ -2274,7 +2270,7 @@ def test_guard_closes_the_bag_full_popup_and_records_the_stop():
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -2296,7 +2292,7 @@ def test_guard_closes_the_bag_full_popup_and_records_the_stop():
     assert np.array_equal(received, popup)
     assert len(clicks) == 1, clicks
     assert 590 <= clicks[0][0] <= 690, clicks
-    assert 760 <= clicks[0][1] <= 830, clicks
+    assert 708 <= clicks[0][1] <= 778, clicks
     assert runtime.consume_blocking_popup() == "装备背包已满"
     assert any("弹出=装备背包已满" in line for line in logs)
 
@@ -2329,7 +2325,7 @@ def test_generic_click_close_hits_the_unregistered_popup():
     assert match.score >= 0.85
     # 落点在屏幕下方那行关闭文案附近（实测 (960, 834)）。
     assert 820 <= match.center[0] <= 1100
-    assert 760 <= match.center[1] <= 920
+    assert 708 <= match.center[1] <= 868
 
 
 @pytest.mark.parametrize(
@@ -2337,7 +2333,7 @@ def test_generic_click_close_hits_the_unregistered_popup():
     [
         # 全部是 1982x1132 标准画布的正常业务页（旧画布 3200x2000 会触发
         # 宽高比守卫抛错，用不了）。战斗 / 关卡 / 世界首领主页 / 断线弹窗。
-        (STORY_FIXTURES / "battle_auto_on_live_20260809.png"),
+        (STORY_FIXTURES / "battle_auto_skill_cooldown_live_20260818.png"),
         (STORY_FIXTURES / "stage_pc_live_20261101.png"),
         (WORLD_BOSS_FIXTURES / "worldboss_home.png"),
         (FIXTURES / "network_reconnect.png"),
@@ -2374,22 +2370,22 @@ def test_generic_click_close_point_lands_on_the_arrow_not_the_label(fixture):
     assert match is not None
     # 两张真机帧的箭头中心 y≈887 / 889；文字行中心 y≈834 / 843。
     # 与历史上成功 24+ 次的专用判据落点 (960,885) 对齐。
-    assert 880 <= match.center[1] <= 895, f"落点不在箭头开关上：{match.center}"
+    assert 828 <= match.center[1] <= 843, f"落点不在箭头开关上：{match.center}"
 
 
 def test_unknown_popup_is_not_dismissed_by_capture_guard():
     """The generic close is a read-only capability, never a capture side effect."""
     popup = load_screen("unregistered_click_close_with_arrow_live_20261122.png")
     clicks: list[tuple[int, int]] = []
-    runtime = Runtime(lambda: popup, clicks.append)
+    runtime = _original_runtime(lambda: popup, clicks.append)
     guard = _unknown_close_guard(FakeClock())
     runtime.set_capture_guard(guard)
-    runtime.set_unknown_popup_finder(lambda screen: guard.find_unknown_close(screen, original_pixels=False))
+    runtime.set_unknown_popup_finder(guard.find_unknown_close)
 
     assert np.array_equal(runtime.capture(), popup)
     assert clicks == []
     point = runtime.find_unknown_popup(popup)
-    assert point is not None and 880 <= point[1] <= 895
+    assert point is not None and 828 <= point[1] <= 843
 
 
 def test_unknown_popup_does_not_fire_on_normal_business_pages():
@@ -2398,13 +2394,13 @@ def test_unknown_popup_does_not_fire_on_normal_business_pages():
     这条是「兜底能进每帧守卫」的前提 —— 那行灰字不排他，全靠「正常页没有它」。
     """
     normal = np.asarray(
-        Image.open(STORY_FIXTURES / "battle_auto_on_live_20260809.png").convert("RGB")
+        Image.open(STORY_FIXTURES / "battle_auto_skill_cooldown_live_20260818.png").convert("RGB")
     )
     screens = iter([normal, normal, normal])
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens), clicks.append, monotonic=clock.now, emit=logs.append
     )
     runtime.set_capture_guard(_unknown_close_guard(clock))
@@ -2421,7 +2417,7 @@ def test_unknown_popup_skipped_without_worldboss_template():
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens), clicks.append, monotonic=clock.now, emit=logs.append
     )
     runtime.set_capture_guard(
@@ -2441,7 +2437,7 @@ def test_unknown_popup_skipped_without_worldboss_template():
 def test_unknown_popup_finder_is_read_only_even_on_repeat_observations():
     popup = load_screen("unregistered_click_close_with_arrow_live_20261122.png")
     clicks: list[tuple[int, int]] = []
-    runtime = Runtime(lambda: popup, clicks.append)
+    runtime = _original_runtime(lambda: popup, clicks.append)
     guard = _unknown_close_guard(FakeClock())
     runtime.set_capture_guard(guard)
     for _ in range(5):
@@ -2456,7 +2452,6 @@ BATTLE_START_CONFIRM_FIXTURE = "battle_start_confirm_emulator_live_20261129.png"
 
 
 def test_original_battle_start_is_foreground_evidence_not_an_action(monkeypatch):
-    from auto_game_unified.core import frame_geometry
     from auto_game_unified.tools.frame_geometry_pair import _foreground_reader
 
     screen = load_screen(BATTLE_START_CONFIRM_FIXTURE)
@@ -2464,18 +2459,14 @@ def test_original_battle_start_is_foreground_evidence_not_an_action(monkeypatch)
     assert guard._find_popup(screen)[1] == "battle_start_confirm"
     assert guard._find_popup(screen, allow_battle_start=False)[1] != "battle_start_confirm"
 
-    def no_padding(*args, **kwargs):
-        pytest.fail("original foreground inspection rebuilt the old canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_padding)
-    assert guard.inspect_original(frame_geometry.render_view(screen)) == (
+    assert guard.inspect_original(screen) == (
         popups_module.OriginalPopupEvidence("confirmed", "battle_start_confirm")
     )
-    team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))[:1132, :1982]
+    team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))
     assert guard.inspect_original(team).name != "battle_start_confirm"
     missing_choice = screen.copy()
-    missing_choice[780:930, 1090:1490] = 0
-    assert guard.inspect_original(frame_geometry.render_view(missing_choice)).name != "battle_start_confirm"
+    missing_choice[728:878, 1090:1490] = 0
+    assert guard.inspect_original(missing_choice).name != "battle_start_confirm"
 
 
 def test_battle_start_confirm_is_dismissed_from_the_never_again_button():
@@ -2488,7 +2479,7 @@ def test_battle_start_confirm_is_dismissed_from_the_never_again_button():
     assert match is not None
     # 只要落在那颗按钮上就行（深灰胶囊 + 白字，实测中心 1274,849）。
     assert 1100 <= match.center[0] <= 1450
-    assert 780 <= match.center[1] <= 920
+    assert 728 <= match.center[1] <= 868
 
 
 def test_battle_start_confirm_requires_both_anchors():
@@ -2518,8 +2509,8 @@ def test_battle_start_confirm_rejects_the_team_page_underneath_it():
     team_pages = [
         EXPEDITION_FIXTURES / "team.png",
         EXPEDITION_FIXTURES / "team_quick_battle_live_20260918.png",
-        ROOT / "tests" / "fixtures" / "epic7_arena" / "team.png",
-        ROOT / "tests" / "fixtures" / "epic7_story" / "team.png",
+        ROOT / "tests" / "fixtures" / "epic7_arena" / "normal_battle_ready_live_20260826.png",
+        ROOT / "tests" / "fixtures" / "epic7_story" / "story_team_stage_five_pc_live_20261203.png",
         ROOT / "tests" / "fixtures" / "epic7_story" / "team_live_20260917.png",
         ROOT / "tests" / "fixtures" / "epic7_tower" / "team.png",
     ]
@@ -2528,8 +2519,8 @@ def test_battle_start_confirm_rejects_the_team_page_underneath_it():
         if not path.is_file():
             continue
         checked += 1
-        screen = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
-        assert find_battle_start_confirm(screen, templates, content_render=screen if screen.shape == (1080, 1920, 3) else None) is None, path.name
+        screen = np.asarray(Image.open(path).convert("RGB"))
+        assert find_battle_start_confirm(screen, templates) is None, path.name
     assert checked >= 4, "队伍页夹具没读到，别当成通过"
 
 
@@ -2542,7 +2533,7 @@ def test_battle_start_confirm_rejects_every_other_expedition_page():
     templates = load_battle_start_confirm_templates(TEMPLATES)
     hit = []
     for path in sorted(EXPEDITION_FIXTURES.glob("*.png")):
-        screen = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+        screen = np.asarray(Image.open(path).convert("RGB"))
         if find_battle_start_confirm(screen, templates) is not None:
             hit.append(path.name)
 
@@ -2563,7 +2554,7 @@ def test_global_guard_dismisses_battle_start_confirm():
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -2600,7 +2591,7 @@ def test_global_guard_never_starts_a_battle_outside_the_committed_window(backend
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: popup,
         clicks.append,
         monotonic=clock.now,
@@ -2640,7 +2631,7 @@ def test_late_battle_start_confirm_is_not_submitted_again():
     logs: list[str] = []
     clock = FakeClock()
     screens = iter([popup, popup, team, popup, popup, popup])
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -2681,7 +2672,7 @@ def test_the_battle_confirm_is_submitted_only_once_while_it_stays_visible():
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: popup,
         clicks.append,
         monotonic=clock.now,
@@ -2723,7 +2714,7 @@ def test_next_battle_reopens_the_confirm_submission(backend):
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -2770,7 +2761,7 @@ def test_battle_confirm_submission_survives_a_plain_frame(backend):
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens),
         clicks.append,
         monotonic=clock.now,
@@ -2821,7 +2812,7 @@ def test_the_battle_window_is_open_only_during_the_handoff():
     迟到的确认会被再提交一次。
     """
     seen: list[bool] = []
-    runtime = Runtime(lambda: None, lambda point: None, emit=lambda _: None)
+    runtime = _original_runtime(lambda: None, lambda point: None, emit=lambda _: None)
     runner = _HandoffWindowRunner(runtime, seen)
 
     assert runtime.battle_entry_committed is False
@@ -2833,9 +2824,9 @@ def test_the_battle_window_is_open_only_during_the_handoff():
 
 
 _SHARED_NOTICE_CASES = (
-    ("gift_claim", "gift_claim_pc_live_20261102.png", (962, 856)),
-    ("side_story_notice", "side_story_notice_pc_live_20261101.png", (961, 886)),
-    ("reward_notice", "reward_notice_pc_live_20261101.png", (962, 844)),
+    ("gift_claim", "gift_claim_pc_live_20261102.png", (962, 804)),
+    ("side_story_notice", "side_story_notice_pc_live_20261101.png", (961, 834)),
+    ("reward_notice", "reward_notice_pc_live_20261101.png", (962, 792)),
 )
 
 
@@ -2845,7 +2836,7 @@ def test_deleted_notice_overlay_uses_shared_close_and_exact_title(backend, key, 
     root = resolve_template_dir(TEMPLATES.parent, backend) / "global"
     templates = getattr(popups_module, f"load_{key}_templates")(root)
     assert templates is not None and templates.title is None
-    frame = load_screen(filename)[:1132, :1982]
+    frame = load_screen(filename)
     recognize = getattr(popups_module, f"find_{key}_close")
     match = recognize(frame, templates)
     assert match is not None
@@ -2855,14 +2846,13 @@ def test_deleted_notice_overlay_uses_shared_close_and_exact_title(backend, key, 
     # A shared close label is not sufficient to dismiss a different notice.
     for other, other_frame, _ in _SHARED_NOTICE_CASES:
         if other != key:
-            assert recognize(load_screen(other_frame)[:1132, :1982], templates) is None
+            assert recognize(load_screen(other_frame), templates) is None
     without_title = frame.copy()
-    without_title[240:370, 760:1300] = 0
+    without_title[188:318, 760:1300] = 0
     assert recognize(without_title, templates) is None
 
 
 def test_original_gift_claim_distinguishes_other_shared_notice():
-    from auto_game_unified.core import frame_geometry
     from auto_game_unified.core.matcher import matching_backend
 
     root = resolve_template_dir(TEMPLATES.parent, "pc") / "global"
@@ -2874,20 +2864,20 @@ def test_original_gift_claim_distinguishes_other_shared_notice():
     screen = load_screen("gift_claim_pc_live_20261102.png")
     other = load_screen("reward_notice_pc_live_20261101.png")
     with matching_backend("pc"):
-        render = frame_geometry.render_view(screen)
+        render = screen
         old, name, *_ = guard._find_popup(screen)
-        raw = popups_module.find_gift_claim_close(render, templates, content_render=render)
+        raw = popups_module.find_gift_claim_close(render, templates)
         assert name == "gift_claim" and old is not None and raw is not None
         assert raw.center == old.center
         assert raw.score == pytest.approx(old.score, abs=1e-5)
         assert guard.inspect_original(render) == popups_module.OriginalPopupEvidence("confirmed", "gift_claim")
 
-        render_other = frame_geometry.render_view(other)
+        render_other = other
         assert guard.inspect_original(render_other).name != "gift_claim"
         assert guard._find_popup(other)[1] != "gift_claim"
         without_title = screen.copy()
-        without_title[240:370, 760:1300] = 0
-        assert guard.inspect_original(frame_geometry.render_view(without_title)).name != "gift_claim"
+        without_title[188:318, 760:1300] = 0
+        assert guard.inspect_original(without_title).name != "gift_claim"
 
 
 @pytest.mark.parametrize("key,filename", [
@@ -2895,7 +2885,6 @@ def test_original_gift_claim_distinguishes_other_shared_notice():
     ("reward_notice", "reward_notice_pc_live_20261101.png"),
 ])
 def test_original_shared_notice_preserves_screen_and_receipt_ownership(key, filename, monkeypatch):
-    from auto_game_unified.core import frame_geometry
     from auto_game_unified.core.matcher import matching_backend
     from auto_game_unified.tools.frame_geometry_pair import _foreground_reader
 
@@ -2906,29 +2895,25 @@ def test_original_shared_notice_preserves_screen_and_receipt_ownership(key, file
     recognize = getattr(popups_module, f"find_{key}_close")
     templates = getattr(guard, key + "_templates")
     screen = load_screen(filename)
-    render = frame_geometry.render_view(screen)
+    render = screen
     other_filename = next(archive for name, archive, _ in _SHARED_NOTICE_CASES
                           if name != key and name != "gift_claim")
     with matching_backend("pc"):
         old, name, *_ = guard._find_popup(screen)
         assert old is not None and name == key
 
-        def no_legacy_canvas(*args, **kwargs):
-            pytest.fail("shared notice inspection reconstructed the old canvas")
-
-        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_legacy_canvas)
-        raw = recognize(render, templates, content_render=render)
+        raw = recognize(render, templates)
         assert raw is not None and raw.center == old.center
         assert raw.score == pytest.approx(old.score, abs=1e-5)
         assert guard.inspect_original(render) == popups_module.OriginalPopupEvidence("confirmed", key)
-        other = frame_geometry.render_view(load_screen(other_filename))
-        assert recognize(other, templates, content_render=other) is None
+        other = load_screen(other_filename)
+        assert recognize(other, templates) is None
         # On the real expedition first hop, a blocked first frame exits before
         # rebuilding the canvas or considering a click on the second frame.
         navigator = _read_only_navigator("pc", battle_content_pilot=False, raw=True)
         step = MODE_SPECS["expedition"].navigation_plan.steps[0]
         lobby_path = ROOT / "tests/fixtures/epic7_navigation/lobby_bright_illustration_live_20261215.png"
-        lobby = frame_geometry.render_view(np.asarray(Image.open(lobby_path).convert("RGB")))
+        lobby = np.asarray(Image.open(lobby_path).convert("RGB"))
         assert navigator.observe_lobby_anchors_content(lobby) is not None
         assert make_lobby_battle_review(navigator, guard, step)(render, lobby) is None
         # A route that owns its reward receipt does not configure the global rule.
@@ -2958,8 +2943,8 @@ def test_shared_reward_notice_preserves_route_receipt_ownership():
 def test_shared_notice_guard_emits_one_close_and_returns_next_frame(key, filename, center):
     root = resolve_template_dir(TEMPLATES.parent, "pc") / "global"
     templates = getattr(popups_module, f"load_{key}_templates")(root)
-    popup = load_screen(filename)[:1132, :1982]
-    normal = _arena_screen("list.png")
+    popup = load_screen(filename)
+    normal = _arena_screen("weekly_reward_claimed_live_20261117.png")
     clock = FakeClock()
     guard = Epic7GlobalPopupGuard(
         load_network_reconnect_templates(root),
@@ -2969,7 +2954,7 @@ def test_shared_notice_guard_emits_one_close_and_returns_next_frame(key, filenam
     clicks = []
     logs = []
     frames = iter([popup, popup, normal])
-    runtime = Runtime(lambda: next(frames), clicks.append, monotonic=clock.now, emit=logs.append)
+    runtime = _original_runtime(lambda: next(frames), clicks.append, monotonic=clock.now, emit=logs.append)
     runtime.set_capture_guard(guard)
     assert np.array_equal(runtime.capture(), normal)
     assert len(clicks) == 1
@@ -2984,7 +2969,7 @@ def test_weekly_rank_claim_is_not_resubmitted_after_a_blank_frame():
     clicks = []
     clock = FakeClock()
     frames = iter([popup, popup, blank, popup, popup, blank])
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(frames, blank), clicks.append, monotonic=clock.now, emit=lambda _: None
     )
     runtime.set_capture_guard(Epic7GlobalPopupGuard(
@@ -3008,7 +2993,7 @@ def test_weekly_rank_claim_waits_for_receipt_instead_of_clicking_again():
     clicks = []
     clock = FakeClock()
     frames = iter([popup] * 12)
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(frames, popup), clicks.append, monotonic=clock.now, emit=lambda _: None
     )
     runtime.set_capture_guard(Epic7GlobalPopupGuard(
@@ -3023,10 +3008,10 @@ def test_weekly_rank_claim_waits_for_receipt_instead_of_clicking_again():
     assert len(clicks) == 1, clicks
 
 
-def test_popup_content_crops_preserve_recognition_and_reject_wrong_page(monkeypatch):
-    from auto_game_unified.core import frame_geometry
+def test_popup_original_crops_preserve_recognition_and_reject_wrong_page(monkeypatch):
+    from contextlib import contextmanager
 
-    original = frame_geometry.crop_at_legacy_region
+    original = popups_module.trace_content_search
     boxes = []
     intimacy = load_intimacy_level_up_templates(TEMPLATES)
     friendship = load_friendship_points_templates(TEMPLATES)
@@ -3035,31 +3020,22 @@ def test_popup_content_crops_preserve_recognition_and_reject_wrong_page(monkeypa
         load_screen("intimacy_level_up_live_20260815.png"),
         load_screen("friendship_points_pc_20260830.png"),
         _arena_screen("weekly_rank_choice_selected_pc_live_20261203.png"),
-        _arena_screen("result.png"),
+        _arena_screen("result_victory_pc_live_20261101.png"),
     )
 
-    def checked(frame, box):
-        boxes.append(box)
-        return original(frame, box)
+    @contextmanager
+    def checked(frame, region):
+        boxes.append(region.rect)
+        with original(frame, region) as patch:
+            assert np.shares_memory(frame, patch)
+            yield patch
 
-    def legacy(frame, box):
-        x, y, w, h = box
-        return frame[y:y+h, x:x+w]
-
-    def decide():
-        return (
-            find_intimacy_level_up_dismiss(frames[0], intimacy),
-            find_friendship_points_popup_close(frames[1], friendship.title, friendship.close),
-            find_weekly_rank_select_action(frames[2], weekly),
-            find_weekly_rank_select_action(frames[3], weekly),
-        )
-
-    monkeypatch.setattr(frame_geometry, "crop_at_legacy_region", checked)
-    actual = decide()
-    assert boxes and actual[0] and actual[1]
-    assert actual[2][1] == "claim-weekly-rank-select" and actual[3] is None
-    monkeypatch.setattr(frame_geometry, "crop_at_legacy_region", legacy)
-    assert actual == decide()
+    monkeypatch.setattr(popups_module, "trace_content_search", checked)
+    assert find_intimacy_level_up_dismiss(frames[0], intimacy).center == (1135, 423)
+    assert find_friendship_points_popup_close(frames[1], friendship.title, friendship.close) is not None
+    assert find_weekly_rank_select_action(frames[2], weekly)[1] == "claim-weekly-rank-select"
+    assert find_weekly_rank_select_action(frames[3], weekly) is None
+    assert (740, 223, 460, 110) in boxes and (820, 748, 300, 100) in boxes
 
 
 @pytest.mark.parametrize(("name", "load_screen", "filename", "prefix"), [
@@ -3068,32 +3044,23 @@ def test_popup_content_crops_preserve_recognition_and_reject_wrong_page(monkeypa
     ("knights_growth_rank", _global_screen, "knights_growth_rank_live_20261030.png", "_KNIGHTS_GROWTH"),
 ])
 def test_original_dual_anchor_notice_does_not_authorize_close(name, load_screen, filename, prefix, monkeypatch):
-    from auto_game_unified.core import frame_geometry
 
-    def forbid(*_):
-        pytest.fail("original notice evidence must not rebuild an old canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     load = getattr(popups_module, f"load_{name}_templates")
     find = getattr(popups_module, f"find_{name}_close")
     templates = load(NAVIGATION_TEMPLATES)
     guard = Epic7GlobalPopupGuard(load_network_reconnect_templates(TEMPLATES), **{f"{name}_templates": templates})
-    legacy = load_screen(filename)
-    render = frame_geometry.render_view(legacy)
-    expected = find(legacy, templates.title, templates.close)
-    actual = find(render, templates.title, templates.close, content_render=render)
-    assert expected is not None and actual is not None
-    assert actual.center == expected.center
-    assert actual.score == pytest.approx(expected.score)
+    render = load_screen(filename)
+    actual = find(render, templates.title, templates.close)
+    assert actual is not None
     evidence = guard.inspect_original(render)
     assert (evidence.status, evidence.name) == ("confirmed", name)
     assert not hasattr(evidence, "action") and not hasattr(evidence, "center")
 
     for suffix in ("_TITLE_REGION", "_CLOSE_REGION"):
         x, y, width, height = getattr(popups_module, prefix + suffix)
-        incomplete = legacy.copy()
+        incomplete = render.copy()
         incomplete[y:y + height, x:x + width] = 0
-        assert guard.inspect_original(frame_geometry.render_view(incomplete)).name != name
+        assert guard.inspect_original(incomplete).name != name
 
 
 @pytest.mark.parametrize(("backend", "name"), [
@@ -3102,41 +3069,33 @@ def test_original_dual_anchor_notice_does_not_authorize_close(name, load_screen,
     ("pc", "weekly_rank_choice_selected_pc_live_20261203.png"),
 ])
 def test_original_weekly_rank_choice_only_reads_the_title(backend, name, monkeypatch):
-    from auto_game_unified.core import frame_geometry
     from auto_game_unified.core.matcher import matching_backend
 
     def forbid(*_, **__):
         pytest.fail("original reward-title veto must not choose or claim a reward")
 
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     templates = popups_module.load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
     guard = Epic7GlobalPopupGuard(
         load_network_reconnect_templates(TEMPLATES), weekly_rank_select_templates=templates,
     )
     with matching_backend(backend):
-        legacy = _arena_screen(name)
-        assert popups_module.find_weekly_rank_select_action(legacy, templates) is not None
-        render = frame_geometry.render_view(legacy)
+        render = _arena_screen(name)
+        assert popups_module.find_weekly_rank_select_action(render, templates) is not None
         monkeypatch.setattr(popups_module, "find_weekly_rank_select_action", forbid)
         assert guard.inspect_original(render) == popups_module.OriginalPopupEvidence(
             "unsafe", "weekly_rank_select", "reward-choice-unchecked",
         )
-        cleared_title = legacy.copy()
-        cleared_title[:370] = 0
-        assert guard.inspect_original(frame_geometry.render_view(cleared_title)).name != "weekly_rank_select"
+        cleared_title = render.copy()
+        cleared_title[:318] = 0
+        assert guard.inspect_original(cleared_title).name != "weekly_rank_select"
 
 
 def test_original_pet_gift_badge_does_not_supply_a_click():
-    from auto_game_unified.core import frame_geometry
 
-    legacy = load_screen("pet_gift_live_20260928.png")
-    render = frame_geometry.render_view(legacy)
+    render = load_screen("pet_gift_live_20260928.png")
     pet = popups_module.load_pet_gift_templates(TEMPLATES)
     guard = Epic7GlobalPopupGuard(load_network_reconnect_templates(TEMPLATES), pet_gift_templates=pet)
-    old = popups_module.find_pet_gift_badge(legacy, pet.badge)
-    raw = popups_module.find_pet_gift_badge(render, pet.badge, content_render=render)
-    assert old is not None and raw is not None
-    assert old.center == raw.center and old.score == pytest.approx(raw.score)
+    assert popups_module.find_pet_gift_badge(render, pet.badge) is not None
     result = guard.inspect_original(render)
     assert (result.status, result.name) == ("confirmed", "pet_gift")
     assert not hasattr(result, "center") and not hasattr(result, "action")
@@ -3149,9 +3108,10 @@ def test_original_pet_gift_badge_does_not_supply_a_click():
         ("login_reward_pc_live_20261103.png", "login_reward", "login_reward_templates", "load_login_reward_templates"),
     ],
 )
-def test_production_shared_notice_content_roi_keeps_legacy_evidence(
+def test_production_shared_notice_reads_complete_original_regions(
     fixture, expected_popup, option, loader, monkeypatch,
 ):
+    from contextlib import contextmanager
     from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
     from auto_game_unified.core.matcher import matching_backend
 
@@ -3160,56 +3120,39 @@ def test_production_shared_notice_content_roi_keeps_legacy_evidence(
     setup = {option: getattr(popups_module, loader)(templates)}
     guard = Epic7GlobalPopupGuard(load_network_reconnect_templates(templates), **setup)
     used = []
-    crop = popups_module.frame_geometry.crop_at_content_region
+    search = popups_module.trace_content_search
 
+    @contextmanager
     def note_crop(frame, region):
-        view, origin = crop(frame, region)
-        assert frame is screen and np.shares_memory(view, frame)
-        used.append(origin)
-        return view, origin
+        with search(frame, region) as view:
+            assert frame is screen and np.shares_memory(view, frame)
+            used.append(region.rect)
+            yield view
 
-    monkeypatch.setattr(popups_module.frame_geometry, "crop_at_content_region", note_crop)
-    with matching_backend("pc"), recognition_scope() as actual_trace:
+    monkeypatch.setattr(popups_module, "trace_content_search", note_crop)
+    with matching_backend("pc"), recognition_scope() as trace:
         note_frame(screen)
         actual = guard._find_popup(screen)
     assert actual[1] == expected_popup
     expected_regions = {
-        "date_change": [(800, 320), (800, 720)],
-        "login_reward": [(760, 190), (860, 1040)],
+        "date_change": [(800, 268, 400, 120), (800, 668, 400, 110)],
+        "login_reward": [(760, 138, 480, 120), (860, 988, 280, 90)],
     }
     assert used[-2:] == expected_regions[expected_popup]
-
-    def original_exact(self, region, literal, *, white_text=False, prefer_white_mask=False):
-        return popups_module.find_exact_text(
-            self.screen, region, literal, popups_module._REFERENCE_SIZE, white_text=white_text,
-            prefer_white_mask=prefer_white_mask,
-        )
-
-    monkeypatch.setattr(popups_module._PopupRegionReader, "exact", original_exact)
-    with matching_backend("pc"), recognition_scope() as legacy_trace:
-        note_frame(screen)
-        assert guard._find_popup(screen) == actual
-
-    literal_events = [event for event in actual_trace.events if event["method"] == "ocr"]
-    assert literal_events == [event for event in legacy_trace.events if event["method"] == "ocr"]
+    literal_events = [event for event in trace.events if event["method"] == "ocr"]
     assert any(event["result"] == "unique" and event["frame"] == 1 for event in literal_events)
+    assert all(event["coordinate_space"] == "game_content_px" for event in literal_events)
 
 
-def test_production_notice_does_not_crop_partial_or_scaled_frame(monkeypatch):
-    monkeypatch.setattr(
-        popups_module.frame_geometry, "crop_at_content_region",
-        lambda *_: pytest.fail("partial or scaled frames must keep legacy OCR"),
-    )
+def test_production_notice_rejects_incomplete_region_or_wrong_frame_before_ocr(monkeypatch):
     calls = []
     monkeypatch.setattr(popups_module, "find_exact_text", lambda *args, **kw: calls.append((args, kw)))
     screen = load_screen("date_change_pc_live_20261103.png")
-    clipped = (800, 20, 400, 120)
-    interior = (800, 320, 400, 120)
-    popups_module._PopupRegionReader(screen, None).exact(clipped, "变更日期")
-    popups_module._PopupRegionReader(screen[::2, ::2], None).exact(interior, "变更日期")
-    assert len(calls) == 2
-    assert calls[0][0][1] == clipped
-    assert calls[1][0][1] == interior
+    with pytest.raises(ValueError):
+        popups_module._PopupRegionReader(screen).exact((800, -1, 400, 120), "变更日期")
+    with pytest.raises(ValueError):
+        popups_module._PopupRegionReader(screen[::2, ::2])
+    assert calls == []
 
 
 def test_production_content_date_notice_with_unreadable_close_still_blocks():
@@ -3232,33 +3175,27 @@ def test_production_content_date_notice_with_unreadable_close_still_blocks():
     ("pc", "weekly_rank_choice_pc_live_20261203.png"),
     ("pc", "weekly_rank_choice_selected_pc_live_20261203.png"),
 ])
-def test_rank_choice_reads_original_pixels_with_unchanged_card_policy(backend, name, monkeypatch):
-    from auto_game_unified.core import frame_geometry, matcher
-    legacy = _arena_screen(name)
-    assert legacy.shape[:2] == (1132, 1982)
-    original = frame_geometry.render_view(legacy)
+def test_rank_choice_reads_original_pixels_with_unchanged_card_policy(backend, name):
+    from auto_game_unified.core import matcher
+    original = _arena_screen(name)
+    assert original.shape == (1080, 1920, 3)
     templates = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
-
-    def forbid_full_canvas(_render):
-        raise AssertionError("weekly rank choice should use complete local windows")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_full_canvas)
+    frozen = {
+        "weekly_rank_select_popup.png": (((836, 586), .9999999403953552, "select-weekly-rank-diamond"), ((1084, 579), .9999996423721313, "select-weekly-rank-mystic")),
+        "weekly_rank_choice_pc_live_20261203.png": (((836, 586), .8795311053593954, "select-weekly-rank-diamond"), ((1084, 579), .8795311053593954, "select-weekly-rank-mystic")),
+        "weekly_rank_choice_selected_pc_live_20261203.png": (((959, 798), .8781940937042236, "claim-weekly-rank-select"), ((1084, 579), .8795311053593954, "select-weekly-rank-mystic")),
+    }
     with matcher.matching_backend(backend):
-        for reward in ("diamond", "mystic"):
-            expected = find_weekly_rank_select_action(legacy, templates, reward=reward)
-            assert expected is not None
-            assert find_weekly_rank_select_action(
-                original, templates, reward=reward, content_render=original,
-            ) == expected
+        for reward, expected in zip(("diamond", "mystic"), frozen[name], strict=True):
+            match, action = find_weekly_rank_select_action(original, templates, reward=reward)
+            assert match.center == expected[0]
+            assert match.score == pytest.approx(expected[1], abs=1e-5)
+            assert action == expected[2]
         # An unreadable target reward card cannot silently fall back to the other one.
         if "selected" not in name:
-            missing_card = legacy.copy()
-            missing_card[535:735, 995:1170] = 0
-            missing_original = frame_geometry.render_view(missing_card)
+            missing_card = original.copy()
+            missing_card[483:683, 995:1170] = 0
             assert find_weekly_rank_select_action(missing_card, templates, reward="mystic") is None
-            assert find_weekly_rank_select_action(
-                missing_original, templates, reward="mystic", content_render=missing_original,
-            ) is None
 
 
 def test_shop_guard_timing_counts_only_the_checks_actually_reached():
@@ -3273,9 +3210,9 @@ def test_shop_guard_timing_counts_only_the_checks_actually_reached():
     )
     costs = CaptureTiming()
     with costs.collect():
-        assert guard._find_popup(load_screen("date_change_pc_live_20261103.png")[:1132, :1982])[1] == "date_change"
+        assert guard._find_popup(load_screen("date_change_pc_live_20261103.png"))[1] == "date_change"
         assert costs.calls == {"date_change": 1}
-        assert guard._find_popup(_arena_screen("list.png"))[0] is None
+        assert guard._find_popup(_arena_screen("weekly_reward_claimed_live_20261117.png"))[0] is None
     assert costs.calls == {"date_change": 2, "login_reward": 1, "weekly_rank": 1}
 
 
@@ -3288,10 +3225,10 @@ def test_shop_light_guard_only_runs_always_possible_popups():
         weekly_rank_select_templates=load_weekly_rank_select_templates(NAVIGATION_TEMPLATES),
         friendship_templates=load_friendship_points_templates(TEMPLATES),
     )
-    date_change = load_screen("date_change_pc_live_20261103.png")[:1132, :1982]
+    date_change = load_screen("date_change_pc_live_20261103.png")
     friendship = np.asarray(
         Image.open(STORY_FIXTURES / "friendship_points_popup.png").convert("RGB")
-    )[:1132, :1982]
+    )
     assert guard._find_popup(date_change, light=True)[1] == "date_change"
     assert guard._find_popup(date_change)[1] == "date_change"
     assert guard._find_popup(friendship, light=True)[0] is None
@@ -3299,18 +3236,17 @@ def test_shop_light_guard_only_runs_always_possible_popups():
 
 
 def test_shop_guard_spends_full_check_once_and_keeps_light_frames_unchecked():
-    from auto_game_unified.core.runtime import Runtime
 
     friendship = np.asarray(
         Image.open(STORY_FIXTURES / "friendship_points_popup.png").convert("RGB")
-    )[:1132, :1982]
+    )
     normal = np.asarray(
-        Image.open(ROOT / "tests" / "fixtures" / "epic7_story" / "stage.png").convert("RGB")
-    )[:1132, :1982]
+        Image.open(ROOT / "tests" / "fixtures" / "epic7_story" / "stage_pc_live_20261101.png").convert("RGB")
+    )
     clock = FakeClock()
     screens = iter([friendship, friendship, normal])
     clicks: list[tuple[int, int]] = []
-    runtime = Runtime(
+    runtime = _original_runtime(
         lambda: next(screens), clicks.append, monotonic=clock.now, emit=lambda _m: None,
     )
     runtime.popup_guard_light = True
@@ -3328,7 +3264,7 @@ def test_shop_guard_spends_full_check_once_and_keeps_light_frames_unchecked():
     clock2 = FakeClock()
     screens2 = iter([friendship, friendship, normal])
     clicks2: list[tuple[int, int]] = []
-    runtime2 = Runtime(
+    runtime2 = _original_runtime(
         lambda: next(screens2), clicks2.append, monotonic=clock2.now, emit=lambda _m: None,
     )
     runtime2.popup_guard_light = True
@@ -3364,3 +3300,17 @@ def test_shared_notice_white_mask_is_shop_opt_in_only(monkeypatch):
         flags.clear()
         assert find(screen, template, prefer_white_mask=True) is not None
         assert [flag for _, flag in flags] == [True, False]
+
+
+@pytest.mark.parametrize("relative", (
+    "epic7_arena/battle.png", "epic7_arena/result.png", "epic7_arena/list.png", "epic7_arena/team.png",
+    "epic7_story/stage.png", "epic7_story/team.png", "epic7_story/stamina_popup_live_20260809.png",
+    "epic7_story/battle_auto_on_live_20260809.png", "epic7_navigation/lobby.png",
+))
+def test_historical_non_original_global_popup_frames_are_rejected(relative):
+    frame = np.asarray(Image.open(FIXTURES.parent / relative).convert("RGB"))
+    assert frame.shape != (1080, 1920, 3)
+    guard = Epic7GlobalPopupGuard(load_network_reconnect_templates(TEMPLATES))
+    assert guard.navigation_is_blocked(frame)
+    with pytest.raises(ValueError):
+        guard._find_popup(frame)

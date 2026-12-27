@@ -1,0 +1,5976 @@
+{
+  "pc/epic7_moonlight_theater/battle.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "battle",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "9ddb5d",
+    "poster_hash": "281e69",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": true,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "auto",
+      "auto_point": [
+        1690,
+        44
+      ],
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "布局=auto_controls",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": null,
+      "state": "battle",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "战斗中"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "92c948ccbc4fbbdca803fb0c9d6745b5239e29714fe73c9b3b4a664793244fc1"
+  },
+  "pc/epic7_moonlight_theater/clear.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": {
+        "center": [
+          967,
+          428
+        ],
+        "score": 0.9806345701217651,
+        "scale": 1.0
+      },
+      "reward_popup_close": null
+    },
+    "page": "clear",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "cf4c40",
+    "poster_hash": "e1fb33",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "advance-clear",
+        "point": [
+          760,
+          948
+        ],
+        "source_page": "CLEAR 过场",
+        "target_pages": [
+          "剧情页",
+          "分集页",
+          "战斗中"
+        ],
+        "in_page_evidence": "",
+        "reason": "CLEAR 不会自己消失，点一下推进（接着剧情或回分集页领奖）",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "clear",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "CLEAR 过场"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "41dc446eb7d5216f424b0c6eec4fd54e426e15559e8b36dea5ba9cc68dcdf6ad"
+  },
+  "pc/epic7_moonlight_theater/entry_side_story.png": {
+    "all_anchors": {
+      "entry_card": {
+        "center": [
+          1755,
+          448
+        ],
+        "score": 0.9999999403953552,
+        "scale": 1.0
+      },
+      "entry_free": {
+        "center": [
+          1570,
+          390
+        ],
+        "score": 1.0,
+        "scale": 1.0
+      },
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          57,
+          48
+        ],
+        "score": 0.9282875657081604,
+        "scale": 1.0
+      },
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "entry",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 0"
+    ],
+    "dark_frame": false,
+    "story_hash": "74a9c7",
+    "poster_hash": "8047c4",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "open-theater",
+        "point": [
+          1755,
+          448
+        ],
+        "source_page": "支线故事页",
+        "target_pages": [
+          "剧场选择页"
+        ],
+        "in_page_evidence": "",
+        "reason": "进入剧场选择页，优先检查免费观览资格",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "支线故事页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "a08a810507f06ae93341ba38220f1aafc960d17abe1555bf024f216c1292ac28"
+  },
+  "pc/epic7_moonlight_theater/episode_bright.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.9999997019767761,
+        "scale": 1.0
+      },
+      "watch_button": {
+        "center": [
+          1215,
+          998
+        ],
+        "score": 0.9995719194412231,
+        "scale": 1.0
+      },
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "episode",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 0"
+    ],
+    "dark_frame": false,
+    "story_hash": "94bfb2",
+    "poster_hash": "2feb6c",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "watch-episode",
+        "point": [
+          1215,
+          998
+        ],
+        "source_page": "分集页",
+        "target_pages": [
+          "观览指南弹窗",
+          "使用剧场门票弹窗",
+          "购买门票弹窗",
+          "战斗中",
+          "剧情页"
+        ],
+        "in_page_evidence": "",
+        "reason": "点进行观览（若本集额度已用完，出口会是花券/买票确认弹窗；选中框内绿勾像素 0）",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "episode",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "分集页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "分集页"
+    },
+    "sha256_pixels": "e5eda9e5c51dfd33dab8ddf0c1e5cc56993ecb04e1def59a4cad265491118448"
+  },
+  "pc/epic7_moonlight_theater/episode_claimed.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.9251829981803894,
+        "scale": 1.0
+      },
+      "watch_button": {
+        "center": [
+          1262,
+          998
+        ],
+        "score": 0.9133714437484741,
+        "scale": 1.0
+      },
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "episode",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 11"
+    ],
+    "dark_frame": false,
+    "story_hash": "7384d4",
+    "poster_hash": "1d4970",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "watch-episode",
+        "point": [
+          1262,
+          998
+        ],
+        "source_page": "分集页",
+        "target_pages": [
+          "观览指南弹窗",
+          "使用剧场门票弹窗",
+          "购买门票弹窗",
+          "战斗中",
+          "剧情页"
+        ],
+        "in_page_evidence": "",
+        "reason": "点进行观览（若本集额度已用完，出口会是花券/买票确认弹窗；选中框内绿勾像素 11）",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "episode",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "分集页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "分集页"
+    },
+    "sha256_pixels": "4efd2bfd9c6307703958b711da52522626a25c34b02e7be31604592631956776"
+  },
+  "pc/epic7_moonlight_theater/episode_done.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.9275112152099609,
+        "scale": 1.0
+      },
+      "watch_button": {
+        "center": [
+          1215,
+          998
+        ],
+        "score": 0.998286783695221,
+        "scale": 1.0
+      },
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "episode",
+    "orange": 0,
+    "episode_done": [
+      true,
+      "选中框内绿勾像素 865"
+    ],
+    "dark_frame": false,
+    "story_hash": "7298c0",
+    "poster_hash": "71b5db",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "skip-finished-episode",
+        "point": [
+          56,
+          48
+        ],
+        "source_page": "分集页",
+        "target_pages": [
+          "剧场选择页"
+        ],
+        "in_page_evidence": "",
+        "reason": "选中分集有完成证据（选中框内绿勾像素 865），跳过观览，返回剧场选择页",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "episode",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "分集页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "分集页"
+    },
+    "sha256_pixels": "dda38cfd921f9ed12ca888f7262beede400a09ee9950f49bfb2da42be5e85c16"
+  },
+  "pc/epic7_moonlight_theater/episode_fresh.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.9197582602500916,
+        "scale": 1.0
+      },
+      "watch_button": {
+        "center": [
+          1215,
+          998
+        ],
+        "score": 0.9999998211860657,
+        "scale": 1.0
+      },
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "episode",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 0"
+    ],
+    "dark_frame": false,
+    "story_hash": "9dfff2",
+    "poster_hash": "b7988e",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "watch-episode",
+        "point": [
+          1215,
+          998
+        ],
+        "source_page": "分集页",
+        "target_pages": [
+          "观览指南弹窗",
+          "使用剧场门票弹窗",
+          "购买门票弹窗",
+          "战斗中",
+          "剧情页"
+        ],
+        "in_page_evidence": "",
+        "reason": "点进行观览（若本集额度已用完，出口会是花券/买票确认弹窗；选中框内绿勾像素 0）",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "episode",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "分集页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "分集页"
+    },
+    "sha256_pixels": "16287270aff1a0a08a5055439d1cd87c890013739df926811737b16bee7d0a7c"
+  },
+  "pc/epic7_moonlight_theater/episode_reward.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.9251829981803894,
+        "scale": 1.0
+      },
+      "watch_button": {
+        "center": [
+          1262,
+          998
+        ],
+        "score": 0.9133714437484741,
+        "scale": 1.0
+      },
+      "reward_dot": {
+        "center": [
+          1289,
+          849
+        ],
+        "score": 0.9999995231628418,
+        "scale": 1.0
+      },
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "episode",
+    "orange": 262,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 11"
+    ],
+    "dark_frame": false,
+    "story_hash": "aa0bf8",
+    "poster_hash": "4fae01",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "claim-reward",
+        "point": [
+          1307,
+          880
+        ],
+        "source_page": "分集页",
+        "target_pages": [
+          "获得奖励弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "分集页识别到可领橙点，点下载图标，等待奖励回执",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "episode",
+      "watched": true,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "分集页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "4f5b9b4bf5f0b9ce041fa1f6dd797ae6c2cbc462c2e9e95f3cf116ccb68236d2"
+  },
+  "pc/epic7_moonlight_theater/guide.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": {
+        "center": [
+          995,
+          323
+        ],
+        "score": 1.0,
+        "scale": 1.0
+      },
+      "guide_confirm": {
+        "center": [
+          1120,
+          744
+        ],
+        "score": 1.0,
+        "scale": 1.0
+      },
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "guide",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "8d16cf",
+    "poster_hash": "42feb5",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "confirm-guide",
+        "point": [
+          1120,
+          744
+        ],
+        "source_page": "观览指南弹窗",
+        "target_pages": [
+          "剧情页",
+          "战斗中",
+          "CLEAR 过场",
+          "分集页"
+        ],
+        "in_page_evidence": "",
+        "reason": "观览指南提示不可跳过，点确认开始",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "guide",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "观览指南弹窗"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "e20cbed25aedb22df3d39bffef4864873abea8f9d505560ba1e65b2d952b69a6"
+  },
+  "pc/epic7_moonlight_theater/list_free.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": {
+        "center": [
+          745,
+          170
+        ],
+        "score": 0.9999996423721313,
+        "scale": 1.0
+      },
+      "enter_button": {
+        "center": [
+          1712,
+          966
+        ],
+        "score": 0.9999999403953552,
+        "scale": 1.0
+      },
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.9197582602500916,
+        "scale": 1.0
+      },
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "list",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "b56d69",
+    "poster_hash": "82bbdb",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "enter-theater",
+        "point": [
+          1712,
+          966
+        ],
+        "source_page": "剧场选择页",
+        "target_pages": [
+          "分集页",
+          "购买门票弹窗",
+          "使用剧场门票弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "当前剧场可免费观览（Free 角标 1.0000），入场",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "list",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧场选择页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "剧场选择页"
+    },
+    "sha256_pixels": "48fdbd89ec3cd35aea52846d7867d48ee6532064abf37a6df21352e8bf0056b9"
+  },
+  "pc/epic7_moonlight_theater/list_no_free.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": {
+        "center": [
+          1712,
+          966
+        ],
+        "score": 0.9999999403953552,
+        "scale": 1.0
+      },
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.9197582602500916,
+        "scale": 1.0
+      },
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "list",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "367c9d",
+    "poster_hash": "3baf04",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "enter-theater",
+        "point": [
+          1712,
+          966
+        ],
+        "source_page": "剧场选择页",
+        "target_pages": [
+          "分集页",
+          "购买门票弹窗",
+          "使用剧场门票弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "当前剧场没有免费额度，入场看看有没有剧场门票可用",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "list",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧场选择页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "剧场选择页"
+    },
+    "sha256_pixels": "42deae166325735572a2f61ecaf501efccafc5bc8569fbee0bc85ee3cce2212d"
+  },
+  "pc/epic7_moonlight_theater/purchase.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": {
+        "center": [
+          1000,
+          193
+        ],
+        "score": 1.0,
+        "scale": 1.0
+      },
+      "purchase_cancel": {
+        "center": [
+          710,
+          887
+        ],
+        "score": 0.9999999403953552,
+        "scale": 1.0
+      },
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "purchase",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "f2e0cf",
+    "poster_hash": "5f7baf",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "cancel-purchase",
+        "point": [
+          710,
+          887
+        ],
+        "source_page": "购买门票弹窗",
+        "target_pages": [
+          "分集页",
+          "剧场选择页"
+        ],
+        "in_page_evidence": "",
+        "reason": "门票不足弹出了购买确认，点取消（本路线永不花金币买门票）",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "purchase",
+      "watched": false,
+      "claimed": false,
+      "must_leave": true,
+      "completed": 0,
+      "ticket_exhausted": true,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "购买门票弹窗"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "dbcf99077ae444a8b59652b613153eed6832257e836040265a2fa28ea22550e2"
+  },
+  "pc/epic7_moonlight_theater/reward_popup.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": {
+        "center": [
+          964,
+          790
+        ],
+        "score": 0.9828872084617615,
+        "scale": 1.0
+      }
+    },
+    "page": null,
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "7a771c",
+    "poster_hash": "cfc719",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_pending": {
+      "action": {
+        "name": "close-reward",
+        "point": [
+          964,
+          790
+        ],
+        "source_page": "获得奖励弹窗",
+        "target_pages": [
+          "分集页",
+          "剧场选择页"
+        ],
+        "in_page_evidence": "",
+        "reason": "关掉「获得奖励」弹窗，回到分集页",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "reward",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "获得奖励弹窗"
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "a6617651a35b5587fdac05e896d7e7332008f091c358ff1a0199afc0a6bd57fe"
+  },
+  "pc/epic7_moonlight_theater/story.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": {
+        "center": [
+          959,
+          1048
+        ],
+        "score": 0.9999997615814209,
+        "scale": 1.0
+      },
+      "story_hud": {
+        "center": [
+          1791,
+          54
+        ],
+        "score": 0.9979228377342224,
+        "scale": 1.0
+      },
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "story",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "203f1c",
+    "poster_hash": "ee0ec1",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "advance-story#203f1c",
+        "point": [
+          760,
+          948
+        ],
+        "source_page": "剧情页",
+        "target_pages": [],
+        "in_page_evidence": "字幕推进（下一帧的字幕/画面指纹必须变）",
+        "reason": "剧情不可跳过，点字幕往下推",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "story",
+      "watched": true,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧情页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "5c84b5dc7fad5c146b22e5eb599019126f7ab4c5db987d18e24c7578933cf165"
+  },
+  "pc/epic7_moonlight_theater/story_b.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": {
+        "center": [
+          959,
+          1050
+        ],
+        "score": 0.995825469493866,
+        "scale": 1.0
+      },
+      "story_hud": {
+        "center": [
+          1791,
+          54
+        ],
+        "score": 0.9859152436256409,
+        "scale": 1.0
+      },
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "story",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "90e563",
+    "poster_hash": "b0bde3",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "advance-story#90e563",
+        "point": [
+          760,
+          948
+        ],
+        "source_page": "剧情页",
+        "target_pages": [],
+        "in_page_evidence": "字幕推进（下一帧的字幕/画面指纹必须变）",
+        "reason": "剧情不可跳过，点字幕往下推",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "story",
+      "watched": true,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧情页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "abb716f07fb4a69b5b2ec462afd8a4152ea1bc5b88a99c1bd7e36129409a4c97"
+  },
+  "pc/epic7_moonlight_theater/story_dim.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": {
+        "center": [
+          959,
+          1051
+        ],
+        "score": 0.9239013195037842,
+        "scale": 1.0
+      },
+      "story_hud": {
+        "center": [
+          1791,
+          54
+        ],
+        "score": 0.9907975196838379,
+        "scale": 1.0
+      },
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "story",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "202e2c",
+    "poster_hash": "80b446",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "advance-story#202e2c",
+        "point": [
+          760,
+          948
+        ],
+        "source_page": "剧情页",
+        "target_pages": [],
+        "in_page_evidence": "字幕推进（下一帧的字幕/画面指纹必须变）",
+        "reason": "剧情不可跳过，点字幕往下推",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "story",
+      "watched": true,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧情页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "18970773cf324e5af155628bf3baec05ce23788eb1c193a0eb8d4c798200ed4c"
+  },
+  "pc/epic7_moonlight_theater/ticket.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": {
+        "center": [
+          955,
+          206
+        ],
+        "score": 0.9999999403953552,
+        "scale": 1.0
+      },
+      "ticket_confirm": {
+        "center": [
+          1108,
+          787
+        ],
+        "score": 1.0,
+        "scale": 1.0
+      },
+      "ticket_cancel": {
+        "center": [
+          788,
+          796
+        ],
+        "score": 1.0,
+        "scale": 1.0
+      },
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "use_ticket",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "7b163c",
+    "poster_hash": "1551be",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "accept-ticket",
+        "point": [
+          1108,
+          787
+        ],
+        "source_page": "使用剧场门票弹窗",
+        "target_pages": [
+          "观览指南弹窗",
+          "剧情页",
+          "战斗中"
+        ],
+        "in_page_evidence": "",
+        "reason": "已识别使用剧场门票弹窗及蓝色确认按钮，提交一次已有门票使用，等待观览回执",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "use_ticket",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "使用剧场门票弹窗"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "08ca93aaa63ae9e0379152d63835859ee2e6d1df80a48114bd6df3e3d41ffc91"
+  },
+  "pc/epic7_moonlight_theater_pc/episode_list_pc_20261104.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          78,
+          60
+        ],
+        "score": 0.8866522312164307,
+        "scale": 1.0
+      },
+      "watch_button": {
+        "center": [
+          1210,
+          987
+        ],
+        "score": 0.9590363502502441,
+        "scale": 1.0
+      },
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "episode",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 0"
+    ],
+    "dark_frame": false,
+    "story_hash": "71aae5",
+    "poster_hash": "5ac58d",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "watch-episode",
+        "point": [
+          1210,
+          987
+        ],
+        "source_page": "分集页",
+        "target_pages": [
+          "观览指南弹窗",
+          "使用剧场门票弹窗",
+          "购买门票弹窗",
+          "战斗中",
+          "剧情页"
+        ],
+        "in_page_evidence": "",
+        "reason": "点进行观览（若本集额度已用完，出口会是花券/买票确认弹窗；选中框内绿勾像素 0）",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "episode",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "分集页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "分集页"
+    },
+    "sha256_pixels": "5e201a0e0cdd8052f233af1c015e5c11fcc14503492147291be7d675f5a1b602"
+  },
+  "pc/epic7_moonlight_theater_pc/episode_page_pc_20261105.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          78,
+          60
+        ],
+        "score": 0.8866522312164307,
+        "scale": 1.0
+      },
+      "watch_button": {
+        "center": [
+          1255,
+          987
+        ],
+        "score": 0.9631953835487366,
+        "scale": 1.0
+      },
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "episode",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 0"
+    ],
+    "dark_frame": false,
+    "story_hash": "45b1a3",
+    "poster_hash": "56d04f",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "watch-episode",
+        "point": [
+          1255,
+          987
+        ],
+        "source_page": "分集页",
+        "target_pages": [
+          "观览指南弹窗",
+          "使用剧场门票弹窗",
+          "购买门票弹窗",
+          "战斗中",
+          "剧情页"
+        ],
+        "in_page_evidence": "",
+        "reason": "点进行观览（若本集额度已用完，出口会是花券/买票确认弹窗；选中框内绿勾像素 0）",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "episode",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "分集页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "分集页"
+    },
+    "sha256_pixels": "ed0a7d1d7e727817bedee7f17c82dbe8bcb14abbd511d65a40a32943b5e9ed55"
+  },
+  "pc/epic7_moonlight_theater_pc/episode_page_pc_20261106.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.922856867313385,
+        "scale": 1.0
+      },
+      "watch_button": {
+        "center": [
+          1262,
+          998
+        ],
+        "score": 0.9250262379646301,
+        "scale": 1.0
+      },
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "episode",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 0"
+    ],
+    "dark_frame": false,
+    "story_hash": "f1db11",
+    "poster_hash": "06a885",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "watch-episode",
+        "point": [
+          1262,
+          998
+        ],
+        "source_page": "分集页",
+        "target_pages": [
+          "观览指南弹窗",
+          "使用剧场门票弹窗",
+          "购买门票弹窗",
+          "战斗中",
+          "剧情页"
+        ],
+        "in_page_evidence": "",
+        "reason": "点进行观览（若本集额度已用完，出口会是花券/买票确认弹窗；选中框内绿勾像素 0）",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "episode",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "分集页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "分集页"
+    },
+    "sha256_pixels": "89afa2f0fd2a4efd7df6b4c477c0563779a20352f3d36bf3252c7aea4eb93992"
+  },
+  "pc/epic7_moonlight_theater_pc/side_story_page_pc_20261104_072717.png": {
+    "all_anchors": {
+      "entry_card": {
+        "center": [
+          1736,
+          450
+        ],
+        "score": 0.984195351600647,
+        "scale": 0.97
+      },
+      "entry_free": {
+        "center": [
+          1555,
+          394
+        ],
+        "score": 0.9587151408195496,
+        "scale": 1.0
+      },
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          79,
+          60
+        ],
+        "score": 0.8943198919296265,
+        "scale": 1.0
+      },
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "entry",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 0"
+    ],
+    "dark_frame": false,
+    "story_hash": "bae92f",
+    "poster_hash": "838afc",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "open-theater",
+        "point": [
+          1736,
+          450
+        ],
+        "source_page": "支线故事页",
+        "target_pages": [
+          "剧场选择页"
+        ],
+        "in_page_evidence": "",
+        "reason": "进入剧场选择页，优先检查免费观览资格",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "支线故事页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "f7317f66b195962529b508088c4b37510e569aaf4c2367507fcbfddede120ab8"
+  },
+  "pc/epic7_moonlight_theater_pc/side_story_page_pc_20261104_141910.png": {
+    "all_anchors": {
+      "entry_card": {
+        "center": [
+          1755,
+          448
+        ],
+        "score": 0.9999999403953552,
+        "scale": 1.0
+      },
+      "entry_free": {
+        "center": [
+          1570,
+          390
+        ],
+        "score": 0.9997398257255554,
+        "scale": 1.0
+      },
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          57,
+          48
+        ],
+        "score": 0.9267348051071167,
+        "scale": 1.0
+      },
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "entry",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "18faa4",
+    "poster_hash": "f73b3d",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "open-theater",
+        "point": [
+          1755,
+          448
+        ],
+        "source_page": "支线故事页",
+        "target_pages": [
+          "剧场选择页"
+        ],
+        "in_page_evidence": "",
+        "reason": "进入剧场选择页，优先检查免费观览资格",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "支线故事页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "4b05fc0448c222f2f82e4e8dfd53e0d95594b3505da07f66adeb560ed2852197"
+  },
+  "pc/epic7_moonlight_theater_pc/story_dark_pc_20261106.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": {
+        "center": [
+          1791,
+          54
+        ],
+        "score": 0.9984377026557922,
+        "scale": 1.0
+      },
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "story",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": true,
+    "story_hash": "fc5a9f",
+    "poster_hash": "1e7dcc",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "advance-story#fc5a9f",
+        "point": [
+          760,
+          948
+        ],
+        "source_page": "剧情页",
+        "target_pages": [],
+        "in_page_evidence": "字幕推进（下一帧的字幕/画面指纹必须变）",
+        "reason": "剧情不可跳过，点字幕往下推",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "story",
+      "watched": true,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧情页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "d265692bf15ebf21cbd2911410814556621950a705d863a582db77b5804f8352"
+  },
+  "pc/epic7_moonlight_theater_pc/story_hud_pc_20261106.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": {
+        "center": [
+          1791,
+          54
+        ],
+        "score": 0.9999998807907104,
+        "scale": 1.0
+      },
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "story",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "3d8b40",
+    "poster_hash": "53b7b3",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "advance-story#3d8b40",
+        "point": [
+          760,
+          948
+        ],
+        "source_page": "剧情页",
+        "target_pages": [],
+        "in_page_evidence": "字幕推进（下一帧的字幕/画面指纹必须变）",
+        "reason": "剧情不可跳过，点字幕往下推",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "story",
+      "watched": true,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧情页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "1df9b264227065f18b22b8594ac3dc1d97fa204528f0d2d098531a12b27eea45"
+  },
+  "pc/epic7_moonlight_theater_pc/theater_home_pc_20261104_073014.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": {
+        "center": [
+          1694,
+          956
+        ],
+        "score": 0.835919201374054,
+        "scale": 1.0
+      },
+      "back_button": {
+        "center": [
+          78,
+          60
+        ],
+        "score": 0.8858863711357117,
+        "scale": 1.0
+      },
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "list",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "ce2236",
+    "poster_hash": "270d25",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "enter-theater",
+        "point": [
+          1694,
+          956
+        ],
+        "source_page": "剧场选择页",
+        "target_pages": [
+          "分集页",
+          "购买门票弹窗",
+          "使用剧场门票弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "当前剧场没有免费额度，入场看看有没有剧场门票可用",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "list",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧场选择页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "剧场选择页"
+    },
+    "sha256_pixels": "d89c7d32ddaae1c3a5cff79d207199390407079a5f24b39ba22642c50aa62e1d"
+  },
+  "pc/epic7_moonlight_theater_pc/theater_home_pc_20261104_142220.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": {
+        "center": [
+          1712,
+          966
+        ],
+        "score": 0.8205308318138123,
+        "scale": 1.0
+      },
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.9197582602500916,
+        "scale": 1.0
+      },
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "list",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "fee3bd",
+    "poster_hash": "a4062d",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "enter-theater",
+        "point": [
+          1712,
+          966
+        ],
+        "source_page": "剧场选择页",
+        "target_pages": [
+          "分集页",
+          "购买门票弹窗",
+          "使用剧场门票弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "当前剧场没有免费额度，入场看看有没有剧场门票可用",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "list",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧场选择页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "剧场选择页"
+    },
+    "sha256_pixels": "b9e1febd2c2ba884a9ba5a83d13a3b4fab17e9b0f504bda7daf25030b6701f92"
+  },
+  "pc/epic7_moonlight_theater_pc/use_ticket_pc_20261106.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": {
+        "center": [
+          955,
+          206
+        ],
+        "score": 0.8876118063926697,
+        "scale": 1.0
+      },
+      "ticket_confirm": {
+        "center": [
+          1108,
+          787
+        ],
+        "score": 0.8648067712783813,
+        "scale": 1.0
+      },
+      "ticket_cancel": {
+        "center": [
+          787,
+          796
+        ],
+        "score": 0.8550545573234558,
+        "scale": 1.0
+      },
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "use_ticket",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "43f38d",
+    "poster_hash": "b2541b",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "accept-ticket",
+        "point": [
+          1108,
+          787
+        ],
+        "source_page": "使用剧场门票弹窗",
+        "target_pages": [
+          "观览指南弹窗",
+          "剧情页",
+          "战斗中"
+        ],
+        "in_page_evidence": "",
+        "reason": "已识别使用剧场门票弹窗及蓝色确认按钮，提交一次已有门票使用，等待观览回执",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "use_ticket",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "使用剧场门票弹窗"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "2484b2539df9890d268af92de3ddb8ac867d9bb58fff80e45f1c844fd7e2e647"
+  },
+  "emulator/epic7_moonlight_theater/battle.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "battle",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "9ddb5d",
+    "poster_hash": "281e69",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": true,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "auto",
+      "auto_point": [
+        1690,
+        44
+      ],
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "布局=auto_controls",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": null,
+      "state": "battle",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "战斗中"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "92c948ccbc4fbbdca803fb0c9d6745b5239e29714fe73c9b3b4a664793244fc1"
+  },
+  "emulator/epic7_moonlight_theater/clear.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": {
+        "center": [
+          967,
+          428
+        ],
+        "score": 0.9806345701217651,
+        "scale": 1.0
+      },
+      "reward_popup_close": null
+    },
+    "page": "clear",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "cf4c40",
+    "poster_hash": "e1fb33",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "advance-clear",
+        "point": [
+          760,
+          948
+        ],
+        "source_page": "CLEAR 过场",
+        "target_pages": [
+          "剧情页",
+          "分集页",
+          "战斗中"
+        ],
+        "in_page_evidence": "",
+        "reason": "CLEAR 不会自己消失，点一下推进（接着剧情或回分集页领奖）",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "clear",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "CLEAR 过场"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "41dc446eb7d5216f424b0c6eec4fd54e426e15559e8b36dea5ba9cc68dcdf6ad"
+  },
+  "emulator/epic7_moonlight_theater/entry_side_story.png": {
+    "all_anchors": {
+      "entry_card": {
+        "center": [
+          1755,
+          448
+        ],
+        "score": 0.9999999403953552,
+        "scale": 1.0
+      },
+      "entry_free": {
+        "center": [
+          1570,
+          390
+        ],
+        "score": 1.0,
+        "scale": 1.0
+      },
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          57,
+          48
+        ],
+        "score": 0.9282875657081604,
+        "scale": 1.0
+      },
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "entry",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 0"
+    ],
+    "dark_frame": false,
+    "story_hash": "74a9c7",
+    "poster_hash": "8047c4",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "open-theater",
+        "point": [
+          1755,
+          448
+        ],
+        "source_page": "支线故事页",
+        "target_pages": [
+          "剧场选择页"
+        ],
+        "in_page_evidence": "",
+        "reason": "进入剧场选择页，优先检查免费观览资格",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "支线故事页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "a08a810507f06ae93341ba38220f1aafc960d17abe1555bf024f216c1292ac28"
+  },
+  "emulator/epic7_moonlight_theater/episode_bright.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.9999997019767761,
+        "scale": 1.0
+      },
+      "watch_button": {
+        "center": [
+          1215,
+          998
+        ],
+        "score": 0.9995719194412231,
+        "scale": 1.0
+      },
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "episode",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 0"
+    ],
+    "dark_frame": false,
+    "story_hash": "94bfb2",
+    "poster_hash": "2feb6c",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "watch-episode",
+        "point": [
+          1215,
+          998
+        ],
+        "source_page": "分集页",
+        "target_pages": [
+          "观览指南弹窗",
+          "使用剧场门票弹窗",
+          "购买门票弹窗",
+          "战斗中",
+          "剧情页"
+        ],
+        "in_page_evidence": "",
+        "reason": "点进行观览（若本集额度已用完，出口会是花券/买票确认弹窗；选中框内绿勾像素 0）",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "episode",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "分集页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "分集页"
+    },
+    "sha256_pixels": "e5eda9e5c51dfd33dab8ddf0c1e5cc56993ecb04e1def59a4cad265491118448"
+  },
+  "emulator/epic7_moonlight_theater/episode_claimed.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.9251829981803894,
+        "scale": 1.0
+      },
+      "watch_button": {
+        "center": [
+          1262,
+          998
+        ],
+        "score": 0.9133714437484741,
+        "scale": 1.0
+      },
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "episode",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 11"
+    ],
+    "dark_frame": false,
+    "story_hash": "7384d4",
+    "poster_hash": "1d4970",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "watch-episode",
+        "point": [
+          1262,
+          998
+        ],
+        "source_page": "分集页",
+        "target_pages": [
+          "观览指南弹窗",
+          "使用剧场门票弹窗",
+          "购买门票弹窗",
+          "战斗中",
+          "剧情页"
+        ],
+        "in_page_evidence": "",
+        "reason": "点进行观览（若本集额度已用完，出口会是花券/买票确认弹窗；选中框内绿勾像素 11）",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "episode",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "分集页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "分集页"
+    },
+    "sha256_pixels": "4efd2bfd9c6307703958b711da52522626a25c34b02e7be31604592631956776"
+  },
+  "emulator/epic7_moonlight_theater/episode_done.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.9275112152099609,
+        "scale": 1.0
+      },
+      "watch_button": {
+        "center": [
+          1215,
+          998
+        ],
+        "score": 0.998286783695221,
+        "scale": 1.0
+      },
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "episode",
+    "orange": 0,
+    "episode_done": [
+      true,
+      "选中框内绿勾像素 865"
+    ],
+    "dark_frame": false,
+    "story_hash": "7298c0",
+    "poster_hash": "71b5db",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "skip-finished-episode",
+        "point": [
+          56,
+          48
+        ],
+        "source_page": "分集页",
+        "target_pages": [
+          "剧场选择页"
+        ],
+        "in_page_evidence": "",
+        "reason": "选中分集有完成证据（选中框内绿勾像素 865），跳过观览，返回剧场选择页",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "episode",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "分集页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "分集页"
+    },
+    "sha256_pixels": "dda38cfd921f9ed12ca888f7262beede400a09ee9950f49bfb2da42be5e85c16"
+  },
+  "emulator/epic7_moonlight_theater/episode_fresh.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.9197582602500916,
+        "scale": 1.0
+      },
+      "watch_button": {
+        "center": [
+          1215,
+          998
+        ],
+        "score": 0.9999998211860657,
+        "scale": 1.0
+      },
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "episode",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 0"
+    ],
+    "dark_frame": false,
+    "story_hash": "9dfff2",
+    "poster_hash": "b7988e",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "watch-episode",
+        "point": [
+          1215,
+          998
+        ],
+        "source_page": "分集页",
+        "target_pages": [
+          "观览指南弹窗",
+          "使用剧场门票弹窗",
+          "购买门票弹窗",
+          "战斗中",
+          "剧情页"
+        ],
+        "in_page_evidence": "",
+        "reason": "点进行观览（若本集额度已用完，出口会是花券/买票确认弹窗；选中框内绿勾像素 0）",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "episode",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "分集页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "分集页"
+    },
+    "sha256_pixels": "16287270aff1a0a08a5055439d1cd87c890013739df926811737b16bee7d0a7c"
+  },
+  "emulator/epic7_moonlight_theater/episode_reward.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.9251829981803894,
+        "scale": 1.0
+      },
+      "watch_button": {
+        "center": [
+          1262,
+          998
+        ],
+        "score": 0.9133714437484741,
+        "scale": 1.0
+      },
+      "reward_dot": {
+        "center": [
+          1289,
+          849
+        ],
+        "score": 0.9999995231628418,
+        "scale": 1.0
+      },
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "episode",
+    "orange": 262,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 11"
+    ],
+    "dark_frame": false,
+    "story_hash": "aa0bf8",
+    "poster_hash": "4fae01",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "claim-reward",
+        "point": [
+          1307,
+          880
+        ],
+        "source_page": "分集页",
+        "target_pages": [
+          "获得奖励弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "分集页识别到可领橙点，点下载图标，等待奖励回执",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "episode",
+      "watched": true,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "分集页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "4f5b9b4bf5f0b9ce041fa1f6dd797ae6c2cbc462c2e9e95f3cf116ccb68236d2"
+  },
+  "emulator/epic7_moonlight_theater/guide.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": {
+        "center": [
+          995,
+          323
+        ],
+        "score": 1.0,
+        "scale": 1.0
+      },
+      "guide_confirm": {
+        "center": [
+          1120,
+          744
+        ],
+        "score": 1.0,
+        "scale": 1.0
+      },
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "guide",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "8d16cf",
+    "poster_hash": "42feb5",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "confirm-guide",
+        "point": [
+          1120,
+          744
+        ],
+        "source_page": "观览指南弹窗",
+        "target_pages": [
+          "剧情页",
+          "战斗中",
+          "CLEAR 过场",
+          "分集页"
+        ],
+        "in_page_evidence": "",
+        "reason": "观览指南提示不可跳过，点确认开始",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "guide",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "观览指南弹窗"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "e20cbed25aedb22df3d39bffef4864873abea8f9d505560ba1e65b2d952b69a6"
+  },
+  "emulator/epic7_moonlight_theater/list_free.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": {
+        "center": [
+          745,
+          170
+        ],
+        "score": 0.9999996423721313,
+        "scale": 1.0
+      },
+      "enter_button": {
+        "center": [
+          1712,
+          966
+        ],
+        "score": 0.9999999403953552,
+        "scale": 1.0
+      },
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.9197582602500916,
+        "scale": 1.0
+      },
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "list",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "b56d69",
+    "poster_hash": "82bbdb",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "enter-theater",
+        "point": [
+          1712,
+          966
+        ],
+        "source_page": "剧场选择页",
+        "target_pages": [
+          "分集页",
+          "购买门票弹窗",
+          "使用剧场门票弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "当前剧场可免费观览（Free 角标 1.0000），入场",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "list",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧场选择页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "剧场选择页"
+    },
+    "sha256_pixels": "48fdbd89ec3cd35aea52846d7867d48ee6532064abf37a6df21352e8bf0056b9"
+  },
+  "emulator/epic7_moonlight_theater/list_no_free.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": {
+        "center": [
+          1712,
+          966
+        ],
+        "score": 0.9999999403953552,
+        "scale": 1.0
+      },
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.9197582602500916,
+        "scale": 1.0
+      },
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "list",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "367c9d",
+    "poster_hash": "3baf04",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "enter-theater",
+        "point": [
+          1712,
+          966
+        ],
+        "source_page": "剧场选择页",
+        "target_pages": [
+          "分集页",
+          "购买门票弹窗",
+          "使用剧场门票弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "当前剧场没有免费额度，入场看看有没有剧场门票可用",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "list",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧场选择页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "剧场选择页"
+    },
+    "sha256_pixels": "42deae166325735572a2f61ecaf501efccafc5bc8569fbee0bc85ee3cce2212d"
+  },
+  "emulator/epic7_moonlight_theater/purchase.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": {
+        "center": [
+          1000,
+          193
+        ],
+        "score": 1.0,
+        "scale": 1.0
+      },
+      "purchase_cancel": {
+        "center": [
+          710,
+          887
+        ],
+        "score": 0.9999999403953552,
+        "scale": 1.0
+      },
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "purchase",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "f2e0cf",
+    "poster_hash": "5f7baf",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "cancel-purchase",
+        "point": [
+          710,
+          887
+        ],
+        "source_page": "购买门票弹窗",
+        "target_pages": [
+          "分集页",
+          "剧场选择页"
+        ],
+        "in_page_evidence": "",
+        "reason": "门票不足弹出了购买确认，点取消（本路线永不花金币买门票）",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "purchase",
+      "watched": false,
+      "claimed": false,
+      "must_leave": true,
+      "completed": 0,
+      "ticket_exhausted": true,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "购买门票弹窗"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "dbcf99077ae444a8b59652b613153eed6832257e836040265a2fa28ea22550e2"
+  },
+  "emulator/epic7_moonlight_theater/reward_popup.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": {
+        "center": [
+          964,
+          790
+        ],
+        "score": 0.9828872084617615,
+        "scale": 1.0
+      }
+    },
+    "page": null,
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "7a771c",
+    "poster_hash": "cfc719",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_pending": {
+      "action": {
+        "name": "close-reward",
+        "point": [
+          964,
+          790
+        ],
+        "source_page": "获得奖励弹窗",
+        "target_pages": [
+          "分集页",
+          "剧场选择页"
+        ],
+        "in_page_evidence": "",
+        "reason": "关掉「获得奖励」弹窗，回到分集页",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "reward",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "获得奖励弹窗"
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "a6617651a35b5587fdac05e896d7e7332008f091c358ff1a0199afc0a6bd57fe"
+  },
+  "emulator/epic7_moonlight_theater/story.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": {
+        "center": [
+          959,
+          1048
+        ],
+        "score": 0.9999997615814209,
+        "scale": 1.0
+      },
+      "story_hud": {
+        "center": [
+          1791,
+          54
+        ],
+        "score": 0.9979228377342224,
+        "scale": 1.0
+      },
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "story",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "203f1c",
+    "poster_hash": "ee0ec1",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "advance-story#203f1c",
+        "point": [
+          760,
+          948
+        ],
+        "source_page": "剧情页",
+        "target_pages": [],
+        "in_page_evidence": "字幕推进（下一帧的字幕/画面指纹必须变）",
+        "reason": "剧情不可跳过，点字幕往下推",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "story",
+      "watched": true,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧情页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "5c84b5dc7fad5c146b22e5eb599019126f7ab4c5db987d18e24c7578933cf165"
+  },
+  "emulator/epic7_moonlight_theater/story_b.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": {
+        "center": [
+          959,
+          1050
+        ],
+        "score": 0.995825469493866,
+        "scale": 1.0
+      },
+      "story_hud": {
+        "center": [
+          1791,
+          54
+        ],
+        "score": 0.9859152436256409,
+        "scale": 1.0
+      },
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "story",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "90e563",
+    "poster_hash": "b0bde3",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "advance-story#90e563",
+        "point": [
+          760,
+          948
+        ],
+        "source_page": "剧情页",
+        "target_pages": [],
+        "in_page_evidence": "字幕推进（下一帧的字幕/画面指纹必须变）",
+        "reason": "剧情不可跳过，点字幕往下推",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "story",
+      "watched": true,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧情页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "abb716f07fb4a69b5b2ec462afd8a4152ea1bc5b88a99c1bd7e36129409a4c97"
+  },
+  "emulator/epic7_moonlight_theater/story_dim.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": {
+        "center": [
+          959,
+          1051
+        ],
+        "score": 0.9239013195037842,
+        "scale": 1.0
+      },
+      "story_hud": {
+        "center": [
+          1791,
+          54
+        ],
+        "score": 0.9907975196838379,
+        "scale": 1.0
+      },
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "story",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "202e2c",
+    "poster_hash": "80b446",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "advance-story#202e2c",
+        "point": [
+          760,
+          948
+        ],
+        "source_page": "剧情页",
+        "target_pages": [],
+        "in_page_evidence": "字幕推进（下一帧的字幕/画面指纹必须变）",
+        "reason": "剧情不可跳过，点字幕往下推",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "story",
+      "watched": true,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧情页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "18970773cf324e5af155628bf3baec05ce23788eb1c193a0eb8d4c798200ed4c"
+  },
+  "emulator/epic7_moonlight_theater/ticket.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": {
+        "center": [
+          955,
+          206
+        ],
+        "score": 0.9999999403953552,
+        "scale": 1.0
+      },
+      "ticket_confirm": {
+        "center": [
+          1108,
+          787
+        ],
+        "score": 1.0,
+        "scale": 1.0
+      },
+      "ticket_cancel": {
+        "center": [
+          788,
+          796
+        ],
+        "score": 1.0,
+        "scale": 1.0
+      },
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "use_ticket",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "7b163c",
+    "poster_hash": "1551be",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "accept-ticket",
+        "point": [
+          1108,
+          787
+        ],
+        "source_page": "使用剧场门票弹窗",
+        "target_pages": [
+          "观览指南弹窗",
+          "剧情页",
+          "战斗中"
+        ],
+        "in_page_evidence": "",
+        "reason": "已识别使用剧场门票弹窗及蓝色确认按钮，提交一次已有门票使用，等待观览回执",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "use_ticket",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "使用剧场门票弹窗"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "08ca93aaa63ae9e0379152d63835859ee2e6d1df80a48114bd6df3e3d41ffc91"
+  },
+  "emulator/epic7_moonlight_theater_pc/episode_list_pc_20261104.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          78,
+          60
+        ],
+        "score": 0.8866522312164307,
+        "scale": 1.0
+      },
+      "watch_button": {
+        "center": [
+          1210,
+          987
+        ],
+        "score": 0.9590363502502441,
+        "scale": 1.0
+      },
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "episode",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 0"
+    ],
+    "dark_frame": false,
+    "story_hash": "71aae5",
+    "poster_hash": "5ac58d",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "watch-episode",
+        "point": [
+          1210,
+          987
+        ],
+        "source_page": "分集页",
+        "target_pages": [
+          "观览指南弹窗",
+          "使用剧场门票弹窗",
+          "购买门票弹窗",
+          "战斗中",
+          "剧情页"
+        ],
+        "in_page_evidence": "",
+        "reason": "点进行观览（若本集额度已用完，出口会是花券/买票确认弹窗；选中框内绿勾像素 0）",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "episode",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "分集页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "分集页"
+    },
+    "sha256_pixels": "5e201a0e0cdd8052f233af1c015e5c11fcc14503492147291be7d675f5a1b602"
+  },
+  "emulator/epic7_moonlight_theater_pc/episode_page_pc_20261105.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          78,
+          60
+        ],
+        "score": 0.8866522312164307,
+        "scale": 1.0
+      },
+      "watch_button": {
+        "center": [
+          1255,
+          987
+        ],
+        "score": 0.9631953835487366,
+        "scale": 1.0
+      },
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "episode",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 0"
+    ],
+    "dark_frame": false,
+    "story_hash": "45b1a3",
+    "poster_hash": "56d04f",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "watch-episode",
+        "point": [
+          1255,
+          987
+        ],
+        "source_page": "分集页",
+        "target_pages": [
+          "观览指南弹窗",
+          "使用剧场门票弹窗",
+          "购买门票弹窗",
+          "战斗中",
+          "剧情页"
+        ],
+        "in_page_evidence": "",
+        "reason": "点进行观览（若本集额度已用完，出口会是花券/买票确认弹窗；选中框内绿勾像素 0）",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "episode",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "分集页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "分集页"
+    },
+    "sha256_pixels": "ed0a7d1d7e727817bedee7f17c82dbe8bcb14abbd511d65a40a32943b5e9ed55"
+  },
+  "emulator/epic7_moonlight_theater_pc/episode_page_pc_20261106.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.922856867313385,
+        "scale": 1.0
+      },
+      "watch_button": {
+        "center": [
+          1262,
+          998
+        ],
+        "score": 0.9250262379646301,
+        "scale": 1.0
+      },
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "episode",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 0"
+    ],
+    "dark_frame": false,
+    "story_hash": "f1db11",
+    "poster_hash": "06a885",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": true,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "watch-episode",
+        "point": [
+          1262,
+          998
+        ],
+        "source_page": "分集页",
+        "target_pages": [
+          "观览指南弹窗",
+          "使用剧场门票弹窗",
+          "购买门票弹窗",
+          "战斗中",
+          "剧情页"
+        ],
+        "in_page_evidence": "",
+        "reason": "点进行观览（若本集额度已用完，出口会是花券/买票确认弹窗；选中框内绿勾像素 0）",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "episode",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "分集页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "分集页"
+    },
+    "sha256_pixels": "89afa2f0fd2a4efd7df6b4c477c0563779a20352f3d36bf3252c7aea4eb93992"
+  },
+  "emulator/epic7_moonlight_theater_pc/side_story_page_pc_20261104_072717.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": {
+        "center": [
+          1555,
+          394
+        ],
+        "score": 0.9587151408195496,
+        "scale": 1.0
+      },
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          79,
+          60
+        ],
+        "score": 0.8943198919296265,
+        "scale": 1.0
+      },
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": null,
+    "orange": 0,
+    "episode_done": [
+      false,
+      "选中框内绿勾像素 0"
+    ],
+    "dark_frame": false,
+    "story_hash": "bae92f",
+    "poster_hash": "838afc",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "f7317f66b195962529b508088c4b37510e569aaf4c2367507fcbfddede120ab8"
+  },
+  "emulator/epic7_moonlight_theater_pc/side_story_page_pc_20261104_141910.png": {
+    "all_anchors": {
+      "entry_card": {
+        "center": [
+          1755,
+          448
+        ],
+        "score": 0.9999999403953552,
+        "scale": 1.0
+      },
+      "entry_free": {
+        "center": [
+          1570,
+          390
+        ],
+        "score": 0.9997398257255554,
+        "scale": 1.0
+      },
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": {
+        "center": [
+          57,
+          48
+        ],
+        "score": 0.9267348051071167,
+        "scale": 1.0
+      },
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "entry",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "18faa4",
+    "poster_hash": "f73b3d",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "open-theater",
+        "point": [
+          1755,
+          448
+        ],
+        "source_page": "支线故事页",
+        "target_pages": [
+          "剧场选择页"
+        ],
+        "in_page_evidence": "",
+        "reason": "进入剧场选择页，优先检查免费观览资格",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "支线故事页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "4b05fc0448c222f2f82e4e8dfd53e0d95594b3505da07f66adeb560ed2852197"
+  },
+  "emulator/epic7_moonlight_theater_pc/story_dark_pc_20261106.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": {
+        "center": [
+          1791,
+          54
+        ],
+        "score": 0.9984377026557922,
+        "scale": 1.0
+      },
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "story",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": true,
+    "story_hash": "fc5a9f",
+    "poster_hash": "1e7dcc",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "advance-story#fc5a9f",
+        "point": [
+          760,
+          948
+        ],
+        "source_page": "剧情页",
+        "target_pages": [],
+        "in_page_evidence": "字幕推进（下一帧的字幕/画面指纹必须变）",
+        "reason": "剧情不可跳过，点字幕往下推",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "story",
+      "watched": true,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧情页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "d265692bf15ebf21cbd2911410814556621950a705d863a582db77b5804f8352"
+  },
+  "emulator/epic7_moonlight_theater_pc/story_hud_pc_20261106.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": {
+        "center": [
+          1791,
+          54
+        ],
+        "score": 0.9999998807907104,
+        "scale": 1.0
+      },
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "story",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "3d8b40",
+    "poster_hash": "53b7b3",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "advance-story#3d8b40",
+        "point": [
+          760,
+          948
+        ],
+        "source_page": "剧情页",
+        "target_pages": [],
+        "in_page_evidence": "字幕推进（下一帧的字幕/画面指纹必须变）",
+        "reason": "剧情不可跳过，点字幕往下推",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "story",
+      "watched": true,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧情页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "1df9b264227065f18b22b8594ac3dc1d97fa204528f0d2d098531a12b27eea45"
+  },
+  "emulator/epic7_moonlight_theater_pc/theater_home_pc_20261104_073014.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": {
+        "center": [
+          1694,
+          956
+        ],
+        "score": 0.835919201374054,
+        "scale": 1.0
+      },
+      "back_button": {
+        "center": [
+          78,
+          60
+        ],
+        "score": 0.8858863711357117,
+        "scale": 1.0
+      },
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "list",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "ce2236",
+    "poster_hash": "270d25",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "enter-theater",
+        "point": [
+          1694,
+          956
+        ],
+        "source_page": "剧场选择页",
+        "target_pages": [
+          "分集页",
+          "购买门票弹窗",
+          "使用剧场门票弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "当前剧场没有免费额度，入场看看有没有剧场门票可用",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "list",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧场选择页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "剧场选择页"
+    },
+    "sha256_pixels": "d89c7d32ddaae1c3a5cff79d207199390407079a5f24b39ba22642c50aa62e1d"
+  },
+  "emulator/epic7_moonlight_theater_pc/theater_home_pc_20261104_142220.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": {
+        "center": [
+          1712,
+          966
+        ],
+        "score": 0.8205308318138123,
+        "scale": 1.0
+      },
+      "back_button": {
+        "center": [
+          56,
+          48
+        ],
+        "score": 0.9197582602500916,
+        "scale": 1.0
+      },
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": null,
+      "ticket_confirm": null,
+      "ticket_cancel": null,
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "list",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "fee3bd",
+    "poster_hash": "a4062d",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "enter-theater",
+        "point": [
+          1712,
+          966
+        ],
+        "source_page": "剧场选择页",
+        "target_pages": [
+          "分集页",
+          "购买门票弹窗",
+          "使用剧场门票弹窗"
+        ],
+        "in_page_evidence": "",
+        "reason": "当前剧场没有免费额度，入场看看有没有剧场门票可用",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "list",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "剧场选择页"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": "剧场选择页"
+    },
+    "sha256_pixels": "b9e1febd2c2ba884a9ba5a83d13a3b4fab17e9b0f504bda7daf25030b6701f92"
+  },
+  "emulator/epic7_moonlight_theater_pc/use_ticket_pc_20261106.png": {
+    "all_anchors": {
+      "entry_card": null,
+      "entry_free": null,
+      "free_badge": null,
+      "enter_button": null,
+      "back_button": null,
+      "watch_button": null,
+      "reward_dot": null,
+      "guide_title": null,
+      "guide_confirm": null,
+      "purchase_title": null,
+      "purchase_cancel": null,
+      "use_ticket_title": {
+        "center": [
+          955,
+          206
+        ],
+        "score": 0.8876118063926697,
+        "scale": 1.0
+      },
+      "ticket_confirm": {
+        "center": [
+          1108,
+          787
+        ],
+        "score": 0.8648067712783813,
+        "scale": 1.0
+      },
+      "ticket_cancel": {
+        "center": [
+          787,
+          796
+        ],
+        "score": 0.8550545573234558,
+        "scale": 1.0
+      },
+      "story_continue": null,
+      "story_hud": null,
+      "battle_clear": null,
+      "reward_popup_close": null
+    },
+    "page": "use_ticket",
+    "orange": 0,
+    "episode_done": [
+      false,
+      "没找到选中框，完成证据未知"
+    ],
+    "dark_frame": false,
+    "story_hash": "43f38d",
+    "poster_hash": "b2541b",
+    "battle": {
+      "pre_battle_visible": false,
+      "battle_visible": false,
+      "result_visible": false,
+      "frame_valid": true,
+      "auto_state": "unknown",
+      "auto_point": null,
+      "business_progress": false,
+      "allowed_action": null,
+      "pre_battle_business_visible": false,
+      "auto_evidence": "不在战斗画面（不判自动/手动、不给开关坐标）",
+      "content_pixels": true
+    },
+    "fresh": {
+      "action": {
+        "name": "accept-ticket",
+        "point": [
+          1108,
+          787
+        ],
+        "source_page": "使用剧场门票弹窗",
+        "target_pages": [
+          "观览指南弹窗",
+          "剧情页",
+          "战斗中"
+        ],
+        "in_page_evidence": "",
+        "reason": "已识别使用剧场门票弹窗及蓝色确认按钮，提交一次已有门票使用，等待观览回执",
+        "advance_any": false,
+        "starts_battle": false,
+        "content_pixels": true
+      },
+      "state": "use_ticket",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": null,
+      "claim_dismiss_sent": false,
+      "confirmed_page": "使用剧场门票弹窗"
+    },
+    "claim_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": false,
+      "confirmed_page": ""
+    },
+    "claim_dismiss_pending": {
+      "action": null,
+      "state": "entry",
+      "watched": false,
+      "claimed": false,
+      "must_leave": false,
+      "completed": 0,
+      "ticket_exhausted": false,
+      "claim_sent": 95.0,
+      "claim_dismiss_sent": true,
+      "confirmed_page": ""
+    },
+    "sha256_pixels": "2484b2539df9890d268af92de3ddb8ac867d9bb58fff80e45f1c844fd7e2e647"
+  }
+}

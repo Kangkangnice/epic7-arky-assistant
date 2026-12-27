@@ -82,7 +82,7 @@ def _checked_page(
     foreground = guard.inspect_original(raw)
     if (foreground.status, foreground.reason) != ("not_covered", "unverified-foreground"):
         raise SceneEvidenceUnconfirmed("原图前景阻止返回试点")
-    if guard.navigation_is_blocked(raw) or find_season_commission_close(raw, content_render=raw):
+    if guard.navigation_is_blocked(raw) or find_season_commission_close(raw):
         raise SceneEvidenceUnconfirmed("前景阻止返回试点")
 
     observation = navigator.observe(raw)

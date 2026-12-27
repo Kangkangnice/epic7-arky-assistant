@@ -136,7 +136,7 @@ def _install_popup_guard(rt):
         load_network_reconnect_templates(root),
         smith_upgrade_templates=load_smith_upgrade_templates(root),
         sleep=rt.sleep, now=rt.now,
-    ).handle_original)
+    ))
     rt.capture = capture.capture
 
 

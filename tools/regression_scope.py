@@ -105,6 +105,7 @@ FILES = {
     "tests/fixtures/epic7_hero/native_gate_expectations.json": "hero_synthesis",
     "tests/fixtures/epic7_hero/fixture_provenance.json": "hero_fixture_provenance",
     "tests/fixtures/epic7_side_story/original_period_expectations.json": ROUTES["side_story"],
+    "tests/fixtures/epic7_battle_hud_pc/original_provenance.json": "vision_calibration",
     "tests/fixtures/vision_text_mapping.json": (
         "vision_text_mapping vision_ocr pc_text_transitions "
         + " ".join(ROUTES[route] for route in ("craft_equipment", "moonlight_theater", "expedition", "story"))
@@ -360,7 +361,7 @@ def _module(result, path, symbols):
             _routes(result, TEXT)
     elif path == "games/epic7/shared_text.py":
         result.add("vision_ocr vision_text_mapping pc_text_transitions")
-        if "read_text_backed_atom_content" in symbols:
+        if "read_text_backed_atom" in symbols:
             _routes(result, "sanctuary")
         if symbols & {"scan_repeated_by_literal", "read_row_label", "_label_accepts"}:
             result.add("repeated_row_identity")
@@ -463,6 +464,9 @@ def _asset(result, path):
     folder = parts[2].removeprefix("epic7_") if path.startswith("tests/") else parts[3]
     stem = PurePosixPath(path).stem
     result.add("project_layout template_paths")
+    if path == "tests/fixtures/_probe_wb_chest/wb_chest_live_probe.png":
+        result.add(ROUTES["world_boss"])
+        return
     if path in check.HOME_RETURN_CONTRACT_FIXTURES:
         result.add("home_return_original_contracts")
     if path in check.HERO_PROVENANCE_FIXTURES:
@@ -485,6 +489,8 @@ def _asset(result, path):
             result.unknown.append(path)
     elif folder == "battle_hud_pc":
         result.add("vision_calibration")
+        if stem == "battle_dark_effect":
+            result.add("battle_supervisor")
     elif folder == "side_story_boss":
         _routes(result, "side_story")
     elif folder == "global":

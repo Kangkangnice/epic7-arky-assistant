@@ -7,7 +7,7 @@ read-only calibration experiments.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -74,26 +74,18 @@ class LobbyCalibration:
     ) -> ViewportProfile | None:
         if not foreground_is_lobby:
             return None
-        if screen.ndim != 3 or screen.shape[2] != 3 or screen.size == 0:
+        try:
+            frame_geometry.require_render_frame(screen)
+        except ValueError:
             return None
-        def for_frame(anchor: Anchor) -> Anchor:
-            if screen.shape[:2] != frame_geometry.RENDER_SIZE[::-1]:
-                return anchor
-            x, y, w, h = frame_geometry.visible_reference_region(anchor.region)
-            return replace(anchor, region=(x, y - frame_geometry.LEGACY_TOP, w, h),
-                           reference_size=frame_geometry.RENDER_SIZE)
-
-        menu = for_frame(self.menu)
-        width, height = menu.reference_size
-        if abs(screen.shape[1] / width - screen.shape[0] / height) > 0.02:
-            return None
+        menu = self.menu
         # A known foreground does not establish native-scale visibility.
         # Measure every independent anchor set at the existing bounded steps;
         # a failed native attempt must not preclude measuring local UI scale.
         profiles = [
             profile
-            for story in (for_frame(self.story), for_frame(self.story_white))
-            for secondary in (for_frame(self.arena), for_frame(self.battle))
+            for story in (self.story, self.story_white)
+            for secondary in (self.arena, self.battle)
             if (profile := calibrate(screen, (story, secondary, menu))) is not None
         ]
         if not profiles or max(p.scale for p in profiles) - min(p.scale for p in profiles) > 0.0100001:

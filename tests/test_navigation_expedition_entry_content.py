@@ -4,7 +4,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
@@ -16,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
 CASES = (
-    ("epic7_navigation/expedition_season_menu.png", "season_menu", (1080, 357)),
-    ("epic7_navigation/expedition_season_menu_live_20260917.png", "season_menu", (1540, 357)),
+    ("epic7_navigation/expedition_season_menu.png", "season_menu", (1080, 305)),
+    ("epic7_navigation/expedition_season_menu_live_20260917.png", "season_menu", (1540, 305)),
     ("epic7_labyrinth_stone_pc/season_menu_pc_20261104.png", "season_menu", None),
     ("epic7_tower/season.png", "season_menu", None),
     ("epic7_navigation/expedition_battle_menu.png", "battle_menu", None),
@@ -29,7 +28,7 @@ CASES = (
 
 
 def _forbidden(*_args):
-    pytest.fail("expedition entry observation cannot capture, click or embed a full canvas")
+    pytest.fail("expedition entry observation cannot capture, click or issue other input")
 
 
 @pytest.fixture(params=["pc", "emulator"])
@@ -42,44 +41,38 @@ def navigator(request):
 
 
 @pytest.mark.parametrize(("name", "page", "center"), CASES)
-def test_archived_expedition_entry_is_distinct_from_season_page(navigator, name, page, center, monkeypatch):
-    legacy = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
-    if legacy.shape == (1080, 1920, 3):
-        navigator.runtime.raw_landscape_capture = True
-        assert navigator.observe(legacy).name == page
-        assert navigator._locate(legacy, "expedition_entry", content_render=legacy) is None
-        return
-    raw = frame_geometry.render_view(legacy).copy()
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
-    assert navigator.observe(legacy).name == page
-    expected = navigator._locate(legacy, "expedition_entry")
-    candidate = navigator._locate(raw, "expedition_entry", content_render=raw)
-    assert candidate == expected
+def test_original_expedition_entry_is_distinct_from_season_page(navigator, name, page, center):
+    raw = read_rgb_fixture(FIXTURES / name)
+    frame_geometry.require_render_frame(raw)
+    assert navigator.observe(raw).name == page
+    candidate = navigator._locate(raw, "expedition_entry")
     if center is None:
         assert candidate is None
     else:
         assert candidate is not None and candidate.center == center
-        assert frame_geometry.to_render_point(candidate.center) == (center[0], center[1] - 52)
+        assert frame_geometry.is_content_point(center)
 
 
 def test_expedition_entry_reads_only_visible_columns(navigator, monkeypatch):
-    legacy = read_rgb_fixture(FIXTURES / CASES[1][0], crop_to_reference=False)
-    raw = frame_geometry.render_view(legacy).copy()
-    region = navigator._REGIONS["expedition_entry"]
-    with pytest.raises(ValueError, match="padding"):
-        frame_geometry.ContentSearchRegion.from_legacy(region)
-    original = frame_geometry.render_roi_for_legacy_region
+    from contextlib import contextmanager
+    from auto_game_unified.games.epic7 import navigation
+
+    raw = read_rgb_fixture(FIXTURES / CASES[1][0])
+    frame_geometry.require_render_frame(raw)
+    region = (400, 188, 1520, 260)
+    assert navigator._REGIONS["expedition_entry"] == region
+    original = navigation.trace_content_search
     observed = []
 
-    def record(frame, box, **kwargs):
-        result = original(frame, box, **kwargs)
-        assert result is not None and box == region
-        observed.append(result.pixels.shape)
-        assert np.shares_memory(result.pixels, raw)
-        np.testing.assert_array_equal(result.pixels, raw[188:448, 400:])
-        return result
+    @contextmanager
+    def record(frame, box):
+        with original(frame, box) as pixels:
+            assert frame is raw and box.rect == region
+            observed.append(pixels.shape)
+            assert np.shares_memory(pixels, raw)
+            np.testing.assert_array_equal(pixels, raw[188:448, 400:])
+            yield pixels
 
-    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", record)
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
-    assert navigator._locate(raw, "expedition_entry", content_render=raw) is not None
-    assert observed == [(260, 1520, 3)]
+    monkeypatch.setattr(navigation, "trace_content_search", record)
+    assert navigator._locate(raw, "expedition_entry") is not None
+    assert observed and set(observed) == {(260, 1520, 3)}

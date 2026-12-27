@@ -265,7 +265,7 @@ def _scan_cooldowns(screen, template, region, reference_size) -> list[Match]:
         region=region,
         reference_size=reference_size,
         min_gap=round(gap / scale_y),
-        max_matches=COOLDOWN_ROW_COUNT, prefer_content_view=False,
+        max_matches=COOLDOWN_ROW_COUNT,
     )
     if scan.rejection is not None:
         raise InvalidVisualMeasurement(f"Pet cooldown rows: {scan.rejection}")
@@ -274,7 +274,6 @@ def _scan_cooldowns(screen, template, region, reference_size) -> list[Match]:
         reference_size=reference_size, passed=scan.matches,
         probe_threshold=COOLDOWN_CANDIDATE_PROBE, min_gap=round(gap / scale_y),
         accept=COOLDOWN_ROW_LABEL, max_matches=COOLDOWN_ROW_COUNT,
-        prefer_content_view=False,
     )
     if rows.rejection is not None:
         raise InvalidVisualMeasurement(f"Pet cooldown rows: {rows.rejection}")

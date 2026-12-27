@@ -15,6 +15,7 @@ from weakref import ReferenceType, ref
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from auto_game_unified.core.account import ACCOUNT_ENV
+from auto_game_unified.core.frame_geometry import require_render_frame
 from auto_game_unified.core.logging_service import log_parts
 from auto_game_unified.core.diagnostic_spool import STAGING_SUFFIX, spool_capacity
 from auto_game_unified.core.recognition_trace import RecognitionEvent, frame_id, recognition_snapshot
@@ -340,6 +341,7 @@ def save_unknown_popup_evidence(first: Path, context: str, screen: "np.ndarray")
     returns successfully; unlike rotating diagnostic samples, later routes
     and snapshots cannot evict these images.
     """
+    require_render_frame(screen)
     destination = first.with_name(UNKNOWN_POPUP_ARCHIVE)
     now = datetime.now()
     image = encode_rgb_png(screen)
@@ -355,7 +357,7 @@ def save_unknown_popup_evidence(first: Path, context: str, screen: "np.ndarray")
             "context": context,
             "captured_at": now.isoformat(timespec="microseconds"),
             "image": path,
-            "image_coordinate_space": "content" if screen.shape[:2] == (1080, 1920) else "legacy",
+            "image_coordinate_space": "game_content_px",
         }, ensure_ascii=False).encode("utf-8")
         with BytesIO() as buffer:
             with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:

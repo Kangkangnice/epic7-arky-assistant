@@ -36,7 +36,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleObservation,
     BattleOutcome,
     BattleSupervisor,
-    valid_game_frame_content,
+    valid_game_frame,
 )
 from auto_game_unified.core.matcher import (
     Match,
@@ -56,8 +56,8 @@ from auto_game_unified.core.supervisor import meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
     probe_partial_battle_ui,
     BattleControls,
-    battle_scene_visible_content,
-    observe_battle_controls_content,
+    battle_scene_visible,
+    observe_battle_controls,
 )
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.world_boss import (
@@ -485,7 +485,7 @@ def world_boss_battle_visible(
       （`battle_scene_visible` 在这种帧上恒为 False，见模块 docstring）。
     技能演出帧两条都不命中是**预期行为**：那种帧 UI 整块隐藏，靠下一帧复位看门狗。
     """
-    if battle_scene_visible_content(screen):
+    if battle_scene_visible(screen):
         return True
     return find_world_boss_skip(
         screen, template
@@ -660,7 +660,6 @@ class WorldBossStateMachine:
         return WorldBossAction(
             name=name,
             point=point,
-            content_pixels=True,
             source_page=source_page,
             target_pages=target_pages,
             reason=reason,
@@ -855,7 +854,7 @@ class WorldBossStateMachine:
         screen: np.ndarray,
         previous_screen: np.ndarray | None,
     ) -> BattleObservation:
-        controls = observe_battle_controls_content(screen)
+        controls = observe_battle_controls(screen)
         auto_state = {
             BattleControls.AUTO_CONTROLS: AutoBattleState.AUTO,
             BattleControls.MANUAL_CONTROLS: AutoBattleState.MANUAL,
@@ -875,13 +874,12 @@ class WorldBossStateMachine:
         )
         return BattleObservation(
             pre_battle_visible=self._locate(screen, "team_select_title") is not None,
-            battle_visible=battle_scene_visible_content(screen) or skip is not None,
+            battle_visible=battle_scene_visible(screen) or skip is not None,
             result_visible=result_visible,
-            frame_valid=valid_game_frame_content(screen),
+            frame_valid=valid_game_frame(screen),
             auto_state=auto_state,
             auto_evidence=f"布局={controls.value} 自动关图标=未使用(世界首领战默认自动)",
             auto_point=None,
-            content_pixels=True,
             business_progress=(
                 auto_state is AutoBattleState.AUTO
                 and meaningful_change_content(previous_screen, screen)

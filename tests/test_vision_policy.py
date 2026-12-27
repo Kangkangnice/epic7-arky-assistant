@@ -148,6 +148,27 @@ def test_trial_attributes_only_verified_fixture_views():
     assert trial.fixture_regions(view[..., 1:]) == []
 
 
+def test_trial_only_attributes_verified_original_trace_window():
+    from auto_game_unified.tools.vision_policy_replay import Trial
+
+    source = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    source[11:41, 37:97] = 7
+    trial = Trial(bounded=True)
+    trial.register_fixture("recorded", "source", source)
+    copied = source.copy()
+    view = copied[11:41, 37:97]
+    trial.active_window = (view, copied, (37, 11), (1920, 1080))
+    assert trial.traced_fixture_regions(view) == [
+        {"origin": "recorded/source.png", "region": [37, 11, 60, 30],
+         "source_size": [1920, 1080]},
+    ]
+    assert trial.traced_fixture_regions(view.copy()) == []
+    trial.active_window = (view, copied, (38, 11), (1920, 1080))
+    assert trial.traced_fixture_regions(view) == []
+    trial.active_window = (view, copied, (37, 11), (1919, 1080))
+    assert trial.traced_fixture_regions(view) == []
+
+
 def test_measured_native_support_is_not_evidence_of_scale_drift():
     screen, anchor = _scene(0.97)
     profile = ViewportProfile(

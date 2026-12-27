@@ -374,11 +374,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         self,
         templates: HeroTemplates,
         initial_state: HeroSynthState = HeroSynthState.HERO_LIST,
-        *,
-        content_pixels: bool = True,
     ) -> None:
-        if content_pixels is not True:
-            raise ValueError("hero synthesis requires original game pixels")
         self.templates = templates
         self.state = initial_state
         # 开跑前先确认判据锚点都在，再拿它建区域表/阈值表。
@@ -456,7 +452,6 @@ class HeroSynthStateMachine(HeroVisionMixin):
         return HeroAction(
             name=name,
             point=self._capture_point(point),
-            content_pixels=True,
             **kwargs,
         )
 

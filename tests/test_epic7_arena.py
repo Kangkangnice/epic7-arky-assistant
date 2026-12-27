@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import AutoBattleState
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
@@ -32,21 +33,19 @@ GLOBAL_TEMPLATES = TEMPLATES / "global"
 
 def load_fixture(name: str) -> np.ndarray:
     image = np.asarray(Image.open(FIXTURES / f"{name}.png").convert("RGB"))
-    return image[:1132, :1982]
+    frame_geometry.require_render_frame(image)
+    return image
 
 
 def make_all_failed_screen(machine: ArenaStateMachine) -> np.ndarray:
     screen = load_fixture("failed_first_opponent").copy()
-    first_x, first_y, first_width, first_height = machine._scaled_region(
-        screen,
-        machine._OPPONENT_STATUS_REGIONS[0],
-    )
+    first_x, first_y, first_width, first_height = machine._OPPONENT_STATUS_REGIONS[0]
     failed = screen[
         first_y : first_y + first_height,
         first_x : first_x + first_width,
     ].copy()
     for region in machine._OPPONENT_STATUS_REGIONS[1:]:
-        x, y, width, height = machine._scaled_region(screen, region)
+        x, y, width, height = region
         screen[y : y + height, x : x + width] = cv2.resize(
             failed,
             (width, height),
@@ -67,21 +66,21 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
 
     def test_free_refresh_confirmation_requires_title_free_offer_and_button(self):
         screen = load_fixture("free_refresh_confirm_live_20260814")
-        title = screen[335:415, 800:1140].copy()
-        free_offer = screen[770:830, 970:1090].copy()
-        confirm = screen[770:830, 1160:1300].copy()
+        title = screen[283:363, 800:1140].copy()
+        free_offer = screen[718:778, 970:1090].copy()
+        confirm = screen[718:778, 1160:1300].copy()
         match = arena_module.find_free_refresh_confirm(
             screen, title, free_offer, confirm
         )
 
         self.assertIsNotNone(match)
         self.assertTrue(1160 <= match.center[0] <= 1300)
-        self.assertTrue(770 <= match.center[1] <= 830)
+        self.assertTrue(718 <= match.center[1] <= 778)
 
         for region in (
-            (800, 335, 340, 80),
-            (970, 770, 120, 60),
-            (1160, 770, 140, 60),
+            (800, 283, 340, 80),
+            (970, 718, 120, 60),
+            (1160, 718, 140, 60),
         ):
             without_anchor = screen.copy()
             x, y, width, height = region
@@ -105,19 +104,19 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         screen = load_fixture("gold_refresh_confirm_live_20261207").copy()
         # 报价数字会随等级和次数变化；抹掉整块数字后仍必须认出金币刷新。
-        screen[720:775, 980:1090] = 0
+        screen[668:723, 980:1090] = 0
 
         match = machine.paid_refresh_confirm(screen)
 
         self.assertIsNotNone(match)
         self.assertTrue(1160 <= match.center[0] <= 1300)
-        self.assertTrue(700 <= match.center[1] <= 830)
+        self.assertTrue(648 <= match.center[1] <= 778)
 
     def test_gold_refresh_rejects_free_offer_and_missing_confirm(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         gold_screen = load_fixture("gold_refresh_confirm_live_20261207").copy()
         without_confirm = gold_screen.copy()
-        without_confirm[700:830, 1200:1280] = 0
+        without_confirm[648:778, 1200:1280] = 0
 
         self.assertIsNone(machine.paid_refresh_confirm(without_confirm))
         self.assertIsNone(
@@ -145,15 +144,9 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
     def test_ambiguous_row_is_not_exposed_as_a_safe_opponent(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         screen = load_fixture("list").copy()
-        x, y, width, height = machine._scaled_region(
-            screen,
-            machine._OPPONENT_STATUS_REGIONS[1],
-        )
+        x, y, width, height = machine._OPPONENT_STATUS_REGIONS[1]
         failed_screen = load_fixture("failed_first_opponent")
-        failed_x, failed_y, failed_width, failed_height = machine._scaled_region(
-            failed_screen,
-            machine._OPPONENT_STATUS_REGIONS[0],
-        )
+        failed_x, failed_y, failed_width, failed_height = machine._OPPONENT_STATUS_REGIONS[0]
         failed = failed_screen[
             failed_y : failed_y + failed_height,
             failed_x : failed_x + failed_width,
@@ -367,9 +360,9 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         )
         confirm = np.asarray(Image.open(TEMPLATES / "rank_confirm.png").convert("RGB"))
         without_arrow = screen.copy()
-        without_arrow[760:930, 850:1130] = 0
+        without_arrow[708:878, 850:1130] = 0
         without_confirm = screen.copy()
-        without_confirm[930:1132, 700:1220] = 0
+        without_confirm[878:1080, 700:1220] = 0
 
         self.assertIsNotNone(
             arena_module.find_rank_promotion_confirm(screen, arrow, confirm)
@@ -395,7 +388,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             build_templates(TEMPLATES), initial_state=ArenaState.CONFIRMING
         )
         screen = load_fixture("rank_promotion_master").copy()
-        screen[760:930, 850:1130] = 0
+        screen[708:878, 850:1130] = 0
 
         with self.assertRaisesRegex(RuntimeError, "结果确认后应回到对手列表"):
             machine.next_action(screen)
@@ -432,15 +425,15 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             ],
             [action.name for action in observed],
         )
-        self.assertEqual((750, 406), observed[0].point)
-        self.assertEqual((1747, 1045), observed[-2].point)
+        self.assertEqual((750, 354), observed[0].point)
+        self.assertEqual((1747, 993), observed[-2].point)
         self.assertEqual(1, machine.completed_cycles)
 
     def test_unknown_image_is_rejected_before_any_click(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
 
         with self.assertRaisesRegex(RuntimeError, r"竞技场画面\[对手列表\]未识别"):
-            machine.next_action(np.zeros((1132, 1982, 3), dtype=np.uint8))
+            machine.next_action(np.zeros((1080, 1920, 3), dtype=np.uint8))
 
     def test_can_resume_from_a_confirmed_team_screen(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.TEAM)
@@ -494,7 +487,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
     def test_ticket_purchase_does_not_depend_on_dynamic_friendship_balance(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.BATTLE)
         screen = load_fixture("friendship_ticket_offer_live_20260826").copy()
-        screen[660:715, 620:920] = 0
+        screen[608:663, 620:920] = 0
 
         action = machine.next_action(screen)
 
@@ -509,7 +502,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
     def test_ticket_purchase_rejects_missing_fixed_friendship_offer_evidence(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.BATTLE)
         screen = load_fixture("friendship_ticket_offer_live_20260826").copy()
-        screen[508:660, 568:920] = 0
+        screen[456:608, 568:920] = 0
 
         with self.assertRaisesRegex(TicketExhausted, "未识别到可购买的友情点报价"):
             machine.next_action(screen)
@@ -517,7 +510,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
     def test_ticket_purchase_rejects_missing_purchase_button_evidence(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.BATTLE)
         screen = load_fixture("friendship_ticket_offer_live_20260826").copy()
-        screen[760:1020, 900:1400] = 0
+        screen[708:968, 900:1400] = 0
 
         with self.assertRaisesRegex(TicketExhausted, "已确认友情点报价，未识别到购买按钮"):
             machine.next_action(screen)
@@ -525,8 +518,8 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
     def test_ticket_purchase_rejects_both_offer_and_button_evidence(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.BATTLE)
         screen = load_fixture("friendship_ticket_offer_live_20260826").copy()
-        screen[508:660, 568:920] = 0
-        screen[760:1020, 900:1400] = 0
+        screen[456:608, 568:920] = 0
+        screen[708:968, 900:1400] = 0
 
         with self.assertRaisesRegex(TicketExhausted, "未确认友情点报价，未识别到购买按钮"):
             machine.next_action(screen)
@@ -550,17 +543,17 @@ class Epic7ArenaWeeklyRewardTests(unittest.TestCase):
         self.assertGreaterEqual(weekly_reward_dot_pixels(claimable), 240)
 
     def test_claim_point_lands_on_the_gem_not_on_the_counter_text(self):
-        """每周奖励点击落点必须位于青蓝宝石图案内，不能落到次数文字或背景。反例落点 (245,696) 距宝石 74px；宝石蓝通道较红通道高 100 以上。"""
+        """每周奖励点击落点必须位于青蓝宝石图案内，不能落到次数文字或背景。反例落点 (245,644) 距宝石 74px；宝石蓝通道较红通道高 100 以上。"""
         screen = load_fixture("weekly_reward_claimable_live_20261117")
         x, y = self.machine.next_action(screen).point
-        self.assertEqual((319, 709), (x, y))
+        self.assertEqual((319, 657), (x, y))
 
         def blue_minus_red(point: tuple[int, int]) -> float:
             patch = screen[point[1] - 6 : point[1] + 6, point[0] - 6 : point[0] + 6]
             return float(patch[..., 2].mean() - patch[..., 0].mean())
 
         self.assertGreater(blue_minus_red((x, y)), 30)
-        self.assertLess(blue_minus_red((245, 696)), 30)  # 旧失败点
+        self.assertLess(blue_minus_red((245, 644)), 30)  # 旧失败点
 
     def test_claim_precedes_opponent_selection(self):
         action = self.machine.next_action(
@@ -569,7 +562,7 @@ class Epic7ArenaWeeklyRewardTests(unittest.TestCase):
 
         self.assertEqual("claim-weekly-reward", action.name)
         self.assertTrue(300 <= action.point[0] <= 340)
-        self.assertTrue(680 <= action.point[1] <= 730)
+        self.assertTrue(628 <= action.point[1] <= 678)
         self.assertEqual(ArenaState.LIST, action.source_state)
         self.assertEqual((ArenaState.LIST,), action.target_states)
         self.assertFalse(self.machine.weekly_reward_checked)

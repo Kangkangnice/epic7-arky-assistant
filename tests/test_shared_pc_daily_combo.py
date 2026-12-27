@@ -12,7 +12,6 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
 from auto_game_unified.tests.test_achievement import category_frame, load
@@ -35,20 +34,17 @@ def test_daily_original_assembly(monkeypatch, backend):
     run = Mock(return_value=0)
     monkeypatch.setattr(main, "_run_daily_scoped", run)
     main._run_daily(args)
-    main._run_daily(args, raw_landscape_capture=True)
-    assert run.call_count == 2
-    assert run.call_args_list[0] == run.call_args_list[1]
-    assert run.call_args.kwargs["raw_landscape_capture"] is True
+    run.assert_called_once_with(args, sleep=None)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
-    ("raw", "bad_probe", "reminder"),
-    [(None, False, "on"), (True, False, "off"), (True, True, "off")],
-    ids=["current", "original-only", "original-probe-rejects-legacy"],
+    ("bad_probe", "reminder"),
+    [(False, "on"), (False, "off"), (True, "off")],
+    ids=["reminder-on", "reminder-off", "probe-rejects-invalid-size"],
 )
 def test_real_daily_combo_waits_for_lobby_before_next_route(
-    monkeypatch, tmp_path, capfd, backend, raw, bad_probe, reminder,
+    monkeypatch, tmp_path, capfd, backend, bad_probe, reminder,
 ):
     monkeypatch.setenv("EPIC7_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(main, "read_account", lambda frame: None)
@@ -215,8 +211,9 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
     def device_capture():
         screen = capture()
         if bad_probe and factories[-1] == "daily_probe":
-            return screen
-        return screen if screen.shape == (1080, 1920, 3) else frame_geometry.render_view(screen)
+            return np.zeros((1080, 1919, 3), dtype=np.uint8)
+        frame_geometry.require_render_frame(screen)
+        return screen
 
     window.capture_content.side_effect = device_capture
     window.capture.side_effect = AssertionError("round requested a padded device capture")
@@ -230,8 +227,6 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
     real_factory = main._build_runtime
 
     def build_runtime(mode, *args, **kwargs):
-        if raw is True:
-            assert kwargs.get("raw_landscape_capture") is True, mode
         factories.append(mode)
         runtime = real_factory(mode, *args, **kwargs)
         monkeypatch.setattr(runtime, "_emit", logs.append)
@@ -247,10 +242,6 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         monkeypatch.setattr(runtime, "capture", read)
         return runtime
 
-    def forbid_full_canvas(*_args):
-        pytest.fail("组合路线恢复了完整旧画布")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_full_canvas)
     monkeypatch.setattr(main, "_build_runtime", build_runtime)
     register_source = matcher.register_template_source
 
@@ -270,7 +261,7 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         window_backend=backend,
         stop_file=None,
         params_file=None,
-    ), sleep=lambda _seconds: None, **({} if raw is None else {"raw_landscape_capture": raw}))
+    ), sleep=lambda _seconds: None)
 
     (tmp_path / "daily.log").write_text("\n".join(logs), encoding="utf-8")
     output = capfd.readouterr().out

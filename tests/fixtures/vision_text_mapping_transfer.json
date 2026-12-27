@@ -75,14 +75,14 @@
       "id": "knights-request-title",
       "route": "knights_donation",
       "frame": "epic7_knights_donation_pc/request_popup_pc_live_20261108.png",
-      "sha256": "190b16b44e28fdbb4b2cd8d92e52f831a28c86510ed97188e64d9240313c913e",
+      "sha256": "0f67fd6bc161e37449d0cd9a6bb6bfa55d3894a89f923dcfa209267fe1bf811f",
       "source_backend": "pc",
       "atom": "popup_title",
       "literal": "请求支援",
       "role": "title",
       "expected_bounds": [
         227,
-        170,
+        118,
         180,
         60
       ]
@@ -91,14 +91,14 @@
       "id": "knights-request-submit",
       "route": "knights_donation",
       "frame": "epic7_knights_donation_pc/request_popup_pc_live_20261108.png",
-      "sha256": "190b16b44e28fdbb4b2cd8d92e52f831a28c86510ed97188e64d9240313c913e",
+      "sha256": "0f67fd6bc161e37449d0cd9a6bb6bfa55d3894a89f923dcfa209267fe1bf811f",
       "source_backend": "pc",
       "atom": "popup_confirm",
       "literal": "请求支援",
       "role": "button",
       "expected_bounds": [
         1430,
-        920,
+        868,
         205,
         70
       ]
@@ -107,7 +107,7 @@
       "id": "knights-resource-without-modal",
       "route": "knights_donation",
       "frame": "epic7_knights_donation_pc/resource_support_pc_live_20261102.png",
-      "sha256": "1b9cbbed25cd2c25e3079c86319f285043eced398f2e72a1074b468b1bd01aad",
+      "sha256": "a30a2d0dee9cf4d1fc2a9d72a868fcf25d1749dd87b21eda1d0a03756b32e33f",
       "source_backend": "pc",
       "atom": "popup_title",
       "literal": "请求支援",
@@ -118,7 +118,7 @@
       "id": "knights-greyed-request",
       "route": "knights_donation",
       "frame": "epic7_knights_donation_pc/resource_support_pc_live_20261102.png",
-      "sha256": "1b9cbbed25cd2c25e3079c86319f285043eced398f2e72a1074b468b1bd01aad",
+      "sha256": "a30a2d0dee9cf4d1fc2a9d72a868fcf25d1749dd87b21eda1d0a03756b32e33f",
       "source_backend": "pc",
       "atom": "request_support_button",
       "literal": "请求支援",
@@ -129,14 +129,14 @@
       "id": "knights-archived-request-title",
       "route": "knights_donation",
       "frame": "epic7_knights_donation/request_popup.png",
-      "sha256": "583bd73f0d5fd37c1a2675aed4625574a1b8025fda7a0ffdee9e0f0a9a08a81d",
+      "sha256": "5ab4c45183f459375888d720ed96d7cdd8b3483635ed3ef90df90139bf506701",
       "source_backend": "unknown",
       "atom": "popup_title",
       "literal": "请求支援",
       "role": "title",
       "expected_bounds": [
         227,
-        170,
+        118,
         180,
         60
       ]

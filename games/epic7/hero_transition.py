@@ -49,14 +49,11 @@ class CardSwitchMotionObserver:
     departure_difference: float = 6.0
     settle_difference: float = 2.5
     required_settle_frames: int = 1
-    content_pixels: bool = True
 
     # 只观察右侧卡片主体，避开立绘边缘、顶部空白与滚动条。
     _LIST_ZONE = (1615, 275, 285, 638)
 
     def __post_init__(self) -> None:
-        if self.content_pixels is not True:
-            raise ValueError("hero motion requires original game pixels")
         self.phase = MotionPhase.WAITING_DEPARTURE
         self.accumulated_shift = 0.0
         self.settle_frames = 0

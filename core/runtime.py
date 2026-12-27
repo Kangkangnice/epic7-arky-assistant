@@ -138,13 +138,8 @@ class Runtime:
         max_log_bytes: int = DEFAULT_LOG_BYTES,
         log_backups: int = DEFAULT_LOG_BACKUPS,
         monotonic: Callable[[], float] = default_monotonic,
-        raw_landscape_capture: bool = False,
-        landscape_input_is_content: bool = False,
     ) -> None:
         self._capture: Callable[[], np.ndarray | PortraitCapture] = capture
-        self.raw_landscape_capture = raw_landscape_capture
-        # Callback coordinates are independent of the capture format.
-        self._landscape_input_is_content = landscape_input_is_content
         self._click = click
         self._swipe = swipe
         self._wake = wake
@@ -206,10 +201,9 @@ class Runtime:
         try:
             with capture_part("runtime_guard"):
                 screen, paused = self._capture_guard(self, screen)
-            if self.raw_landscape_capture:
-                self._require_original_landscape(screen)
-                if self._input_capture_space != CONTENT_PIXELS:
-                    raise SceneEvidenceUnconfirmed("横屏弹窗复查期间取图通道发生变化，未允许后续输入")
+            self._require_original_landscape(screen)
+            if self._input_capture_space != CONTENT_PIXELS:
+                raise SceneEvidenceUnconfirmed("横屏弹窗复查期间取图通道发生变化，未允许后续输入")
         except BaseException:
             self._input_capture_space = None
             self._capture_returned_at = None
@@ -235,9 +229,8 @@ class Runtime:
         with capture_part("callback"):
             captured = self._capture()
         returned_at = self.now()
-        image_space = None
         if isinstance(captured, PortraitCapture):
-            if not self.raw_landscape_capture or self._portrait_input is None:
+            if self._portrait_input is None:
                 raise SceneEvidenceUnconfirmed("未装配原图竖屏通道，未接受截图")
             screen = captured.pixels
             try:
@@ -247,9 +240,8 @@ class Runtime:
             image_space = PORTRAIT_PIXELS
         else:
             screen = captured
-            if self.raw_landscape_capture:
-                self._require_original_landscape(screen)
-                image_space = CONTENT_PIXELS
+            self._require_original_landscape(screen)
+            image_space = CONTENT_PIXELS
         note_frame(screen)
         if self.vision_tracker is not None:
             self.vision_tracker.note_capture(screen, self.network_popup_clicks)
@@ -283,8 +275,8 @@ class Runtime:
             raise SceneEvidenceUnconfirmed("原图取图通道收到不兼容画面，停止后续输入") from error
 
     def bind_portrait_input(self, channel: PortraitInput) -> None:
-        if not self.raw_landscape_capture or self._portrait_input is not None:
-            raise ValueError("original portrait input requires an unbound original-frame runtime")
+        if self._portrait_input is not None:
+            raise ValueError("original portrait input already bound")
         self._portrait_input = channel
         self._input_capture_space = None
 
@@ -382,48 +374,42 @@ class Runtime:
     def now(self) -> float:
         return self._monotonic() - self._paused_seconds
 
-    def _input_point(
-        self, point: tuple[int, int], content_pixels: bool, operation: str,
-    ) -> tuple[int, int]:
-        """Validate declared landscape content points; portrait owns its own coordinates."""
-        if type(content_pixels) is not bool:
-            raise ValueError("坐标来源必须明确")
-        if content_pixels:
-            if not self._landscape_input_is_content or self._input_capture_space != CONTENT_PIXELS:
-                raise SceneEvidenceUnconfirmed("当前通道不接受横屏原图坐标")
-            if not frame_geometry.is_content_point(point):
-                raise SceneEvidenceUnconfirmed(f"拒绝在游戏内容外{operation}：{point}")
-            return point
-        if self.dry_run or self._input_capture_space == PORTRAIT_PIXELS or not self._landscape_input_is_content:
-            return point
-        raise SceneEvidenceUnconfirmed(
-            f"横屏原图通道要求显式坐标来源，拒绝换算参考坐标{operation}：{point}"
-        )
+    def _input_point(self, point: tuple[int, int], operation: str) -> tuple[int, int]:
+        """Validate physical pixels against the latest confirmed capture direction."""
+        space = self._input_capture_space
+        if space == CONTENT_PIXELS:
+            valid = frame_geometry.is_content_point(point)
+        elif space == PORTRAIT_PIXELS and self._portrait_input is not None:
+            valid = (isinstance(point, tuple) and len(point) == 2
+                     and all(type(value) is int for value in point)
+                     and 0 <= point[0] < frame_geometry.PORTRAIT_SIZE[0]
+                     and 0 <= point[1] < frame_geometry.PORTRAIT_SIZE[1])
+        else:
+            raise SceneEvidenceUnconfirmed("尚未取得本次通道有效画面，未发送坐标输入")
+        if not valid:
+            raise SceneEvidenceUnconfirmed(f"拒绝在游戏内容外{operation}：{point}")
+        return point
 
     def _record_operation(
-        self, kind: str, action: str, parameters: dict[str, object], *, content_pixels: bool = False,
+        self, kind: str, action: str, parameters: dict[str, object],
     ) -> None:
         self._capture_returned_at = None
         self._capture_elapsed = None
         if self.failure_history is not None:
             try:
-                space = None
-                if self.raw_landscape_capture and kind in {"click", "swipe"}:
-                    space = self._input_capture_space if content_pixels else "legacy_canvas_px"
-                    if self._input_capture_space == PORTRAIT_PIXELS:
-                        space = PORTRAIT_PIXELS
+                space = self._input_capture_space if kind in {"click", "swipe"} else None
                 self.failure_history.record_operation(kind, action, parameters, point_coordinate_space=space)
             except Exception as error:
                 self._emit(f"操作证据留存失败：{error}")
 
-    def click(self, point: tuple[int, int], action: str, *, content_pixels: bool = False) -> None:
+    def click(self, point: tuple[int, int], action: str) -> None:
         self._stop_if_requested()
-        channel = None if self.dry_run else self._select_portrait_input(point)
-        target = self._input_point(point, content_pixels, "点击")
+        target = self._input_point(point, "点击")
+        channel = None if self.dry_run else self._select_portrait_input(target)
         prefix = "空跑 " if self.dry_run else ""
         self.log(f"{prefix}发起点击 动作={action} 坐标={point}")
         if not self.dry_run:
-            self._record_operation("click", action, {"point": point}, content_pixels=content_pixels)
+            self._record_operation("click", action, {"point": point})
             self._stop_if_requested()
             if channel is not None:
                 channel.click(point)
@@ -448,13 +434,11 @@ class Runtime:
         end: tuple[int, int],
         duration_ms: int,
         action: str,
-        *,
-        content_pixels: bool = False,
     ) -> None:
         self._stop_if_requested()
-        channel = None if self.dry_run else self._select_portrait_input(start, end)
-        first = self._input_point(start, content_pixels, "滑动")
-        last = self._input_point(end, content_pixels, "滑动")
+        first = self._input_point(start, "滑动")
+        last = self._input_point(end, "滑动")
+        channel = None if self.dry_run else self._select_portrait_input(first, last)
         prefix = "空跑 " if self.dry_run else ""
         self.log(
             f"{prefix}发起滑动 动作={action} 起点={start} 终点={end} "
@@ -467,7 +451,6 @@ class Runtime:
             raise RuntimeError("未配置滑动动作")
         self._record_operation(
             "swipe", action, {"start": start, "end": end, "duration_ms": duration_ms},
-            content_pixels=content_pixels,
         )
         self._stop_if_requested()
         dispatch(first, last, duration_ms)

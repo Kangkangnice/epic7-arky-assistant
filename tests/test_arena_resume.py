@@ -31,7 +31,7 @@ from unittest import mock
 import numpy as np
 from PIL import Image
 
-from auto_game_unified import main as main_module
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import (
@@ -41,7 +41,6 @@ from auto_game_unified.games.epic7.arena import (
     ArenaStateMachine,
     build_templates,
     detect_resume_point,
-    detect_resume_state,
     find_rank_promotion_confirm,
 )
 from auto_game_unified.games.epic7.modes import (
@@ -52,7 +51,6 @@ from auto_game_unified.games.epic7.navigation import (
     build_navigation_templates,
 )
 from auto_game_unified.games.epic7.shop_refresh import detect_resume_point as detect_shop_resume_point
-from auto_game_unified.tests import legacy_frame_archive
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,7 +76,8 @@ WATCH_BATTLE_FIXTURES = (
 
 def _load(directory: Path, name: str) -> np.ndarray:
     image = np.asarray(Image.open(directory / f"{name}.png").convert("RGB"))
-    return image[:1132, :1982]
+    frame_geometry.require_render_frame(image)
+    return image
 
 
 def arena_fixture(name: str) -> np.ndarray:
@@ -90,10 +89,7 @@ def navigation_fixture(name: str) -> np.ndarray:
 
 
 def expedition_fixture(name: str) -> np.ndarray:
-    image = _load(EXPEDITION_FIXTURES, name)
-    if image.shape[:2] == (1080, 1920):
-        return legacy_frame_archive.embed_render_frame(image)
-    return image
+    return _load(EXPEDITION_FIXTURES, name)
 
 
 def new_machine() -> ArenaStateMachine:
@@ -104,7 +100,7 @@ def real_navigator() -> Epic7Navigator:
     """只用来跑 observe() 的真导航器（capture 不会被调用）。"""
     return Epic7Navigator(
         build_navigation_templates(TEMPLATES),
-        Runtime(lambda: np.zeros((1132, 1982, 3), np.uint8), lambda _point: None),
+        Runtime(lambda: np.zeros((1080, 1920, 3), np.uint8), lambda _point: None),
     )
 
 
@@ -115,7 +111,8 @@ class ArenaResumeDetectionTests(unittest.TestCase):
         self.machine = new_machine()
 
     def detect(self, name: str):
-        return detect_resume_state(self.machine, arena_fixture(name))
+        result = detect_resume_point(self.machine, arena_fixture(name))
+        return (result.state, result.page) if result is not None else None
 
     def test_detects_the_opponent_detail_page(self):
         self.assertEqual((ArenaState.SELECTED, "对手详情"), self.detect("selected"))
@@ -173,7 +170,7 @@ class ArenaResumeDetectionTests(unittest.TestCase):
         self.assertTrue(self.machine._visible(screen, "confirm"))
         self.assertFalse(self.machine._visible(screen, "result_rating"))
         self.assertFalse(self.machine._visible(screen, "result_victory"))
-        self.assertIsNone(detect_resume_state(self.machine, screen))
+        self.assertIsNone(detect_resume_point(self.machine, screen))
 
     def test_a_real_defeat_result_page_is_still_resumed_as_the_result_page(self):
         """真机**输局**结算页也要能接力。
@@ -440,7 +437,7 @@ class ArenaResumedBattleTests(unittest.TestCase):
         runtime = mock.MagicMock()
         # 每局结算都会读一帧判胜负（见 ArenaRunner._record_outcome），替身要能供上画面。
         # 空白帧判不出结果，会记进「未知」那一格 —— 不影响本用例关心的「有没有交给监督」。
-        runtime.capture.return_value = np.zeros((1132, 1982, 3), np.uint8)
+        runtime.capture.return_value = np.zeros((1080, 1920, 3), np.uint8)
         supervisor = mock.MagicMock()
         supervisor.run.return_value = BattleOutcome.RESULT_REACHED
         runner = ArenaRunner(
@@ -484,6 +481,7 @@ class ArenaResumeEntryTests(unittest.TestCase):
     """
 
     def run_arena(self, screens: list[np.ndarray]):
+        from auto_game_unified import main as main_module
         runtime = mock.MagicMock()
         captured: dict[str, ArenaStateMachine] = {}
         observer = real_navigator()
@@ -512,7 +510,6 @@ class ArenaResumeEntryTests(unittest.TestCase):
             home_return_type.return_value.side_effect = fake_return_home
             navigator_type.return_value.observe.side_effect = observer.observe
             result = main_module.run_mode(
-                raw_landscape_capture=False,  # Historical padded recording, injected Runtime.
                 spec=get_mode("arena"),
                 dry_run=False,
                 max_cycles=1,
@@ -584,6 +581,8 @@ class ArenaResumeEntryTests(unittest.TestCase):
         （用户 2026-09-26 拍板删掉）。现在 ``HomeReturn`` 是纯转发，没接力的路线
         传 ``stop_probe=None``，走的是同一个 v2 流程。
         """
+        from auto_game_unified import main as main_module
+
         spec = get_mode("hero_synthesis")
         runtime = mock.MagicMock()
         lobby = navigation_fixture("lobby")
@@ -597,7 +596,6 @@ class ArenaResumeEntryTests(unittest.TestCase):
         ):
             navigator_type.return_value.return_home.return_value = lobby
             main_module.run_mode(
-                raw_landscape_capture=False,  # Historical padded recording, injected Runtime.
                 spec=spec,
                 dry_run=False,
                 max_cycles=1,
@@ -632,7 +630,7 @@ class ArenaResumeNavigationGuardTests(unittest.TestCase):
 
         self.assertEqual(1, len(clicks))
         self.assertTrue(400 <= clicks[0][0] <= 1050)
-        self.assertTrue(780 <= clicks[0][1] <= 1132)
+        self.assertTrue(728 <= clicks[0][1] <= 1079)
 
     def test_other_modes_reject_a_resume_page(self):
         for mode, page in (

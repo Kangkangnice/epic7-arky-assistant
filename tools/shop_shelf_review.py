@@ -33,8 +33,7 @@ class ShelfReplayRuntime(Runtime):
         super().__init__(
             self._read_fixture, self._deny, swipe=self._record_swipe,
             wake=self._deny, back=self._deny, emit=lambda _message: None,
-            monotonic=monotonic, raw_landscape_capture=True,
-            landscape_input_is_content=True,
+            monotonic=monotonic,
         )
 
     def _read_fixture(self) -> np.ndarray:
@@ -91,7 +90,7 @@ def review_native_shelf_descent(
     runtime = runner.runtime
     if type(runtime) is not ShelfReplayRuntime or not runtime.isolated() or runtime.planned_swipes:
         return ShelfScrollReview.PATH_UNCONFIRMED
-    if runtime.raw_landscape_capture is not True or runtime.dry_run:
+    if runtime.dry_run:
         return ShelfScrollReview.PATH_UNCONFIRMED
     # No guard is run in the archive-only review, even if a caller mutates it.
     source = Runtime.capture_unguarded(runtime)
@@ -105,7 +104,7 @@ def review_native_shelf_descent(
     if not runtime.isolated():
         return ShelfScrollReview.PATH_UNCONFIRMED
     with operation_basis(runtime, source):
-        Runtime.swipe(runtime, _START, _END, _DURATION_MS, "shop-review-scroll-bottom", content_pixels=True)
+        Runtime.swipe(runtime, _START, _END, _DURATION_MS, "shop-review-scroll-bottom")
     stable = StableObservation(required=2)
     motion = False
     deadline = runner.now() + runner.transaction_timeout

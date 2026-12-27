@@ -7,7 +7,6 @@ import cv2
 import numpy as np
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.content_target import ContentFrameSlot, observe_content_pair
 from auto_game_unified.core.image_io import imread
@@ -20,14 +19,15 @@ from auto_game_unified.tools.frame_geometry_pair import _foreground_reader
 
 ROOT = Path(__file__).parent / "fixtures"
 BRIGHT_LOBBY = "epic7_navigation/lobby_bright_illustration_live_20261215.png"
-NORMAL_LOBBY = "epic7_navigation/lobby.png"
+NORMAL_LOBBY = "epic7_navigation/lobby_activity_updated_live_20261105_1909.png"
 
 
 def _original(archive):
     screenshot = imread(ROOT / archive)
     assert screenshot is not None
     frame = cv2.cvtColor(screenshot, cv2.COLOR_BGR2RGB)
-    return frame if frame.shape == (1080, 1920, 3) else frame_geometry.render_view(frame)
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 def _pair(first, second):
@@ -37,11 +37,10 @@ def _pair(first, second):
 
 
 @pytest.fixture(autouse=True)
-def _prohibit_legacy_observation_and_input(monkeypatch):
+def _prohibit_full_observer_and_input(monkeypatch):
     def not_available(*_args, **_kwargs):
-        pytest.fail("raw admission must not use a full legacy canvas, legacy observer, or Runtime action")
+        pytest.fail("local admission must not invoke the full navigator or Runtime action")
 
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", not_available)
     monkeypatch.setattr(Epic7Navigator, "observe", not_available)
     monkeypatch.setattr(Runtime, "capture", not_available)
     monkeypatch.setattr(Runtime, "click", not_available)
@@ -66,19 +65,20 @@ def test_real_unknown_scene_cannot_be_promoted_to_lobby_by_foreground_miss():
     pair = _pair(_original(BRIGHT_LOBBY), _original("epic7_labyrinth_stone/unknown_dialog.png"))
     with matching_backend("emulator"):
         guard = _foreground_reader("emulator")
-        navigator = _read_only_navigator("emulator", battle_content_pilot=False)
+        navigator = _read_only_navigator("emulator")
         assert navigator.observe_lobby_anchors_content(pair.first.rgb) is not None
         assert navigator.observe_lobby_anchors_content(pair.second.rgb) is None
         foreground = guard.inspect_original(pair.second.rgb)
     assert (foreground.status, foreground.reason) == ("not_covered", "unverified-foreground")
 
 
-def test_two_distinct_lobby_archives_are_neither_clear_foreground_nor_an_input_ticket():
-    pair = _pair(_original(BRIGHT_LOBBY), _original(NORMAL_LOBBY))
+@pytest.mark.parametrize("arrival", [NORMAL_LOBBY, "epic7_navigation/lobby.png"])
+def test_two_distinct_lobby_archives_are_neither_clear_foreground_nor_an_input_ticket(arrival):
+    pair = _pair(_original(BRIGHT_LOBBY), _original(arrival))
     assert not np.array_equal(pair.first.rgb, pair.second.rgb)
     with matching_backend("emulator"):
         guard = _foreground_reader("emulator")
-        navigator = _read_only_navigator("emulator", battle_content_pilot=False)
+        navigator = _read_only_navigator("emulator")
         for frame in (pair.first, pair.second):
             assert navigator.observe_lobby_anchors_content(frame.rgb) is not None
             evidence = guard.inspect_original(frame.rgb)

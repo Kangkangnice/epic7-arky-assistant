@@ -25,7 +25,7 @@ import numpy as np
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.recognition_trace import trace_content_search
 from auto_game_unified.games.epic7.lobby_text_evidence import LOBBY_CONTENT_REGIONS
-from auto_game_unified.core.battle_supervisor import valid_game_frame_content
+from auto_game_unified.core.battle_supervisor import valid_game_frame
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
     MATCH_MODE_WHITE_MASK,
@@ -255,7 +255,7 @@ def return_home_v2(
 
         # 无效游戏帧只等，不执行返回动作；持续无效时退出并保留诊断。
         # 帧有效性与导航层共用，每个有效帧只进行一次判页。
-        if not valid_game_frame_content(screen):
+        if not valid_game_frame(screen):
             if stop_probe is not None:
                 stable.reset()
             invalid_count += 1
@@ -340,7 +340,7 @@ def return_home_v2(
             )
             verifier.act(
                 "点酒馆",
-                lambda: runtime.click(tavern.center, "go-tavern", content_pixels=True),  # noqa: B023
+                lambda: runtime.click(tavern.center, "go-tavern"),  # noqa: B023
                 screen,
             )
             stable.reset()
@@ -381,7 +381,7 @@ def return_home_v2(
             )
             verifier.act(
                 "放弃战斗",
-                lambda: runtime.click(give_up.center, "give-up", content_pixels=True),  # noqa: B023
+                lambda: runtime.click(give_up.center, "give-up"),  # noqa: B023
                 screen,
             )
             stable.reset()
@@ -401,7 +401,7 @@ def return_home_v2(
             )
             verifier.act(
                 "结束（放弃战斗）",
-                lambda: runtime.click(finish.center, "confirm-give-up", content_pixels=True),  # noqa: B023
+                lambda: runtime.click(finish.center, "confirm-give-up"),  # noqa: B023
                 screen,
             )
             stable.reset()
@@ -418,7 +418,7 @@ def return_home_v2(
             verifier.act(
                 "关闭骑士团活动",
                 lambda center=activity_close.center: runtime.click(
-                    center, "close-knights-activity", content_pixels=True
+                    center, "close-knights-activity"
                 ),
                 screen,
             )
@@ -438,7 +438,7 @@ def return_home_v2(
             )
             verifier.act(
                 "关闭整屏提示",
-                lambda center=notice.center: runtime.click(center, "close-notice", content_pixels=True),
+                lambda center=notice.center: runtime.click(center, "close-notice"),
                 screen,
             )
             stable.reset()
@@ -459,7 +459,7 @@ def return_home_v2(
                 )
                 verifier.act(
                     "打开快捷菜单",
-                    lambda center=blue_grid.center: runtime.click(center, "open-quick-menu", content_pixels=True),
+                    lambda center=blue_grid.center: runtime.click(center, "open-quick-menu"),
                     screen,
                 )
                 stable.reset()
@@ -479,7 +479,7 @@ def return_home_v2(
             waiting_resume = True
             runtime.log("模式=导航 流程=v2 动作=探测未知画面 次数=1/1 状态=待确认接力")
             with operation_basis(runtime, screen):
-                runtime.click(point, "opening-resume-probe", content_pixels=True)
+                runtime.click(point, "opening-resume-probe")
             stable.reset()
             sleep(poll_seconds)
             continue

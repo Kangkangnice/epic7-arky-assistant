@@ -32,17 +32,17 @@ def replay_activity_manual_selector(monkeypatch, tmp_path, backend):
     story = Stage(
         "activity_story_skip",
         _frame("epic7_side_story", "story_skip"),
-        (_click("skip", (1820, 35, 1975, 150)),),
+        (_click("skip", (1820, 0, 1919, 98)),),
     )
     confirm = Stage(
         "activity_skip_confirm",
         _frame("epic7_side_story", "skip_confirm"),
-        (_click("skip_confirm", (700, 650, 1300, 950)),),
+        (_click("skip_confirm", (700, 598, 1300, 898)),),
     )
     stages = (select, story, confirm, select, story, confirm, Stage("finished", select.frame))
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "activity_story", stages, backend=backend,
-        max_cycles=None, runtime_content_capture=True, raw_landscape_capture=None,
+        max_cycles=None,
     )
     assert result.completed_cycles == 1
     assert result.resource_exhausted is True and result.closeout_warning is None
@@ -55,7 +55,7 @@ def replay_side_story_exhausted(monkeypatch, tmp_path, backend):
     stages = _closeout(Stage("exhausted_prep", _frame("epic7_side_story", "exhausted_prep")))
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "side_story", stages,
-        backend=backend, max_cycles=None, runtime_content_capture=True, raw_landscape_capture=None,
+        backend=backend, max_cycles=None,
     )
     assert result.completed_cycles == 0 and result.resource_exhausted is True
     assert [action for _, action in observed] == ["open-quick-menu", "go-tavern"]
@@ -93,9 +93,8 @@ def test_side_story_original_period_actions_keep_physical_targets(backend):
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_activity_original_keeps_battle_clear_distinct_from_cutscene_clear(backend):
     spec = get_mode("activity_story")
-    assert spec.build_content_machine is not None
     with matcher.matching_backend(backend):
-        machine = spec.build_content_machine(TEMPLATES, spec.default_state)
+        machine = spec.build_machine(TEMPLATES, spec.default_state)
         assert isinstance(machine, ActivityStoryStateMachine)
         battle = _frame("epic7_activity_story", "battle_clear_live_20261031")
         assert machine._locate(battle, "battle_clear") is not None

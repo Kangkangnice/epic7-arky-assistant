@@ -543,7 +543,6 @@ class BlacksmithStateMachine:
         return RouteAction(
             name=name,
             point=point,
-            content_pixels=True,
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,

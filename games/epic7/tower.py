@@ -24,7 +24,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleConfig,
     BattleObservation,
     BattleSupervisor,
-    valid_game_frame_content,
+    valid_game_frame,
 )
 from auto_game_unified.core.matcher import (
     MATCH_MODE_SMOOTH,
@@ -49,8 +49,8 @@ from auto_game_unified.core.supervisor import meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
     visible_auto_glyph,
     BattleControls,
-    battle_scene_visible_content,
-    observe_battle_controls_content,
+    battle_scene_visible,
+    observe_battle_controls,
 )
 from auto_game_unified.games.epic7.evidence.common import EvidenceProfile
 from auto_game_unified.games.epic7.evidence.tower import (
@@ -383,7 +383,7 @@ class TowerStateMachine:
 
     def _raw_manual_toggle(self, screen: np.ndarray) -> Match | None:
         """Require same-frame glyph and aligned manual geometry, with cover vetoes."""
-        if not valid_game_frame_content(screen):
+        if not valid_game_frame(screen):
             return None
         hint = self._content_battle_match(screen, "auto_off")
         if hint is None or not frame_geometry.is_content_point(hint.center):
@@ -397,14 +397,14 @@ class TowerStateMachine:
             "stamina_popup", "stamina_material", "stamina_confirm",
         )):
             return None
-        if observe_battle_controls_content(
+        if observe_battle_controls(
             screen, dark_manual_corroboration=lambda: True,
         ) is not BattleControls.MANUAL_CONTROLS:
             return None
         return hint
 
     def _battle_visible(self, screen: np.ndarray) -> bool:
-        return battle_scene_visible_content(screen) or self._raw_manual_toggle(screen) is not None
+        return battle_scene_visible(screen) or self._raw_manual_toggle(screen) is not None
 
     def original_closeout_page(self, screen: np.ndarray) -> str | None:
         if self._overlay_kind(screen) is not None:
@@ -545,7 +545,6 @@ class TowerStateMachine:
             source_state=self.state,
             target_states=target_states,
             starts_battle=starts_battle,
-            content_pixels=True,
         )
 
     def commit(self, action: TowerAction, target: TowerState) -> None:
@@ -716,7 +715,7 @@ class TowerStateMachine:
             return None
         if action.name == "enable-auto-battle":
             # 自动开启必须看到自动头像布局；技能暂时隐藏图标不是开启成功。
-            controls = observe_battle_controls_content(screen)
+            controls = observe_battle_controls(screen)
             if controls is BattleControls.AUTO_CONTROLS:
                 return TowerState.BATTLE
             return None
@@ -776,7 +775,7 @@ class TowerStateMachine:
         if self.state is not TowerState.BATTLE:
             return evidence.INCONCLUSIVE
         try:
-            if not valid_game_frame_content(render):
+            if not valid_game_frame(render):
                 return evidence.INCONCLUSIVE
             if self._content_battle_anchor(render, "battle_failed"):
                 return evidence.FAILED
@@ -788,7 +787,7 @@ class TowerStateMachine:
                 return evidence.CARD
             if decide or hint:
                 return evidence.INCONCLUSIVE
-            layout = observe_battle_controls_content(render)
+            layout = observe_battle_controls(render)
             if layout is BattleControls.AUTO_CONTROLS:
                 return evidence.AUTO_HUD
             if self._content_battle_anchor(render, "auto_off"):
@@ -853,11 +852,11 @@ class TowerStateMachine:
         # A dark manual hint is still observational and does not grant input.
         manual_layout = (
             evidence is TowerContentBattleEvidence.MANUAL_HUD
-            and observe_battle_controls_content(screen) is BattleControls.MANUAL_CONTROLS
+            and observe_battle_controls(screen) is BattleControls.MANUAL_CONTROLS
         )
         toggle = None if terminal else self._raw_manual_toggle(screen)
         auto = evidence is TowerContentBattleEvidence.AUTO_HUD
-        valid = valid_game_frame_content(screen)
+        valid = valid_game_frame(screen)
         return BattleObservation(
             pre_battle_visible=False,
             battle_visible=auto or manual_layout or toggle is not None,
@@ -868,7 +867,6 @@ class TowerStateMachine:
                 AutoBattleState.AUTO if auto else AutoBattleState.UNKNOWN
             ),
             auto_point=None if toggle is None else toggle.center,
-            content_pixels=True,
             business_progress=valid and meaningful_change_content(previous_screen, screen),
             allowed_action=None,
             auto_evidence=evidence.value,

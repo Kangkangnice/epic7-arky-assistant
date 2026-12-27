@@ -17,7 +17,7 @@ CASES = (
     ("epic7_craft_equipment/home.png", True),
     ("epic7_craft_equipment/craft_menu_pc_live_20261204.png", True),
     ("epic7_craft_equipment/craft_menu_timeout_pc_live_20261204.png", True),
-    # A visible selected tab remains even when the result is open: legacy semantics.
+    # A visible selected tab remains even when the result is open: current page identity.
     ("epic7_craft_equipment/result_pc_live_20261205.png", True),
     ("epic7_blacksmith/emu_01_home_01.png", False),
     ("epic7_blacksmith/pc_home_full_20261213.png", False),
@@ -39,35 +39,18 @@ def navigator(request):
 
 @pytest.mark.parametrize(("name", "craft"), CASES)
 def test_workshop_exact_interior_roi_and_navigation(navigator, name, craft):
-    screen = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
-    if screen.shape == (1080, 1920, 3):
-        after = navigator._observe_page(screen, content_render=screen)
-        located = navigator._locate(screen, "craft_home_tab", content_render=screen)
-        assert (located is not None) is craft
-        assert (after.name == "craft_home") is craft
-        return
-    render = frame_geometry.render_view(screen).copy()
-    result = navigator._locate(screen, "craft_home_tab")
-    assert navigator._locate(render, "craft_home_tab", content_render=render) == result
-    before = navigator.observe(screen)
-    after = navigator._observe_page(screen, content_render=render)
-    assert before == after
-    if craft is not None:
-        assert (after.name == "craft_home") is craft
+    screen = read_rgb_fixture(FIXTURES / name)
+    frame_geometry.require_render_frame(screen)
+    located = navigator._locate(screen, "craft_home_tab")
+    assert (located is not None) is craft
+    assert (navigator.observe(screen).name == "craft_home") is craft
 
 
-def test_workshop_anchor_cannot_read_padded_window_or_legacy_pixels(navigator, monkeypatch):
-    screen = read_rgb_fixture(FIXTURES / CASES[0][0], crop_to_reference=False)
-    render = screen.copy()
-    frame_geometry.require_render_frame(render)
-
-    def forbidden(*_args, **_kwargs):
-        pytest.fail("strict craft tab must not reconstruct even a local padded window")
-
-    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", forbidden)
-    assert navigator._locate(screen * 0, "craft_home_tab", content_render=render) is not None
-    x, y, w, h = frame_geometry.ContentSearchRegion.from_legacy(
-        navigator._REGIONS["craft_home_tab"],
-    ).rect
-    render[y:y + h, x:x + w] = 0
-    assert navigator._locate(screen, "craft_home_tab", content_render=render) is None
+def test_workshop_anchor_is_confined_to_original_roi(navigator):
+    screen = read_rgb_fixture(FIXTURES / CASES[0][0])
+    frame_geometry.require_render_frame(screen)
+    assert navigator._locate(screen, "craft_home_tab") is not None
+    x, y, w, h = navigator._REGIONS["craft_home_tab"]
+    assert (x, y, w, h) == (10, 108, 120, 120)
+    screen[y:y + h, x:x + w] = 0
+    assert navigator._locate(screen, "craft_home_tab") is None

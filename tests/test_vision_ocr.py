@@ -174,17 +174,16 @@ def test_literal_ocr_bounds_details_without_hiding_accepted_line(monkeypatch):
     assert details["accepted_count"] == 1
 
 
-def test_default_account_crop_matches_the_archived_pixels_and_keeps_two_line_requirement(monkeypatch):
+def test_default_account_crop_matches_original_pixels_and_keeps_two_line_requirement(monkeypatch):
     from pathlib import Path
     import cv2
     import numpy as np
-    from auto_game_unified.core import frame_geometry
-    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+    from PIL import Image
 
     root = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "epic7_navigation"
-    screen = read_rgb_fixture(root / "lobby_battle_event_badge_pc_live_20261203.png", crop_to_reference=False)
-    expected = cv2.resize(screen[85:155, 150:620], None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
-    monkeypatch.setattr(account_profile, "_engine", lambda: object())
+    screen = np.asarray(Image.open(root / "lobby_battle_event_badge_pc_live_20261203.png").convert("RGB"))
+    assert screen.shape == (1080, 1920, 3)
+    expected = cv2.resize(screen[33:103, 150:620], None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
     content = []
     results = iter((
         [([[1, 3]], "测试账号", 0.99), ([[1, 10]], "S.Rank.20", 0.99)],
@@ -197,14 +196,17 @@ def test_default_account_crop_matches_the_archived_pixels_and_keeps_two_line_req
         content.append(crop.shape)
         return next(results), 0
 
+    # 空帧和非标准原图在 OCR 模型初始化前直接处理。
+    monkeypatch.setattr(account_profile, "_engine", lambda: pytest.fail("不应初始化 OCR"))
+    assert account_profile.read_account(None) is None
+    assert account_profile.read_account(np.empty((0, 0, 3), np.uint8)) is None
+    with pytest.raises(ValueError, match="raw game RGB"):
+        account_profile.read_account(screen[:, :-1])
+    monkeypatch.setattr(account_profile, "_engine", lambda: object())
     monkeypatch.setattr(account_profile, "run_ocr", infer)
     assert account_profile.read_account(screen) == {"name": "测试账号", "rank": "S.Rank.20"}
     assert account_profile.read_account(screen) is None
-    assert account_profile.read_account_content(frame_geometry.render_view(screen)) == {
-        "name": "测试账号", "rank": "S.Rank.20",
-    }
-    with pytest.raises(ValueError, match="raw game RGB"):
-        account_profile.read_account_content(screen)
+    assert account_profile.read_account(screen) == {"name": "测试账号", "rank": "S.Rank.20"}
     assert content == [(210, 1410, 3)] * 3
 
 

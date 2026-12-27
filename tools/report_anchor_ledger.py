@@ -12,8 +12,8 @@ r"""P0 锚点台账：把 149 张 PC 覆盖图 + matcher 两个白名单合并�
 口径（与 ``docs/VISION_ROLLOUT.md`` §3 一致，逐条写死，不受环境变量影响）
 --------------------------------------------------------------------
 帧池
-    ``tests/fixtures/**`` 与 ``runtime_diagnostics/**`` 下、宽高比与 1982x1132 相差
-    ≤0.02 的 PNG。宽高比不在这条线上的帧一律不进池（1920x1080 这类直接排除）。
+    ``tests/fixtures/**`` 与 ``runtime_diagnostics/**`` 下的 1920×1080 横屏游戏原图。
+    非原图尺寸的完整画面单独登记为未验项；社区竖屏不在本工具横屏审计范围内。
 平台
     只看路径标记，不猜：出现 ``desktop_worker`` / ``pc_pages`` / 以 ``_pc`` 结尾的目录片段，
     或路径片段里有 ``pc``，或文件名含 ``_pc`` ⇒ PC 帧；其余一律模拟器帧。
@@ -73,6 +73,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from auto_game_unified.core.frame_geometry import PORTRAIT_SIZE, RENDER_SIZE, require_render_frame
 from auto_game_unified.core import matcher
 from auto_game_unified.games.epic7 import (
     activity_story,
@@ -108,8 +109,6 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates"
 FRAME_ROOTS = (ROOT / "tests" / "fixtures", ROOT / "runtime_diagnostics")
 OUT_DIRS = (ROOT / "runtime_logs", ROOT.parent / "runtime_logs")
 
-REFERENCE_SIZE = (1982, 1132)
-RATIO_TOLERANCE = 0.02
 MODES = (matcher.MATCH_MODE_RAW, matcher.MATCH_MODE_WHITE_MASK, matcher.MATCH_MODE_SMOOTH)
 MODE_INDEX = {mode: index for index, mode in enumerate(MODES)}
 SCALES = tuple(round(0.94 + 0.01 * i, 2) for i in range(13))  # §3.3 C：0.94~1.06
@@ -177,8 +176,8 @@ CODE_ALIASES = {
 }
 # 直接写在调用点、没有模块级常量的阈值（抄自源码，附行号）。
 INLINE_THRESHOLDS = {
-    # global_popups.py:924-942 find_friend_request_cancel —— 标题与取消都是 0.82
-    "friend_request_title": (0.82, (650, 240, 700, 160)),
+    # global_popups.find_friend_request_cancel：标题和取消的阈值均为 0.82。
+    "friend_request_title": (0.82, global_popups._FRIEND_REQUEST_TITLE_REGION),
 }
 # pc/ 根下、共享同名图不存在、只能按源码判定归属的几张（其余都能由共享图反查）。
 ROUTE_FALLBACK = {
@@ -251,23 +250,30 @@ def load_rgb(path: Path) -> np.ndarray | None:
 
 # ── 帧池与平台 ────────────────────────────────────────────────────────────────
 
-def frame_pool() -> list[Path]:
-    """宽高比与基准一致的全部帧，按相对仓库路径排序（排序即索引，冻结用）。"""
+def frame_inventory() -> tuple[list[Path], list[Path]]:
+    """只读 PNG 头，按仓库相对路径排序；原图规格不符的完整画面单列。"""
     kept: list[Path] = []
+    rejected: list[Path] = []
     for root in FRAME_ROOTS:
         for path in root.rglob("*.png"):
             if not path.is_file():
                 continue
             try:
-                # formats 非空时走 Pillow 原始打开，只读 PNG 头拿 size；测试进程的
-                # Image.open 解码缓存会把整屏像素也解出来（513 帧 23 秒 → 0.2 秒）。
                 with Image.open(path, formats=["PNG"]) as image:
                     width, height = image.size
             except (OSError, ValueError):
                 continue
-            if abs(width / height - REFERENCE_SIZE[0] / REFERENCE_SIZE[1]) <= RATIO_TOLERANCE:
+            if (width, height) == RENDER_SIZE:
                 kept.append(path)
-    return sorted(kept, key=lambda path: path.relative_to(ROOT).as_posix())
+            elif (width, height) != PORTRAIT_SIZE and width >= RENDER_SIZE[0] and height >= RENDER_SIZE[1]:
+                rejected.append(path)
+    def order(path):
+        return path.relative_to(ROOT).as_posix()
+    return sorted(kept, key=order), sorted(rejected, key=order)
+
+
+def frame_pool() -> list[Path]:
+    return frame_inventory()[0]
 
 
 def backend_of(path: Path) -> str:
@@ -433,7 +439,7 @@ def _build_anchors_cached() -> tuple[Anchor, ...]:
             threshold = inline[0] if inline else _lookup_constant(name, "threshold", constants)
             region = ((inline[1] if inline else None)
                       or _lookup_constant(name, "region", constants)
-                      or (0, 0, REFERENCE_SIZE[0], REFERENCE_SIZE[1]))
+                      or (0, 0, RENDER_SIZE[0], RENDER_SIZE[1]))
             mode = matcher.MATCH_MODE_RAW
             purpose = "点击点" if any(t in name for t in ("button", "close", "confirm", "cancel", "tab")) else "定位"
             source = "code-constant"
@@ -482,6 +488,7 @@ def _match_chunk(args):
         screen = load_rgb(Path(path_str))
         if screen is None:
             continue
+        require_render_frame(screen)
         for spec_index, (template_path, region, scale, mode) in enumerate(specs):
             if template_path not in cache:
                 cache[template_path] = load_rgb(Path(template_path))
@@ -489,7 +496,7 @@ def _match_chunk(args):
             if template is None:
                 continue
             found = matcher.find_best_template(
-                screen, template, region=region, reference_size=REFERENCE_SIZE,
+                screen, template, region=region, reference_size=RENDER_SIZE,
                 mode=mode, template_scale=scale,
             )
             if found is not None:
@@ -529,7 +536,7 @@ def _scale_probe(task):
 def top_two_gap(screen, template, region, mode, scale=1.0) -> float:
     """同一帧同一表示的前两名分差；抑制半径沿用 find_all_templates 的 40px。"""
     search_template = template
-    canvas_x = screen.shape[1] / REFERENCE_SIZE[0]
+    require_render_frame(screen)
     if scale != 1.0:
         width = max(1, round(search_template.shape[1] * scale))
         height = max(1, round(search_template.shape[0] * scale))
@@ -545,7 +552,7 @@ def top_two_gap(screen, template, region, mode, scale=1.0) -> float:
         np.nan_to_num(result, copy=False, nan=-1.0, posinf=-1.0, neginf=-1.0)
     _, first, _, location = cv2.minMaxLoc(result)
     column, row = location
-    gap = max(1, round(NEGATIVE_GAP * canvas_x))
+    gap = NEGATIVE_GAP
     result[max(0, row - gap):row + gap, max(0, column - gap):column + gap] = -1.0
     _, second, _, _ = cv2.minMaxLoc(result)
     return float(first - second)
@@ -714,7 +721,7 @@ def main(argv: list[str] | None = None) -> int:
         workers = int(args[args.index("--workers") + 1])
 
     anchors = build_anchors()
-    frames = frame_pool()
+    frames, rejected = frame_inventory()
     backends = [backend_of(path) for path in frames]
     pc_frames = [i for i, backend in enumerate(backends) if backend == "pc"]
     emu_frames = [i for i, backend in enumerate(backends) if backend == "emu"]
@@ -959,6 +966,10 @@ def main(argv: list[str] | None = None) -> int:
             writer.writerows(rows)
         (out_dir / "anchor_ledger_negatives.txt").write_text(manifest, encoding="utf-8")
     summary = _summary(rows, anchors, metrics, frames, pc_frames, emu_frames, scale_choice)
+    if rejected:
+        summary += "\n## 未验收的非原图尺寸完整画面\n\n" + "\n".join(
+            "- " + path.relative_to(ROOT).as_posix() for path in rejected
+        ) + "\n"
     for out_dir in OUT_DIRS:
         (out_dir / "anchor_ledger_summary.md").write_text(summary, encoding="utf-8")
 
@@ -969,7 +980,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"帧池 {frame_count}（PC {len(pc_frames)} / 模拟器 {len(emu_frames)}）；"
           f"登记点 {len(rows)}；耗时 {elapsed:.1f}s")
     print("分类分布 " + " ".join(f"{key}={counts[key]}" for key in "ABCDEX"))
-    return 0
+    return 2 if rejected else 0
 
 
 def _probe_scales(tasks, workers: int):
@@ -1073,7 +1084,7 @@ def _summary(rows, anchors, metrics, frames, pc_frames, emu_frames, scale_choice
         f"| EXCLUSIVE_BC | {EXCLUSIVE_BC:.2f} | B/C 类排他余量 |",
         f"| EXPIRED_E | {EXPIRED_E:.2f} | E 类覆盖图过期差 |",
         "| 尺度范围 | 0.94~1.06 步长 0.01 | C 类扫尺寸档位 |",
-        f"| 帧池 | {len(frames)} 帧（PC {len(pc_frames)} / 模拟器 {len(emu_frames)}） | 宽高比 1982x1132 ±0.02 |",
+        f"| 帧池 | {len(frames)} 帧（PC {len(pc_frames)} / 模拟器 {len(emu_frames)}） | 1920×1080 原图 |",
         "",
         "## 总数与分布",
         "",

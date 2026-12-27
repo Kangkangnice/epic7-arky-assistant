@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
@@ -43,7 +44,8 @@ def _settled(*screens: np.ndarray, repeat: int = 3) -> list[np.ndarray]:
 
 def fixture(name: str) -> np.ndarray:
     image = np.asarray(Image.open(FIXTURES / f"{name}.png").convert("RGB"))
-    return image[:1132, :1982]
+    frame_geometry.require_render_frame(image)
+    return image
 
 
 class ArenaRunnerTests(unittest.TestCase):
@@ -293,16 +295,13 @@ class ArenaRunnerTests(unittest.TestCase):
     def test_refresh_retries_initial_click_and_requires_stable_safe_list(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         failed = fixture("failed_first_opponent").copy()
-        first_x, first_y, first_width, first_height = machine._scaled_region(
-            failed,
-            machine._OPPONENT_STATUS_REGIONS[0],
-        )
+        first_x, first_y, first_width, first_height = machine._OPPONENT_STATUS_REGIONS[0]
         failed_row = failed[
             first_y : first_y + first_height,
             first_x : first_x + first_width,
         ].copy()
         for region in machine._OPPONENT_STATUS_REGIONS[1:]:
-            x, y, width, height = machine._scaled_region(failed, region)
+            x, y, width, height = region
             failed[y : y + height, x : x + width] = cv2.resize(
                 failed_row,
                 (width, height),
@@ -425,11 +424,11 @@ class ArenaRunnerTests(unittest.TestCase):
             nonlocal visual_state
             clicks.append(point)
             visual_state = {
-                (750, 406): "selected",
-                (960, 1045): "team",
-                (1257, 1040): "battle",
-                (1692, 90): "result",
-                (1747, 1045): "list",
+                (750, 354): "selected",
+                (960, 993): "team",
+                (1257, 988): "battle",
+                (1692, 38): "result",
+                (1747, 993): "list",
             }.get(point, visual_state)
 
         runtime = Runtime(capture, click)
@@ -439,7 +438,7 @@ class ArenaRunnerTests(unittest.TestCase):
 
         self.assertEqual(1, completed)
         self.assertEqual(
-            [(750, 406), (960, 1045), (1257, 1040), (1692, 90), (1747, 1045)],
+            [(750, 354), (960, 993), (1257, 988), (1692, 38), (1747, 993)],
             clicks,
         )
 
@@ -1122,7 +1121,7 @@ class NpcTabTests(unittest.TestCase):
 
         self.assertEqual("switch-to-challenge-tab", action.name)
         # 交战对手页签实测落点 (1661,228)。
-        self.assertEqual((1661, 228), action.point)
+        self.assertEqual((1661, 176), action.point)
         # 目标仍写列表：NPC 页也满足这条判据 ⇒ 点不动时转场照样成立，不报超时。
         self.assertEqual((ArenaState.LIST,), action.target_states)
 
@@ -1188,7 +1187,7 @@ class NpcTabTests(unittest.TestCase):
 
         self.assertEqual("switch-to-npc-tab", action.name)
         # npc_list.png 标定 NPC 页签落点 (1661,378)。
-        self.assertEqual((1661, 378), action.point)
+        self.assertEqual((1661, 326), action.point)
         self.assertEqual((ArenaState.LIST,), action.target_states)
 
     def test_choosing_npc_leaves_an_already_npc_page_alone(self):

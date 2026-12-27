@@ -227,12 +227,8 @@ class ActivityStoryStateMachine(StoryStateMachine):
         self,
         templates: ActivityStoryTemplates,
         initial_state: StoryState = StoryState.STAGE,
-        *,
-        content_pixels: bool = True,
     ) -> None:
-        if content_pixels is not True:
-            raise ValueError("activity story requires original game pixels")
-        super().__init__(templates.story, initial_state=initial_state, content_pixels=True)
+        super().__init__(templates.story, initial_state=initial_state)
         self.activity = templates
         # 主线 `__init__` 会把这两张表换成实例属性（按证据画像重建）—— 类属性上
         # 合并进来的三条在实例上根本看不见，不在这里再合并一次就会 KeyError。
@@ -566,15 +562,12 @@ class ActivityStoryRunner(StoryRunner):
 def build_activity_story_machine(
     template_dir: Path,
     state: str = StoryState.STAGE.value,
-    *,
-    content_pixels: bool = True,
 ) -> ActivityStoryStateMachine:
     """装配入口：``template_dir`` 是 ``templates/activity_story``。"""
 
     return ActivityStoryStateMachine(
         build_activity_story_templates(template_dir),
         initial_state=StoryState(state),
-        content_pixels=content_pixels,
     )
 
 

@@ -22,7 +22,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleObservation,
     BattleOutcome,
     BattleSupervisor,
-    valid_game_frame_content,
+    valid_game_frame,
 )
 from auto_game_unified.core.matcher import (
     Match,
@@ -37,8 +37,8 @@ from auto_game_unified.core.supervisor import meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
     probe_partial_battle_ui,
     BattleControls,
-    battle_scene_visible_content,
-    observe_battle_controls_content,
+    battle_scene_visible,
+    observe_battle_controls,
 )
 from auto_game_unified.games.epic7.pre_battle import (
     PreBattleMode,
@@ -148,11 +148,7 @@ class RepeatStateMachine:
         self,
         templates: RepeatTemplates,
         initial_state: RepeatState = RepeatState.TEAM,
-        *,
-        content_pixels: bool = True,
     ) -> None:
-        if content_pixels is not True:
-            raise ValueError("repeat requires original game pixels")
         self.templates = templates
         self.state = initial_state
         self.completed_cycles = 0
@@ -169,7 +165,7 @@ class RepeatStateMachine:
         return point
 
     def _action(self, name: str, point: tuple[int, int], **kwargs) -> RepeatAction:
-        return RepeatAction(name, self._capture_point(point), content_pixels=True, **kwargs)
+        return RepeatAction(name, self._capture_point(point), **kwargs)
 
     @staticmethod
     def _original_match(match: Match | None, box: tuple[int, int, int, int]) -> Match | None:
@@ -245,7 +241,7 @@ class RepeatStateMachine:
         return self._action("stamina_confirm", decision.point)
 
     def _battle_visible(self, screen: np.ndarray) -> bool:
-        return battle_scene_visible_content(screen)
+        return battle_scene_visible(screen)
 
     def _pre_battle(self, screen: np.ndarray, battle_start: Match | None):
         return observe_pre_battle(self.templates.quick_battle, screen, normal_start=battle_start)
@@ -255,7 +251,7 @@ class RepeatStateMachine:
         screen: np.ndarray,
         previous_screen: np.ndarray | None,
     ) -> BattleObservation:
-        controls = observe_battle_controls_content(screen)
+        controls = observe_battle_controls(screen)
         battle_start = self._locate(screen, "battle_start")
         pre_battle = self._pre_battle(screen, battle_start)
         stamina_popup = self._locate(screen, "stamina_popup")
@@ -278,10 +274,9 @@ class RepeatStateMachine:
             pre_battle_visible=pre_battle.mode is not PreBattleMode.UNKNOWN,
             battle_visible=self._battle_visible(screen),
             result_visible=result_visible,
-            frame_valid=valid_game_frame_content(screen),
+            frame_valid=valid_game_frame(screen),
             auto_state=auto_state,
             auto_evidence=f"布局={controls.value} 自动关图标=未使用(重复刷图不看图标)",
-            content_pixels=True,
             auto_point=(
                 self._capture_point(self._AUTO_CLICK_POINT)
                 if auto_state is AutoBattleState.MANUAL

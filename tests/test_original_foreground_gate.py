@@ -6,6 +6,7 @@ from time import perf_counter
 import pytest
 
 from auto_game_unified.core.content_target import observe_content_pair
+from auto_game_unified.core.frame_geometry import require_render_frame
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import global_popups as popups
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
@@ -36,7 +37,9 @@ def _guard(profile):
 
 
 def _screen(name):
-    return read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
+    frame = read_rgb_fixture(FIXTURES / name)
+    require_render_frame(frame)
+    return frame
 
 
 @pytest.mark.parametrize("profile", ["pc", "emulator"])
@@ -112,7 +115,6 @@ def test_original_foreground_guard_unsafe_title_and_uncovered_modes():
 def test_same_target_still_requires_two_page_reads_and_foreground_priority(second_is_popup):
     lobby = read_rgb_fixture(
         FIXTURES.parent / "epic7_navigation" / "lobby_bright_illustration_live_20261215.png",
-        crop_to_reference=False,
     )
     second = _screen("web_network_error_live_20261007.png") if second_is_popup else lobby
     frames = iter((lobby, second))

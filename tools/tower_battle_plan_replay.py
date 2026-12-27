@@ -76,16 +76,16 @@ def replay_tower_battle_plan(
             raise AssertionError("Tower replay attempted a real input channel")
 
         class Recorder(Runtime):
-            def click(self, point: tuple[int, int], action: str, *, content_pixels: bool = False) -> None:
+            def click(self, point: tuple[int, int], action: str) -> None:
                 # The shared supervisor can propose actions, never dispatch them.
-                assert content_pixels and geometry.is_content_point(point)
+                assert geometry.is_content_point(point)
                 plans.append({
                     "frame_index": index, "action": action, "battle_locked": gate.locked,
                     "content_point": point,
                 })
 
         runtime = Recorder(sample, forbidden, swipe=forbidden, wake=forbidden,
-                           back=forbidden, emit=lambda _: None, raw_landscape_capture=True, landscape_input_is_content=True)
+                           back=forbidden, emit=lambda _: None)
         unknown = UnknownScreenWake(runtime, recovery_gate=gate)
         spectator = LobbySpectatorWake(runtime, recovery_gate=gate)
 
@@ -96,7 +96,7 @@ def replay_tower_battle_plan(
                 "result_visible": reading.result_visible, "frame_valid": reading.frame_valid,
                 "battle_visible": reading.battle_visible, "auto_state": reading.auto_state.value,
                 "has_auto_point": reading.auto_point is not None,
-                "unknown_recovery": unknown.handle_content(frame, context="战斗中").value,
+                "unknown_recovery": unknown.handle(frame, context="战斗中").value,
                 # Also check a badly labeled caller cannot enter spectator while the lock is held.
                 "spectator_recovery": spectator.handle(frame, context="等大厅").value,
             })

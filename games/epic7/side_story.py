@@ -72,7 +72,6 @@ from auto_game_unified.games.epic7.story import (
     build_story_templates,
     state_label,
 )
-from auto_game_unified.games.epic7.route_action import coordinate_kwargs
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
@@ -726,13 +725,9 @@ class SideStoryStateMachine(StoryStateMachine):
         initial_state: StoryState = StoryState.STAGE,
         *,
         countdown_only: bool = False,
-        content_pixels: bool = True,
     ) -> None:
-        if not content_pixels:
-            raise ValueError("支线故事只接受游戏原图")
         super().__init__(
             templates.story, initial_state=initial_state,
-            content_pixels=True,
         )
         self.side = templates
         # ⚠️ 主线状态机的 ``__init__`` 会把 ``_REGIONS`` / ``_THRESHOLDS`` **换成实例属性**
@@ -2178,12 +2173,12 @@ class SideStoryRunner(StoryRunner):
         """
 
         if action.name.startswith("pan_map_"):
-            self.runtime.swipe(_PAN_START, action.point, _PAN_DURATION_MS, action.name, content_pixels=True)
+            self.runtime.swipe(_PAN_START, action.point, _PAN_DURATION_MS, action.name)
             return
         if action.name.startswith("pick_node_"):
-            self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
+            self.runtime.click(action.point, action.name)
             self.sleep(_NODE_DOUBLE_TAP_GAP_SECONDS)
-            self.runtime.click(action.point, f"{action.name}_2", **coordinate_kwargs(action))
+            self.runtime.click(action.point, f"{action.name}_2")
             return
         super()._perform_action(action)
 
@@ -2282,7 +2277,6 @@ def build_side_story_machine(
     state: str = StoryState.STAGE.value,
     *,
     countdown_only: bool = False,
-    content_pixels: bool = True,
 ) -> SideStoryStateMachine:
     """装配入口：``template_dir`` 是 ``templates/side_story``。
 
@@ -2294,7 +2288,6 @@ def build_side_story_machine(
         build_side_story_templates(template_dir),
         initial_state=StoryState(state),
         countdown_only=countdown_only,
-        content_pixels=content_pixels,
     )
 
 

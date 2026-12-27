@@ -102,13 +102,11 @@ def test_unknown_popup_evidence_survives_later_route_snapshot_and_failed_run(tmp
     monkeypatch.setenv(FAILURE_WINDOW_ENV, str(first))
     frame = np.zeros((1080, 1920, 3), np.uint8)
     frame[300:500, 200:400, 0] = 255
-    route1 = Runtime(lambda: frame, lambda _point: None, diagnostic_dir=tmp_path / "epic7_story",
-                     raw_landscape_capture=True)
+    route1 = Runtime(lambda: frame, lambda _point: None, diagnostic_dir=tmp_path / "epic7_story")
     route1.capture()
     assert route1.retain_unknown_popup("主线:等待结算", frame)
     route1.record_snapshot("completed")
-    route2 = Runtime(lambda: frame, lambda _point: None, diagnostic_dir=tmp_path / "epic7_arena",
-                     raw_landscape_capture=True)
+    route2 = Runtime(lambda: frame, lambda _point: None, diagnostic_dir=tmp_path / "epic7_arena")
     route2.capture()
     assert route2.retain_unknown_popup("竞技场:等待结果", frame)
     route2.record_snapshot("completed")
@@ -200,8 +198,7 @@ def test_runner_closes_only_after_ten_seconds_unknown_and_then_resumes(tmp_path,
         clicks.append((time[0], point))
 
     runtime = Runtime(
-        lambda: screen, click, raw_landscape_capture=True,
-        landscape_input_is_content=True,
+        lambda: screen, click,
         diagnostic_dir=tmp_path / "epic7_story", monotonic=lambda: time[0],
     )
     runtime.set_unknown_popup_finder(lambda frame: find_generic_click_close(frame, template).center)
@@ -238,8 +235,7 @@ def test_known_incomplete_business_page_never_enters_generic_recovery(tmp_path, 
     first.parent.mkdir()
     monkeypatch.setenv(FAILURE_WINDOW_ENV, str(first))
     runtime = Runtime(
-        lambda: screen, click, raw_landscape_capture=True,
-        landscape_input_is_content=True,
+        lambda: screen, click,
         diagnostic_dir=tmp_path / "epic7_story", monotonic=lambda: time[0],
     )
     runtime.set_unknown_popup_finder(finder)

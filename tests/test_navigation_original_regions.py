@@ -30,8 +30,7 @@ def test_native_arena_tab_recovery_uses_confirmed_foreground_title(backend, oppo
     with matching_backend(backend):
         pixels = frame("epic7_arena", "arena_other_tab_live_20261124")
         inputs = []
-        runtime = Runtime(lambda: pixels, inputs.append, emit=lambda _: None,
-                          raw_landscape_capture=True, landscape_input_is_content=True)
+        runtime = Runtime(lambda: pixels, inputs.append, emit=lambda _: None)
         navigator = Epic7Navigator(build_navigation_templates(resolve_template_dir(TEMPLATES, backend)), runtime)
         navigator.arena_opponent_source = opponent
         runtime.capture()
@@ -51,8 +50,7 @@ def test_native_arena_tab_recovery_rejects_already_arrived_and_foreground_modal(
         for name in ("weekly_reward_claimed_live_20261117", "npc_list", "free_refresh_confirm_pc_live_20261107",
                      "rank_promotion_master", "normal_battle_ready_live_20260826"):
             pixels = frame("epic7_arena", name)
-            runtime = Runtime(lambda pixels=pixels: pixels, inputs.append, emit=lambda _: None,
-                              raw_landscape_capture=True, landscape_input_is_content=True)
+            runtime = Runtime(lambda pixels=pixels: pixels, inputs.append, emit=lambda _: None)
             navigator = Epic7Navigator(build_navigation_templates(resolve_template_dir(TEMPLATES, backend)), runtime)
             runtime.capture()
             assert not navigator._recover_arena_wrong_tab(
@@ -69,8 +67,7 @@ def test_native_pet_house_arrival_remains_two_foreground_anchors(backend):
             ("house_loading_pc_live_20261203", "unknown"), ("adopt_popup_free", "unknown"),
         ):
             pixels = frame("epic7_pet_adoption", name)
-            runtime = Runtime(lambda pixels=pixels: pixels, lambda _: pytest.fail("observation cannot click"),
-                              raw_landscape_capture=True, landscape_input_is_content=True)
+            runtime = Runtime(lambda pixels=pixels: pixels, lambda _: pytest.fail("observation cannot click"))
             navigator = Epic7Navigator(build_navigation_templates(resolve_template_dir(TEMPLATES, backend)), runtime)
             assert navigator.observe(pixels).name == expected
             if name == "house":
@@ -87,7 +84,7 @@ def test_original_navigation_region_table_covers_all_anchors_and_is_inside_game(
                for key in ("lobby_sanctuary", "lobby_activity", "lobby_shop_entry"))
 
 
-def test_navigation_anchor_input_requires_original_pixels_even_without_runtime_transport_flag():
+def test_navigation_anchor_input_requires_original_pixels():
     pixels = frame("epic7_arena", "weekly_reward_claimed_live_20261117")
     # Observation tools can be independent of an input transport; the image
     # domain itself must still be exact and cannot be reconstructed or resized.
@@ -112,8 +109,7 @@ def test_navigation_original_real_anchor_and_page_contract(backend):
         for relative, expected in cases.items():
             path = Path(relative)
             pixels = frame(path.parent.as_posix(), path.stem)
-            runtime = Runtime(lambda pixels=pixels: pixels, lambda _: pytest.fail("observation cannot click"),
-                              raw_landscape_capture=True, landscape_input_is_content=True)
+            runtime = Runtime(lambda pixels=pixels: pixels, lambda _: pytest.fail("observation cannot click"))
             navigator = Epic7Navigator(templates, runtime)
             assert navigator.observe(pixels).name == expected["page"]["name"], relative
             assert set(navigator._REGIONS) == set(expected["anchors"])

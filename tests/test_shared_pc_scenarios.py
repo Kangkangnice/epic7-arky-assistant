@@ -9,7 +9,6 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import matcher
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import get_mode
@@ -34,25 +33,6 @@ def _pc_machine(route: str, state: str):
     """按 PC 正常入口的解析规则装配状态机（不读取任何 ``pc/`` 覆盖图）。"""
     templates = resolve_template_dir(main.ROOT / "games" / "epic7" / "templates", "pc")
     return get_mode(route).build_machine(templates, state)
-
-
-def _legacy_pc_hero_machine():
-    """旧 PC 覆盖图口径的英雄合成状态机（只用来验判据本身，不是生产入口）。
-
-    生产入口（``get_mode("hero_synthesis").build_machine``）在 PC 上已经失败关闭
-    （缺列表页满 SSS 判据），但视觉层对 PC 现场帧的判断还是要钉住 —— 见下面两条。
-    """
-    from auto_game_unified.games.epic7.hero_synthesis import (
-        HeroSynthStateMachine,
-        build_hero_templates,
-    )
-    from auto_game_unified.games.epic7.template_paths import TemplateDir
-
-    return HeroSynthStateMachine(
-        build_hero_templates(
-            TemplateDir(main.ROOT / "games" / "epic7" / "templates", "pc")
-        )
-    )
 
 
 def test_pc_hero_synthesis_reads_the_shared_badge_and_stops_on_ambiguity():
@@ -133,7 +113,6 @@ def test_achievement_reward_segment(monkeypatch, tmp_path, backend, recording):
         pytest.fail(f"unexpected window input at frame {len(clicks)}: {args}")
 
     runtime = Runtime(
-        raw_landscape_capture=True, landscape_input_is_content=True,
         capture=capture, click=click, back=unexpected_input, swipe=unexpected_input,
         emit=logs.append, monotonic=lambda: ticks / 4,
         diagnostic_dir=tmp_path,
@@ -151,7 +130,7 @@ def test_achievement_reward_segment(monkeypatch, tmp_path, backend, recording):
         main.run_mode(
             spec=spec, dry_run=False, max_cycles=1,
             start_state=spec.default_state, window_backend=backend,
-            sleep=lambda _seconds: None, raw_landscape_capture=True,
+            sleep=lambda _seconds: None,
         )
 
     assert len(clicks) == len(regions)
@@ -236,7 +215,6 @@ def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_pat
         pytest.fail(f"非预期窗口输入：{args}")
 
     runtime = Runtime(
-        raw_landscape_capture=True, landscape_input_is_content=True,
         capture=capture, click=click, back=unexpected_input, swipe=unexpected_input,
         emit=logs.append, monotonic=lambda: ticks * 5.0,
         diagnostic_dir=tmp_path,
@@ -251,7 +229,7 @@ def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_pat
     result = main.run_mode(
         spec=spec, dry_run=False, max_cycles=1,
         start_state=spec.default_state, window_backend=backend,
-        sleep=lambda _seconds: None, raw_landscape_capture=True,
+        sleep=lambda _seconds: None,
     )
 
     assert [line for line in logs if "模式=导航 页面=" in line and "动作=打开快捷菜单" in line]
@@ -307,13 +285,7 @@ def test_countdown_normal_entry_reads_and_returns_home(
     )
     from auto_game_unified.tests.test_navigation import fixture as navigation_fixture
     lobby = navigation_fixture("lobby")
-    if "minutes" in reading:
-        stages = [lobby, story_hub_page(), list_page(), target, lobby]
-    else:
-        stages = [
-            lobby, story_hub_page(), list_page(), target,
-            navigation_fixture("quick_menu_over_lobby"), lobby,
-        ]
+    stages = [lobby, story_hub_page(), list_page(), target, lobby]
     stage = 0
     repeats = 0
     clicks = []
@@ -334,11 +306,7 @@ def test_countdown_normal_entry_reads_and_returns_home(
         repeats = 0
 
     def click(point):
-        assert stage < 5, f"只读巡检在业务页点击：{point}"
-        if stage == 3:
-            assert "minutes" not in reading and 1780 <= point[0] <= 1930 and 35 <= point[1] <= 165
-        elif stage == 4:
-            assert 1580 <= point[0] <= 1830 and 850 <= point[1] <= 1070
+        assert stage < 3, f"只读巡检在详情或回大厅时点击：{point}"
         clicks.append((stage, point))
         advance()
 
@@ -364,7 +332,7 @@ def test_countdown_normal_entry_reads_and_returns_home(
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
 
     reported = main.inspect_side_story_countdown(
-        window_backend=backend, stop_file=None, sleep=lambda _seconds: None, raw_landscape_capture=False,
+        window_backend=backend, stop_file=None, sleep=lambda _seconds: None,
     )
 
     assert reported is not None
@@ -383,7 +351,7 @@ def test_countdown_normal_entry_reads_and_returns_home(
     assert reads and not [path for path in reads if "pc" in path.parts]
 
 
-def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, raw, from_lobby):
+def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, from_lobby):
     """从成就页接力，把 ``test_achievement_reward_segment`` 延伸到业务完成。
 
     两端使用**同一组**现成真机帧（各自经 ``resolve_template_dir`` 装配，PC 仍不读
@@ -480,7 +448,6 @@ def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, r
     monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
     monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
     monkeypatch.setattr(main, "_make_stop_requested", lambda *_: lambda: False)
-    capture_options = {} if raw is None else {"raw_landscape_capture": raw}
     runtime = main._build_runtime("achievement", dry_run=False, window_backend=backend)
     monkeypatch.setattr(runtime, "_emit", logs.append)
     monkeypatch.setattr(runtime, "_monotonic", lambda: ticks * 5.0)
@@ -492,15 +459,10 @@ def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, r
     monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
 
     spec = get_mode("achievement")
-    if raw:
-        def forbid_embedding(*_args):
-            pytest.fail("original achievement must not build the old full canvas")
-
-        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_embedding)
     result = main.run_mode(
         spec=spec, dry_run=False, max_cycles=1,
         start_state=spec.default_state, window_backend=backend,
-        sleep=lambda _seconds: None, **capture_options,
+        sleep=lambda _seconds: None,
     )
 
     entry_actions = ["打开快捷菜单", "进入成就"] if from_lobby else []
@@ -527,8 +489,8 @@ def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, r
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
 @pytest.mark.parametrize("from_lobby", [False, True], ids=["resume", "lobby"])
 def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, backend, from_lobby):
-    with monkeypatch.context() as default:
-        before = _replay_achievement_business_completion(default, tmp_path / "default", backend, raw=None, from_lobby=from_lobby)
-    with monkeypatch.context() as original:
-        after = _replay_achievement_business_completion(original, tmp_path / "original", backend, raw=True, from_lobby=from_lobby)
-    assert before == after
+    actions, points, result = _replay_achievement_business_completion(
+        monkeypatch, tmp_path, backend, from_lobby=from_lobby,
+    )
+    assert len(actions) == len(points)
+    assert result.completed_cycles == 1

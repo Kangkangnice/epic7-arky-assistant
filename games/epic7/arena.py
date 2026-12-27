@@ -16,7 +16,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleConfig,
     BattleObservation,
     BattleSupervisor,
-    valid_game_frame_content,
+    valid_game_frame,
 )
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW,
@@ -47,8 +47,8 @@ from auto_game_unified.core.supervisor import (
 from auto_game_unified.games.epic7.battle_controls import (
     visible_auto_glyph,
     BattleControls,
-    battle_scene_visible_content,
-    observe_battle_controls_content,
+    battle_scene_visible,
+    observe_battle_controls,
 )
 from auto_game_unified.games.epic7.arena_points import read_opponent_points
 from auto_game_unified.games.epic7.hero_match import (
@@ -68,7 +68,7 @@ from auto_game_unified.games.epic7.pre_battle import (
     load_simulator_quick_battle_detector,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
-from auto_game_unified.games.epic7.route_action import RouteAction, coordinate_kwargs
+from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.transactional_runner_base import (
     TransactionalRunnerBase,
@@ -409,14 +409,14 @@ _CHALLENGE_TAB_POINT = (1661, 176)
 _NPC_TAB_POINT = (1661, 326)
 
 
-def arena_tab_point(opponent_source: str, *, content_pixels: bool = False) -> tuple[int, int]:
-    """按对手来源给出右菜单要切回的页签中心（画布坐标）。
+def arena_tab_point(opponent_source: str) -> tuple[int, int]:
+    """按对手来源给出右菜单要切回的页签中心（原图像素）。
 
     ``player`` → 「交战对手」，``npc`` → 「NPC对战」。导航层在「进竞技场」
     那一步发现站错页签时也调它 —— 坐标只有这一份定义，避免两处漂移。
     """
     point = _NPC_TAB_POINT if opponent_source == "npc" else _CHALLENGE_TAB_POINT
-    return frame_geometry.point_for_capture(point, content_pixels=content_pixels)
+    return point
 
 
 # VS 段位确认页（PC 独有）的搜索区与阈值。
@@ -663,7 +663,6 @@ class ArenaStateMachine:
     # arena UI animates/drifts like story, so the dynamic screens are relaxed here.
     _THRESHOLDS = ARENA_THRESHOLDS
 
-    _REFERENCE_SIZE = (1982, 1132)
     _AUTO_CLICK_POINT = (1690, 44)
     _OPPONENT_STATUS_REGIONS = (
         (600, 268, 220, 135),
@@ -705,7 +704,7 @@ class ArenaStateMachine:
     )
     _REFRESH_OFFSET = (383, -823)
 
-    # 1982×1132 画布标定：「每周」中心(68,701)，宝石中心(319,709)。
+    # 原图标定：「每周」中心(68,649)，宝石中心(319,657)。
     # 依据固定偏移定位，不用可变次数文字或亮度随领取改变的宝石作模板。
     _WEEKLY_REWARD_OFFSET = (251, 8)
 
@@ -967,12 +966,12 @@ class ArenaStateMachine:
                 or current == wanted or wanted not in {"player", "npc"}
                 or not self.is_in_state(screen, ArenaState.LIST)):
             return None
-        point = arena_tab_point(wanted, content_pixels=True)
+        point = arena_tab_point(wanted)
         self._npc_tab_checked = True
         self._npc_fallback = True
         return Action(
             name="switch-to-npc-tab" if wanted == "npc" else "switch-to-challenge-tab",
-            point=point, content_pixels=True, source_state=ArenaState.LIST,
+            point=point, source_state=ArenaState.LIST,
             target_states=(ArenaState.LIST,), reason="已确认当前对手页签，尝试切换到所选页签",
         )
 
@@ -1126,22 +1125,6 @@ class ArenaStateMachine:
         if visible("result_rating"):
             return ArenaOutcome.LOSE
         return ArenaOutcome.UNKNOWN
-
-    @classmethod
-    def _scaled_region(
-        cls,
-        screen: np.ndarray,
-        region: tuple[int, int, int, int],
-    ) -> tuple[int, int, int, int]:
-        scale_x = screen.shape[1] / cls._REFERENCE_SIZE[0]
-        scale_y = screen.shape[0] / cls._REFERENCE_SIZE[1]
-        x, y, width, height = region
-        return (
-            round(x * scale_x),
-            round(y * scale_y),
-            round(width * scale_x),
-            round(height * scale_y),
-        )
 
     @classmethod
     def _opponent_region(
@@ -1400,7 +1383,7 @@ class ArenaStateMachine:
         if state is ArenaState.QUICK_WAIT:
             return self._quick_wait_visible(screen)
         if state is ArenaState.BATTLE:
-            return battle_scene_visible_content(screen)
+            return battle_scene_visible(screen)
         if state is ArenaState.TEAM:
             observation = self._original_prebattle(screen)
             return observation is not None and observation.mode is not PreBattleMode.UNKNOWN
@@ -1635,7 +1618,6 @@ class ArenaStateMachine:
                 return Action(
                     name="select-opponent",
                     point=self._capture_point(self._opponent_point(screen, self._selected_opponent)),
-                    content_pixels=True,
                     source_state=ArenaState.LIST,
                     target_states=(ArenaState.SELECTED,),
                     reason="已选定对手行，等待对手详情页",
@@ -1663,7 +1645,6 @@ class ArenaStateMachine:
             return Action(
                 name="select-opponent",
                 point=self._capture_point(self._opponent_point(screen, self._selected_opponent)),
-                content_pixels=True,
                 source_state=ArenaState.LIST,
                 target_states=(ArenaState.SELECTED,),
                 reason=f"{why}；安全对手行已确认，等待对手详情页",
@@ -1675,7 +1656,6 @@ class ArenaStateMachine:
             return Action(
                 name="refresh-opponents",
                 point=self._capture_point(self._refresh_point(screen)),
-                content_pixels=True,
                 source_state=ArenaState.LIST,
                 target_states=(ArenaState.LIST,),
                 reason="三名对手均不可挑战，等待刷新后的安全列表",
@@ -1689,7 +1669,6 @@ class ArenaStateMachine:
             return Action(
                 name="refresh-opponents",
                 point=self._capture_point(self._refresh_point(screen)),
-                content_pixels=True,
                 source_state=ArenaState.LIST,
                 target_states=(ArenaState.LIST,),
                 reason="可挑战的对手均被避战名单否掉，等待刷新出新一批",
@@ -1699,7 +1678,7 @@ class ArenaStateMachine:
     def observe_battle(
         self, screen: np.ndarray, previous_screen: np.ndarray | None,
     ) -> BattleObservation:
-        """原图取图下的战斗观察：与旧画布保持同一套自动/手动与授权口径。"""
+        """战斗观察：自动/手动控件及输入授权使用同一原图证据。"""
         ticket_popup_visible = self._ticket_popup_visible(screen)
         if (self.templates.shared_only or overseas_text_enabled()) and not ticket_popup_visible:
             rank_confirm = self._rank_promotion_match(screen)
@@ -1708,17 +1687,16 @@ class ArenaStateMachine:
                     pre_battle_visible=False,
                     battle_visible=False,
                     result_visible=False,
-                    frame_valid=valid_game_frame_content(screen),
+                    frame_valid=valid_game_frame(screen),
                     auto_state=AutoBattleState.UNKNOWN,
                     allowed_action=("confirm-vs", self._capture_point(rank_confirm.center)),
-                    content_pixels=True,
                     auto_evidence="前景=段位确认（晋级箭头与可用确认键）",
                 )
         start = self._locate(screen, "battle_start")
         pre_battle = self._original_prebattle(screen)
         pre_mode = pre_battle.mode if pre_battle is not None else PreBattleMode.UNKNOWN
         pre_switch = pre_battle.switch_point if pre_battle is not None else None
-        controls = observe_battle_controls_content(screen)
+        controls = observe_battle_controls(screen)
         auto_match = self._locate(screen, "auto_off")
         quick_count_popup = self._quick_count_popup_visible(screen)
         auto_score = "无" if auto_match is None else f"{auto_match.score:.4f}"
@@ -1731,7 +1709,7 @@ class ArenaStateMachine:
         auto_evidence = f"布局={controls.value} 自动关图标={auto_score}"
         overlay = self._has_overlay(screen)
         result_visible = self._result_match(screen, ArenaState.RESULT) is not None
-        frame_valid = valid_game_frame_content(screen)
+        frame_valid = valid_game_frame(screen)
         vs_confirm = None
         if self.templates.vs_confirm is not None:
             x, y, w, h = _VS_CONFIRM_REGION
@@ -1749,11 +1727,10 @@ class ArenaStateMachine:
         )
         return BattleObservation(
             pre_battle_visible=pre_mode is not PreBattleMode.UNKNOWN,
-            battle_visible=not overlay and battle_scene_visible_content(screen),
+            battle_visible=not overlay and battle_scene_visible(screen),
             result_visible=result_visible,
             frame_valid=frame_valid,
             auto_state=auto_state,
-            content_pixels=True,
             auto_point=(
                 self._capture_point(auto_match.center if auto_match is not None else self._AUTO_CLICK_POINT)
                 if auto_state is AutoBattleState.MANUAL and not overlay
@@ -1819,7 +1796,6 @@ class ArenaStateMachine:
                     return Action(
                         name="select-skystone-offer",
                         point=self._capture_point(self._SKYSTONE_OFFER_POINT),
-                        content_pixels=True,
                         source_state=self.state,
                         target_states=(ArenaState.TEAM, ArenaState.BATTLE),
                         reason="切换至天空石报价；尚未执行购买",
@@ -1831,7 +1807,6 @@ class ArenaStateMachine:
                 return Action(
                     name="purchase-skystone-ticket",
                     point=self._capture_point(purchase.center),
-                    content_pixels=True,
                     source_state=self.state,
                     target_states=(ArenaState.TEAM,),
                     reason=(
@@ -1856,7 +1831,6 @@ class ArenaStateMachine:
             return Action(
                 name="purchase-friendship-ticket",
                 point=self._capture_point(purchase.center),
-                content_pixels=True,
                 source_state=self.state,
                 target_states=(ArenaState.TEAM,),
                 reason="资源=友情点 报价=100 获得旗帜=5 选择=左侧已确认 "
@@ -1877,7 +1851,6 @@ class ArenaStateMachine:
                 return Action(
                     name="quick-confirm-result",
                     point=self._capture_point(quick_confirm.center),
-                    content_pixels=True,
                     source_state=ArenaState.CONFIRMING,
                     target_states=(ArenaState.CONFIRMING, ArenaState.LIST),
                     reason="快速结算确认按钮仍在，等待列表或段位弹窗",
@@ -1886,7 +1859,6 @@ class ArenaStateMachine:
                 return Action(
                     name="confirm-result",
                     point=self._capture_point(self._locate(screen, "confirm").center),
-                    content_pixels=True,
                     source_state=ArenaState.CONFIRMING,
                     target_states=(ArenaState.CONFIRMING, ArenaState.LIST),
                     reason="结果确认按钮仍在，等待列表或段位弹窗",
@@ -1896,7 +1868,6 @@ class ArenaStateMachine:
                 return Action(
                     name="confirm-rank",
                     point=self._capture_point(rank_confirm.center),
-                    content_pixels=True,
                     source_state=ArenaState.CONFIRMING,
                     target_states=(ArenaState.LIST,),
                     reason="段位提升弹窗证据完整，等待返回列表",
@@ -1919,7 +1890,6 @@ class ArenaStateMachine:
                     return Action(
                         name="start-quick-battle",
                         point=self._capture_point(pre_battle.quick_point),
-                        content_pixels=True,
                         source_state=ArenaState.TEAM,
                         # 先进入只读等待页；也可能直接进战斗或直接到结算页。
                         # 等待页在 PC 上只亮 1~3 秒，错过时屏幕已在**快速**结算页；
@@ -1954,7 +1924,6 @@ class ArenaStateMachine:
                         return Action(
                             name="switch-to-quick-battle",
                             point=self._capture_point(switch.center),
-                            content_pixels=True,
                             source_state=ArenaState.TEAM,
                             target_states=(ArenaState.TEAM, ArenaState.BATTLE),
                             starts_battle=False,
@@ -1965,7 +1934,6 @@ class ArenaStateMachine:
                     return Action(
                         name="switch-to-normal-battle",
                         point=self._capture_point(pre_battle.switch_point),
-                        content_pixels=True,
                         source_state=ArenaState.TEAM,
                         target_states=(ArenaState.TEAM, ArenaState.BATTLE),
                         starts_battle=False,
@@ -1984,7 +1952,6 @@ class ArenaStateMachine:
             return Action(
                 name="quick-confirm-result",
                 point=self._capture_point(match.center),
-                content_pixels=True,
                 source_state=ArenaState.QUICK_RESULT,
                 # 段位变化弹窗是全局机制（升段/掉段），目标含 CONFIRMING 复用现成处理。
                 target_states=(ArenaState.CONFIRMING, ArenaState.LIST),
@@ -2018,7 +1985,6 @@ class ArenaStateMachine:
                 return Action(
                     name="claim-weekly-reward",
                     point=self._capture_point(weekly_reward),
-                    content_pixels=True,
                     source_state=ArenaState.LIST,
                     target_states=(ArenaState.LIST,),
                     reason="每周对战奖励红点仍在，先领取再选对手",
@@ -2038,8 +2004,7 @@ class ArenaStateMachine:
                 if wants_npc:
                     return Action(
                         name="switch-to-npc-tab",
-                        point=arena_tab_point("npc", content_pixels=True),
-                        content_pixels=True,
+                        point=arena_tab_point("npc"),
                         source_state=ArenaState.LIST,
                         target_states=(ArenaState.LIST,),
                         reason=(
@@ -2049,8 +2014,7 @@ class ArenaStateMachine:
                     )
                 return Action(
                     name="switch-to-challenge-tab",
-                    point=arena_tab_point("player", content_pixels=True),
-                    content_pixels=True,
+                    point=arena_tab_point("player"),
                     # 转场契约要求来源/目标都写清：来源是列表（NPC 页也是列表），
                     # 目标是同一个列表 —— 这一下本来就不换页，只换页签。
                     source_state=ArenaState.LIST,
@@ -2103,7 +2067,6 @@ class ArenaStateMachine:
         return Action(
             name=name,
             point=self._capture_point(match.center),
-            content_pixels=True,
             source_state=self.state,
             target_states=target_states,
             reason=reason,
@@ -2277,7 +2240,7 @@ def detect_resume_point(
         return ResumePoint(state_label(ArenaState.QUICK_WAIT), ArenaState.QUICK_WAIT)
     if machine._rank_promotion_match(screen) is not None:
         return ResumePoint(state_label(ArenaState.CONFIRMING), ArenaState.CONFIRMING)
-    if machine._locate(screen, "battle_start") is None and battle_scene_visible_content(screen):
+    if machine._locate(screen, "battle_start") is None and battle_scene_visible(screen):
         return ResumePoint("战斗中", ArenaState.BATTLE)
     if machine.is_in_state(screen, ArenaState.TEAM):
         return ResumePoint(state_label(ArenaState.TEAM), ArenaState.TEAM)
@@ -2734,7 +2697,7 @@ class ArenaRunner(TransactionalRunnerBase):
         with operation_basis(self.runtime, screen):
             if not frame_geometry.is_content_point(cancel.center):
                 return False
-            self.runtime.click(cancel.center, "dismiss-quick-count", content_pixels=True)
+            self.runtime.click(cancel.center, "dismiss-quick-count")
         for _ in range(10):
             self.sleep(self.poll_seconds)
             try:
@@ -2773,7 +2736,7 @@ class ArenaRunner(TransactionalRunnerBase):
         with operation_basis(self.runtime, screen):
             if not frame_geometry.is_content_point(cancel.center):
                 return False
-            self.runtime.click(cancel.center, "dismiss-purchase", content_pixels=True)
+            self.runtime.click(cancel.center, "dismiss-purchase")
         # 等画面真的离开弹窗（最多 5 秒）：关掉了才算终点已下移。
         # 关不掉也不硬来 —— 返回 False，让上层照旧收尾并把这个事实记进日志。
         for _ in range(10):
@@ -3169,7 +3132,7 @@ class ArenaRunner(TransactionalRunnerBase):
             )
             cycles_before = self.machine.completed_cycles
             if self.runtime.dry_run:
-                self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
+                self.runtime.click(action.point, action.name)
                 return self.machine.completed_cycles
 
             if action.name == "battle-start":
@@ -3178,7 +3141,7 @@ class ArenaRunner(TransactionalRunnerBase):
                 self._note_battle_window(True)
                 try:
                     with operation_basis(self.runtime, screen):
-                        self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
+                        self.runtime.click(action.point, action.name)
                     self._run_committed_battle(
                         cycle=self.machine.completed_cycles + 1,
                     )
@@ -3192,7 +3155,7 @@ class ArenaRunner(TransactionalRunnerBase):
             if action.name == "refresh-opponents":
                 source_list = screen.copy()
                 with operation_basis(self.runtime, screen):
-                    self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
+                    self.runtime.click(action.point, action.name)
                 try:
                     safe = self._wait_until_safe_list(action, source_list=source_list)
                 except ResourceExhausted as error:
@@ -3231,7 +3194,7 @@ class ArenaRunner(TransactionalRunnerBase):
 
             if action.name == "claim-weekly-reward":
                 with operation_basis(self.runtime, screen):
-                    self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
+                    self.runtime.click(action.point, action.name)
                 if not self._wait_until_weekly_reward_claimed(action):
                     failure_screen = self.runtime.capture()
                     diagnostic = self._save_failure_diagnostic(
@@ -3499,7 +3462,6 @@ class ArenaRunner(TransactionalRunnerBase):
                     self.runtime.click(
                         refresh_confirm.center,
                         "confirm-free-refresh",
-                        content_pixels=True,
                     )
                 pending_gold_refresh = using_paid
                 settled.reset()
@@ -3596,7 +3558,7 @@ class ArenaRunner(TransactionalRunnerBase):
             )
             batch_started = self.now()
             with operation_basis(self.runtime, screen):
-                self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
+                self.runtime.click(action.point, action.name)
             settled.reset()
             await_change = True
             self.sleep(self._SETTLE_SECONDS)

@@ -21,7 +21,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleConfig,
     BattleOutcome,
     BattleSupervisor,
-    valid_game_frame,
+    valid_retry_frame,
 )
 from auto_game_unified.games.epic7.battle_controls import probe_partial_battle_ui
 from auto_game_unified.games.epic7.evidence.diagnostics import (
@@ -44,7 +44,7 @@ from auto_game_unified.core.supervisor import (
     meaningful_change,
     screens_are_identical,
 )
-from auto_game_unified.games.epic7.route_action import coordinate_kwargs, same_point_space
+from auto_game_unified.games.epic7.route_action import same_frame_size
 from auto_game_unified.games.epic7.unknown_screen import (
     UnrecognizedScreen,
     UnknownPage,
@@ -236,7 +236,7 @@ class TransactionalRunnerBase:
         # ⚠️ 「取不到图」与「画面冻住」要分开说：前者是**我们看不见**（窗口被遮挡，
         # ``PrintWindow`` 拿不到画面），后者是**游戏不发新帧**。两者都不该补点，但
         # 混成一句话会让复盘时误判成「游戏在加载」。
-        if not valid_game_frame(screen):
+        if not valid_retry_frame(screen):
             return "这一帧取不到游戏画面（全黑或被窗口遮挡），不敢盲点"
         if frozen:
             return "画面完全冻结，判为游戏正忙（转场或加载中），只等不补点"
@@ -270,7 +270,7 @@ class TransactionalRunnerBase:
             self.runtime,
             screen,
             getattr(templates, "evidence", None),
-            legacy_path=diagnostic,
+            diagnostic_path=diagnostic,
             mode=self._MODE_LABEL,
             action=getattr(action, "name", "") or "observe",
             source=(
@@ -415,7 +415,7 @@ class TransactionalRunnerBase:
         if (
             current is None
             or current.name != action.name
-            or not same_point_space(action, current)
+            or not same_frame_size(action, current)
             or current.source_state != action.source_state
             or current.target_states != action.target_states
             or self._action_source_page(current) != self._action_source_page(action)
@@ -454,7 +454,7 @@ class TransactionalRunnerBase:
             else self.poll_seconds
         )
         self._log_transition_start(action)
-        self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
+        self.runtime.click(action.point, action.name)
         # 点完先静置一轮，跳过「下一屏还没渲染出来」那一帧。
         # ⚠️ 睡在**这里**（不是循环头上），下面重试分支才能各自睡够同样的时长。
         self.sleep(settle)
@@ -515,7 +515,7 @@ class TransactionalRunnerBase:
                             f"来源={source_page}仍在 尝试={retry.attempts}/{retry.max_attempts} 坐标={point}"
                         )
                         with operation_basis(self.runtime, screen):
-                            self.runtime.click(point, action.name, **coordinate_kwargs(action))
+                            self.runtime.click(point, action.name)
                         self.sleep(settle)
                         continue
             elif retry.source_left and not source_left_before:

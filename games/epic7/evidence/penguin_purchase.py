@@ -194,7 +194,7 @@ _TEXT_FALLBACK_ATOMS = frozenset({
 def build_penguin_purchase_evidence(template_dir: Path) -> EvidenceProfile:
     atoms = {
         key: replace(SANCTUARY_FOREST_ROW, key=key, template_path=relative_path,
-                     region=REGIONS[key], reference_size=REFERENCE_SIZE, prefer_content_view=False)
+                     region=REGIONS[key], reference_size=REFERENCE_SIZE)
         if key == "sanctuary_home_row" else AtomEvidence(
             key=key,
             template_path=relative_path,
@@ -210,7 +210,7 @@ def build_penguin_purchase_evidence(template_dir: Path) -> EvidenceProfile:
     # 精灵之森标题：复用圣域的共享区域与阈值，本路线按纯文字 OCR 判读。
     atoms["forest_title"] = replace(
         SANCTUARY_FOREST_TITLE,
-        region=REGIONS["forest_title"], reference_size=REFERENCE_SIZE, prefer_content_view=False,
+        region=REGIONS["forest_title"], reference_size=REFERENCE_SIZE,
         key="forest_title",
         template_path=_TEMPLATE_PATHS["forest_title"],
         text_fallback=False,

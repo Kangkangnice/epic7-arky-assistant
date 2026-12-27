@@ -3,14 +3,11 @@
 from pathlib import Path
 
 import cv2
-import numpy as np
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import load_template, matching_backend
 from auto_game_unified.games.epic7 import arena, global_popups
-from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -28,11 +25,9 @@ CASES = (
 
 
 def _capture(name):
-    screen = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
-    if screen.shape == (1132, 1982, 3):
-        # 共享全局、导航夹具将在各自阶段迁移；这些截图的额外边缘已核实为全零。
-        assert not np.any(screen[:52]) and not np.any(screen[:, 1920:])
-        screen = screen[52:1132, :1920].copy()
+    screen = cv2.imread(str(FIXTURES / name), cv2.IMREAD_COLOR)
+    assert screen is not None
+    screen = cv2.cvtColor(screen, cv2.COLOR_BGR2RGB)
     frame_geometry.require_render_frame(screen)
     return screen
 
@@ -52,12 +47,8 @@ def _reward(screen, shared_only, **kwargs):
 
 @pytest.mark.parametrize("profile", ["pc", "emulator"])
 @pytest.mark.parametrize(("kind", "name", "recorded_profile"), CASES)
-def test_rank_detectors_replay_same_archived_pixels(profile, kind, name, recorded_profile, monkeypatch):
-    def forbid_canvas(*_args):
-        pytest.fail("original frame branch must not allocate the reference canvas")
-
+def test_rank_detectors_replay_same_archived_pixels(profile, kind, name, recorded_profile):
     raw = _capture(name)
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
     with matching_backend(profile):
         # Award must remain before promotion: the non-shared promotion detector
         # may see the underlying confirmation beneath this exact dialog.
@@ -72,9 +63,9 @@ def test_rank_detectors_replay_same_archived_pixels(profile, kind, name, recorde
         else:
             assert promotion is not None and promotion.center == (961, 993)
             assert promotion.score == pytest.approx(expected, abs=1e-6)
-        reward = _reward(raw, profile == "pc", content_render=raw)
+        reward = _reward(raw, profile == "pc")
         if kind == "reward" and profile == recorded_profile:
-            assert reward is not None and frame_geometry.to_render_point(reward.center) is not None
+            assert reward is not None and frame_geometry.is_content_point(reward.center)
         elif kind != "reward":
             assert reward is None
 
@@ -85,7 +76,7 @@ def test_pc_reward_known_title_without_close_stops_in_both_sources():
     raw[y:y + h, x:x + w] = 0
     with matching_backend("pc"):
         with pytest.raises(global_popups.SharedNoticeCloseUnconfirmed):
-            _reward(raw, True, content_render=raw)
+            _reward(raw, True)
 
 
 def test_pc_promotion_rejects_grayed_out_button_in_both_sources():

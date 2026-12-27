@@ -28,8 +28,6 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from auto_game_unified import main as main_module
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.battle_supervisor import BattleOutcome
@@ -42,8 +40,6 @@ from auto_game_unified.games.epic7.arena import (
 )
 from auto_game_unified.games.epic7.evidence.arena import ARENA_RESULT_VICTORY_REGION
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
-from auto_game_unified.main import RunResult
-from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 ARENA_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_arena"
@@ -58,9 +54,10 @@ _ERASE_SEED = 20260925
 
 
 def _load(directory: Path, name: str) -> np.ndarray:
-    """夹具读成 RGB 并裁到基准尺寸（旧基准 3200×2000 的图要裁左上角）。"""
+    """严格读取原始游戏RGB画面；不裁剪或重采样。"""
     image = np.asarray(Image.open(directory / f"{name}.png").convert("RGB"))
-    return image[:1132, :1982]
+    frame_geometry.require_render_frame(image)
+    return image
 
 
 def arena_fixture(name: str) -> np.ndarray:
@@ -96,7 +93,7 @@ class _ReplayLast:
     """按顺序给帧，给完之后一直返回最后一帧（模拟"画面没变"）。"""
 
     def __init__(self, frames: list[np.ndarray]) -> None:
-        self._frames = frames or [np.zeros((1132, 1982, 3), np.uint8)]
+        self._frames = frames or [np.zeros((1080, 1920, 3), np.uint8)]
 
     def __call__(self):
         if len(self._frames) > 1:
@@ -195,7 +192,7 @@ class OutcomeDetectionTests(unittest.TestCase):
         self.assertFalse(self.machine._visible(screen, "result_victory"))
 
     def test_a_blank_screen_is_unknown(self):
-        blank = np.zeros((1132, 1982, 3), np.uint8)
+        blank = np.zeros((1080, 1920, 3), np.uint8)
 
         self.assertIs(ArenaOutcome.UNKNOWN, self.machine.observe_outcome(blank))
 
@@ -224,7 +221,7 @@ class OutcomeRecordingTests(unittest.TestCase):
 
     def test_an_unknown_frame_still_lands_in_its_own_bucket(self):
         runner, _runtime, _machine = make_runner(
-            [np.zeros((1132, 1982, 3), np.uint8)]
+            [np.zeros((1080, 1920, 3), np.uint8)]
         )
 
         runner._run_committed_battle(cycle=1)
@@ -237,7 +234,7 @@ class UnknownOutcomeEvidenceTests(unittest.TestCase):
     """认不出胜负时必须留证：三个锚点的分数进日志、整帧存成诊断。"""
 
     def test_unknown_logs_the_three_scores_and_saves_the_frame(self):
-        runner, runtime, _machine = make_runner([np.zeros((1132, 1982, 3), np.uint8)])
+        runner, runtime, _machine = make_runner([np.zeros((1080, 1920, 3), np.uint8)])
 
         runner._run_committed_battle(cycle=3)
 
@@ -251,7 +248,7 @@ class UnknownOutcomeEvidenceTests(unittest.TestCase):
 
     def test_missing_diagnostic_dir_never_breaks_the_tally(self):
         """没配诊断目录（单测 / 干跑）只跳过留证，不许反过来带崩记账。"""
-        runner, runtime, _machine = make_runner([np.zeros((1132, 1982, 3), np.uint8)])
+        runner, runtime, _machine = make_runner([np.zeros((1080, 1920, 3), np.uint8)])
         runtime.save_diagnostic.side_effect = RuntimeError("未配置诊断截图目录")
 
         runner._run_committed_battle(cycle=4)
@@ -260,7 +257,7 @@ class UnknownOutcomeEvidenceTests(unittest.TestCase):
 
     def test_a_fading_banner_is_read_again_before_calling_it_unknown(self):
         """第一帧两个横幅都没画完、第二帧 VICTORY 出现 ⇒ 记成胜，不是未知。"""
-        blank = np.zeros((1132, 1982, 3), np.uint8)
+        blank = np.zeros((1080, 1920, 3), np.uint8)
         runner, runtime, _machine = make_runner([blank, blank, arena_fixture("result")])
 
         runner._record_outcome(cycle=5)
@@ -319,6 +316,7 @@ class OutcomeNotificationTests(unittest.TestCase):
     """战绩要真的送到用户眼前：通知 + 控制台。"""
 
     def test_notification_preserves_arena_record_in_shared_player_format(self):
+        from auto_game_unified import main as main_module
         outcome = main_module.DailyOutcome(
             "arena", "竞技场", "completed", cycles=3, target_cycles=3,
             outcome_summary="胜 2 / 负 1", elapsed_seconds=120,
@@ -345,6 +343,7 @@ class OutcomeNotificationTests(unittest.TestCase):
         self.assertIn("总用时 2分05秒", content)
 
     def test_single_route_notification_does_not_send_raw_diagnostics(self):
+        from auto_game_unified import main as main_module
         outcome = main_module.DailyOutcome(
             "story", "主线", "failed",
             detail="RuntimeError: 等待动作[enter_shop]目标画面超时",
@@ -360,10 +359,13 @@ class OutcomeNotificationTests(unittest.TestCase):
         self.assertIn("enter_shop", report.summary_line())
 
     def test_run_result_defaults_to_no_record(self):
+        from auto_game_unified.main import RunResult
         """别的路线拿不到 outcome_summary，默认必须是 None（通知里不显示）。"""
         self.assertIsNone(RunResult(3).outcome_summary)
 
     def test_the_final_line_shows_the_record(self):
+        from auto_game_unified import main as main_module
+        from auto_game_unified.main import RunResult
         buffer = io.StringIO()
         with mock.patch.object(
             main_module,
@@ -381,6 +383,8 @@ class OutcomeNotificationTests(unittest.TestCase):
         )
 
     def test_the_final_line_omits_the_record_when_not_reported(self):
+        from auto_game_unified import main as main_module
+        from auto_game_unified.main import RunResult
         buffer = io.StringIO()
         with mock.patch.object(
             main_module, "run_mode", return_value=RunResult(2)
@@ -393,63 +397,50 @@ class OutcomeNotificationTests(unittest.TestCase):
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-@pytest.mark.parametrize(("name", "kind"), [
-    ("free_refresh_confirm_live_20260814", "free"),
-    ("free_refresh_confirm_pc_live_20261107", "free"),
-    ("gold_refresh_confirm_live_20261207", "paid"),
-    ("gold_refresh_confirm_pc_live_20261206", "paid"),
-    ("list", None),
-    ("quick_result_victory_live_20261209", None),
-    ("ticket_purchase_popup_pc_live_20261101", None),
+@pytest.mark.parametrize(("name", "kind", "center", "score"), [
+    ("free_refresh_confirm_live_20260814", "free", (1230, 748), 0.9999998212),
+    ("free_refresh_confirm_pc_live_20261107", "free", (1231, 748), 0.9578317404),
+    ("gold_refresh_confirm_live_20261207", "paid", (1230, 748), 0.9993333817),
+    ("gold_refresh_confirm_pc_live_20261206", "paid", (1230, 748), 0.9058054090),
+    ("list", None, None, None),
+    ("quick_result_victory_live_20261209", None, None, None),
+    ("ticket_purchase_popup_pc_live_20261101", None, None, None),
 ])
-def test_original_refresh_never_treats_free_as_paid(backend, name, kind, monkeypatch):
-    legacy = read_rgb_fixture(ARENA_FIXTURES / f"{name}.png")
-    if legacy.shape[:2] == frame_geometry.RENDER_SIZE[::-1]:
-        legacy = legacy_frame_archive.embed_render_frame(legacy)
-    original = frame_geometry.render_view(legacy)
-
-    def reject(_frame):
-        pytest.fail("refresh evidence may not rebuild the whole canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", reject)
+def test_original_refresh_never_treats_free_as_paid(backend, name, kind, center, score):
+    original = arena_fixture(name)
     with matching_backend(backend):
         machine = ArenaStateMachine(build_templates(resolve_template_dir(TEMPLATES, backend)))
         for read, current in ((machine.free_refresh_confirm, "free"), (machine.paid_refresh_confirm, "paid")):
-            expected = read(legacy)
-            assert read(original, content_pixels=True) == expected
-            if current != kind:
-                assert expected is None
-            elif ("_pc_" in name) == (backend == "pc"):
-                assert expected is not None
-                assert frame_geometry.to_render_point(expected.center) is not None
+            match = read(original)
+            if current != kind or (name == "free_refresh_confirm_pc_live_20261107" and backend == "emulator"):
+                assert match is None
+            else:
+                assert match is not None
+                assert match.center == center
+                assert match.score == pytest.approx(score, abs=1e-5)
+                assert match.scale == 1.0
 
 
+# 独立采集的原图生产基线，两端分数一致；不能用被测实现重新生成期望值。
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-@pytest.mark.parametrize(("name", "quick", "outcome"), [
-    ("result_defeat_live_20260925", False, "lose"),
-    ("result_victory_pc_live_20261101", False, "win"),
-    ("quick_result_defeat_live_20261209", True, "lose"),
-    ("quick_result_victory_live_20261209", True, "win"),
-    ("quick_wait_live_20261209", True, "unknown"),
+@pytest.mark.parametrize(("name", "quick", "outcome", "scores"), [
+    (DEFEAT_FIXTURE, False, "lose",
+     {"result_victory": 0.1164087355, "result_defeat": 0.9870682955, "result_rating": 0.3815268576}),
+    ("result_victory_pc_live_20261101", False, "win",
+     {"result_victory": 0.8795677423, "result_defeat": 0.1099434569, "result_rating": 0.3621804416}),
+    ("quick_result_defeat_live_20261209", True, "lose",
+     {"quick_result_victory": 0.4971528053, "quick_result_defeat": 1.0}),
+    ("quick_result_victory_live_20261209", True, "win",
+     {"quick_result_victory": 1.0, "quick_result_defeat": 0.3763550520}),
+    ("quick_wait_live_20261209", True, "unknown",
+     {"quick_result_victory": 0.4763179123, "quick_result_defeat": 0.2649705112}),
 ])
-def test_original_outcome_preserves_banner_priority(backend, name, quick, outcome, monkeypatch):
-    frame = read_rgb_fixture(ARENA_FIXTURES / f"{name}.png")
-    legacy = legacy_frame_archive.embed_render_frame(frame) if frame.shape[:2] == frame_geometry.RENDER_SIZE[::-1] else frame
-    original = frame_geometry.render_view(legacy)
-
-    def reject(_frame):
-        pytest.fail("outcome evidence may not rebuild the whole canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", reject)
+def test_original_outcome_preserves_banner_priority(backend, name, quick, outcome, scores):
+    original = arena_fixture(name)
     with matching_backend(backend):
         machine = ArenaStateMachine(build_templates(resolve_template_dir(TEMPLATES, backend)))
-        expected = machine.observe_outcome(legacy, quick=quick)
-        assert machine.observe_outcome(original, quick=quick, content_pixels=True) is expected
-        if quick or ("_pc_" in name) == (backend == "pc"):
-            assert expected.value == outcome
-        assert machine.outcome_scores(original, quick=quick, content_pixels=True) == pytest.approx(
-            machine.outcome_scores(legacy, quick=quick), abs=1e-6,
-        )
+        assert machine.observe_outcome(original, quick=quick).value == outcome
+        assert machine.outcome_scores(original, quick=quick) == pytest.approx(scores, abs=1e-6)
 
 
 if __name__ == "__main__":

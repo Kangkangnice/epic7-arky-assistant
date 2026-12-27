@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.portrait import OrientationError
-from auto_game_unified.core.runtime import ManualStop, Runtime
+from auto_game_unified.core.runtime import ManualStop, PortraitCapture, PortraitInput, Runtime
 from auto_game_unified.games.epic7 import community as cm
 from auto_game_unified.games.epic7 import community_pages as cp
 
@@ -30,6 +30,17 @@ def fixture(name: str) -> np.ndarray:
     if image is None:
         raise AssertionError(f"缺夹具 {name}")
     return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+
+
+def portal_fixture() -> np.ndarray:
+    path = ROOT / "tests/fixtures/epic7_navigation/web_activity_list_live_20261006.png"
+    image = cv2.imread(str(path))
+    assert image is not None and image.shape == (1080, 1920, 3)
+    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+
+
+def portal_template() -> np.ndarray:
+    return cm.load_template(str(TEMPLATES.parent / "navigation/web_community.png"))
 
 
 def scrolled_feed(frame: np.ndarray, shift: int, header: int = 420) -> np.ndarray:
@@ -133,33 +144,35 @@ class CommunityStateMachineTests(unittest.TestCase):
         cls.templates, cls.glyphs = cm.build_screen_reader(TEMPLATES)
 
     def machine(self, **kwargs) -> cm.CommunityStateMachine:
-        return cm.CommunityStateMachine(self.templates, self.glyphs, **kwargs)
+        return cm.CommunityStateMachine(self.templates, self.glyphs, web_entry_template=portal_template(), **kwargs)
 
     # ---- 入口（横屏） ----
 
     def test_enters_the_community_from_the_landscape_page(self):
         """入口那一下发生在**横屏**链路上，不能因为「不是竖屏」就不动。"""
-        landscape = np.zeros((1132, 1982, 3), np.uint8)
+        landscape = portal_fixture()
         action = self.machine().next_action(landscape)
         self.assertIsNotNone(action)
         self.assertEqual(action.name, "enter_community")
-        self.assertEqual(action.point, cm.WEB_COMMUNITY_ENTRY)
+        self.assertEqual(action.frame_size, (1920, 1080))
+        self.assertTrue(1620 <= action.point[0] <= 1732 and 193 <= action.point[1] <= 215)
 
     def test_waits_on_an_unexpected_landscape_frame_after_entry(self):
         """已经进过社区之后再来一帧横屏（转屏途中）⇒ 等，不点。"""
-        landscape = np.zeros((1132, 1982, 3), np.uint8)
+        landscape = np.zeros((1080, 1920, 3), np.uint8)
         machine = self.machine(state=cm.CommunityState.FEED)
         self.assertIsNone(machine.next_action(landscape))
 
     def test_live_shifted_feed_enters_the_signin_branch_from_the_real_entry(self):
         """横屏入口回放到偏移首页夹具，确认首页后直接签到，不发陌生页返回。"""
         machine = self.machine()
-        landscape = np.zeros((1132, 1982, 3), np.uint8)
+        landscape = portal_fixture()
         entry = machine.next_action(landscape)
         self.assertIsNotNone(entry)
         assert entry is not None
         self.assertEqual(entry.name, "enter_community")
-        self.assertEqual(entry.point, cm.WEB_COMMUNITY_ENTRY)
+        self.assertEqual(entry.frame_size, (1920, 1080))
+        self.assertTrue(1620 <= entry.point[0] <= 1732 and 193 <= entry.point[1] <= 215)
         self.assertEqual(machine.state, cm.CommunityState.ENTERING)
 
         frame = fixture("feed_home_shifted_live_20261126")
@@ -301,7 +314,7 @@ class CommunityStateMachineTests(unittest.TestCase):
 
         # ② 退场中途（还在竖屏、尚未关社区）收到横屏帧：不出手也不抛结论，
         #    等把退场链走完、真的关掉社区才收工（见下一条端到端用例）。
-        landscape = np.zeros((1132, 1982, 3), np.uint8)
+        landscape = np.zeros((1080, 1920, 3), np.uint8)
         self.assertIsNone(machine.next_action(landscape))
         self.assertEqual(cm.RedeemUnavailable.stop_label, "未提交兑换")
 
@@ -340,7 +353,7 @@ class CommunityStateMachineTests(unittest.TestCase):
         runner._require_transition_contract(third)
 
         # ④ 横屏确认后才结束，不从按钮状态推断积分。
-        landscape = np.zeros((1132, 1982, 3), np.uint8)
+        landscape = portal_fixture()
         with self.assertRaises(cm.RedeemUnavailable) as stopped:
             machine.next_action(landscape)
         self.assertEqual(stopped.exception.stop_label, "未提交兑换")
@@ -379,7 +392,7 @@ class CommunityStateMachineTests(unittest.TestCase):
             "干等到状态超时（19:58 实跑就是这么卡满 150 秒的）",
         )
         # 横屏那一帧才收工（点完立刻收工会让人还在竖屏时取图）。
-        landscape = np.zeros((1132, 1982, 3), np.uint8)
+        landscape = portal_fixture()
         self.assertIsNone(machine.next_action(landscape))
         self.assertIs(machine.state, cm.CommunityState.DONE)
         self.assertEqual(machine.completed_cycles, 1)
@@ -1608,11 +1621,11 @@ class CommunityEntryAndCloseTests(unittest.TestCase):
     """进社区 / 出社区这两下的**时序**：两下都必须等画面真的转过去。
 
     这两下是整条路线里唯一会改变屏幕方向的动作 —— 方向一变，取图与点击的坐标系
-    整个换掉（横屏 1982x1132 vs 竖屏 1080x1920）。所以「什么时候算这一下做完了」
+    整个换掉（横屏 1920×1080 与竖屏 1080×1920）。所以「什么时候算这一下做完了」
     必须以**画面转过去**为准，不能以「点过了」为准。
     """
 
-    LANDSCAPE = np.zeros((1132, 1982, 3), np.uint8)
+    LANDSCAPE = portal_fixture()
     PORTRAIT = np.zeros((1920, 1080, 3), np.uint8)
 
     @classmethod
@@ -1620,14 +1633,15 @@ class CommunityEntryAndCloseTests(unittest.TestCase):
         cls.templates, cls.glyphs = cm.build_screen_reader(TEMPLATES)
 
     def machine(self, **kwargs) -> cm.CommunityStateMachine:
-        return cm.CommunityStateMachine(self.templates, self.glyphs, **kwargs)
+        return cm.CommunityStateMachine(self.templates, self.glyphs, web_entry_template=portal_template(), **kwargs)
 
     def test_entry_click_repeats_until_the_screen_turns(self):
         """点了入口却还是横屏 ⇒ 那一下没点中，再点一次（上限由主循环给）。"""
         machine = self.machine()
         first = machine.next_action(self.LANDSCAPE)
         self.assertEqual(first.name, "enter_community")
-        self.assertEqual(first.point, cm.WEB_COMMUNITY_ENTRY)
+        self.assertEqual(first.frame_size, (1920, 1080))
+        self.assertTrue(1620 <= first.point[0] <= 1732 and 193 <= first.point[1] <= 215)
         self.assertEqual(machine.state, cm.CommunityState.ENTERING)
         again = machine.next_action(self.LANDSCAPE)
         self.assertEqual(again.name, "enter_community")
@@ -1964,7 +1978,7 @@ class DualChannelTests(unittest.TestCase):
 
         def capture() -> np.ndarray:
             calls.append("landscape-capture")
-            return np.full((1132, 1982, 3), 3, np.uint8)
+            return np.full((1080, 1920, 3), 3, np.uint8)
 
         def click(point) -> None:
             calls.append(f"landscape-click{point}")
@@ -2021,7 +2035,7 @@ class DualChannelTests(unittest.TestCase):
         switch = cm.attach_dual_channel(runtime, portrait)
         switch.expect("portrait")
         frame = runtime.capture()
-        self.assertEqual(tuple(frame.shape[:2]), (1132, 1982))
+        self.assertEqual(tuple(frame.shape[:2]), (1080, 1920))
         self.assertEqual(switch.state, cm.ChannelSwitch.LANDSCAPE)
         self.assertTrue(any("退回横屏" in line for line in lines), lines)
 
@@ -2040,7 +2054,7 @@ class DualChannelTests(unittest.TestCase):
         frame = runtime.capture()  # 旧代码在这里就炸了
         self.assertEqual(
             tuple(frame.shape[:2]),
-            (1132, 1982),
+            (1080, 1920),
             "窗口还在横屏时该退回横屏取图，而不是把异常抛给主循环",
         )
         self.assertEqual(switch.state, cm.ChannelSwitch.LANDSCAPE)
@@ -2132,7 +2146,7 @@ class CommunityRunnerTests(unittest.TestCase):
 
     def make_runner(self, *, dry_run: bool = False, portrait=None):
         runtime = Runtime(
-            capture=lambda: np.zeros((1132, 1982, 3), np.uint8),
+            capture=lambda: np.zeros((1080, 1920, 3), np.uint8),
             click=lambda point: None,
             dry_run=dry_run,
             emit=lambda _: None,
@@ -2348,7 +2362,7 @@ class CommunityRunnerTests(unittest.TestCase):
         """进出社区动作同步方向预期，包含兑换中心关闭后的横屏切换。"""
         runner = self.make_runner(dry_run=True)
         runner._switch = cm.ChannelSwitch(_FakePortrait())
-        runner._after_action_click(cm.CommunityAction("enter_community", (1, 1)))
+        runner._after_action_click(cm.CommunityAction("enter_community", (1, 1), frame_size=(1920, 1080)))
         self.assertEqual(runner._switch.state, cm.ChannelSwitch.PENDING_PORTRAIT)
         runner._after_action_click(cm.CommunityAction("close_community", (1, 1)))
         self.assertEqual(runner._switch.state, cm.ChannelSwitch.PENDING_LANDSCAPE)
@@ -2488,11 +2502,14 @@ class CommunityRunnerTests(unittest.TestCase):
         clicks: list = []
         swipes: list = []
         runtime = Runtime(
-            capture=lambda: np.zeros((1132, 1982, 3), np.uint8),
+            capture=lambda: PortraitCapture(fixture("feed_list_live_20261006")),
             click=clicks.append,
             emit=lambda _: None,
         )
-        runtime._swipe = lambda start, end, ms: swipes.append((start, end, ms))
+        runtime.bind_portrait_input(PortraitInput(
+            lambda: True, clicks.append, lambda start, end, ms: swipes.append((start, end, ms))
+        ))
+        runtime.capture()
         machine = cm.CommunityStateMachine(self.templates, self.glyphs)
         runner = cm.CommunityRunner(machine, runtime, sleep=lambda _: None)
         machine.active_task = "browse"
@@ -2526,10 +2543,12 @@ class CommunityRunnerTests(unittest.TestCase):
         """没有 ``swipe_end`` 的动作照旧是点击 —— 换发只对滑动那几步生效。"""
         clicks: list = []
         runtime = Runtime(
-            capture=lambda: np.zeros((1132, 1982, 3), np.uint8),
+            capture=lambda: PortraitCapture(fixture("feed_list_live_20261006")),
             click=clicks.append,
             emit=lambda _: None,
         )
+        runtime.bind_portrait_input(PortraitInput(lambda: True, clicks.append, lambda *_: None))
+        runtime.capture()
         runner = cm.CommunityRunner(
             cm.CommunityStateMachine(self.templates, self.glyphs),
             runtime,
@@ -2543,11 +2562,11 @@ class CommunityRunnerTests(unittest.TestCase):
         clock = _Clock()
         left = [2]
 
-        def capture() -> np.ndarray:
+        def capture() -> PortraitCapture:
             if left[0] > 0:
                 left[0] -= 1
                 raise OrientationError("画幅还没跟上（假的）")
-            return np.full((1920, 1080, 3), 9, np.uint8)
+            return PortraitCapture(np.full((1920, 1080, 3), 9, np.uint8))
 
         runtime = Runtime(
             capture=capture,
@@ -2555,6 +2574,7 @@ class CommunityRunnerTests(unittest.TestCase):
             emit=lambda _: None,
             monotonic=clock.now,
         )
+        runtime.bind_portrait_input(PortraitInput(lambda: True, lambda _: None, lambda *_: None))
         runner = cm.CommunityRunner(
             cm.CommunityStateMachine(self.templates, self.glyphs),
             runtime,
@@ -2694,7 +2714,7 @@ class CommunityEndpointMustBeHomeTests(unittest.TestCase):
             return None
 
         runtime = Runtime(
-            capture=lambda: np.zeros((1132, 1982, 3), np.uint8),
+            capture=lambda: np.zeros((1080, 1920, 3), np.uint8),
             click=lambda point: None,
             emit=lambda text: None,
         )

@@ -827,6 +827,9 @@ def _template_search(
     """Prepare the same scaled ROI and template for both observation APIs."""
     scale_x = scale_y = float(template_scale)
     if reference_size is not None:
+        if (reference_size in (frame_geometry.RENDER_SIZE, frame_geometry.PORTRAIT_SIZE)
+                and screen.shape[:2] != reference_size[::-1]):
+            return None
         canvas_x = screen.shape[1] / reference_size[0]
         canvas_y = screen.shape[0] / reference_size[1]
         if abs(canvas_x - canvas_y) > 0.02:
@@ -854,10 +857,7 @@ def _template_search(
     search = screen
     if region is not None:
         offset_x, offset_y, width, height = region
-        if reference_size == frame_geometry.REFERENCE_SIZE:
-            search = frame_geometry.crop_at_legacy_region(screen, region)
-        else:
-            search = screen[offset_y : offset_y + height, offset_x : offset_x + width]
+        search = screen[offset_y : offset_y + height, offset_x : offset_x + width]
 
     height, width = template.shape[:2]
     if search.shape[0] < height or search.shape[1] < width:
@@ -973,7 +973,8 @@ def _strict_scan_response(
         return None, "invalid_image"
     if reference_size is not None:
         sx, sy = screen.shape[1] / reference_size[0], screen.shape[0] / reference_size[1]
-        if abs(sx - sy) > 0.02:
+        if ((reference_size in (frame_geometry.RENDER_SIZE, frame_geometry.PORTRAIT_SIZE)
+             and screen.shape[:2] != reference_size[::-1]) or abs(sx - sy) > 0.02):
             return None, "viewport_mismatch"
     try:
         prepared = _template_search(screen, template, region, reference_size, template_scale)
@@ -1097,7 +1098,6 @@ def scan_repeated_templates(
     max_matches: int = 128,
     mode: str = MATCH_MODE_RAW,
     template_scale: float = 1.0,
-    prefer_content_view: bool = False,
 ) -> RepeatedScan:
     """Strict multi-target equivalent of the existing square suppression scan.
 
@@ -1134,20 +1134,8 @@ def scan_repeated_templates(
 
     if not math.isfinite(threshold) or not 0 <= threshold <= 1 or min_gap < 1 or max_matches < 1:
         raise ValueError("Invalid repeated-template scan contract")
-    search_frame, search_box, search_size = screen, region, reference_size
-    legacy_dy = 0
-    if prefer_content_view and region is not None and reference_size == frame_geometry.REFERENCE_SIZE:
-        content_box = frame_geometry.clip_legacy_region_to_render(region)
-        if content_box is not None and content_box[2:] == region[2:]:
-            try:
-                search_frame = frame_geometry.render_view(screen)
-            except ValueError:
-                pass
-            else:
-                search_box, search_size = content_box, frame_geometry.RENDER_SIZE
-                legacy_dy = region[1] - content_box[1]
     prepared, rejection = _strict_scan_response(
-        search_frame, template, search_box, search_size, template_scale, mode,
+        screen, template, region, reference_size, template_scale, mode,
     )
     if prepared is None:
         return finish(RepeatedScan(rejection=rejection))
@@ -1167,7 +1155,7 @@ def scan_repeated_templates(
                 overflow=(len(found) + 1, float(score)),
             )
         found.append(Match(
-            (offset_x + column + width // 2, offset_y + row + height // 2 + legacy_dy),
+            (offset_x + column + width // 2, offset_y + row + height // 2),
             float(score), float(template_scale),
         ))
         work[max(0, row - gap):row + gap, max(0, column - gap):column + gap] = -1.0
@@ -1185,7 +1173,6 @@ def scan_repeated_with_fallback(
     max_matches: int = 128,
     mode: str = MATCH_MODE_RAW,
     text: bool = False,
-    prefer_content_view: bool = False,
 ) -> RepeatedScan:
     """逐行（一屏多实例）读取的唯一公共入口，与单点 ``locate_with_fallback`` 同一套闸。
 
@@ -1209,7 +1196,6 @@ def scan_repeated_with_fallback(
     first = scan_repeated_templates(
         screen, template, threshold, region=region, reference_size=reference_size,
         min_gap=min_gap, max_matches=max_matches, mode=mode,
-        prefer_content_view=prefer_content_view,
     )
     scales = text_fallback_scales()
     if (
@@ -1236,7 +1222,7 @@ def scan_repeated_with_fallback(
             attempt = scan_repeated_templates(
                 screen, template, threshold, region=region, reference_size=reference_size,
                 min_gap=min_gap, max_matches=max_matches, mode=attempt_mode,
-                template_scale=scale, prefer_content_view=prefer_content_view,
+                template_scale=scale,
             )
             if attempt.rejection == "candidate_budget":
                 return attempt

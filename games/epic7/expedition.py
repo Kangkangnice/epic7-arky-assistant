@@ -13,7 +13,7 @@ from auto_game_unified.core.battle_supervisor import (
     AutoBattleState,
     BattleConfig,
     BattleObservation,
-    valid_game_frame_content,
+    valid_game_frame,
 )
 from auto_game_unified.core.matcher import (
     Match, find_template, load_template, locate_with_fallback,
@@ -24,8 +24,8 @@ from auto_game_unified.core.supervisor import meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
     visible_auto_glyph,
     BattleControls,
-    battle_scene_visible_content,
-    observe_battle_controls_content,
+    battle_scene_visible,
+    observe_battle_controls,
 )
 from auto_game_unified.games.epic7.pre_battle import (
     PreBattleMode,
@@ -312,7 +312,7 @@ class ExpeditionStateMachine:
         return observe_pre_battle(self.templates.quick_battle, screen, normal_start=normal_start)
 
     def _battle_visible(self, screen: np.ndarray) -> bool:
-        return battle_scene_visible_content(screen)
+        return battle_scene_visible(screen)
 
     def original_closeout_page(self, screen: np.ndarray) -> str | None:
         # After an observed cycle, HOME is the expected terminal. Empty posters
@@ -687,7 +687,6 @@ class ExpeditionStateMachine:
             source_state=self.state,
             target_states=target_states,
             starts_battle=starts_battle,
-            content_pixels=True,
         )
 
     def commit(self, action: ExpeditionAction, target: ExpeditionState) -> None:
@@ -752,7 +751,7 @@ class ExpeditionStateMachine:
         screen: np.ndarray,
         previous_screen: np.ndarray | None,
     ) -> BattleObservation:
-        controls = observe_battle_controls_content(screen)
+        controls = observe_battle_controls(screen)
         battle_start = self._locate(screen, "battle_start")
         pre_battle = self._observe_pre_battle(screen, battle_start)
         auto = self._locate(screen, "auto_off")
@@ -766,7 +765,7 @@ class ExpeditionStateMachine:
         }[resolved]
         auto_evidence = f"布局={controls.value} 自动关图标={auto_score}"
         result = self._locate(screen, "result_confirm")
-        valid = valid_game_frame_content(screen)
+        valid = valid_game_frame(screen)
         progressing = valid and meaningful_change_content(previous_screen, screen)
         return BattleObservation(
             pre_battle_visible=pre_battle.mode is not PreBattleMode.UNKNOWN,
@@ -774,7 +773,6 @@ class ExpeditionStateMachine:
             result_visible=result is not None,
             frame_valid=valid,
             auto_state=auto_state,
-            content_pixels=True,
             auto_point=(
                 self._capture_point(auto.center)
                 if auto is not None and auto_state is AutoBattleState.MANUAL

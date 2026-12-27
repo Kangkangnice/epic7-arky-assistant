@@ -703,27 +703,29 @@ def test_repeated_scan_retains_candidate_budget_evidence(monkeypatch):
     assert abs(details["overflow_score"] - 0.91) < 1e-5
 
 
-def test_reference_roi_preserves_pixels_scores_and_coordinates(monkeypatch):
+def test_original_roi_preserves_pixels_scores_and_coordinates():
     from auto_game_unified.core import frame_geometry
 
     rng = np.random.default_rng(171)
-    width, height = frame_geometry.REFERENCE_SIZE
+    width, height = frame_geometry.RENDER_SIZE
     screen = rng.integers(0, 256, (height, width, 3), dtype=np.uint8)
-    template = screen[73:103, 1860:1893].copy()
-    regions = ((1800, 52, 120, 100), (1800, 14, 160, 138), (1860, 65, 40, 50))
-    actual = [
-        find_best_template(screen, template, box, (width, height), mode=mode)
-        for box in regions for mode in (matcher.MATCH_MODE_RAW, matcher.MATCH_MODE_WHITE_MASK)
-    ]
-
-    def legacy(frame, box):
+    template = screen[21:51, 1860:1893].copy()
+    regions = ((1800, 0, 120, 100), (1800, 0, 120, 86), (1860, 13, 40, 50))
+    for box in regions:
         x, y, w, h = box
-        return frame[y:y + h, x:x + w]
+        crop = screen[y:y+h, x:x+w]
+        for mode in (matcher.MATCH_MODE_RAW, matcher.MATCH_MODE_WHITE_MASK):
+            actual = find_best_template(screen, template, box, (width, height), mode=mode)
+            local = find_best_template(crop, template, (0, 0, w, h), (w, h), mode=mode)
+            assert actual is not None and local is not None
+            assert actual.center == (local.center[0]+x, local.center[1]+y)
+            assert actual.score == local.score and actual.scale == local.scale
+    assert find_best_template(screen, template, regions[0], (width, height)).center == (1876, 36)
 
-    monkeypatch.setattr(frame_geometry, "crop_at_legacy_region", legacy)
-    before = [
-        find_best_template(screen, template, box, (width, height), mode=mode)
-        for box in regions for mode in (matcher.MATCH_MODE_RAW, matcher.MATCH_MODE_WHITE_MASK)
-    ]
-    assert actual == before
-    assert actual[0].center == (1876, 88) and actual[0].score > 0.99
+
+def test_original_matcher_rejects_rescaled_viewport():
+    screen = np.zeros((540, 960, 3), np.uint8)
+    template = np.arange(27, dtype=np.uint8).reshape(3, 3, 3)
+    assert find_best_template(screen, template, (0, 0, 100, 100), (1920, 1080)) is None
+    scan = matcher.scan_unique_template(screen, template, 0.8, (0, 0, 100, 100), (1920, 1080))
+    assert scan.rejection == "viewport_mismatch"

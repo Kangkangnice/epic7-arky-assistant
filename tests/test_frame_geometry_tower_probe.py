@@ -66,7 +66,7 @@ def test_wrong_original_size_is_rejected():
     report = inspect_native_tower_battle(frame, backend="pc")
     assert report["status"] == "invalid_original_frame"
     assert not report["retirement_ready"]
-    assert "legacy" not in report
+    assert "dispatch" not in report or report["dispatch"] == "forbidden"
 
 
 def test_cli_archived_raw_png_reports_native_only_and_refuses_live(tmp_path, capsys):
@@ -74,7 +74,7 @@ def test_cli_archived_raw_png_reports_native_only_and_refuses_live(tmp_path, cap
     Image.fromarray(load(DARK)).save(path)
     assert main(["--fixture", str(path), "--native-tower-battle", "--fixture-backend", "emulator"]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert "legacy" not in report
+    assert "dispatch" not in report or report["dispatch"] == "forbidden"
     assert report["input_domain"] == "content_fixture"
     assert report["native"]["evidence"] == "manual_hud"
     with pytest.raises(SystemExit, match="2"):

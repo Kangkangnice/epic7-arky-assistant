@@ -2355,12 +2355,11 @@ class Epic7GlobalPopupGuard:
             input_point = match.center
             if not frame_geometry.is_content_point(input_point):
                 raise SceneEvidenceUnconfirmed("弹窗关闭点落在原图之外，未发出输入")
-            input_options: dict[str, bool] = {"content_pixels": True}
             handled = True
             if popup == "equipment_bag_full":
                 # 点掉这一层就**立刻收工**：背包满了，点掉也做不出下一件。
                 # 只点一次、不进点击预算循环 —— 再点也不会有新结果。
-                runtime.click(input_point, action, **input_options)
+                runtime.click(input_point, action)
                 runtime.note_blocking_popup("装备背包已满")
                 runtime.log(
                     "模式=全局弹窗 弹出=装备背包已满 动作=关掉弹窗后按资源耗尽收工"
@@ -2412,7 +2411,7 @@ class Epic7GlobalPopupGuard:
                     )
                 ):
                     freeze_before_retry(runtime, f"弹窗处理 {popup}")
-                    runtime.click(input_point, action, **input_options)
+                    runtime.click(input_point, action)
                     if action == "claim-weekly-rank-select":
                         rank_claim_at = self.now()
                         runtime.weekly_rank_claim_at = rank_claim_at

@@ -7,7 +7,7 @@ rules remain unchanged. This probe is exploratory, not release approval.
 from pathlib import Path
 import json
 
-from auto_game_unified.core import matcher
+from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.games.epic7 import global_popups as gp
 from auto_game_unified.games.epic7.shared_text import find_exact_text
 
@@ -47,13 +47,16 @@ def main() -> int:
     templates = {
         path: matcher.load_template(str(TEMPLATES / path)) for path in template_paths
     }
+    incomplete = False
     for truth, name in [(c[0], c[1]) for c in CASES] + [("other", n) for n in NEGATIVES]:
         screen = matcher.load_template(str(FIXTURES / name))
-        # These are landscape game fixtures; crop only recorded outer window
-        # margin if present, never alter the game canvas to improve a score.
-        width, height = gp._REFERENCE_SIZE
-        if screen.shape[0] >= height and screen.shape[1] >= width:
-            screen = screen[:height, :width]
+        try:
+            frame_geometry.require_render_frame(screen)
+        except ValueError:
+            incomplete = True
+            print(json.dumps({"fixture": name, "truth": truth,
+                              "rejection": "invalid_original_frame"}, ensure_ascii=True))
+            continue
         for key, _, title_region, title_text, close_region in CASES:
             title = find_exact_text(screen, title_region, title_text, gp._REFERENCE_SIZE)
             close = find_exact_text(screen, close_region, "点击关闭", gp._REFERENCE_SIZE)
@@ -74,7 +77,7 @@ def main() -> int:
                 "title_ocr": _match_dict(title), "close_ocr": _match_dict(close),
                 "best_shared_close": hits[:3],
             }, ensure_ascii=True))
-    return 0
+    return 2 if incomplete else 0
 
 
 if __name__ == "__main__":

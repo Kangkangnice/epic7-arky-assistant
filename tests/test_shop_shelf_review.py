@@ -212,7 +212,6 @@ def test_review_refuses_nonisolated_runtime_before_any_capture(backend, fault, d
     if fault == "external_runtime":
         runner.runtime = Runtime(
             external, external, swipe=external, back=external,
-            raw_landscape_capture=True, landscape_input_is_content=True,
         )
     elif fault == "capture_guard":
         runner.runtime.set_capture_guard(external)

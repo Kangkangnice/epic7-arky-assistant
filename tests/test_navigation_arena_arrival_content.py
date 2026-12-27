@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
@@ -27,7 +26,7 @@ CASES = (
 
 
 def _forbidden(*_args, **_kwargs):
-    pytest.fail("read-only arena landing must not capture, click or pad the frame")
+    pytest.fail("read-only arena landing must not capture, click or issue other input")
 
 
 @pytest.fixture(params=["pc", "emulator"])
@@ -40,37 +39,29 @@ def navigator(request):
 
 
 @pytest.mark.parametrize(("name", "label"), CASES)
-def test_arena_arrival_from_archived_frame(navigator, name, label, monkeypatch):
+def test_arena_arrival_from_original_frame(navigator, name, label):
     n, profile = navigator
-    legacy = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
-    raw = frame_geometry.render_view(legacy).copy()
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
-    before = n.observe(legacy)
-    after = n._observe_page(legacy, content_render=raw)
-    assert after == before
+    raw = read_rgb_fixture(FIXTURES / name)
+    frame_geometry.require_render_frame(raw)
+    actual = n.observe(raw)
     if profile == "emulator" and name.endswith("npc_ranked_list_pc_live_20261203.png"):
-        label = "unknown"  # Existing emulator profile does not confirm this PC list.
-    assert after.name == label
-
+        label = "unknown"
+    assert actual.name == label
     threshold = n._arena_thresholds["list_ready"]
-    reference = n._locate(legacy, "arena_ready", threshold)
-    candidate = n._locate(raw, "arena_ready", threshold, content_render=raw)
-    assert candidate == reference
+    candidate = n._locate(raw, "arena_ready", threshold)
     if label == "arena_ready":
-        assert candidate is not None and frame_geometry.to_render_point(candidate.center) is not None
+        assert candidate is not None and frame_geometry.is_content_point(candidate.center)
     else:
         assert candidate is None
 
 
-def test_arena_arrival_does_not_read_padded_pixels_even_at_bottom_edge(navigator, monkeypatch):
+def test_arena_arrival_reads_only_original_bottom_edge(navigator):
     n, _ = navigator
-    legacy = read_rgb_fixture(FIXTURES / CASES[0][0], crop_to_reference=False)
-    render = frame_geometry.render_view(legacy).copy()
-    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", _forbidden)
+    raw = read_rgb_fixture(FIXTURES / "epic7_arena/npc_list.png")
+    frame_geometry.require_render_frame(raw)
     threshold = n._arena_thresholds["list_ready"]
-    assert n._locate(legacy * 0, "arena_ready", threshold, content_render=render) is not None
-    region = frame_geometry.ContentSearchRegion.from_legacy(n._REGIONS["arena_ready"])
-    x, y, w, h = region.rect
+    assert n._locate(raw, "arena_ready", threshold) is not None
+    x, y, w, h = n._REGIONS["arena_ready"]
     assert (x, y, w, h) == (700, 848, 520, 232)
-    render[y:y + h, x:x + w] = 0
-    assert n._locate(legacy, "arena_ready", threshold, content_render=render) is None
+    raw[y:y + h, x:x + w] = 0
+    assert n._locate(raw, "arena_ready", threshold) is None

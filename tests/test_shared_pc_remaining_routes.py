@@ -17,10 +17,8 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
-from auto_game_unified.core import frame_geometry, matcher
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core import matcher
 from auto_game_unified.games.epic7.modes import get_mode
 
 
@@ -28,12 +26,12 @@ FIXTURES = main.ROOT / "tests" / "fixtures"
 TEMPLATES = (main.ROOT / "games" / "epic7" / "templates").resolve()
 BACKENDS = ("emulator", "pc")
 
-SCREEN = (0, 0, 1982, 1132)
-LOBBY_MENU = (1785, 45, 2005, 175)
-TAVERN = (1580, 850, 1830, 1070)
-QUICK_MENU_BUTTON = (1780, 35, 1930, 165)
-SIDE_STORY_ENTRY = (1700, 350, 1900, 520)
-HERO_MENU_ENTRY = (1720, 180, 1900, 350)
+SCREEN = (0, 0, 1919, 1079)
+LOBBY_MENU = (1785, 0, 1919, 123)
+TAVERN = (1580, 798, 1830, 1018)
+QUICK_MENU_BUTTON = (1780, 0, 1919, 113)
+SIDE_STORY_ENTRY = (1700, 298, 1900, 468)
+HERO_MENU_ENTRY = (1720, 128, 1900, 298)
 
 
 class EndOfRecordedFrames(BaseException):
@@ -123,12 +121,13 @@ def _run_replay(
     *,
     backend: str,
     max_cycles=1,
-    original: bool | None = False,
 ):
     # Decode all fixtures before installing the imread spy.  Only production
     # template reads belong in the evidence ledger.
     for stage in stages:
-        assert stage.frame.ndim == 3 and stage.frame.shape[2] == 3
+        assert stage.frame.shape == (1080, 1920, 3) and stage.frame.dtype == np.uint8, (
+            f"{route}: {stage.name} 缺少真实横屏原图，不能进入业务回放"
+        )
 
     logs: list[str] = []
     observed: list[tuple[str, str]] = []
@@ -205,57 +204,24 @@ def _run_replay(
             duration_ms=duration_ms,
         )
 
-    if original is not False:
-        window = Mock()
-        def capture_game():
-            frame = capture()
-            return frame if frame.shape == (1080, 1920, 3) else frame_geometry.render_view(frame)
+    window = Mock()
+    window.capture_content.side_effect = capture
+    window.click_content.side_effect = click
+    window.swipe_content.side_effect = swipe
+    window.back.side_effect = back
+    monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
+    monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: lambda: False)
+    real_runtime = main._build_runtime
 
-        window.capture_content.side_effect = capture_game
-        window.capture.side_effect = AssertionError("original route requested legacy backend capture")
-        window.click.side_effect = AssertionError("original route requested legacy backend input")
-
-        def reference(point):
-            projected = frame_geometry.to_legacy_point(point)
-            assert projected is not None
-            return projected
-
-        window.click_content.side_effect = lambda point: click(reference(point))
-        window.swipe_content.side_effect = lambda a, b, ms: swipe(reference(a), reference(b), ms)
-        window.back.side_effect = back
-        monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
-        monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
-        monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: lambda: False)
-        real_runtime = main._build_runtime
-
-        def build_runtime(*args, **kwargs):
-            if original is True:
-                assert kwargs.get("raw_landscape_capture") is True
-            runtime = real_runtime(*args, **kwargs)
-            monkeypatch.setattr(runtime, "_emit", logs.append)
-            monkeypatch.setattr(runtime, "_monotonic", lambda: ticks / 4)
-            monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
-            return runtime
-
-        monkeypatch.setattr(main, "_build_runtime", build_runtime)
-
-        def forbid_canvas(*_args):
-            pytest.fail("original route allocated the old canvas")
-
-        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
-    else:
-        runtime = Runtime(
-            capture=capture,
-            click=click,
-            back=back,
-            swipe=swipe,
-            emit=logs.append,
-            monotonic=lambda: ticks / 4,
-            diagnostic_dir=tmp_path,
-        )
+    def build_runtime(*args, **kwargs):
+        runtime = real_runtime(*args, **kwargs)
+        monkeypatch.setattr(runtime, "_emit", logs.append)
+        monkeypatch.setattr(runtime, "_monotonic", lambda: ticks / 4)
         monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
+        return runtime
 
-        monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
+    monkeypatch.setattr(main, "_build_runtime", build_runtime)
 
     register_source = matcher.register_template_source
 
@@ -294,7 +260,6 @@ def _run_replay(
         window_backend=backend,
         # 回放不花真实时间等待：虚拟时钟由帧数推进，sleep 不参与任何判断。
         sleep=virtual_sleep,
-        **({} if original is None else {'raw_landscape_capture': original}),
     )
     assert navigator_sleeps, f"{route}: 这次回放根本没建导航器，护栏等于没跑"
     assert all(entry is virtual_sleep for entry in navigator_sleeps), (
@@ -323,7 +288,7 @@ def test_story_default_resume_completion_receipt(monkeypatch, tmp_path, backend)
         Stage(
             "story_complete",
             _frame("epic7_story", "complete"),
-            (_click("complete", (600, 700, 1400, 850)),),
+            (_click("complete", (600, 648, 1400, 798)),),
         ),
     ) + _closeout(Stage("story_next_stage", _frame("epic7_story", "next_stage")))
 
@@ -354,47 +319,47 @@ def test_knights_donation_default_support_and_weekly_receipts(
         Stage(
             "quick_menu",
             _frame("epic7_navigation", "quick_menu_over_lobby"),
-            (_click("进入骑士团", (1540, 540, 1690, 690)),),
+            (_click("进入骑士团", (1540, 488, 1690, 638)),),
         ),
         Stage(
             "guild_home",
             _frame("epic7_knights_donation", "guild_home_with_dot"),
-            (_click("open-activity", (40, 450, 250, 650)),),
+            (_click("open-activity", (40, 398, 250, 598)),),
         ),
         Stage(
             "support_page",
             _frame("epic7_knights_donation", "support_page"),
-            (_click("request-support", (1450, 120, 1800, 260)),),
+            (_click("request-support", (1450, 68, 1800, 208)),),
         ),
         Stage(
             "request_popup",
             _frame("epic7_knights_donation", "request_popup"),
-            (_click("select-flower", (1450, 500, 1750, 750)),),
+            (_click("select-flower", (1450, 448, 1750, 698)),),
         ),
         Stage(
             "request_popup_selected",
             _frame("epic7_knights_donation", "request_popup_selected"),
-            (_click("confirm-request", (1400, 850, 1650, 1030)),),
+            (_click("confirm-request", (1400, 798, 1650, 978)),),
         ),
         Stage(
             "request_receipt",
             _frame("epic7_knights_donation", "support_page_two_buttons"),
-            (_click("support-one", (1550, 730, 1800, 800)),),
+            (_click("support-one", (1550, 678, 1800, 748)),),
         ),
         Stage(
             "support_confirm_again",
             _frame("epic7_knights_donation", "support_confirm"),
-            (_click("confirm-support", (850, 680, 1250, 900)),),
+            (_click("confirm-support", (850, 628, 1250, 848)),),
         ),
         Stage(
             "reward_popup",
             _frame("epic7_knights_donation", "reward_popup"),
-            (_click("dismiss-reward", (750, 350, 1150, 500)),),
+            (_click("dismiss-reward", (750, 298, 1150, 448)),),
         ),
         Stage(
             "weekly_claimable",
             _frame("epic7_knights_donation", "weekly_tasks_claimable"),
-            (_click("claim-milestone", (900, 230, 1300, 400)),),
+            (_click("claim-milestone", (900, 178, 1300, 348)),),
         ),
         Stage(
             "weekly_claimed",
@@ -410,7 +375,7 @@ def test_knights_donation_default_support_and_weekly_receipts(
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "knights_donation", stages, backend=backend, original=None
+        monkeypatch, tmp_path, "knights_donation", stages, backend=backend
     )
     assert result.completed_cycles == 1
     assert result.resource_exhausted is False
@@ -425,9 +390,8 @@ def test_knights_donation_default_support_and_weekly_receipts(
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("original", (False, True), ids=("legacy", "original"))
 def test_moonlight_theater_default_no_ticket_cancel_and_closeout(
-    monkeypatch, tmp_path, backend, original
+    monkeypatch, tmp_path, backend
 ):
     stages = (
         Stage(
@@ -438,27 +402,27 @@ def test_moonlight_theater_default_no_ticket_cancel_and_closeout(
         Stage(
             "theater_entry",
             _frame("epic7_moonlight_theater", "entry_side_story"),
-            (_click("open-theater", (1500, 350, 1850, 650)),),
+            (_click("open-theater", (1500, 298, 1850, 598)),),
         ),
         Stage(
             "theater_list_sweep",
             _frame("epic7_moonlight_theater", "list_no_free"),
-            (_click("prev-theater", (400, 430, 650, 680)),),
+            (_click("prev-theater", (400, 378, 650, 628)),),
         ),
         Stage(
             "theater_list_enter",
             _frame("epic7_moonlight_theater", "list_no_free"),
-            (_click("enter-theater", (1350, 850, 1800, 1050)),),
+            (_click("enter-theater", (1350, 798, 1800, 998)),),
         ),
         Stage(
             "purchase_popup",
             _frame("epic7_moonlight_theater", "purchase"),
-            (_click("cancel-purchase", (500, 700, 900, 950)),),
+            (_click("cancel-purchase", (500, 648, 900, 898)),),
         ),
         Stage(
             "theater_list_next",
             _frame("epic7_moonlight_theater", "list_no_free"),
-            (_click("next-theater", (1300, 450, 1600, 650)),),
+            (_click("next-theater", (1300, 398, 1600, 598)),),
         ),
     ) + _closeout(
         Stage(
@@ -469,7 +433,7 @@ def test_moonlight_theater_default_no_ticket_cancel_and_closeout(
 
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "moonlight_theater", stages,
-        backend=backend, original=original, max_cycles=None,
+        backend=backend, max_cycles=None,
     )
     assert result.completed_cycles == 0
     assert result.resource_exhausted is True
@@ -482,9 +446,8 @@ def test_moonlight_theater_default_no_ticket_cancel_and_closeout(
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("original", (False,), ids=("legacy",))
 def test_moonlight_theater_default_free_ticket_watch_and_reward_receipt(
-    monkeypatch, tmp_path, backend, original
+    monkeypatch, tmp_path, backend
 ):
     """月光剧场有票时：进剧场 → 观看 → 剧情 → CLEAR → 领奖 → 关弹窗 → 离开 → 回大厅。
 
@@ -500,47 +463,47 @@ def test_moonlight_theater_default_free_ticket_watch_and_reward_receipt(
         Stage(
             "theater_entry",
             _frame("epic7_moonlight_theater", "entry_side_story"),
-            (_click("open-theater", (1500, 350, 1850, 650)),),
+            (_click("open-theater", (1500, 298, 1850, 598)),),
         ),
         Stage(
             "theater_list_free",
             _frame("epic7_moonlight_theater", "list_free"),
-            (_click("prev-theater", (400, 430, 650, 680)),),
+            (_click("prev-theater", (400, 378, 650, 628)),),
         ),
         Stage(
             "theater_list_free_leftmost",
             _frame("epic7_moonlight_theater", "list_free"),
-            (_click("enter-theater", (1350, 850, 1800, 1050)),),
+            (_click("enter-theater", (1350, 798, 1800, 998)),),
         ),
         Stage(
             "theater_episode_fresh",
             _frame("epic7_moonlight_theater", "episode_fresh"),
-            (_click("watch-episode", (1100, 980, 1330, 1120)),),
+            (_click("watch-episode", (1100, 928, 1330, 1068)),),
         ),
         Stage(
             "theater_story",
             _frame("epic7_moonlight_theater", "story"),
-            (_click("advance-story", (600, 900, 950, 1100)),),
+            (_click("advance-story", (600, 848, 950, 1048)),),
         ),
         Stage(
             "theater_story_b",
             _frame("epic7_moonlight_theater", "story_b"),
-            (_click("advance-story", (600, 900, 950, 1100)),),
+            (_click("advance-story", (600, 848, 950, 1048)),),
         ),
         Stage(
             "theater_clear",
             _frame("epic7_moonlight_theater", "clear"),
-            (_click("advance-clear", (600, 900, 950, 1100)),),
+            (_click("advance-clear", (600, 848, 950, 1048)),),
         ),
         Stage(
             "theater_episode_reward",
             _frame("epic7_moonlight_theater", "episode_reward"),
-            (_click("claim-reward", (1200, 880, 1420, 990)),),
+            (_click("claim-reward", (1200, 828, 1420, 938)),),
         ),
         Stage(
             "theater_reward_popup",
             _frame("epic7_moonlight_theater", "reward_popup"),
-            (_click("close-reward", (880, 790, 1060, 900)),),
+            (_click("close-reward", (880, 738, 1060, 848)),),
         ),
     ) + _closeout(
         # 关闭奖励弹窗后记入本轮观览处理进度，画面停在分集页。
@@ -552,7 +515,7 @@ def test_moonlight_theater_default_free_ticket_watch_and_reward_receipt(
 
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "moonlight_theater", stages,
-        backend=backend, original=original, max_cycles=1,
+        backend=backend, max_cycles=1,
     )
     assert result.completed_cycles == 1
     assert [action for _, action in observed] == [
@@ -622,7 +585,7 @@ def test_arena_default_result_confirmation_receipt(monkeypatch, tmp_path, backen
         Stage(
             "arena_result",
             _frame("epic7_arena", "result"),
-            (_click("confirm-result", (1550, 900, 1820, 1080)),),
+            (_click("confirm-result", (1550, 848, 1820, 1028)),),
         ),
     ) + _closeout(Stage("arena_list", _frame("epic7_arena", "list")))
 
@@ -644,42 +607,42 @@ def _world_boss_battle() -> tuple[Stage, ...]:
         Stage(
             "world_boss_team_select",
             _frame("epic7_world_boss", "team_select"),
-            (_click("build-team", (1570, 980, 1690, 1090)),),
+            (_click("build-team", (1570, 928, 1690, 1038)),),
         ),
         Stage(
             "world_boss_team_config",
             _frame("epic7_world_boss", "team_config"),
-            (_click("auto-configure", (180, 970, 320, 1090)),),
+            (_click("auto-configure", (180, 918, 320, 1038)),),
         ),
         Stage(
             "world_boss_team_configured",
             _frame("epic7_world_boss", "team_config_configured"),
-            (_click("battle-start", (1310, 970, 1440, 1100)),),
+            (_click("battle-start", (1310, 918, 1440, 1048)),),
         ),
         Stage(
             "world_boss_battle_skip",
             _frame("epic7_world_boss", "battle_live_skip"),
-            (_click("skip-battle", (1570, 45, 1690, 155)),),
+            (_click("skip-battle", (1570, 0, 1690, 103)),),
         ),
         Stage(
             "world_boss_result_open_reward",
             result,
-            (_click("open-level-reward", (1660, 970, 1800, 1100)),),
+            (_click("open-level-reward", (1660, 918, 1800, 1048)),),
         ),
         Stage(
             "world_boss_level_reward",
             reward,
-            (_click("open-all-chests", (890, 930, 1030, 1060)),),
+            (_click("open-all-chests", (890, 878, 1030, 1008)),),
         ),
         Stage(
             "world_boss_level_reward_opened",
             _frame("epic7_world_boss", "level_reward_opened_pc_live_20261205"),
-            (_click("confirm-level-reward", (890, 930, 1030, 1060)),),
+            (_click("confirm-level-reward", (890, 878, 1030, 1008)),),
         ),
         Stage(
             "world_boss_result_confirm",
             result,
-            (_click("confirm-result", (1660, 970, 1800, 1100)),),
+            (_click("confirm-result", (1660, 918, 1800, 1048)),),
         ),
     )
 
@@ -695,23 +658,23 @@ def test_world_boss_default_two_battle_receipts(monkeypatch, tmp_path, backend):
         Stage(
             "quick_menu",
             _frame("epic7_navigation", "quick_menu_over_lobby"),
-            (_click("进入骑士团", (1540, 540, 1690, 690)),),
+            (_click("进入骑士团", (1540, 488, 1690, 638)),),
         ),
         Stage(
             "knights_home",
             _frame("epic7_world_boss", "knights_home"),
-            (_click("进入世界首领战", (370, 620, 530, 770)),),
+            (_click("进入世界首领战", (370, 568, 530, 718)),),
         ),
         Stage(
             "world_boss_home_two_attempts",
             _frame("epic7_world_boss", "worldboss_home_2of2_live_20261127"),
-            (_click("open-team-select", (1710, 990, 1840, 1110)),),
+            (_click("open-team-select", (1710, 938, 1840, 1058)),),
         ),
     ) + _world_boss_battle() + (
         Stage(
             "world_boss_home_one_attempt",
             _frame("epic7_world_boss", "worldboss_home"),
-            (_click("open-team-select", (1710, 990, 1840, 1110)),),
+            (_click("open-team-select", (1710, 938, 1840, 1058)),),
         ),
     ) + _world_boss_battle() + (
         Stage(
@@ -724,7 +687,7 @@ def test_world_boss_default_two_battle_receipts(monkeypatch, tmp_path, backend):
     )
 
     result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "world_boss", stages, backend=backend, original=True
+        monkeypatch, tmp_path, "world_boss", stages, backend=backend
     )
     assert result.completed_cycles == 2
     assert result.resource_exhausted is True
@@ -743,7 +706,7 @@ def test_tower_default_conquered_terminal(monkeypatch, tmp_path, backend):
     ) + _closeout(Stage("tower_home", _frame("epic7_tower", "home")))
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "tower", stages,
-        backend=backend, max_cycles=None, original=None,
+        backend=backend, max_cycles=None,
     )
     assert result.completed_cycles == 0
     assert result.resource_exhausted is True
@@ -775,22 +738,22 @@ def test_hero_synthesis_default_verified_empty_scan(monkeypatch, tmp_path, backe
         Stage(
             "hero_list",
             _frame("epic7_hero", "list_end_of_cards"),
-            (_click("open_filter", (1450, 120, 1650, 280)),),
+            (_click("open_filter", (1450, 68, 1650, 228)),),
         ),
         Stage(
             "filter_open",
             _frame("epic7_hero", "filter_open"),
-            (_click("select_grade_sort", (1500, 250, 1700, 330)),),
+            (_click("select_grade_sort", (1500, 198, 1700, 278)),),
         ),
         Stage(
             "hero_list_after_sort",
             _frame("epic7_hero", "list_unfiltered"),
-            (_click("open_filter", (1450, 120, 1650, 280)),),
+            (_click("open_filter", (1450, 68, 1650, 228)),),
         ),
         Stage(
             "filter_grade_sort",
             _frame("epic7_hero", "filter_open_star3_grade_sort"),
-            (_click("close_filter", (1450, 120, 1650, 280)),),
+            (_click("close_filter", (1450, 68, 1650, 228)),),
         ),
     ) + _closeout(Stage("hero_list_end", _frame("epic7_hero", "list_end_of_cards")))
 
@@ -815,10 +778,10 @@ def test_hero_synthesis_default_verified_empty_scan(monkeypatch, tmp_path, backe
 @pytest.mark.parametrize("backend", ("emulator", "pc"))
 @pytest.mark.parametrize("synthesize", (False,), ids=("empty",))
 def test_hero_synthesis_original_scan_and_receipt(monkeypatch, tmp_path, backend, synthesize):
-    replay_hero_synthesis(monkeypatch, tmp_path, backend, synthesize=synthesize, raw=True)
+    replay_hero_synthesis(monkeypatch, tmp_path, backend, synthesize=synthesize)
 
 
-def replay_hero_synthesis(monkeypatch, tmp_path, backend, *, synthesize, raw):
+def replay_hero_synthesis(monkeypatch, tmp_path, backend, *, synthesize):
     from auto_game_unified.tests.test_shared_pc_business_replay import (
         Stage,
         _click,
@@ -826,11 +789,6 @@ def replay_hero_synthesis(monkeypatch, tmp_path, backend, *, synthesize, raw):
         _run_replay as run_original,
     )
 
-    def forbid(_frame):
-        pytest.fail("hero route rebuilt the old canvas")
-
-    if raw is True:
-        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
     stages = (
         Stage(
             "lobby",
@@ -845,22 +803,22 @@ def replay_hero_synthesis(monkeypatch, tmp_path, backend, *, synthesize, raw):
         Stage(
             "hero_list",
             _frame("epic7_hero", "list_reddot" if synthesize else "list_end_of_cards"),
-            (_click("open_filter", (1450, 120, 1650, 280)),),
+            (_click("open_filter", (1450, 68, 1650, 228)),),
         ),
         Stage(
             "filter_open",
             _frame("epic7_hero", "filter_open"),
-            (_click("select_grade_sort", (1500, 250, 1700, 330)),),
+            (_click("select_grade_sort", (1500, 198, 1700, 278)),),
         ),
         Stage(
             "hero_list_after_sort",
             _frame("epic7_hero", "list_unfiltered"),
-            (_click("open_filter", (1450, 120, 1650, 280)),),
+            (_click("open_filter", (1450, 68, 1650, 228)),),
         ),
         Stage(
             "filter_grade_sort",
             _frame("epic7_hero", "filter_open_star3_grade_sort"),
-            (_click("close_filter", (1450, 120, 1650, 280)),),
+            (_click("close_filter", (1450, 68, 1650, 228)),),
         ),
     )
     if synthesize:
@@ -870,23 +828,22 @@ def replay_hero_synthesis(monkeypatch, tmp_path, backend, *, synthesize, raw):
             return Stage(name, _frame("epic7_hero", name), (_click(action, bounds),))
 
         stages += (
-            observed_stage("list_reddot", "open_imprint", (1000, 900, 1210, 1100)),
-            observed_stage("imprint_up_cards_no_sss", "add_material_0_2", (1590, 390, 1820, 510)),
+            observed_stage("list_reddot", "open_imprint", (1000, 848, 1210, 1048)),
+            observed_stage("imprint_up_cards_no_sss", "add_material_0_2", (1590, 338, 1820, 458)),
             Stage(
                 "imprint_one_remaining",
                 imprint_one_remaining_after_add(),
-                (_click("add_material_1_1", (1570, 390, 1850, 730)),),
+                (_click("add_material_1_1", (1570, 338, 1850, 678)),),
             ),
-            observed_stage("imprint_added", "start_synthesis", (900, 990, 1410, 1120)),
-            observed_stage("synth_confirm", "confirm_synthesis", (900, 690, 1350, 850)),
-            observed_stage("imprint_result_popup", "close_imprint_result", (830, 760, 1140, 920)),
-            observed_stage("imprint_after_synth", "back_to_list", (0, 35, 180, 150)),
+            observed_stage("imprint_added", "start_synthesis", (900, 938, 1410, 1068)),
+            observed_stage("synth_confirm", "confirm_synthesis", (900, 638, 1350, 798)),
+            observed_stage("imprint_result_popup", "close_imprint_result", (830, 708, 1140, 868)),
+            observed_stage("imprint_after_synth", "back_to_list", (0, 0, 180, 98)),
         )
     stages += _closeout(Stage("hero_list_end", _frame("epic7_hero", "list_end_of_cards")))
 
     result, logs, observed, _ = run_original(
         monkeypatch, tmp_path, "hero_synthesis", stages, backend=backend,
-        runtime_content_capture=True, raw_landscape_capture=raw,
     )
     assert result.completed_cycles == 1
     assert result.resource_exhausted is False

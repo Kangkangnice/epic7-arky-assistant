@@ -74,8 +74,6 @@ KNIGHTS_PC_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_knights_donation_pc"
 
 
 def _original_runtime(*args, **kwargs):
-    kwargs.setdefault("raw_landscape_capture", True)
-    kwargs.setdefault("landscape_input_is_content", True)
     return Runtime(*args, **kwargs)
 
 
@@ -893,7 +891,6 @@ def test_knights_weekly_reward_pc_live_frame_is_consumed_by_the_guard():
         clicks.append,
         monotonic=clock.now,
         emit=logs.append,
-        raw_landscape_capture=True, landscape_input_is_content=True,
     )
     runtime.set_capture_guard(
         Epic7GlobalPopupGuard(
@@ -1580,9 +1577,7 @@ def test_arena_rank_reward_popup_rejects_the_pages_around_it():
 
     否则守卫会在这两页上反复点、把流程顶住 —— 比不认更糟。
 
-    ⚠️ 只用 1982x1132 的帧：``list.png`` / ``rank_confirm.png`` 是 3200x2000
-    （另一条采集通道），喂进来会先撞 ``matcher`` 的宽高比守卫，
-    测不到判据本身，等于白测。
+    每张图必须为完整原图；未取得的独立真实反例不能以尺寸错误代替业务识别。
     """
     templates = load_arena_rank_reward_templates(NAVIGATION_TEMPLATES)
 
@@ -1607,7 +1602,7 @@ def test_smith_upgrade_guard_stops_after_four_unconfirmed_clicks():
     popup = _smith_screen("emu_08_levelup_01.png")
     clock = FakeClock()
     clicks = []
-    runtime = _original_runtime(lambda: popup, clicks.append, monotonic=clock.now, raw_landscape_capture=True, landscape_input_is_content=True)
+    runtime = _original_runtime(lambda: popup, clicks.append, monotonic=clock.now)
     runtime.set_capture_guard(Epic7GlobalPopupGuard(
         load_network_reconnect_templates(TEMPLATES),
         smith_upgrade_templates=popups_module.load_smith_upgrade_templates(TEMPLATES),
@@ -1634,7 +1629,7 @@ def test_smith_upgrade_guard_requires_both_anchors_and_returns_underlying_page()
             screens = iter([popup, popup, recovered])
             clicks = []
             clock = FakeClock()
-            runtime = _original_runtime(screens.__next__, clicks.append, monotonic=clock.now, raw_landscape_capture=True, landscape_input_is_content=True)
+            runtime = _original_runtime(screens.__next__, clicks.append, monotonic=clock.now)
             guard = Epic7GlobalPopupGuard(
                 load_network_reconnect_templates(TEMPLATES), smith_upgrade_templates=templates,
                 sleep=clock.sleep, now=clock.now,
@@ -1684,7 +1679,7 @@ def test_original_smith_upgrade_observation_requires_both_anchors(backend, popup
 
 def test_guard_dismisses_the_arena_rank_reward_popup():
     popup = _global_screen("arena_rank_reward_live_20261020.png")
-    # 弹窗消掉之后落回的「对手详情/列表」那一页（1982x1132，见上一条的尺寸说明）。
+    # 弹窗消掉之后落回的「对手详情/列表」那一页。
     recovered = _arena_screen("weekly_reward_claimed_live_20261117.png")
     screens = iter([popup, popup, recovered])
     clicks = []
@@ -2015,7 +2010,7 @@ def test_weekly_rank_start_popup_rejects_nearby_popups_and_pages():
     for frame in (
         _arena_screen("selected.png"),
         _global_screen("battle_record_live_20261030.png"),
-        # 跨路线反例：同一天另一条 ✗ 的首领战主页现场帧（1982x1132，与基准画布一致）。
+        # 跨路线反例：同一天另一条 ✗ 的首领战主页现场帧。
         _world_boss_screen("worldboss_home_manage_support_team.png"),
     ):
         assert (
@@ -2331,8 +2326,7 @@ def test_generic_click_close_hits_the_unregistered_popup():
 @pytest.mark.parametrize(
     "fixture",
     [
-        # 全部是 1982x1132 标准画布的正常业务页（旧画布 3200x2000 会触发
-        # 宽高比守卫抛错，用不了）。战斗 / 关卡 / 世界首领主页 / 断线弹窗。
+        # 完整原图的正常业务页：战斗 / 关卡 / 世界首领主页 / 断线弹窗。
         (STORY_FIXTURES / "battle_auto_skill_cooldown_live_20260818.png"),
         (STORY_FIXTURES / "stage_pc_live_20261101.png"),
         (WORLD_BOSS_FIXTURES / "worldboss_home.png"),
@@ -2547,9 +2541,7 @@ def test_global_guard_dismisses_battle_start_confirm():
     这里由 ``note_battle_entry_committed(True)`` 打开窗口，模拟真实战斗路线的移交段。
     """
     popup = load_screen(BATTLE_START_CONFIRM_FIXTURE)
-    team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))[
-        :1132, :1982
-    ]
+    team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))
     screens = iter([popup, popup, team])
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
@@ -2624,9 +2616,7 @@ def test_late_battle_start_confirm_is_not_submitted_again():
     再点一次就是在已经开打的局上补一次开战。
     """
     popup = load_screen(BATTLE_START_CONFIRM_FIXTURE)
-    team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))[
-        :1132, :1982
-    ]
+    team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     clock = FakeClock()
@@ -2707,9 +2697,7 @@ def test_next_battle_reopens_the_confirm_submission(backend):
     「授权关闭」那一帧。否则第二局会被当成第一局已提交，一直等到超时。
     """
     popup = load_screen(BATTLE_START_CONFIRM_FIXTURE)
-    team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))[
-        :1132, :1982
-    ]
+    team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))
     screens = iter([popup, popup, team, popup, popup, team])
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
@@ -2754,9 +2742,7 @@ def test_battle_confirm_submission_survives_a_plain_frame(backend):
     中间夹一帧普通画面，不等于这是一道新的确认。
     """
     popup = load_screen(BATTLE_START_CONFIRM_FIXTURE)
-    team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))[
-        :1132, :1982
-    ]
+    team = np.asarray(Image.open(EXPEDITION_FIXTURES / "team.png").convert("RGB"))
     screens = iter([popup, popup, team, team, popup, popup, team])
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
@@ -2909,8 +2895,8 @@ def test_original_shared_notice_preserves_screen_and_receipt_ownership(key, file
         other = load_screen(other_filename)
         assert recognize(other, templates) is None
         # On the real expedition first hop, a blocked first frame exits before
-        # rebuilding the canvas or considering a click on the second frame.
-        navigator = _read_only_navigator("pc", battle_content_pilot=False, raw=True)
+        # evaluating or considering a click on the second frame.
+        navigator = _read_only_navigator("pc")
         step = MODE_SPECS["expedition"].navigation_plan.steps[0]
         lobby_path = ROOT / "tests/fixtures/epic7_navigation/lobby_bright_illustration_live_20261215.png"
         lobby = np.asarray(Image.open(lobby_path).convert("RGB"))

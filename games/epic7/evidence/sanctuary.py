@@ -14,20 +14,20 @@
 文字正例最低0.9744，负例最高0.5498（阈0.80）。
 模板只裁领取奖励四字，排除动态星饰。
 
-## 三行材料的位置（基准画布 1982×1132，实测）
+## 三行材料的位置（原图像素 1920×1080，实测）
 
-药丸底 y 353..491 / 528..662 / 699..820，**行距 173**；「领取奖励」文字带：
+药丸底 y 301..439 / 476..610 / 647..768，**行距 173**；「领取奖励」文字带：
 
 | 行 | 材料 | 可用时文字带 (x, y) | 不可用时那一位写什么 |
 |---|---|---|---|
-| 1 | 企鹅巢穴 | 1505..1610, 430..461 | 倒计时（实测 ``10:11:23``） |
-| 2 | 精灵之泉 | 1505..1610, 603..634 | 倒计时（实测 ``20:23:39``） |
-| 3 | 魔罗戈拉种植地 | 1505..1610, 776..807 | 倒计时（实测 ``96:08:55``） |
+| 1 | 企鹅巢穴 | 1505..1610, 378..409 | 倒计时（实测 ``10:11:23``） |
+| 2 | 精灵之泉 | 1505..1610, 551..582 | 倒计时（实测 ``20:23:39``） |
+| 3 | 魔罗戈拉种植地 | 1505..1610, 724..755 | 倒计时（实测 ``96:08:55``） |
 
 ⇒ 整条带子一次 ``find_all_templates`` 就能把「现在有几行可领」全找出来
 （``claimable_rows``），行距 173 远大于非极大值抑制半径 60。
 
-## 页面互斥的实测依据（本路线 30 张 1982×1132 真机帧 + 全库 275 张夹具扫描）
+## 页面互斥的实测依据（本路线 30 张真机帧 + 全库 275 张夹具扫描）
 
 扫描工具：``runtime_logs/_sanctuary_cut_templates.py verify``（gitignore，需要时重建）。
 ⚠️ 它用 ``cv2.imread`` 读帧后**必须 BGR→RGB** 再喂 matcher —— 口径不一致会拿到假分数
@@ -106,7 +106,7 @@ from pathlib import Path
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.battle_supervisor import valid_game_frame_content
+from auto_game_unified.core.battle_supervisor import valid_game_frame
 from auto_game_unified.core.matcher import (
     InvalidVisualMeasurement, Match, scan_repeated_with_fallback,
     scan_unique_template,
@@ -128,8 +128,8 @@ REGIONS = {
     "forest_row": (1650, 228, 270, 70),
     # 精灵之森页左上标题。
     "forest_title": (60, 3, 300, 95),
-    # 三行材料「领取奖励」的整条带子。y 从 418 起（第 1 行文字带 430..461 之上留 12px），
-    # 到 818 止（第 3 行文字带 776..807 之下留 11px）。
+    # 三行材料「领取奖励」的整条带子。y 从 418 起（第 1 行文字带 378..409 之上留 12px），
+    # 到 818 止（第 3 行文字带 724..755 之下留 11px）。
     "claim_text": (1470, 366, 430, 400),
     # 领取完成弹窗底部「点击关闭」。
     "popup_close": (840, 748, 300, 70),
@@ -162,7 +162,7 @@ _PAGES = (
 # 由「领取奖励」文字带的实测值推出（第 1/2/3 行文字带中心 445 / 618.5 / 791）。
 #
 # ⚠️ 这是**归行用的名义中心**，不是模板命中框中心的逐像素值：模板裁的是第 1 行
-# 430..461 那 31px，命中框中心实测 445 / **619** / …（第 2 行比名义值多 1px，
+# 378..409 那 31px，命中框中心实测 445 / **619** / …（第 2 行比名义值多 1px，
 # 是「文字带中心 618.5 取整方向」与「模板边框」的差异）。差 1px 无所谓，
 # 因为归行容差是 80（见 ``CLAIM_ROW_TOLERANCE``），而**点击点一律用模板命中的
 # ``match.center``，不用这里的值** —— 这里只服务于日志里的「第几行」。
@@ -216,13 +216,12 @@ SANCTUARY_FOREST_ROW = AtomEvidence(
     visual_kind=VisualKind.TEXT,
     text_fallback=True,
     title_literal="精灵之森",
-    prefer_content_view=False,
 )
 
 
 def sanctuary_home_score_content(render: np.ndarray, forest_row: np.ndarray) -> float | None:
     """原图上的主页锚点分数。未命中仅表示未知，不能据此授权输入或排除覆盖层。"""
-    if not valid_game_frame_content(render):
+    if not valid_game_frame(render):
         return None
     match = read_text_backed_atom(render, SANCTUARY_FOREST_ROW, forest_row).candidate
     return match.score if match is not None else None
@@ -237,7 +236,6 @@ SANCTUARY_FOREST_TITLE = AtomEvidence(
     reference_size=REFERENCE_SIZE,
     visual_kind=VisualKind.TEXT,
     text_fallback=True,
-    prefer_content_view=False,
 )
 
 
@@ -268,7 +266,6 @@ def build_sanctuary_evidence(template_dir: Path) -> EvidenceProfile:
             cardinality="repeated" if key == "claim_text" else "single",
             visual_kind=_VISUAL_KINDS[key],
             text_fallback=key in _TEXT_FALLBACK_ATOMS,
-            prefer_content_view=False,
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }
@@ -316,7 +313,6 @@ def claimable_rows(
         "claim_text", screen, template, threshold, region=region,
         reference_size=reference_size,
         min_gap=CLAIM_MIN_GAP, max_matches=len(CLAIM_ROW_CENTERS), text=True,
-        prefer_content_view=False,
     )
     if measured.rejection is not None:
         raise InvalidVisualMeasurement(f"Claim rows: {measured.rejection}")
@@ -324,7 +320,7 @@ def claimable_rows(
         screen, template, region=region, reference_size=reference_size,
         passed=measured.matches, probe_threshold=CLAIM_CANDIDATE_PROBE,
         min_gap=CLAIM_MIN_GAP, accept=CLAIM_ROW_LABEL,
-        max_matches=len(CLAIM_ROW_CENTERS), prefer_content_view=False,
+        max_matches=len(CLAIM_ROW_CENTERS),
     )
     if rows.rejection is not None:
         raise InvalidVisualMeasurement(f"Claim rows: {rows.rejection}")

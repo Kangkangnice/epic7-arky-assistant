@@ -53,8 +53,6 @@ class BattleObservation:
     # 「这一帧凭什么判定自动/手动」的人话说明（例如「布局=transition 自动关图标=0.9321」）。
     # 只在真的要拨自动开关时写进日志——排查「自动被反复关掉」时，这一行就是全部线索。
     auto_evidence: str = ""
-    # 自动开关与允许动作共用本帧的坐标来源，原图点可直接下发。
-    content_pixels: bool = False
 
 
 @dataclass(frozen=True)
@@ -120,30 +118,20 @@ def _valid_rgb_values(content: np.ndarray) -> bool:
     return float(np.std(content)) >= 5.0
 
 
-def valid_game_frame(screen: np.ndarray) -> bool:
-    top, right = round(screen.shape[0] * 0.05), round(screen.shape[1] * 0.97)
-    if (type(screen) is np.ndarray and screen.dtype == np.uint8
-            and screen.shape == (*frame_geometry.REFERENCE_SIZE[::-1], 3)
-            and not screen[top:, frame_geometry.RENDER_SIZE[0]:right].any()):
-        # Check only the former padding actually included in the validity sample.
-        # Historical frames with real pixels in this band keep their exact old path.
-        return valid_game_frame_content(frame_geometry.render_view(screen))
-    content = screen[top:, :right]
-    if (
-        type(content) is np.ndarray
-        and content.dtype == np.uint8
-        and content.ndim == 3
-        and content.shape[2] == 3
-    ):
-        return _valid_rgb_values(content)
-    return float(np.mean(content)) >= 3.0 and float(np.std(content)) >= 5.0
-
-
-def valid_game_frame_content(render: np.ndarray) -> bool:
-    """Evaluate the same physical sample and thresholds directly from raw RGB."""
+def valid_game_frame(render: np.ndarray) -> bool:
+    """Evaluate the calibrated game-content sample and thresholds directly from raw RGB."""
     frame_geometry.require_render_frame(render)
     # The original physical sample starts five rows below the HUD edge.
     return _valid_rgb_values(render[5:])
+
+
+def valid_retry_frame(render: np.ndarray) -> bool:
+    """Physical sample for transactional retry; excludes the top and right UI bands.
+
+    Retry readiness and battle-frame validity have distinct calibrated samples.
+    """
+    frame_geometry.require_render_frame(render)
+    return _valid_rgb_values(render[54:, :1862])
 
 
 class BattleSupervisor:
@@ -155,7 +143,7 @@ class BattleSupervisor:
         *,
         now: Callable[[], float] = monotonic,
         sleep: Callable[[float], None] = default_sleep,
-        partial_ui_probe: Callable[[np.ndarray, bool], BattleUiPresence] | None = None,
+        partial_ui_probe: Callable[[np.ndarray], BattleUiPresence] | None = None,
     ) -> None:
         self.partial_ui_probe = partial_ui_probe
         self.runtime = runtime
@@ -181,30 +169,23 @@ class BattleSupervisor:
             or observation.auto_point is not None
         ):
             return BattleScreenState.UNRECOGNIZED
-        presence = self.partial_ui_probe(
-            screen, getattr(self.runtime, "raw_landscape_capture", False) is True,
-        )
+        presence = self.partial_ui_probe(screen)
         if presence is BattleUiPresence.PRESENT:
             return BattleScreenState.PARTIAL_UI
         if presence is BattleUiPresence.NOT_RECOGNIZED:
             return BattleScreenState.SKILL_ANIMATION_OBSERVATION
         return BattleScreenState.UNRECOGNIZED
 
-    def _click(self, point: tuple[int, int], action: str, *, content_pixels: bool) -> None:
-        raw = getattr(self.runtime, "raw_landscape_capture", False) is True
-        if content_pixels is not raw:
-            raise SceneEvidenceUnconfirmed(f"战斗动作坐标来源与当前画面不符，未发出输入：{action}")
-        if content_pixels and not frame_geometry.is_content_point(point):
+    def _click(self, point: tuple[int, int], action: str) -> None:
+        self.runtime.check_landscape_input()
+        if not frame_geometry.is_content_point(point):
             raise SceneEvidenceUnconfirmed(f"战斗动作点落在原图之外，未发出输入：{action}")
         # 仅通过坐标检查的开战动作可授权确认弹窗，切换模式和跳过剧情不授权。
         if action == self.config.battle_start_action_name:
             note = getattr(self.runtime, "note_battle_entry_committed", None)
             if callable(note):
                 note(True)
-        if content_pixels:
-            self.runtime.click(point, action, content_pixels=True)
-        else:
-            self.runtime.click(point, action)
+        self.runtime.click(point, action)
 
     def _fail(self, label: str, message: str, screen: np.ndarray) -> NoReturn:
         """记录诊断并抛出异常；NoReturn 表明调用点在此终止，
@@ -463,7 +444,7 @@ class BattleSupervisor:
                             f"阶段={phase} 动作={action_name} "
                             f"尝试={allowed_action_clicks}/4"
                         )
-                        self._click(action_point, action_name, content_pixels=observation.content_pixels)
+                        self._click(action_point, action_name)
                         allowed_action_clicked_at = current
                         business_at = current
                     elif (
@@ -564,7 +545,7 @@ class BattleSupervisor:
                                 f"证据={observation.auto_evidence or '未标注'}"
                             )
                             self._click(
-                                observation.auto_point, "enable-auto-battle", content_pixels=observation.content_pixels,
+                                observation.auto_point, "enable-auto-battle",
                             )
                             auto_clicked_at = current
                             auto_source_gone_logged = False

@@ -78,15 +78,13 @@ _GRADE_SORT_RECALL_THRESHOLD = 0.50
 _GRADE_SORT_BRIGHT_RATIO = 0.45
 
 
-def imprint_button_saturation(screen: np.ndarray, *, content_pixels: bool = True) -> float:
+def imprint_button_saturation(screen: np.ndarray) -> float:
     """刻印按钮圆盘的中位饱和度。
 
     置灰按钮有两种深浅（实测 S=39~73），正常蓝色按钮 S=112~120；
     饱和度不受亮度变化影响，是灰/蓝状态的可靠分类依据。
     英雄合成状态机与导航的页面识别共用。
     """
-    if content_pixels is not True:
-        raise ValueError("hero vision requires original game pixels")
     frame_geometry.require_render_frame(screen)
     r = BUTTON_DISC_RADIUS
     cx, cy = BUTTON_CENTER
@@ -104,11 +102,9 @@ def _hero_content_window(screen: np.ndarray, zone: tuple[int, int, int, int]) ->
 
 
 def hero_tab_blue_pixel_counts(
-    screen: np.ndarray, *, content_pixels: bool = True,
+    screen: np.ndarray,
 ) -> tuple[int, int]:
     """Return blue-pixel evidence for the information and equipment tabs."""
-    if content_pixels is not True:
-        raise ValueError("hero vision requires original game pixels")
     frame_geometry.require_render_frame(screen)
 
     def count(zone: tuple[int, int, int, int]) -> int:
@@ -122,14 +118,14 @@ def hero_tab_blue_pixel_counts(
     )
 
 
-def hero_information_tab_selected(screen: np.ndarray, *, content_pixels: bool = True) -> bool:
-    information, equipment = hero_tab_blue_pixel_counts(screen, content_pixels=content_pixels)
+def hero_information_tab_selected(screen: np.ndarray) -> bool:
+    information, equipment = hero_tab_blue_pixel_counts(screen)
     threshold = SELECTED_TAB_BLUE_MIN
     return information >= threshold and equipment < threshold
 
 
-def hero_equipment_tab_selected(screen: np.ndarray, *, content_pixels: bool = True) -> bool:
-    information, equipment = hero_tab_blue_pixel_counts(screen, content_pixels=content_pixels)
+def hero_equipment_tab_selected(screen: np.ndarray) -> bool:
+    information, equipment = hero_tab_blue_pixel_counts(screen)
     threshold = SELECTED_TAB_BLUE_MIN
     return equipment >= threshold and information < threshold
 

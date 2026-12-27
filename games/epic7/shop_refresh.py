@@ -203,7 +203,6 @@ class ShopRefreshStateMachine:
         target_refreshes: int,
         *,
         observer: ShopRefreshObserver | None = None,
-        content_pixels: bool = True,
     ) -> None:
         # 0 是**合法**目标：照常进商店、从上到下扫一遍、把想要的买掉，但一次都不
         # 付费刷新（秘密商店自己会随时间自动刷新，0 次不花天空石 —— 见
@@ -214,8 +213,6 @@ class ShopRefreshStateMachine:
         # ``completed_refreshes == 0`` 分流）。
         if target_refreshes < 0:
             raise ValueError("付费刷新次数不能为负数（0 = 只扫一遍、不刷新）")
-        if content_pixels is not True:
-            raise ValueError("secret shop requires original game pixels")
         self.stats = ShopRunStats(target_refreshes=target_refreshes)
         self.phase = ShopPhase.SCAN_TOP
         self.pending_purchase: PendingPurchase | None = None
@@ -435,7 +432,7 @@ class _ShopTiming:
         started = perf_counter_ns()
         self.dispatch_attempts += 1
         try:
-            runtime.click(point, action, content_pixels=True)
+            runtime.click(point, action)
         finally:
             self.dispatch_ns += perf_counter_ns() - started
 
@@ -446,7 +443,7 @@ class _ShopTiming:
         started = perf_counter_ns()
         self.dispatch_attempts += 1
         try:
-            runtime.swipe(start, end, duration_ms, action, content_pixels=True)
+            runtime.swipe(start, end, duration_ms, action)
         finally:
             self.dispatch_ns += perf_counter_ns() - started
 
@@ -520,8 +517,8 @@ class _ShopTiming:
 
 
 class ShopRefreshRunner:
-    # 原图内容坐标（1920×1080）声明；原图通道通过 Runtime.swipe(..., content_pixels=True)
-    # 显式发送，业务层不再依赖旧参考画布的 52px 偏移。
+    # 原图内容坐标（1920×1080）声明；原图通道通过 Runtime.swipe(...)
+    # 显式发送物理像素点。
     # x=1380 是双端归档验证过的货架安全列（x=1300 会被真实 PC 长商品名截断），
     # 发送前确认前景是可读的顶部货架，原图路径直接使用归档验证过的端点。
     _SCROLL_START = (1380, 798)
@@ -575,7 +572,7 @@ class ShopRefreshRunner:
 
     def _timed_click(self, timing: _ShopTiming | None, point: tuple[int, int], action: str) -> None:
         if timing is None:
-            self.runtime.click(point, action, content_pixels=True)
+            self.runtime.click(point, action)
         else:
             timing.click(self.runtime, point, action)
 
@@ -1030,7 +1027,7 @@ class ShopRefreshRunner:
             if timing is None:
                 self.runtime.swipe(
                     start, end, self._SCROLL_DURATION_MS,
-                    "shop-scroll-bottom", content_pixels=True,
+                    "shop-scroll-bottom",
                 )
             else:
                 timing.swipe(

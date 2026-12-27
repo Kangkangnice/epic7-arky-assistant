@@ -97,7 +97,7 @@ def _inspect_expected_page_pair(
                     }
         if any(item["status"] != "not_covered" for item in report["foreground"]):
             return {**report, "status": "foreground_blocks_comparison"}
-        navigator = _read_only_navigator(backend, battle_content_pilot=False)
+        navigator = _read_only_navigator(backend)
         if find_navigation_blocker_in_pair(navigator, frames, report["foreground"]):
             return {**report, "status": "foreground_blocks_comparison"}
         if expected == "expedition_home":

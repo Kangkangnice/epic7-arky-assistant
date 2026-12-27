@@ -40,7 +40,7 @@ python -m auto_game_unified.tools.doc_review --scenario new-route
 检查当前完整截图（只读，不会修改模板）：
 
 ```powershell
-python tools/check_evidence.py --mode arena --screen tests/fixtures/epic7_arena/list.png
+python tools/check_evidence.py --mode arena --screen tests/fixtures/epic7_arena/quick_battle_selected_live_20260826.png
 ```
 
 证据清单中的搜索区域允许延伸到画面底部或右侧边缘，因为现有 matcher 会裁剪截图；区域起点、宽高和阈值仍会被校验。新增路线应先在 `evidence/<route>.py` 建立原子证据和页面组合，再写业务状态机。
@@ -316,7 +316,7 @@ path = account_file(
 - 日志不会在目标证据出现前写“成功”。
 - 每个状态有合理超时。
 - 干跑未知页面立即失败并保存截图。
-- 正式失败出口同时保留 legacy PNG 与同名目录内的 `evidence.json`；诊断失败不能覆盖原业务异常。
+- 正式失败出口同时保留 原图 PNG 与同名目录内的 `evidence.json`；诊断失败不能覆盖原业务异常。
 - 模式恢复状态只接受本模式 Enum。
 - **对「接力」表了态**：有导航的路线要么挂 `resume_probe`，要么进 `RESUME_EXEMPT` 写明理由；
   `tests/test_resume_contracts.py` 过（含「接线真通」与「拿自己的夹具跑真探针」两条）。

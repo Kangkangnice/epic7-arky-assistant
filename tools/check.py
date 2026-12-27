@@ -161,6 +161,8 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tests/fixtures/epic7_hero/native_gate_expectations.json": ("hero_synthesis",),
     "tests/fixtures/epic7_hero/fixture_provenance.json": ("hero_fixture_provenance",),
     "tests/fixtures/epic7_side_story/original_period_expectations.json": ("side_story", "side_activity_story_original"),
+    "tests/fixtures/epic7_battle_hud_pc/original_provenance.json": ("vision_calibration",),
+    "tests/fixtures/_probe_wb_chest/wb_chest_live_probe.png": ("world_boss",),
     "tests/fixtures/vision_text_mapping.json": (
         "vision_text_mapping", "vision_ocr", "pc_text_transitions",
         "craft_equipment", "moonlight_theater", "expedition", "story",
@@ -552,7 +554,7 @@ def _base_asset_test_keywords(path: str) -> set[str]:
 
     fixture = path.removeprefix("tests/fixtures/epic7_").partition("/")[0]
     if fixture == "battle_hud_pc":
-        return {"vision_calibration"}
+        return {"vision_calibration", "battle_supervisor"} if path.endswith("/battle_dark_effect.png") else {"vision_calibration"}
     if fixture == "pet_adoption":
         return {"pet_adoption"}
     if fixture in {"global", "navigation"}:

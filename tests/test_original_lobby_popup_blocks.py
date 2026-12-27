@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import global_popups as popups
@@ -40,39 +39,32 @@ def guard(request):
 
 
 @pytest.mark.parametrize(("name", "expected"), CASES)
-def test_inspector_confirms_actual_blocker_but_never_authorizes_input(guard, name, expected, monkeypatch):
-    legacy = _screen(name)
-    raw = frame_geometry.render_view(legacy).copy()
-
-    def forbidden(*_args, **_kwargs):
-        pytest.fail("the foreground evidence must not embed a full legacy frame")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
-    match, legacy_name, _, _, _ = guard._find_popup(
-        legacy, allow_battle_start=False,
-    )
+def test_inspector_confirms_actual_blocker_but_never_authorizes_input(guard, name, expected):
+    raw = _screen(name)
+    frame_geometry.require_render_frame(raw)
+    match, observed_name, _, _, _ = guard._find_popup(raw, allow_battle_start=False)
     evidence = guard.inspect_original(raw)
-    assert evidence.name == legacy_name == expected
+    assert evidence.name == observed_name == expected
     assert evidence.status == ("confirmed" if expected else "not_covered")
     assert not hasattr(evidence, "action") and not hasattr(evidence, "center")
     if expected == "intimacy":
-        assert popups.find_intimacy_level_up_dismiss(raw, guard.intimacy_templates, content_render=raw) == match
+        assert popups.find_intimacy_level_up_dismiss(raw, guard.intimacy_templates) == match
 
 
 def test_tutorial_title_without_close_is_blocking_not_a_click(guard, monkeypatch):
-    legacy = _screen(CASES[2][0])
-    raw = frame_geometry.render_view(legacy).copy()
+    raw = _screen(CASES[2][0])
+    frame_geometry.require_render_frame(raw)
     templates = guard.tutorial_skip_templates
     assert templates is not None
     template_until_probe = popups._PopupRegionReader.template
 
-    def without_close(self, template, threshold, region):
+    def without_close(self, template, threshold, region, **kwargs):
         if template is templates.confirm:
             return None
-        return template_until_probe(self, template, threshold, region)
+        return template_until_probe(self, template, threshold, region, **kwargs)
 
     monkeypatch.setattr(popups._PopupRegionReader, "template", without_close)
-    assert popups.find_tutorial_skip_point(legacy, templates) is None
+    assert popups.find_tutorial_skip_point(raw, templates) is None
     assert guard.inspect_original(raw) == popups.OriginalPopupEvidence(
         "unsafe", "tutorial_skip", "close-not-confirmed",
     )

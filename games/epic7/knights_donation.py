@@ -59,7 +59,7 @@ from auto_game_unified.games.epic7.shared_text import (
     find_exact_text,
     scan_repeated_by_literal,
 )
-from auto_game_unified.games.epic7.route_action import RouteAction, coordinate_kwargs
+from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
@@ -504,7 +504,6 @@ class KnightsDonationStateMachine:
         return KnightsDonationAction(
             name=name,
             point=point,
-            content_pixels=True,
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
@@ -560,7 +559,7 @@ class KnightsDonationStateMachine:
             atom.threshold,
             region=region,
             reference_size=size,
-            min_gap=SUPPORT_PEAK_MIN_GAP, prefer_content_view=True,
+            min_gap=SUPPORT_PEAK_MIN_GAP,
         )
         if scan.rejection is not None:
             raise UnrecognizedScreen(f"骑士团支援行判据未知：{scan.rejection}")
@@ -573,7 +572,7 @@ class KnightsDonationStateMachine:
                 region=region,
                 reference_size=size,
                 min_gap=SUPPORT_PEAK_MIN_GAP,
-                mode=MATCH_MODE_SMOOTH, prefer_content_view=True,
+                mode=MATCH_MODE_SMOOTH,
             )
             if scan.rejection is not None:
                 raise UnrecognizedScreen(f"骑士团支援行判据未知：{scan.rejection}")
@@ -590,7 +589,6 @@ class KnightsDonationStateMachine:
             reject_prefixes=SUPPORT_NON_ROW_LABELS,
             label_min_score=SUPPORT_LABEL_MIN_SCORE,
             label_cache=self._support_label_cache,
-            prefer_content_view=True,
         )
         if rows.rejection is not None:
             raise UnrecognizedScreen(f"骑士团支援行判据未知：{rows.rejection}")
@@ -1083,7 +1081,6 @@ class KnightsDonationRunner(ModeRunnerBase):
             SUPPORT_SWIPE_END,
             SUPPORT_SWIPE_DURATION_MS,
             "knights-support-scroll",
-            **coordinate_kwargs(action),
         )
 
     def _on_action_exhausted(self, action: KnightsDonationAction, screen) -> bool:

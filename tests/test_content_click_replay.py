@@ -29,19 +29,20 @@ def _fixture(name: str) -> np.ndarray:
 
 @pytest.fixture(scope="module")
 def lobby():
-    return frame_geometry.render_view(_fixture("lobby_bright_illustration_live_20261215"))
+    frame = _fixture("lobby_bright_illustration_live_20261215")
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 def _locate_real_lobby_battle(render: np.ndarray, backend: str) -> ContentReplayClick | None:
     assert not render.flags.writeable
-    # The real navigator still supplies some page-order gates through legacy
-    # readers. Only the verified native-coordinate result is eligible here.
+    # Complete page admission and its independent local candidate must agree.
     report = inspect_native_lobby_battle(render, backend=backend)
     if report["status"] != "same_fallback_and_point":
         return None
     verified = report["verified_point_in_content"]
     assert verified == report["native_evidence"]["point_in_content"]
-    return ContentReplayClick(report["shadow_page"], tuple(verified))
+    return ContentReplayClick(report["observed_page"], tuple(verified))
 
 
 def _replay(samples, *, locate, **kwargs):
@@ -64,10 +65,11 @@ def test_real_expedition_first_hop_records_content_point_on_lobby(lobby, backend
     assert result == ContentReplayClick("lobby", (1818, 486))
 
 
-@pytest.mark.parametrize("name", ["quick_menu_over_lobby", "arena_mode"])
-def test_real_first_hop_does_not_survive_a_new_page(lobby, name):
-    wrong_page = frame_geometry.render_view(_fixture(name))
-    with pytest.raises(SceneEvidenceUnconfirmed, match="预期页面"):
+@pytest.mark.parametrize(("name", "reason"), [("quick_menu_over_lobby", "预期页面"),
+    ("arena_mode_regular_rank_20261005", "预期页面"), ("arena_mode", "尺寸或类型")])
+def test_real_first_hop_does_not_survive_a_new_page(lobby, name, reason):
+    wrong_page = _fixture(name)
+    with pytest.raises(SceneEvidenceUnconfirmed, match=reason):
         _replay(
             [ContentReplayFrame(TARGET, 1, lobby), ContentReplayFrame(TARGET, 2, wrong_page)],
             locate=lambda frame: _locate_real_lobby_battle(frame, "pc"),
@@ -79,11 +81,11 @@ def test_real_first_hop_does_not_survive_a_new_page(lobby, name):
     ("archive:other-window", 2, "content", "目标或坐标域"),
     (TARGET, 1, "content", "未取得更新"),
     (TARGET, 0, "content", "未取得更新"),
-    (TARGET, 2, "legacy", "尺寸或类型"),
+    (TARGET, 2, "wrong-size", "尺寸或类型"),
     (TARGET, 2, "untyped", "目标或坐标域"),
 ])
-def test_rejects_wrong_identity_stale_or_legacy_frames(lobby, target, sequence, domain, reason):
-    frame = _fixture("lobby_bright_illustration_live_20261215") if domain == "legacy" else lobby
+def test_rejects_wrong_identity_stale_or_wrong_size_frames(lobby, target, sequence, domain, reason):
+    frame = np.zeros((1132, 1982, 3), np.uint8) if domain == "wrong-size" else lobby
     candidate = frame if domain == "untyped" else ContentReplayFrame(target, sequence, frame)
     with pytest.raises(SceneEvidenceUnconfirmed, match=reason):
         _replay(

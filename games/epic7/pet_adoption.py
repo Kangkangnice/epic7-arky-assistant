@@ -259,7 +259,7 @@ class PetAdoptionStateMachine:
             for relative in atom.alt_template_paths
         ))
         with self._search_window(screen, atom.region) as (pixels, box, size):
-            local = replace(atom, region=box, reference_size=size, prefer_content_view=False)
+            local = replace(atom, region=box, reference_size=size)
             reading = read_profile_group(pixels, local, templates)
             if reading.truth is EvidenceTruth.ABSENT and local.title_literal:
                 match = confirm_text_template(
@@ -387,7 +387,6 @@ class PetAdoptionStateMachine:
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
             reason=reason,
-            content_pixels=True,
         )
 
     # ---- 各页决策 ----
@@ -572,7 +571,6 @@ class PetAdoptionStateMachine:
                     atom, pixels, getattr(self.templates, atom), evidence.threshold,
                     region=box, reference_size=size, min_gap=SHOP_ROW_TOLERANCE,
                     max_matches=expected_rows, text=evidence.text_fallback,
-                    prefer_content_view=False,
                 )
             scan = replace(scan, matches=tuple(self._screen_match(m, evidence.region) for m in scan.matches))
             if scan.rejection is not None:
@@ -861,7 +859,6 @@ class PetAdoptionRunner(ModeRunnerBase):
                 self.machine._capture_point(SHOP_SCROLL_END),
                 SHOP_SCROLL_DURATION_MS,
                 "pet-shop-scroll",
-                content_pixels=True,
             )
 
     def _log_cycle_completed(self) -> None:

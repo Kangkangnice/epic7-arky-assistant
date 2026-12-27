@@ -64,7 +64,7 @@ from auto_game_unified.games.epic7.evidence.labyrinth_stone import (
     map_button_blue_blob,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
-from auto_game_unified.games.epic7.route_action import RouteAction, coordinate_kwargs
+from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.evidence.shop_purchase import (
     ShopRowLayout,
@@ -567,7 +567,6 @@ class LabyrinthStoneStateMachine:
             scan = scan_repeated_with_fallback(
                 name, pixels, getattr(self.templates, name), atom.threshold,
                 region=region, reference_size=size, text=atom.text_fallback,
-                prefer_content_view=False,
             )
         if scan.rejection is not None:
             # 结构性问题（画面比例对不上、模板比搜索区大、候选预算耗尽）不能被
@@ -773,7 +772,6 @@ class LabyrinthStoneStateMachine:
         return LabyrinthStoneAction(
             name=name,
             point=self._capture_point(point),
-            content_pixels=True,
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
@@ -1664,7 +1662,6 @@ class LabyrinthStoneRunner(ModeRunnerBase):
 
     def _perform_action(self, action: LabyrinthStoneAction) -> None:
         """滚动、地图拖动只发手势；select-region-1 按双击发。"""
-        options = {"content_pixels": True}
         if action.name == "pan-map":
             if self.machine.map_drags >= MAX_MAP_DRAGS:
                 raise RuntimeError("地图拖动已达尝试上限")
@@ -1679,7 +1676,6 @@ class LabyrinthStoneRunner(ModeRunnerBase):
                 end,
                 MAP_PAN_DURATION_MS,
                 "labyrinth-map-pan",
-                **options,
             )
             if not self.runtime.dry_run:
                 self.machine.map_drags += 1
@@ -1694,7 +1690,6 @@ class LabyrinthStoneRunner(ModeRunnerBase):
                 self.machine._capture_point(SHOP_SCROLL_END),
                 SHOP_SCROLL_DURATION_MS,
                 "labyrinth-shop-scroll",
-                **options,
             )
             return
         if action.name == "scroll-labyrinth-list":
@@ -1708,7 +1703,6 @@ class LabyrinthStoneRunner(ModeRunnerBase):
                 end,
                 LIST_SCROLL_DURATION_MS,
                 "labyrinth-list-scroll",
-                **options,
             )
             return
         if action.name == "scroll-regions":
@@ -1718,13 +1712,12 @@ class LabyrinthStoneRunner(ModeRunnerBase):
                 self.machine._capture_point(REGION_SCROLL_END),
                 REGION_SCROLL_DURATION_MS,
                 "labyrinth-region-scroll",
-                **options,
             )
             return
         if action.name == "select-region-1":
-            self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
+            self.runtime.click(action.point, action.name)
             self.sleep(_REGION_DOUBLE_TAP_GAP_SECONDS)
-            self.runtime.click(action.point, f"{action.name}_2", **coordinate_kwargs(action))
+            self.runtime.click(action.point, f"{action.name}_2")
             return
         super()._perform_action(action)
 

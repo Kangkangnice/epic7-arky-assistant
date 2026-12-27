@@ -5,14 +5,14 @@
       "id": "craft-menu",
       "route": "craft_equipment",
       "frame": "epic7_craft_equipment/craft_menu_pc_live_20261204.png",
-      "sha256": "676b3fa621400cea927e74cf97fd804a06f31ecc1f72b40617dc6bbd24705fe6",
+      "sha256": "02c685f424ecaa6219dc7b8592f476401cda1407b5164ad75896047a91b190f2",
       "source_backend": "pc",
       "atom": "craft_button",
       "literal": "制作",
       "role": "button",
       "expected_bounds": [
         1715,
-        1015,
+        963,
         80,
         55
       ]
@@ -21,14 +21,14 @@
       "id": "craft-timeout",
       "route": "craft_equipment",
       "frame": "epic7_craft_equipment/craft_menu_timeout_pc_live_20261204.png",
-      "sha256": "6965e4c313c63f0d9aacd0e27c3c8bd1d54224138bd7677ce3b153dd5f6b4159",
+      "sha256": "4eae4a54268c17b86398a9084fb9c14bef4df24af0b07940f1663f75ad672a7c",
       "source_backend": "pc",
       "atom": "craft_button",
       "literal": "制作",
       "role": "button",
       "expected_bounds": [
         1715,
-        1015,
+        963,
         80,
         55
       ]
@@ -37,14 +37,14 @@
       "id": "craft-confirm",
       "route": "craft_equipment",
       "frame": "epic7_craft_equipment/confirm.png",
-      "sha256": "fe0c0b5414243c047daf420a42718aeaacc48046e4c97f5439a041b73beefe76",
+      "sha256": "121afadd707d4af6882c23b26bdfba6a6b9282fac717337c7310b81721504298",
       "source_backend": "unknown",
       "atom": "confirm_craft_button",
       "literal": "制作",
       "role": "button",
       "expected_bounds": [
         1170,
-        815,
+        763,
         105,
         70
       ]
@@ -53,7 +53,7 @@
       "id": "craft-menu-has-no-confirm",
       "route": "craft_equipment",
       "frame": "epic7_craft_equipment/craft_menu_pc_live_20261204.png",
-      "sha256": "676b3fa621400cea927e74cf97fd804a06f31ecc1f72b40617dc6bbd24705fe6",
+      "sha256": "02c685f424ecaa6219dc7b8592f476401cda1407b5164ad75896047a91b190f2",
       "source_backend": "pc",
       "atom": "confirm_craft_button",
       "literal": "制作",
@@ -64,14 +64,14 @@
       "id": "craft-sell-confirm",
       "route": "craft_equipment",
       "frame": "epic7_craft_equipment/sell_confirm.png",
-      "sha256": "157ad4fe7ded0f472b22ed63a355d6d75fb81a416d8a37d59a25be81fe30ee39",
+      "sha256": "2b24eafd785fcfecd8f7dbcae6d57dcefbe75e911c81f94d34cef468afd93d9b",
       "source_backend": "unknown",
       "atom": "popup_confirm_button",
       "literal": "确认",
       "role": "button",
       "expected_bounds": [
         1060,
-        805,
+        753,
         115,
         80
       ]
@@ -80,14 +80,14 @@
       "id": "craft-extract-confirm",
       "route": "craft_equipment",
       "frame": "epic7_craft_equipment/extract_confirm.png",
-      "sha256": "0c8878c68814108cc393bdbd147491ecf3a2dde59f319fbb3b71d75d9dbba34c",
+      "sha256": "137436d75ca3811fc3bc54e7d317e3daa228143d1b59e2bf92d79dfd07ca057e",
       "source_backend": "unknown",
       "atom": "extract_confirm_button",
       "literal": "萃取",
       "role": "button",
       "expected_bounds": [
         1060,
-        805,
+        753,
         115,
         80
       ]
@@ -96,7 +96,7 @@
       "id": "craft-extract-is-not-sell",
       "route": "craft_equipment",
       "frame": "epic7_craft_equipment/extract_confirm.png",
-      "sha256": "0c8878c68814108cc393bdbd147491ecf3a2dde59f319fbb3b71d75d9dbba34c",
+      "sha256": "137436d75ca3811fc3bc54e7d317e3daa228143d1b59e2bf92d79dfd07ca057e",
       "source_backend": "unknown",
       "atom": "popup_confirm_button",
       "literal": "确认",
@@ -107,7 +107,7 @@
       "id": "craft-sell-is-not-extract",
       "route": "craft_equipment",
       "frame": "epic7_craft_equipment/sell_confirm.png",
-      "sha256": "157ad4fe7ded0f472b22ed63a355d6d75fb81a416d8a37d59a25be81fe30ee39",
+      "sha256": "2b24eafd785fcfecd8f7dbcae6d57dcefbe75e911c81f94d34cef468afd93d9b",
       "source_backend": "unknown",
       "atom": "extract_confirm_button",
       "literal": "萃取",
@@ -118,14 +118,14 @@
       "id": "expedition-home",
       "route": "expedition",
       "frame": "epic7_expedition/home_pc_live_20261204.png",
-      "sha256": "af7351756cac4e35b32d49883d66279e07f99c269711fcd9541cf588bed40997",
+      "sha256": "95a7f409670ddc11bf854a9b24ffee7ba16966fce413f1ac02344cc361acd9e2",
       "source_backend": "pc",
       "atom": "home",
       "literal": "我的通缉传单",
       "role": "label",
       "expected_bounds": [
         1590,
-        1015,
+        963,
         240,
         80
       ]
@@ -134,14 +134,14 @@
       "id": "expedition-ready",
       "route": "expedition",
       "frame": "epic7_expedition/ready.png",
-      "sha256": "91d9fb73435408ba0252b50618e90820e1ff1418b8014c93756c12faa41d904a",
+      "sha256": "2dc7cd6b43329956b73e2de110ea30376f07eb980ef07751b067c9b9b1de2119",
       "source_backend": "unknown",
       "atom": "prepare_battle",
       "literal": "准备战斗",
       "role": "button",
       "expected_bounds": [
         1620,
-        1010,
+        958,
         210,
         85
       ]
@@ -150,7 +150,7 @@
       "id": "expedition-home-is-not-ready",
       "route": "expedition",
       "frame": "epic7_expedition/home_pc_live_20261204.png",
-      "sha256": "af7351756cac4e35b32d49883d66279e07f99c269711fcd9541cf588bed40997",
+      "sha256": "95a7f409670ddc11bf854a9b24ffee7ba16966fce413f1ac02344cc361acd9e2",
       "source_backend": "pc",
       "atom": "prepare_battle",
       "literal": "准备战斗",
@@ -161,7 +161,7 @@
       "id": "expedition-ready-is-not-home",
       "route": "expedition",
       "frame": "epic7_expedition/ready.png",
-      "sha256": "91d9fb73435408ba0252b50618e90820e1ff1418b8014c93756c12faa41d904a",
+      "sha256": "2dc7cd6b43329956b73e2de110ea30376f07eb980ef07751b067c9b9b1de2119",
       "source_backend": "unknown",
       "atom": "home",
       "literal": "我的通缉传单",
@@ -172,14 +172,14 @@
       "id": "moonlight-ticket-pc",
       "route": "moonlight_theater",
       "frame": "epic7_moonlight_theater_pc/use_ticket_pc_20261106.png",
-      "sha256": "b16a330d70dea2864dcae7a6f93dff166a7de3ba8295d217900e3e3f05b21785",
+      "sha256": "f5873a094935eb8db5832dfe0a51d2fc3283677e750df775b564808cac9a9be7",
       "source_backend": "pc",
       "atom": "use_ticket_title",
       "literal": "使用剧场门票",
       "role": "title",
       "expected_bounds": [
         780,
-        235,
+        183,
         340,
         75
       ]
@@ -188,14 +188,14 @@
       "id": "moonlight-ticket-confirm-pc",
       "route": "moonlight_theater",
       "frame": "epic7_moonlight_theater_pc/use_ticket_pc_20261106.png",
-      "sha256": "b16a330d70dea2864dcae7a6f93dff166a7de3ba8295d217900e3e3f05b21785",
+      "sha256": "f5873a094935eb8db5832dfe0a51d2fc3283677e750df775b564808cac9a9be7",
       "source_backend": "pc",
       "atom": "ticket_confirm",
       "literal": "确认",
       "role": "button",
       "expected_bounds": [
         1065,
-        810,
+        758,
         100,
         65
       ]
@@ -215,7 +215,7 @@
       "id": "moonlight-guide-same-word",
       "route": "moonlight_theater",
       "frame": "epic7_moonlight_theater/guide.png",
-      "sha256": "82a18d6179e6f6c39bdd1635d87a95c971ed87c8d0c3aa48d7d685851bb647f6",
+      "sha256": "0878b1da0e5a0edbce0f5503f7ed5377baed557d4ad1a773af8cd1a0fb4838ec",
       "source_backend": "emulator",
       "atom": "ticket_confirm",
       "literal": "确认",
@@ -226,14 +226,14 @@
       "id": "moonlight-ticket-confirm-sim",
       "route": "moonlight_theater",
       "frame": "epic7_moonlight_theater/ticket.png",
-      "sha256": "26d8da40805d7e34dc21186420cc80bbf7d4ed6abb9b0d40fe2d9f800fcfdde5",
+      "sha256": "2197ccd9090cbfbc96c6c335c18d14a535782aef119baa218d898b66ff2fc3d7",
       "source_backend": "emulator",
       "atom": "ticket_confirm",
       "literal": "确认",
       "role": "button",
       "expected_bounds": [
         1065,
-        805,
+        753,
         110,
         70
       ]
@@ -242,14 +242,14 @@
       "id": "moonlight-watch",
       "route": "moonlight_theater",
       "frame": "epic7_moonlight_theater/episode_fresh.png",
-      "sha256": "dda924a3ecb6baa5b92aa5703bb8baff4bd78fdfcafffa80b2c62b4f7d0708bf",
+      "sha256": "4bcf88271b534f7ce62923279d6a944085c7ddd7675bc8eac4e0851b5bbcc5ce",
       "source_backend": "emulator",
       "atom": "watch_button",
       "literal": "进行观览",
       "role": "button",
       "expected_bounds": [
         1135,
-        1010,
+        958,
         150,
         65
       ]
@@ -258,7 +258,7 @@
       "id": "moonlight-watch-under-guide",
       "route": "moonlight_theater",
       "frame": "epic7_moonlight_theater/guide.png",
-      "sha256": "82a18d6179e6f6c39bdd1635d87a95c971ed87c8d0c3aa48d7d685851bb647f6",
+      "sha256": "0878b1da0e5a0edbce0f5503f7ed5377baed557d4ad1a773af8cd1a0fb4838ec",
       "source_backend": "emulator",
       "atom": "watch_button",
       "literal": "进行观览",
@@ -269,14 +269,14 @@
       "id": "story-stamina-pc",
       "route": "story",
       "frame": "epic7_story/stamina_popup_pc_live_20261101.png",
-      "sha256": "fa87dae8c791c9a1997016d02890a2c2ecf0132b91231d43fd40de0b57022260",
+      "sha256": "c78c12a5fc8a01326b11c3132c61987b27d26572391a9a804f667d0bf5817a54",
       "source_backend": "pc",
       "atom": "stamina_popup",
       "literal": "行动力不足",
       "role": "title",
       "expected_bounds": [
         815,
-        252,
+        200,
         285,
         77
       ]
@@ -301,7 +301,7 @@
       "id": "story-guide-is-not-stamina",
       "route": "story",
       "frame": "epic7_story/battle_guide_warning_pc_live_20261107.png",
-      "sha256": "53fae78339c9b674c4702c52ad4c10b5941f3a9ac8c372be2d01c221f015f0c7",
+      "sha256": "6dda832058a4e08899a0c9338779edce4a8a6c3ad2afb438b59bb53b629fe939",
       "source_backend": "pc",
       "atom": "stamina_popup",
       "literal": "行动力不足",

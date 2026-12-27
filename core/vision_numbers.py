@@ -1,4 +1,4 @@
-"""共享数字 OCR。调用方指定基准画布上的区域，并自行判断业务条件。"""
+"""共享数字 OCR。调用方指定原图或明确局部图上的区域，并自行判断业务条件。"""
 from collections.abc import Callable
 from functools import lru_cache
 import re
@@ -57,6 +57,8 @@ def _read(screen: np.ndarray, region: Region, reference_size: Size,
     rw, rh = reference_size
     if screen.ndim != 3 or screen.shape[2] != 3 or screen.dtype != np.uint8:
         return None
+    if reference_size == frame_geometry.RENDER_SIZE and screen.shape[:2] != frame_geometry.RENDER_SIZE[::-1]:
+        return None
     if min(x, y) < 0 or min(w, h) <= 0 or x + w > rw or y + h > rh:
         return None
     sx, sy = screen.shape[1] / rw, screen.shape[0] / rh
@@ -64,33 +66,6 @@ def _read(screen: np.ndarray, region: Region, reference_size: Size,
     if not crop.size:
         return None
     return _recognize(crop.tobytes(), crop.shape[1], parse)
-
-
-def _read_in_content(legacy_screen: np.ndarray, region: Region,
-                     parse: Callable[[str], T | None]) -> T | None:
-    x, y, width, height = region
-    legacy_origin = frame_geometry.to_legacy_point((x, y))
-    render_w, render_h = frame_geometry.RENDER_SIZE
-    if (legacy_origin is None or min(width, height) <= 0
-            or x + width > render_w or y + height > render_h):
-        return None
-    try:
-        content = frame_geometry.render_view(legacy_screen)
-    except ValueError:
-        # Off-size legacy archives preserve the original scaled OCR crop.
-        return _read(legacy_screen, (*legacy_origin, width, height),
-                     frame_geometry.REFERENCE_SIZE, parse)
-    return _read(content, region, frame_geometry.RENDER_SIZE, parse)
-
-
-def read_fraction_in_content(legacy_screen: np.ndarray, region: Region) -> tuple[int, int] | None:
-    """Read a fraction at a game-content rectangle in a legacy RGB frame."""
-    return _read_in_content(legacy_screen, region, parse_fraction)
-
-
-def read_percentage_in_content(legacy_screen: np.ndarray, region: Region) -> int | None:
-    """Read an integer percent at a game-content rectangle in a legacy RGB frame."""
-    return _read_in_content(legacy_screen, region, _percentage)
 
 
 def read_fraction(screen: np.ndarray, region: Region, reference_size: Size) -> tuple[int, int] | None:

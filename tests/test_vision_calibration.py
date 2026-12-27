@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from auto_game_unified.core.frame_geometry import require_render_frame
 from auto_game_unified.core.matcher import load_template
 from auto_game_unified.games.epic7.vision_calibration import LobbyCalibration
 
@@ -17,13 +18,15 @@ def detector():
 
 @pytest.mark.parametrize("relative", (
     "epic7_navigation/lobby.png",
+    "epic7_navigation/lobby_activity_updated_live_20261105_1909.png",
     "epic7_achievement_pc/lobby_pc_live_20261108.png",
     "epic7_navigation/lobby_animated_updated.png",
     "epic7_navigation/lobby_dark_portrait_live_20261121.png",
     "epic7_navigation/lobby_menu_items_missing_20261121.png",
 ))
 def test_real_lobby_independent_anchors_support_one_geometry(detector, relative):
-    screen = load_template(str(FIXTURES / relative))[:1132, :1982]
+    screen = load_template(str(FIXTURES / relative))
+    require_render_frame(screen)
     profile = detector.measure(screen, foreground_is_lobby=True)
     assert profile is not None, relative
     assert profile.anchor_count == 3
@@ -42,7 +45,8 @@ def test_real_lobby_independent_anchors_support_one_geometry(detector, relative)
     "epic7_hero/reward_popup.png",
 ))
 def test_historical_non_lobby_cannot_calibrate_even_if_caller_claims_lobby(detector, relative):
-    screen = load_template(str(FIXTURES / relative))[:1132, :1982]
+    screen = load_template(str(FIXTURES / relative))
+    require_render_frame(screen)
     assert detector.measure(screen, foreground_is_lobby=True) is None, relative
 
 
@@ -58,8 +62,8 @@ def test_hud_transfer_measures_the_third_control_only_after_calibration():
     assert rows["non_battle"]["candidate"] is None
     # The pause icon is not one of the two scale references. This tolerance
     # checks its visible location on the original recorded client frames.
-    for case, center in (("battle_after_skip", (1862, 101)),
-                         ("battle_scaled_ui", (1840, 113)), ("battle_dark_effect", (1840, 113))):
+    for case, center in (("battle_after_skip", (1862, 49)),
+                         ("battle_scaled_ui", (1840, 61)), ("battle_dark_effect", (1840, 61))):
         row = rows[case]
         assert row["profile"] is not None
         candidate = row["candidate"]
@@ -72,3 +76,24 @@ def test_hud_transfer_measures_the_third_control_only_after_calibration():
             assert row["attempts"][0]["match"]["score"] < row["attempts"][0]["threshold"]
             assert 1.0 not in row["profile"]["common_scales"]
             assert candidate["scale"] in row["profile"]["common_scales"]
+
+def test_pc_battle_hud_original_provenance():
+    import hashlib
+    import json
+
+    import numpy as np
+    from PIL import Image
+
+    root = FIXTURES / "epic7_battle_hud_pc"
+    records = json.loads((root / "original_provenance.json").read_text(encoding="utf-8"))
+    assert {row["path"] for row in records} == {
+        "battle_after_skip.png", "battle_dark_effect.png", "battle_scaled_ui.png",
+    }
+    for row in records:
+        path = root / row["path"]
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == row["sha_after"]
+        with Image.open(path) as image:
+            frame = np.asarray(image.convert("RGB"))
+        require_render_frame(frame)
+        assert hashlib.sha256(frame.tobytes()).hexdigest() == row["pixel_sha"]
+        assert row["removed_nonzero"] == 0

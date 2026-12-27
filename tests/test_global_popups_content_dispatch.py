@@ -101,8 +101,7 @@ def test_runtime_guard_binds_each_retry_to_its_own_frame(monkeypatch: pytest.Mon
     clicks: list[tuple[int, int]] = []
     guard = _guard("pc")
     guard.sleep = lambda _: None
-    runtime = Runtime(lambda: next(inputs), clicks.append, emit=lambda _: None,
-                      raw_landscape_capture=True, landscape_input_is_content=True)
+    runtime = Runtime(lambda: next(inputs), clicks.append, emit=lambda _: None)
     runtime.set_capture_guard(guard)
     observed = []
     dispatch = guard._find_popup
@@ -130,7 +129,6 @@ def test_original_guard_is_runtime_entrypoint_and_uses_its_own_recaptures(backen
     points = []
     runtime = Runtime(
         lambda: next(captures), points.append, emit=lambda _: None,
-        raw_landscape_capture=True, landscape_input_is_content=True,
     )
     guard = _guard(backend)
     guard.sleep = lambda _: None
@@ -158,7 +156,6 @@ def test_original_guard_clicks_stacked_popups_from_each_own_frame():
     points = []
     runtime = Runtime(
         lambda: next(captures), points.append, emit=lambda _: None,
-        raw_landscape_capture=True, landscape_input_is_content=True,
     )
     runtime.failure_history = Mock()
     guard = _guard("pc")
@@ -189,7 +186,6 @@ def test_original_guard_bag_full_clicks_content_point_once():
     points = []
     runtime = Runtime(
         lambda: next(captures), points.append, emit=lambda _: None,
-        raw_landscape_capture=True, landscape_input_is_content=True,
     )
     runtime.failure_history = Mock()
     runtime.set_capture_guard(guard)
@@ -210,8 +206,7 @@ def test_original_guard_rejects_unsupported_capture_or_roi_without_input(failure
     original = _screen("tutorial_skip_pc_live_20261106.png")
     captured = iter((original, original[:-1]))
     points = []
-    runtime = Runtime(lambda: next(captured), points.append, emit=lambda _: None,
-                      raw_landscape_capture=True, landscape_input_is_content=True)
+    runtime = Runtime(lambda: next(captured), points.append, emit=lambda _: None)
     guard = _guard("pc")
     guard.sleep = lambda _: None
     runtime.set_capture_guard(guard)

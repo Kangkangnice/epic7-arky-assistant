@@ -1,0 +1,23 @@
+[
+  {
+    "path": "battle_after_skip.png",
+    "sha_before": "fd7f64e47d543816a3c346f58b3e1fcb9b219468c8376b38e47da6ef4924664d",
+    "sha_after": "c90e4de95be5040f86bc0639b76deea56a6f33ede4f4858bf2219e3087e6b49e",
+    "pixel_sha": "3cebe95a78df131c6e5946861e33c51acd7375797690ab811ab5b19ca1cd9ac0",
+    "removed_nonzero": 0
+  },
+  {
+    "path": "battle_dark_effect.png",
+    "sha_before": "17615e6b741965a8043aa48951645d8dd3641f1dafa00450cf765937331a4f8b",
+    "sha_after": "e56c33b490eeb4806005ae814754b48a770046a6fff3142e61148e8e191157bf",
+    "pixel_sha": "d5e1bd6735ec46328c0298ab8f84804fcf11af761ffafbf3c5d2809575cb5b8a",
+    "removed_nonzero": 0
+  },
+  {
+    "path": "battle_scaled_ui.png",
+    "sha_before": "e6bb251ec16bd3eb109710cd1c1f69d74478abaccd53276278d0e6d4c22805cb",
+    "sha_after": "d0daa7f65f45972c0a6b8e9846aeb2e6e4f4422a90238ccb89973a4a9d869b85",
+    "pixel_sha": "96e9b936efcc3daef3b49a1cf5645c814e792ad95b80cb48f5025c92f6fb1ef5",
+    "removed_nonzero": 0
+  }
+]

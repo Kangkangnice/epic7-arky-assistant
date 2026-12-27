@@ -1,11 +1,10 @@
-"""Real archives for the lobby anchor reader, without a full legacy canvas."""
+"""Real original-image archives for the lobby anchor reader."""
 from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
@@ -20,8 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _archive(name):
-    return read_rgb_fixture(ROOT / "tests/fixtures/epic7_navigation" / (name + ".png"),
-                            crop_to_reference=False)
+    frame = read_rgb_fixture(ROOT / "tests/fixtures/epic7_navigation" / (name + ".png"))
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 @pytest.fixture(params=("pc", "emulator"))
@@ -36,39 +36,31 @@ def navigator(request):
         yield Epic7Navigator(build_navigation_templates(templates), runtime, template_root=templates)
 
 
-@pytest.mark.parametrize("name", ["lobby", "lobby_bright_illustration_live_20261215"])
-def test_original_lobby_anchors_do_not_require_a_full_reference_frame(navigator, name, monkeypatch):
-    legacy = _archive(name)
-    original = frame_geometry.render_view(legacy).copy()
-    legacy_page = navigator.observe(legacy)
-    assert legacy_page.name == "lobby"
-
-    def forbidden(*_args, **_kwargs):
-        pytest.fail("lobby evidence must not rebuild the full legacy canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
-    assert navigator.observe_lobby_anchors_content(original) == pytest.approx(legacy_page.confidence)
+@pytest.mark.parametrize("name", ["lobby", "lobby_bright_illustration_live_20261215", "lobby_activity_updated_live_20261105_1909"])
+def test_original_lobby_anchors_agree_with_full_page(navigator, name):
+    original = _archive(name)
+    page = navigator.observe(original)
+    assert page.name == "lobby"
+    assert navigator.observe_lobby_anchors_content(original) == pytest.approx(page.confidence)
 
 
 def test_original_lobby_anchors_require_original_pixels_and_both_anchor_groups(navigator):
-    legacy = _archive("lobby_bright_illustration_live_20261215")
-    original = frame_geometry.render_view(legacy).copy()
+    original = _archive("lobby_bright_illustration_live_20261215").copy()
     assert navigator.observe_lobby_anchors_content(original) is not None
-    regions = ("lobby_story", "lobby_story_tight_white")
-    for name in regions:
-        x, y, width, height = frame_geometry.clip_legacy_region_to_render(navigator._REGIONS[name])
+    for name in ("lobby_story", "lobby_story_tight_white"):
+        x, y, width, height = navigator._REGIONS[name]
         original[y:y + height, x:x + width] = 0
     assert navigator.observe_lobby_anchors_content(original) is None
     assert navigator.observe_lobby_anchors_content(np.zeros_like(original)) is None
     with pytest.raises(ValueError):
-        navigator.observe_lobby_anchors_content(legacy)
+        navigator.observe_lobby_anchors_content(np.zeros((1080, 1919, 3), dtype=np.uint8))
 
 
 def test_lobby_probe_withholds_the_point_if_independent_anchor_reader_disagrees(monkeypatch):
-    original = frame_geometry.render_view(_archive("lobby_bright_illustration_live_20261215"))
+    original = _archive("lobby_bright_illustration_live_20261215")
     good = inspect_native_lobby_battle(original, backend="pc")
     assert good["status"] == "same_fallback_and_point"
-    assert good["raw_lobby_anchor_score"] is not None
+    assert good["lobby_anchor_score"] is not None
     monkeypatch.setattr(Epic7Navigator, "observe_lobby_anchors_content", lambda *_: None)
     blocked = inspect_native_lobby_battle(original, backend="pc")
     assert blocked["status"] == "native_lobby_anchors_disagree"
@@ -80,11 +72,11 @@ def test_lobby_probe_withholds_the_point_if_independent_anchor_reader_disagrees(
 def test_bright_lobby_native_battle_probe_withholds_divergent_candidate(backend, fault, monkeypatch):
     from auto_game_unified.games.epic7 import lobby_text_evidence
 
-    original = frame_geometry.render_view(_archive("lobby_bright_illustration_live_20261215"))
+    original = _archive("lobby_bright_illustration_live_20261215")
     baseline = inspect_native_lobby_battle(original, backend=backend)
     assert baseline["status"] == "same_fallback_and_point"
     assert baseline["verified_point_in_content"] is not None
-    locate = lobby_text_evidence.locate_battle_in_render
+    locate = lobby_text_evidence.locate_lobby_battle
 
     def divergent_trial(render, template):
         if fault == "miss":
@@ -98,13 +90,13 @@ def test_bright_lobby_native_battle_probe_withholds_divergent_candidate(backend,
             return replace(candidate, scale=1.01)
         if fault == "nonfinite":
             return replace(candidate, score=float("nan"))
-        return replace(candidate, center=(x, y - 52))
+        return replace(candidate, center=(x + 7, y - 9))
 
-    monkeypatch.setattr(lobby_text_evidence, "locate_battle_in_render", divergent_trial)
+    monkeypatch.setattr(lobby_text_evidence, "locate_lobby_battle", divergent_trial)
     report = inspect_native_lobby_battle(original, backend=backend)
     assert report["mode"] == "read_only"
-    assert report["reference_page"] == report["shadow_page"] == "lobby"
-    assert report["reference_candidate"] == baseline["reference_candidate"]
+    assert report["observed_page"] == "lobby"
+    assert report["production_evidence"] == baseline["production_evidence"]
     assert report["status"] == "native_disagrees"
     assert report["verified_point_in_content"] is None
     assert report["standard_comparison_point"] is None
@@ -117,42 +109,40 @@ def test_bright_lobby_native_battle_probe_withholds_divergent_candidate(backend,
     ("lobby_battle_event_badge_pc_live_20261203", "event_badge"),
 ])
 def test_raw_battle_first_hop_runs_on_archived_lobby(backend, name, evidence, monkeypatch):
-    lobby = frame_geometry.render_view(_archive(name)).copy()
+    lobby = _archive(name).copy()
     # Different scenes are archived independently; the mock dispatch moves
     # from the real lobby image to a real accepted Battle menu image.
-    menu = frame_geometry.render_view(read_rgb_fixture(
-        ROOT / "tests/fixtures/epic7_navigation/battle_menu_season_tab_glow_live_20261210.png",
-    )).copy()
+    menu = _archive("battle_menu_season_tab_glow_live_20261210").copy()
     points = []
     runtime = Runtime(
         lambda: menu.copy() if points else lobby.copy(), points.append,
-        raw_landscape_capture=True, landscape_input_is_content=True,
     )
     root = resolve_template_dir(ROOT / "games/epic7/templates", backend)
     declared = MODE_SPECS["labyrinth_stone"].navigation_plan
     assert declared is not None and declared.steps[0].anchor == "lobby_battle"
     plan = replace(declared, steps=declared.steps[:1], resume_entries=frozenset())
 
-    def no_legacy_rebuild(*_args, **_kwargs):
-        pytest.fail("native Battle entry must not rebuild the full compatibility canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_legacy_rebuild)
+    from contextlib import contextmanager
     from auto_game_unified.games.epic7 import navigation
-    trace = navigation.trace_reference_window
+    trace = navigation.trace_content_search
 
-    def require_unpadded_battle(source, render, region):
-        if region == (1650, 430, 332, 220):
-            pytest.fail("native Battle entry requested the padded local search window")
-        return trace(source, render, region)
+    @contextmanager
+    def original_window(source, region):
+        frame_geometry.require_render_frame(source)
+        x, y, w, h = region.rect
+        assert 0 <= x < x + w <= 1920 and 0 <= y < y + h <= 1080
+        with trace(source, region) as pixels:
+            assert np.shares_memory(source, pixels)
+            yield pixels
 
-    monkeypatch.setattr(navigation, "trace_reference_window", require_unpadded_battle)
+    monkeypatch.setattr(navigation, "trace_content_search", original_window)
     with matching_backend(backend):
         nav = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)
         assert nav.observe(lobby).name == "lobby"
         event_reads = []
         fallback_reads = []
         event_reader = navigation.find_exact_text
-        fallback_reader = navigation.locate_battle_in_unpadded_render
+        fallback_reader = navigation.locate_lobby_battle
 
         def read_event(screen, region, expected, reference_size, **kwargs):
             match = event_reader(screen, region, expected, reference_size, **kwargs)
@@ -166,7 +156,7 @@ def test_raw_battle_first_hop_runs_on_archived_lobby(backend, name, evidence, mo
             return match
 
         monkeypatch.setattr(navigation, "find_exact_text", read_event)
-        monkeypatch.setattr(navigation, "locate_battle_in_unpadded_render", read_fallback)
+        monkeypatch.setattr(navigation, "locate_lobby_battle", read_fallback)
         nav.navigate(declared.mode, plan=plan)
     assert points == [(1818, 486)]
     if evidence == "ordinary_template":
@@ -183,11 +173,10 @@ def test_raw_battle_first_hop_runs_on_archived_lobby(backend, name, evidence, mo
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 def test_raw_battle_foreground_menu_is_not_a_lobby_source(backend):
-    original = frame_geometry.render_view(_archive("quick_menu_over_lobby")).copy()
+    original = _archive("quick_menu_over_lobby").copy()
     root = resolve_template_dir(ROOT / "games/epic7/templates", backend)
     runtime = Runtime(
         lambda: original, lambda _point: pytest.fail("read-only probe attempted input"),
-        raw_landscape_capture=True, landscape_input_is_content=True,
     )
     with matching_backend(backend):
         nav = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)
@@ -196,12 +185,12 @@ def test_raw_battle_foreground_menu_is_not_a_lobby_source(backend):
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-def test_unpadded_battle_rejects_ocr_center_from_different_control(backend, monkeypatch):
+def test_original_battle_rejects_ocr_center_from_different_control(backend, monkeypatch):
     from auto_game_unified.core.matcher import Match
     from auto_game_unified.games.epic7 import shared_text
-    from auto_game_unified.games.epic7.lobby_text_evidence import locate_battle_in_unpadded_render
+    from auto_game_unified.games.epic7.lobby_text_evidence import locate_lobby_battle
 
-    original = frame_geometry.render_view(_archive("lobby_bright_illustration_live_20261215"))
+    original = _archive("lobby_bright_illustration_live_20261215")
     root = resolve_template_dir(ROOT / "games/epic7/templates", backend)
     template = build_navigation_templates(root).lobby_battle
     seen = []
@@ -212,33 +201,43 @@ def test_unpadded_battle_rejects_ocr_center_from_different_control(backend, monk
 
     monkeypatch.setattr(shared_text, "find_exact_text", misleading_text)
     with matching_backend(backend):
-        assert locate_battle_in_unpadded_render(original, template) is None
+        assert locate_lobby_battle(original, template) is None
     assert seen and set(seen) == {"战斗"}
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 @pytest.mark.parametrize("fault", ["miss", "shift"])
 def test_lobby_comparison_rejects_default_raw_reader_regression(backend, fault, monkeypatch):
-    original = frame_geometry.render_view(_archive("lobby_bright_illustration_live_20261215"))
+    original = _archive("lobby_bright_illustration_live_20261215")
     baseline = inspect_native_lobby_battle(original, backend=backend)
     assert baseline["status"] == "same_fallback_and_point"
-    assert baseline["default_raw_point_in_content"] == baseline["verified_point_in_content"]
+    assert baseline["production_point_in_content"] == baseline["verified_point_in_content"]
     locate = Epic7Navigator._locate
+    observe = Epic7Navigator.observe
+    anchor_reader = Epic7Navigator.observe_lobby_anchors_content
 
-    def default_raw_fault(self, screen, name, *args, **kwargs):
+    with matching_backend(backend):
+        from auto_game_unified.tools.frame_geometry_check import _read_only_navigator
+        navigator = _read_only_navigator(backend)
+        page = observe(navigator, original)
+        score = anchor_reader(navigator, original)
+
+    def default_reader_fault(self, screen, name, *args, **kwargs):
         candidate = locate(self, screen, name, *args, **kwargs)
-        if self.runtime.raw_landscape_capture and name == "lobby_battle":
+        if name == "lobby_battle" and kwargs.get("lobby_text_fallback"):
             if fault == "miss":
                 return None
             if candidate is not None:
                 x, y = candidate.center
-                return replace(candidate, center=(x, y-52))
+                return replace(candidate, center=(x + 7, y - 9))
         return candidate
 
-    monkeypatch.setattr(Epic7Navigator, "_locate", default_raw_fault)
+    monkeypatch.setattr(Epic7Navigator, "observe", lambda *_: page)
+    monkeypatch.setattr(Epic7Navigator, "observe_lobby_anchors_content", lambda *_: score)
+    monkeypatch.setattr(Epic7Navigator, "_locate", default_reader_fault)
     result = inspect_native_lobby_battle(original, backend=backend)
-    assert result["status"] == "default_raw_disagrees"
-    assert result["reference_candidate"] == baseline["reference_candidate"]
+    assert result["status"] == "native_disagrees"
+    assert result["native_evidence"] == baseline["native_evidence"]
     assert result["verified_point_in_content"] is None
     assert result["standard_comparison_point"] is None
 
@@ -248,8 +247,8 @@ def test_raw_home_return_reaches_bright_lobby_without_extra_input(backend):
     from auto_game_unified.games.epic7 import home_return
 
     archived_menu = _archive("quick_menu_over_arena_live_20261030")
-    menu = frame_geometry.render_view(archived_menu).copy()
-    lobby = frame_geometry.render_view(_archive("lobby_bright_illustration_live_20261215")).copy()
+    menu = archived_menu.copy()
+    lobby = _archive("lobby_bright_illustration_live_20261215").copy()
     clicks, backs = [], []
     clock = [0.]
 
@@ -259,7 +258,6 @@ def test_raw_home_return_reaches_bright_lobby_without_extra_input(backend):
     runtime = Runtime(
         lambda: (lobby if clicks else menu).copy(), clicks.append,
         back=lambda: backs.append(1), monotonic=lambda: clock[0],
-        raw_landscape_capture=True, landscape_input_is_content=True,
     )
     root = resolve_template_dir(ROOT / "games/epic7/templates", backend)
     with matching_backend(backend):
@@ -268,11 +266,11 @@ def test_raw_home_return_reaches_bright_lobby_without_extra_input(backend):
         assert navigator.observe(menu).name == "quick_menu"
         assert navigator.observe(lobby).name == "lobby"
         declared = home_return.build_home_return_templates(root, templates)
-        legacy_match = home_return._locate(archived_menu, declared.quick_menu_tavern,
-                                           "quick_menu_tavern")
-        assert legacy_match is not None
-        expected = frame_geometry.to_render_point(legacy_match.center)
-        assert expected is not None
+        actual_match = home_return._locate(menu, declared.quick_menu_tavern, "quick_menu_tavern")
+        assert actual_match is not None
+        expected = actual_match.center
+        assert expected == (1689, 893)
+        assert frame_geometry.is_content_point(expected)
         assert np.array_equal(navigator.return_home(), lobby)
     assert clicks == [expected]
     assert not backs
@@ -281,11 +279,9 @@ def test_raw_home_return_reaches_bright_lobby_without_extra_input(backend):
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 def test_raw_home_relay_uses_current_stable_shop_frame_not_old_lobby(backend):
     # Independent actual archives; simulated read order only. No shop operation.
-    lobby = frame_geometry.render_view(_archive("lobby_bright_illustration_live_20261215")).copy()
-    shop = frame_geometry.render_view(read_rgb_fixture(
-        ROOT / "tests/fixtures/epic7_shop_refresh/shop_top_live.png",
-        crop_to_reference=False,
-    )).copy()
+    lobby = _archive("lobby_bright_illustration_live_20261215").copy()
+    shop = read_rgb_fixture(ROOT / "tests/fixtures/epic7_shop_refresh/shop_top_live.png").copy()
+    frame_geometry.require_render_frame(shop)
     frames = iter((lobby, shop, shop))
     reads, probes, clicks, backs = [], [], [], []
     clock = [0.]
@@ -300,8 +296,7 @@ def test_raw_home_relay_uses_current_stable_shop_frame_not_old_lobby(backend):
 
     runtime = Runtime(
         capture, clicks.append, back=lambda: backs.append(1),
-        monotonic=lambda: clock[0], raw_landscape_capture=True,
-        landscape_input_is_content=True,
+        monotonic=lambda: clock[0],
     )
     root = resolve_template_dir(ROOT / "games/epic7/templates", backend)
     with matching_backend(backend):
@@ -324,91 +319,74 @@ def test_raw_home_relay_uses_current_stable_shop_frame_not_old_lobby(backend):
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 def test_lobby_comparison_rejects_default_raw_false_positive_page(backend, monkeypatch):
-    menu = frame_geometry.render_view(_archive("quick_menu_over_arena_live_20261030"))
+    menu = _archive("quick_menu_over_arena_live_20261030")
     baseline = inspect_native_lobby_battle(menu, backend=backend)
     assert baseline["status"] == "not_on_lobby"
     observe = Epic7Navigator.observe
 
     def default_raw_false_positive(self, screen):
         page = observe(self, screen)
-        if self.runtime.raw_landscape_capture:
-            return replace(page, name="lobby")
-        return page
+        return replace(page, name="lobby")
 
     monkeypatch.setattr(Epic7Navigator, "observe", default_raw_false_positive)
     result = inspect_native_lobby_battle(menu, backend=backend)
-    assert result["status"] == "default_raw_disagrees"
+    assert result["status"] == "native_lobby_anchors_disagree"
     assert result["verified_point_in_content"] is None
     assert result["standard_comparison_point"] is None
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 @pytest.mark.parametrize(
-    ("mode", "source_name", "target_folder", "target_name", "expected_legacy"),
+    ("mode", "source_name", "target_folder", "target_name", "expected_point"),
     [
-        ("arena", "lobby_bright_illustration_live_20261215", "epic7_navigation", "arena_mode", (1793, 636)),
+        ("arena", "lobby_bright_illustration_live_20261215", "epic7_navigation", "arena_mode", (1793, 584)),
+        ("arena", "lobby_bright_illustration_live_20261215", "epic7_navigation", "arena_mode_regular_rank_20261005", (1793, 584)),
         ("side_story", "lobby_bright_illustration_live_20261215", "epic7_navigation",
-         "side_story_hub_current_pc_live_20261203", (1805, 441)),
-        ("sanctuary", "lobby_bright_20261212", "epic7_sanctuary", "home", (84, 340)),
-        ("shop_refresh", "lobby_bright_20261212", "epic7_shop_refresh", "shop_top_live", (82, 521)),
-        ("community", "lobby_bright_20261212", "epic7_navigation", "activity_menu_live_20261006", (85, 796)),
-        ("story", "lobby_dark_portrait_live_20261121", "epic7_navigation", "story_stage", None),
-        ("hero_synthesis", "lobby_bright_20261212", "epic7_navigation", "quick_menu_over_lobby", None),
+         "side_story_hub_current_pc_live_20261203", (1805, 389)),
+        ("sanctuary", "lobby_bright_20261212", "epic7_sanctuary", "home", (84, 288)),
+        ("shop_refresh", "lobby_bright_20261212", "epic7_shop_refresh", "shop_top_live", (82, 469)),
+        ("community", "lobby_bright_20261212", "epic7_navigation", "activity_menu_live_20261006", (85, 744)),
+        ("story", "lobby_dark_portrait_live_20261121", "epic7_navigation", "story_stage", (1789, 275)),
+        ("hero_synthesis", "lobby_bright_20261212", "epic7_navigation", "quick_menu_over_lobby", (1862, 54)),
     ],
 )
-def test_first_hop_raw_and_legacy_agree_across_lobby_entries(
-    backend, mode, source_name, target_folder, target_name, expected_legacy,
+def test_original_first_hop_matches_independent_expected_points(
+    backend, mode, source_name, target_folder, target_name, expected_point,
 ):
-    """Use actual declared first hops, real archived scenes, fake dispatch only."""
+    """Use declared first hops with actual original scenes and fake dispatch only."""
     lobby = _archive(source_name)
-    destination = read_rgb_fixture(
-        ROOT / "tests/fixtures" / target_folder / (target_name + ".png"),
-        crop_to_reference=False,
-    )
+    destination = read_rgb_fixture(ROOT / "tests/fixtures" / target_folder / (target_name + ".png"))
+    frame_geometry.require_render_frame(destination)
     root = resolve_template_dir(ROOT / "games/epic7/templates", backend)
     declared = MODE_SPECS[mode].navigation_plan
     assert declared is not None
     plan = replace(declared, steps=declared.steps[:1], resume_entries=frozenset())
     step = plan.steps[0]
+    clicks = []
+    runtime = Runtime(lambda: (destination if clicks else lobby).copy(), clicks.append)
+    with matching_backend(backend):
+        nav = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root,
+                             sleep=lambda _: None, transition_frames=6)
+        assert nav.observe(lobby).name == step.source
+        assert nav.observe(destination).name in step.targets
+        nav.navigate(mode, plan=plan)
+    assert clicks == [expected_point]
 
-    def run(raw):
-        clicks = []
-        a, b = (
-            frame.copy() if frame.shape[:2] == (1080, 1920) else frame_geometry.render_view(frame).copy()
-            for frame in (lobby, destination)
-        ) if raw else (lobby, destination)
-        runtime = Runtime(lambda: (b if clicks else a).copy(), clicks.append,
-                          raw_landscape_capture=raw, landscape_input_is_content=raw)
-        with matching_backend(backend):
-            nav = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root,
-                                 sleep=lambda _seconds: None, transition_frames=6)
-            assert nav.observe(a).name == step.source
-            assert nav.observe(b).name in step.targets
-            nav.navigate(mode, plan=plan)
-        assert len(clicks) == 1
-        return clicks[0]
-
-    legacy_point = run(False)
-    if expected_legacy is not None:
-        assert legacy_point == expected_legacy
-    raw_point = run(True)
-    assert raw_point == frame_geometry.to_render_point(legacy_point)
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-def test_unpadded_battle_trace_is_tagged_with_actual_content_coordinates(backend):
+def test_original_battle_trace_is_tagged_with_actual_content_coordinates(backend):
     from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
     from auto_game_unified.games.epic7.lobby_text_evidence import (
-        BATTLE_CONTENT_REGION, locate_battle_in_unpadded_render,
+        BATTLE_CONTENT_REGION, locate_lobby_battle,
     )
-    frame = frame_geometry.render_view(_archive("lobby_bright_illustration_live_20261215")).copy()
-    rt = Runtime(lambda: frame, lambda _: pytest.fail("review must not click"),
-                 raw_landscape_capture=True, landscape_input_is_content=True)
+    frame = _archive("lobby_bright_illustration_live_20261215").copy()
+    rt = Runtime(lambda: frame, lambda _: pytest.fail("review must not click"))
     root = resolve_template_dir(ROOT / "games/epic7/templates", backend)
     with matching_backend(backend):
         template = build_navigation_templates(root).lobby_battle
         with recognition_scope():
             actual = rt.capture()
-            match = locate_battle_in_unpadded_render(actual, template)
+            match = locate_lobby_battle(actual, template)
             observations = recognition_snapshot()
     assert match is not None and match.center == (1818, 486)
     assert observations and all(e["frame"] == 1 for e in observations)
@@ -442,11 +420,10 @@ def test_raw_first_hop_refuses_only_missing_required_battle_text(backend, name, 
 
     monkeypatch.setattr(navigation, "find_exact_text", without_battle_literal(navigation.find_exact_text))
     monkeypatch.setattr(shared_text, "find_exact_text", without_battle_literal(shared_text.find_exact_text))
-    lobby = frame_geometry.render_view(_archive(name)).copy()
-    menu = frame_geometry.render_view(_archive("battle_menu_season_tab_glow_live_20261210")).copy()
+    lobby = _archive(name).copy()
+    menu = _archive("battle_menu_season_tab_glow_live_20261210").copy()
     points = []
-    runtime = Runtime(lambda: (menu if points else lobby).copy(), points.append,
-                      raw_landscape_capture=True, landscape_input_is_content=True)
+    runtime = Runtime(lambda: (menu if points else lobby).copy(), points.append)
     root = resolve_template_dir(ROOT / "games/epic7/templates", backend)
     declared = MODE_SPECS["labyrinth_stone"].navigation_plan
     assert declared is not None

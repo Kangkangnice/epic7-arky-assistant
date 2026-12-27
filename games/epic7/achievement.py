@@ -182,7 +182,7 @@ class AchievementStateMachine:
     def _story_skip(self, screen: np.ndarray, *, confirm: bool) -> Match | None:
         reader = find_story_skip_confirm if confirm else find_story_skip_button
         template = self.templates.story_skip_confirm if confirm else self.templates.story_skip
-        return reader(screen, template, content_render=screen)
+        return reader(screen, template)
 
     def observe_page(self, screen: np.ndarray) -> Optional[AchievementState]:
         """弹窗优先于整页 —— 半透明遮罩下整页元素照样能命中高分。"""
@@ -277,7 +277,6 @@ class AchievementStateMachine:
             return RouteAction(
                 "close-reward-popup",
                 match.center,
-                content_pixels=True,
                 source_page="获得成就奖励",
                 target_pages=("成就页", "效果升级"),
                 reason="关掉成就奖励弹窗",
@@ -290,7 +289,6 @@ class AchievementStateMachine:
             return RouteAction(
                 "close-effect-popup",
                 match.center,
-                content_pixels=True,
                 source_page="效果升级",
                 target_pages=("成就页", "剧情播放"),
                 reason="关掉效果升级弹窗",
@@ -303,7 +301,6 @@ class AchievementStateMachine:
             return RouteAction(
                 "skip-story",
                 match.center,
-                content_pixels=True,
                 source_page="剧情播放",
                 target_pages=("跳过剧情确认", "效果升级"),
                 reason="跳过效果升级的剧情",
@@ -316,7 +313,6 @@ class AchievementStateMachine:
             return RouteAction(
                 "confirm-skip-story",
                 match.center,
-                content_pixels=True,
                 source_page="跳过剧情确认",
                 target_pages=("效果升级", "成就页"),
                 reason="确认跳过剧情",
@@ -352,7 +348,6 @@ class AchievementStateMachine:
                 return RouteAction(
                     "claim-all",
                     match.center,
-                    content_pixels=True,
                     source_page="成就页",
                     target_pages=("获得成就奖励", "成就页"),
                     in_page_evidence=f"全部领取可点（绿色占比 {green:.3f}）",
@@ -366,7 +361,6 @@ class AchievementStateMachine:
             return RouteAction(
                 "claim-effect-upgrade",
                 effect.center,
-                content_pixels=True,
                 source_page="成就页",
                 target_pages=("剧情播放", "效果升级", "成就页"),
                 in_page_evidence=f"持续效果上升可点（{effect.score:.3f}）",
@@ -388,7 +382,6 @@ class AchievementStateMachine:
         action = RouteAction(
             "switch-class",
             CLASS_ICON_POINTS[index],
-            content_pixels=True,
             source_page="成就页",
             in_page_evidence=(
                 f"第 {index + 1} 个分类待进入（角标 {sorted(dots)} / "

@@ -1,5 +1,4 @@
 from dataclasses import dataclass, replace
-from functools import partial
 from math import isfinite
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
@@ -245,8 +244,6 @@ class ModeSpec:
     # 空字符串表示未声明；None 刻意不展示内部轮次。
     player_result_unit: str | None = ""
     player_result_evidence: str = ""
-    # 原图全流程回放使用独立工厂；默认路线仍取 build_machine。
-    build_content_machine: MachineFactory | None = None
     original_closeout_page: Callable[[Any, np.ndarray], str | None] | None = None
     # 商店专用 Raw 注册；None 保持普通 PNG。注册路线入场后默认尝试，环境变量 0 关闭。
     emulator_raw_capture_trial_env: str | None = None
@@ -755,7 +752,6 @@ MODE_SPECS = {
         # 竞技场默认10场，可按用户需要调整。
         default_cycles=10,
         build_machine=_build_arena,
-        build_content_machine=_build_arena,
         runner_type=ArenaRunner,
         # 已确认接力页面直接接管；其他起点走公共导航。
         resume_probe=_resume_probe(detect_resume_point, use_navigator=True),
@@ -862,7 +858,6 @@ MODE_SPECS = {
         default_state=ExpeditionState.HOME.value,
         states=frozenset(state.value for state in ExpeditionState),
         build_machine=_build_expedition,
-        build_content_machine=_build_expedition,
         original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=ExpeditionRunner,
         # 开局不无脑回大厅：导航链四级（战斗菜单/赛季菜单/远征主页）都开放接力，
@@ -922,7 +917,6 @@ MODE_SPECS = {
         default_state=TowerState.HOME.value,
         states=frozenset(state.value for state in TowerState),
         build_machine=_build_tower,
-        build_content_machine=_build_tower,
         original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=TowerRunner,
         # 默认25层；逐层体力标定15。体力补充按路线设置及预算执行。
@@ -994,7 +988,6 @@ MODE_SPECS = {
         default_state=RepeatState.TEAM.value,
         states=frozenset(state.value for state in RepeatState),
         build_machine=_build_repeat,
-        build_content_machine=_build_repeat,
         runner_type=RepeatRunner,
         # 用户先选择副本并停在可刷页面；本路线不导航，须单独运行。
         needs_navigation=False,
@@ -1061,7 +1054,6 @@ MODE_SPECS = {
         default_state=MoonlightState.ENTRY.value,
         states=frozenset(state.value for state in MoonlightState),
         build_machine=_build_moonlight_theater,
-        build_content_machine=_build_moonlight_theater,
         original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=MoonlightRunner,
         reward_notice_guard=False,  # 观览奖励是路线自己的完成回执。
@@ -1103,7 +1095,6 @@ MODE_SPECS = {
         default_state=HeroSynthState.HERO_LIST.value,
         states=frozenset(state.value for state in HeroSynthState),
         build_machine=_build_hero_synthesis,
-        build_content_machine=_build_hero_synthesis,
         runner_type=HeroSynthRunner,
         # 传送奖励属于不可逆交易回执；同外观的公共奖励守卫必须让路线先核验。
         # 共享关闭控件标定中心(960,843)。
@@ -1147,7 +1138,6 @@ MODE_SPECS = {
         default_state=ShopPhase.SCAN_TOP.value,
         states=frozenset({ShopPhase.SCAN_TOP.value}),
         build_machine=_build_shop_refresh,
-        build_content_machine=_build_shop_refresh,
         runner_type=ShopRefreshRunner,
         # 默认**不付费刷新**（0 次）：秘密商店自己会随时间自动刷新，每天进去扫一遍、
         # 把自动刷出来的目标商品买掉即可 —— 0 次不花天空石，所以是安全默认值。
@@ -1225,7 +1215,6 @@ MODE_SPECS = {
         default_state=BlacksmithState.HOME.value,
         states=frozenset(state.value for state in BlacksmithState),
         build_machine=_build_blacksmith,
-        build_content_machine=_build_blacksmith,
         runner_type=BlacksmithRunner,
         # 路线按运行时长跑，没有「打几轮」的概念：completed_cycles 只在整轮业务收尾时
         # 增加，本路线没有整轮终点（靠到时或人工停止收工）⇒ 给 1 并禁止编辑，
@@ -1256,7 +1245,6 @@ MODE_SPECS = {
         default_state=WorldBossState.HOME.value,
         states=frozenset(state.value for state in WorldBossState),
         build_machine=_build_world_boss,
-        build_content_machine=_build_world_boss,
         runner_type=WorldBossRunner,
         # 每天固定 2 次（主页「剩余/上限」就是 2），用户明确要求「不要让我选择次数」。
         default_cycles=2,
@@ -1328,7 +1316,6 @@ MODE_SPECS = {
             if state is not KnightsDonationState.FINISHED
         ),
         build_machine=_build_knights_donation,
-        build_content_machine=_build_knights_donation,
         original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=KnightsDonationRunner,
         # 骑士团支援奖励属于路线自身回执，不允许公共奖励守卫抢先关闭。
@@ -1397,7 +1384,6 @@ MODE_SPECS = {
             if state is not LabyrinthStoneState.FINISHED
         ),
         build_machine=_build_labyrinth_stone,
-        build_content_machine=_build_labyrinth_stone,
         runner_type=LabyrinthStoneRunner,
         # 迷宫采购一天一次，跑一遍就结束 ⇒ 不给用户选。
         cycles_editable=False,
@@ -1462,7 +1448,6 @@ MODE_SPECS = {
             if state is not SanctuaryState.FINISHED
         ),
         build_machine=_build_sanctuary,
-        build_content_machine=_build_sanctuary,
         runner_type=SanctuaryRunner,
         # 每天跑一遍就够：圣域材料按天刷新，收完就没有可领的了 ⇒ 不给用户选。
         cycles_editable=False,
@@ -1511,7 +1496,6 @@ MODE_SPECS = {
             if state is not AchievementState.DONE
         ),
         build_machine=_build_achievement,
-        build_content_machine=_build_achievement,
         runner_type=AchievementRunner,
         # 一天领一遍就够，领完当天不会再长出来 ⇒ 不给用户选次数。
         cycles_editable=False,
@@ -1561,7 +1545,6 @@ MODE_SPECS = {
             if state is not PetAdoptionState.FINISHED
         ),
         build_machine=_build_pet_adoption,
-        build_content_machine=_build_pet_adoption,
         original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=PetAdoptionRunner,
         # 每天免费领养一次、商店用品按周刷新，跑一遍就够，不给用户选次数。
@@ -1609,7 +1592,6 @@ MODE_SPECS = {
             if page not in (PenguinPage.UNKNOWN, PenguinPage.CURRENCY_SHORT)
         ),
         build_machine=_build_penguin_purchase,
-        build_content_machine=_build_penguin_purchase,
         original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=PenguinPurchaseRunner,
         # 一轮 = 50 只，默认 10 轮 = 500 只；次数框表达的是轮数，可调整。
@@ -1654,7 +1636,6 @@ MODE_SPECS = {
             page.value for page in CraftPage if page is not CraftPage.UNKNOWN
         ),
         build_machine=_build_craft_equipment,
-        build_content_machine=_build_craft_equipment,
         original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
         runner_type=CraftEquipmentRunner,
         # 一轮 = 10 件，默认 20 轮 = 200 件；次数框表达的是轮数，可调整。
@@ -1711,7 +1692,6 @@ MODE_SPECS = {
             if state is not CommunityState.DONE
         ),
         build_machine=build_community_machine,
-        build_content_machine=partial(build_community_machine, content_pixels=True),
         runner_type=CommunityRunner,
         # 每天跑一遍就够：三条任务与兑换清单都是按天刷新的 ⇒ 不给用户选次数。
         cycles_editable=False,

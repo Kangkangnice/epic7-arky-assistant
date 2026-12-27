@@ -16,7 +16,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleObservation,
     BattleOutcome,
     BattleSupervisor,
-    valid_game_frame_content,
+    valid_game_frame,
 )
 from auto_game_unified.core.matcher import (
     MATCH_MODE_SMOOTH,
@@ -37,8 +37,8 @@ from auto_game_unified.games.epic7.battle_controls import (
     probe_partial_battle_ui,
     visible_auto_glyph,
     BattleControls,
-    battle_scene_visible_content,
-    observe_battle_controls_content,
+    battle_scene_visible,
+    observe_battle_controls,
 )
 from auto_game_unified.games.epic7.pre_battle import (
     PreBattleMode,
@@ -56,7 +56,7 @@ from auto_game_unified.games.epic7.stamina import (
     next_stamina_decision,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
-from auto_game_unified.games.epic7.route_action import RouteAction, coordinate_kwargs
+from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.shared_text import (
     confirm_text_template,
@@ -553,12 +553,8 @@ class StoryStateMachine:
         # Existing callers may still pass this keyword. Team configuration is shared.
         pc_rules: bool = False,
         story_cutscene: bool = False,
-        content_pixels: bool = True,
     ) -> None:
         self.templates = templates
-        if not content_pixels:
-            raise ValueError("story requires original game RGB frames")
-        self._content_pixels = True
         self.state = initial_state
         # 主线专属：点完跳过确认之后、战斗出现之前的那段纯演出没有任何可点锚点，
         # 认不出就停在 WAIT_SKIP_CONFIRM 干等到超时。开启后由 next_action 兜底拨到
@@ -625,10 +621,6 @@ class StoryStateMachine:
     def _confirm_page(self, page: str) -> None:
         self._confirmed_page = page
 
-    @property
-    def _action_content_pixels(self) -> bool:
-        return self._content_pixels
-
     def _capture_point(self, name: str, point: tuple[int, int]) -> tuple[int, int]:
         """游戏动作点统一使用原图物理像素；越界拒绝下发。"""
         if not frame_geometry.is_content_point(point):
@@ -650,7 +642,6 @@ class StoryStateMachine:
         return StoryAction(
             name=name,
             point=self._capture_point(name, point),
-            content_pixels=self._action_content_pixels,
             source_page=source_page,
             target_pages=target_pages,
             advance_any=advance_any,
@@ -741,7 +732,7 @@ class StoryStateMachine:
         threshold = self._THRESHOLDS.get(name, self.templates.threshold)
         with self._search_window(screen, self._REGIONS[name]) as (pixels, region, size, origin):
             if atom is not None and (atom.strict_native or self._vision_profile.strict_native):
-                local_atom = replace(atom, region=region, reference_size=size, prefer_content_view=False)
+                local_atom = replace(atom, region=region, reference_size=size)
                 match = read_profile_atom(pixels, local_atom, template).candidate
             else:
                 match = locate_with_fallback(
@@ -955,14 +946,14 @@ class StoryStateMachine:
         )
 
     def observe_battle_controls(self, screen: np.ndarray) -> BattleControls:
-        return observe_battle_controls_content(
+        return observe_battle_controls(
             screen, dark_manual_corroboration=lambda: self._dark_manual_corroborated(screen),
         )
 
     def _battle_visible(self, screen: np.ndarray) -> bool:
         return (
             self.observe_battle_controls(screen) is not BattleControls.TRANSITION
-            or battle_scene_visible_content(screen)
+            or battle_scene_visible(screen)
         )
 
     def _pre_battle(self, screen: np.ndarray, start: Match | None):
@@ -1042,7 +1033,7 @@ class StoryStateMachine:
             and meaningful_change_content(previous_screen, screen)
         )
         battle_visible = (
-            controls is not BattleControls.TRANSITION or battle_scene_visible_content(screen)
+            controls is not BattleControls.TRANSITION or battle_scene_visible(screen)
         )
         result_visible = any(
             self._locate(screen, name) is not None
@@ -1061,10 +1052,9 @@ class StoryStateMachine:
             pre_battle_visible=pre_battle.mode is not PreBattleMode.UNKNOWN,
             battle_visible=battle_visible,
             result_visible=result_visible,
-            frame_valid=valid_game_frame_content(screen),
+            frame_valid=valid_game_frame(screen),
             auto_state=auto_state,
             auto_point=None if auto_point is None else self._capture_point("enable_auto", auto_point),
-            content_pixels=self._action_content_pixels,
             business_progress=progressing,
             allowed_action=allowed_action,
             pre_battle_business_visible=stamina_popup is not None,
@@ -1623,7 +1613,7 @@ class StoryRunner(ModeRunnerBase):
         if action.name == "team_scroll":
             start = action.point
             self.runtime.swipe(
-                start, (start[0], start[1] - 120), 400, action.name, **coordinate_kwargs(action)
+                start, (start[0], start[1] - 120), 400, action.name
             )
             return
         super()._perform_action(action)

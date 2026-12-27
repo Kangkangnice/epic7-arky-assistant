@@ -247,7 +247,7 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
         require_render_frame(screen)
         atom = self.templates.evidence.atom(name)
         if atom.ocr_literal:
-            return read_literal_atom(screen, atom, content_pixels=True)
+            return read_literal_atom(screen, atom)
         return read_text_backed_atom(screen, atom, getattr(self.templates, name))
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
@@ -313,7 +313,6 @@ class PenguinPurchaseStateMachine(PenguinPurchaseMachine):
         return RouteAction(
             name=name,
             point=match.center,
-            content_pixels=True,
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,

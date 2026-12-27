@@ -31,7 +31,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleObservation,
     BattleOutcome,
     BattleSupervisor,
-    valid_game_frame_content,
+    valid_game_frame,
 )
 from auto_game_unified.core.image_io import imwrite as write_image
 from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, FailureHistory
@@ -49,8 +49,8 @@ from auto_game_unified.core.supervisor import meaningful_change
 from auto_game_unified.games.epic7.battle_controls import (
     probe_partial_battle_ui,
     BattleControls,
-    battle_scene_visible_content,
-    observe_battle_controls_content,
+    battle_scene_visible,
+    observe_battle_controls,
 )
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.moonlight_receipt_content import moonlight_viewing_receipt_content
@@ -74,7 +74,7 @@ from auto_game_unified.games.epic7.evidence.moonlight_theater import (
     WATCH_TEXT_REGION,
     build_moonlight_evidence,
 )
-from auto_game_unified.games.epic7.route_action import RouteAction, coordinate_kwargs
+from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.template_paths import is_template_root
@@ -216,10 +216,7 @@ class MoonlightStateMachine:
         *,
         initial_state: MoonlightState = MoonlightState.ENTRY,
         clock: Optional[Callable[[], float]] = None,
-        content_pixels: bool = True,
     ) -> None:
-        if content_pixels is not True:
-            raise ValueError("moonlight theater requires original game pixels")
         self._claim_sent_at: float | None = None
         self._claim_dismiss_sent = False
         # 「等够 8 秒没有橙点」用的时钟。默认单调时钟；主循环会把它换成 ``runtime.now``
@@ -562,7 +559,6 @@ class MoonlightStateMachine:
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
             reason=reason,
-            content_pixels=True,
         )
 
     def _finish(self, reason: str) -> None:
@@ -1080,7 +1076,7 @@ class MoonlightStateMachine:
         return None
 
     def _battle_visible(self, screen: np.ndarray) -> bool:
-        return battle_scene_visible_content(screen)
+        return battle_scene_visible(screen)
 
     def observe_battle(
         self,
@@ -1092,7 +1088,7 @@ class MoonlightStateMachine:
         仅通用战斗 HUD 成立且无剧情箭头时提供自动战斗开关坐标。
         非战斗帧保持 UNKNOWN，避免误点剧情暂停按钮。
         """
-        controls = observe_battle_controls_content(screen)
+        controls = observe_battle_controls(screen)
         # 字幕箭头在 ⇒ 一定不是战斗画面（战斗界面没有剧情字幕框）。
         in_battle = (
             self._battle_visible(screen)
@@ -1121,11 +1117,10 @@ class MoonlightStateMachine:
             pre_battle_visible=False,
             battle_visible=in_battle,
             result_visible=result_visible,
-            frame_valid=valid_game_frame_content(screen),
+            frame_valid=valid_game_frame(screen),
             auto_state=auto_state,
             auto_evidence=auto_evidence,
             auto_point=auto_point,
-            content_pixels=True,
         )
 
 
@@ -1357,7 +1352,7 @@ class MoonlightRunner(ModeRunnerBase):
             action = self.machine.next_action(screen)
             if action is None or not action.name.startswith("advance-story"):
                 return
-            self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
+            self.runtime.click(action.point, action.name)
             self.sleep(self.poll_seconds)
         self.runtime.log(
             f"模式={self._MODE_LABEL} 收尾前推剧情 达到上限="

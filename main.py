@@ -31,7 +31,7 @@ from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.run_events import (
     RESULT_PREFIX, STARTED, SUMMARY_PREFIX, elapsed_units_line, progress_line, units_line,
 )
-from auto_game_unified.core.recognition_trace import trace_reference_window
+from auto_game_unified.core.recognition_trace import trace_content_search
 from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.core.pc_window import (
@@ -41,7 +41,7 @@ from auto_game_unified.core.pc_window import (
     Epic7PcWindow,
 )
 from auto_game_unified.desktop.catalog import PRODUCT_VERSION
-from auto_game_unified.games.epic7.account_profile import read_account, read_account_content
+from auto_game_unified.games.epic7.account_profile import read_account
 from auto_game_unified.games.epic7.shared_text import prepare_literal_ocr
 from auto_game_unified.games.epic7.daily_tasks import (
     DAILY_TASKS,
@@ -187,11 +187,8 @@ def _build_runtime(
     window_backend: str = "emulator",
     stop_file: Path | None = None,
     *,
-    raw_landscape_capture: bool = True,
     capture_trial_active: Callable[[], bool] | None = None,
 ) -> Runtime:
-    if raw_landscape_capture is not True:
-        raise ValueError("实时运行只支持游戏原图；旧画布仅用于离线回放")
     calibration = None
     if window_backend == "pc":
         game_window = Epic7PcWindow()
@@ -251,7 +248,6 @@ def _build_runtime(
 
     runtime = Runtime(
         capture=capture,
-        landscape_input_is_content=True,
         click=click_landscape,
         swipe=swipe_landscape,
         wake=game_window.wake_content,
@@ -260,7 +256,6 @@ def _build_runtime(
         diagnostic_dir=DATA_ROOT / "runtime_diagnostics" / f"epic7_{mode}",
         log_path=DATA_ROOT / "runtime_logs" / f"epic7_{mode}.log",
         stop_requested=stop_requested,
-        raw_landscape_capture=raw_landscape_capture,
         # 跑到一半的通道自检（导航「连续点不动」时会调）。干跑与 PC 后端不装配：
         # 干跑不该去动 adb 服务，PC 后端也没有这条通道。
         input_channel_probe=(
@@ -511,13 +506,6 @@ def _install_finish_home(
             on_warning(warning, True, False)
             return warning
         except (SharedNoticeCloseUnconfirmed, SceneEvidenceUnconfirmed) as error:
-            if (
-                isinstance(error, SceneEvidenceUnconfirmed)
-                and getattr(runtime, "raw_landscape_capture", False) is not True
-            ):
-                warning = f"{type(error).__name__}: {error}"
-                on_warning(warning, False, False)
-                return warning
             runtime.record_failure(error)
             warning = str(error)
             on_warning(warning, False, True)
@@ -581,8 +569,6 @@ def run_mode(
     # 只有声明了 ``runner_options`` 的路线才拿得到 —— 见下面那一处合并。
     params: Optional[Mapping[str, Any]] = None,
     allow_battle_start_confirm: bool = True,
-    # 生产使用原图；旧画布只允许显式离线对照。
-    raw_landscape_capture: bool = True,
     # 回放测试用：把等待换成「立即返回」。生产不传，行为不变。
     # 安全性：runner 的超时判断读 ``runtime.now``，回放里那是按帧数推进的虚拟时钟
     # （``monotonic=lambda: ticks / 4``），sleep 不参与任何判断 —— 换掉它只去掉真实等待。
@@ -598,29 +584,22 @@ def run_mode(
         if blocked is not None:
             raise RuntimeError(blocked)
     machine_factory = spec.build_machine
+    if not callable(machine_factory):
+        raise SceneEvidenceUnconfirmed(f"{spec.label}没有登记状态机，未启动路线")
     trial_active = False
     capture_options: dict[str, Callable[[], bool]] = {}
     # 仅秘密商店登记 Raw 通道。默认直接使用且 0 可退出；未登记路线无需选择。
     trial_env = spec.emulator_raw_capture_trial_env
     if (
         trial_env is not None and window_backend == "emulator"
-        and not dry_run and raw_landscape_capture
+        and not dry_run
         and os.environ.get(trial_env, "1") == "1"
     ):
         capture_options["capture_trial_active"] = lambda: trial_active
-    if raw_landscape_capture:
-        if spec.build_content_machine is None:
-            raise SceneEvidenceUnconfirmed(f"{spec.label}没有登记原图状态机，未启动路线")
-        machine_factory = spec.build_content_machine
-        runtime = _build_runtime(
-            spec.name, dry_run, window_backend=window_backend, stop_file=stop_file,
-            raw_landscape_capture=True, **capture_options,
-        )
-    else:
-        runtime = _build_runtime(
-            spec.name, dry_run, window_backend=window_backend, stop_file=stop_file,
-            raw_landscape_capture=False,
-        )
+    runtime = _build_runtime(
+        spec.name, dry_run, window_backend=window_backend, stop_file=stop_file,
+        **capture_options,
+    )
     if not dry_run and stop_file and spec.progress_uses_cycles and max_cycles is not None and max_cycles > 0:
         goal = max_cycles
         last_reported = -1
@@ -664,8 +643,8 @@ def run_mode(
                 # 测试注入 sleep 时，导航和回大厅沿用同一时间控制；生产使用真实等待。
                 sleep=time.sleep if sleep is None else sleep,
             )
-            # 「回大厅」走新流程还是老流程，由这一个对象说了算（口径见 HomeReturn）。
-            closeout_page = spec.original_closeout_page if raw_landscape_capture else None
+            # 路线可声明已确认的独立收尾页面。
+            closeout_page = spec.original_closeout_page
             if closeout_page is not None:
                 home_return = HomeReturn(
                     navigator, runtime, mode=spec.name,
@@ -916,7 +895,6 @@ def _build_daily_probe(
     window_backend: str,
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
-    raw_landscape_capture: bool = True,
 ) -> tuple[Runtime, Epic7Navigator]:
     """建「段间检查」用的 ``(runtime, navigator)``。
 
@@ -929,13 +907,12 @@ def _build_daily_probe(
         dry_run=False,
         window_backend=window_backend,
         stop_file=stop_file,
-        raw_landscape_capture=raw_landscape_capture,
     )
     runtime.vision_tracker = current_tracker()
     production_root = ROOT / "games" / "epic7" / "templates"
     validate_production_resources(production_root)
     template_root = resolve_template_dir(production_root, window_backend)
-    if template_root.shared_only:
+    if window_backend == "pc":
         global_root = template_root / "global"
         navigation_root = template_root / "navigation"
         guard = Epic7GlobalPopupGuard(
@@ -963,7 +940,6 @@ def _build_daily_probe_reading_account(
     window_backend: str,
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
-    raw_landscape_capture: bool = True,
 ) -> tuple[Runtime, Epic7Navigator]:
     """装配整轮探针并尝试识别当前账号。
 
@@ -973,14 +949,10 @@ def _build_daily_probe_reading_account(
 
     runtime, navigator = _build_daily_probe(
         window_backend=window_backend, stop_file=stop_file, sleep=sleep,
-        raw_landscape_capture=raw_landscape_capture,
     )
     try:
         screen = runtime.capture_unguarded() if window_backend == "pc" else runtime.capture()
-        if raw_landscape_capture:
-            owner = (read_account_content(screen) or {}) if navigator.observe(screen).name == "lobby" else {}
-        else:
-            owner = read_account(screen) or {}
+        owner = (read_account(screen) or {}) if navigator.observe(screen).name == "lobby" else {}
     except Exception:  # noqa: BLE001 —— 读账号失败不该让整轮开不起来
         owner = {}
     set_current(owner.get("name", ""), owner.get("rank", ""))
@@ -988,13 +960,11 @@ def _build_daily_probe_reading_account(
 
 
 # 大厅支线入口锁为提前识别未解锁的辅助证据。
-_SIDE_STORY_LOCK_REGION = (1820, 400, 180, 80)
+_SIDE_STORY_LOCK_REGION = frame_geometry.ContentSearchRegion((1820, 348, 100, 80))
 _SIDE_STORY_LOCK_THRESHOLD = 0.85
 
 
-def _side_story_entry_locked(
-    template_root: Path, screen: np.ndarray, *, content_pixels: bool = False,
-) -> bool:
+def _side_story_entry_locked(template_root: Path, screen: np.ndarray) -> bool:
     """识别大厅支线入口的锁定状态。
 
     锁模板是提前跳过的辅助证据；缺图时仍交由正常导航路径判断。
@@ -1004,17 +974,9 @@ def _side_story_entry_locked(
     if not path.is_file():
         return False
     template = load_template(str(path))
-    if content_pixels:
-        x, y, width, height = _SIDE_STORY_LOCK_REGION
-        bounded = (x, y, min(width, frame_geometry.REFERENCE_SIZE[0] - x), height)
-        with trace_reference_window(screen, screen, bounded) as pixels:
-            size = pixels.shape[1], pixels.shape[0]
-            match = find_template(pixels, template, _SIDE_STORY_LOCK_THRESHOLD, (0, 0, *size), size)
-    else:
-        match = find_template(
-            screen, template, _SIDE_STORY_LOCK_THRESHOLD,
-            region=_SIDE_STORY_LOCK_REGION, reference_size=frame_geometry.REFERENCE_SIZE,
-        )
+    with trace_content_search(screen, _SIDE_STORY_LOCK_REGION) as pixels:
+        size = pixels.shape[1], pixels.shape[0]
+        match = find_template(pixels, template, _SIDE_STORY_LOCK_THRESHOLD, (0, 0, *size), size)
     return match is not None
 
 
@@ -1025,7 +987,6 @@ def inspect_side_story_countdown(
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
     respect_interval: bool = False,
-    raw_landscape_capture: bool = True,
 ) -> dict[str, Any] | None:
     """每日任务收尾的只读支线刷新倒计时巡检。
 
@@ -1043,9 +1004,8 @@ def inspect_side_story_countdown(
     production_root = ROOT / "games" / "epic7" / "templates"
     validate_production_resources(production_root)
     template_root = resolve_template_dir(production_root, window_backend)
-    original = {"raw_landscape_capture": raw_landscape_capture}
     probe_runtime, navigator = _build_daily_probe(
-        window_backend=window_backend, stop_file=stop_file, sleep=sleep, **original,
+        window_backend=window_backend, stop_file=stop_file, sleep=sleep,
     )
     # 复用入口检查帧读取账号；未知保持空值，不沿用上次账号。
     entry_frame = (
@@ -1053,17 +1013,14 @@ def inspect_side_story_countdown(
         if respect_interval or window_backend == "pc"
         else probe_runtime.capture()
     )
-    if raw_landscape_capture:
-        owner = (read_account_content(entry_frame) or {}) if navigator.observe(entry_frame).name == "lobby" else {}
-    else:
-        owner = read_account(entry_frame) or {}
+    owner = (read_account(entry_frame) or {}) if navigator.observe(entry_frame).name == "lobby" else {}
     owner_name = str(owner.get("name", "") or "")
     owner_rank = str(owner.get("rank", "") or "")
     if respect_interval:
         recent = recent_reading_note(owner_name)
         if recent is not None:
             return {"account": owner_name, "rank": owner_rank, "skipped": recent}
-    if _side_story_entry_locked(template_root, entry_frame, **({"content_pixels": True} if raw_landscape_capture else {})):
+    if _side_story_entry_locked(template_root, entry_frame):
         raise RuntimeError("支线故事入口未解锁，已跳过")
     # 状态机是 ``run_mode`` 内部建的，外面拿不到；用一个一格字典把它递出来。
     # （``countdown_read`` 记在状态机账本上，不在 ``RunResult`` 里 —— 那是路线结论，
@@ -1073,7 +1030,6 @@ def inspect_side_story_countdown(
     def build_countdown_machine(template_root: Path, state: str) -> Any:
         machine = build_side_story_machine(
             template_root / "side_story", state, countdown_only=True,
-            **({"content_pixels": True} if raw_landscape_capture else {}),
         )
         built["machine"] = machine
         return machine
@@ -1084,10 +1040,7 @@ def inspect_side_story_countdown(
         # 读数」这一条路。半路接着跑会把「停在关卡地图」变成「以为要打图」。
         resume_probe=None,
         build_machine=build_countdown_machine,
-        build_content_machine=build_countdown_machine if raw_landscape_capture else None,
-        original_closeout_page=(
-            (lambda machine, frame: machine.countdown_exit_page(frame)) if raw_landscape_capture else None
-        ),
+        original_closeout_page=lambda machine, frame: machine.countdown_exit_page(frame),
     )
     result = run_mode(
         spec=spec,
@@ -1099,7 +1052,6 @@ def inspect_side_story_countdown(
         stop_file=stop_file,
         # “不再显示”会直接开战，只读巡检禁止提交这条确认。
         allow_battle_start_confirm=False,
-        **original,
         # 回放测试里同样是空函数：巡检要从大厅走进支线再走回来，每一步都要等页面。
         sleep=sleep,
     )
@@ -1143,13 +1095,11 @@ def _inspect_countdown_with_interval(
     window_backend: str,
     stop_file: Path | None,
     sleep: Callable[[float], None] | None = None,
-    raw_landscape_capture: bool = True,
 ) -> dict[str, Any] | None:
     """用巡检入口确认的同一身份查缓存，保留离线回放的虚拟等待。"""
     replay_only = {} if sleep is None else {"sleep": sleep}
-    original = {"raw_landscape_capture": raw_landscape_capture}
     return inspect_side_story_countdown(
-        window_backend=window_backend, stop_file=stop_file, respect_interval=True, **replay_only, **original
+        window_backend=window_backend, stop_file=stop_file, respect_interval=True, **replay_only
     )
 
 
@@ -1229,23 +1179,19 @@ def _load_params(path: str | None, selected: list[str]) -> dict[str, dict[str, A
 
 def _run_daily(
     args: argparse.Namespace, *, sleep: Callable[[float], None] | None = None,
-    raw_landscape_capture: bool = True,
 ) -> int:
     with vision_execution(args.window_backend):
-        return _run_daily_scoped(args, sleep=sleep, raw_landscape_capture=raw_landscape_capture)
+        return _run_daily_scoped(args, sleep=sleep)
 
 
 def _run_daily_scoped(
     args: argparse.Namespace, *, sleep: Callable[[float], None] | None = None,
-    raw_landscape_capture: bool = True,
 ) -> int:
     """跑「每日任务」编排。退出码沿用单路线那套：0 全成 / 1 有失败 / 130 手动停。"""
     started_at = time.monotonic()
     selected = _parse_daily_selection(args.daily_tasks)
-    if raw_landscape_capture:
-        # 只给已迁移路线做同批原图回放；不能用旧取图静默补齐一次「通过」。
-        if any(get_mode(mode).build_content_machine is None for mode in selected):
-            raise SceneEvidenceUnconfirmed("组合含未登记原图状态机的路线，未启动组合")
+    if any(not callable(get_mode(mode).build_machine) for mode in selected):
+        raise SceneEvidenceUnconfirmed("组合含未登记状态机的路线，未启动组合")
     if args.countdown_reminder == "off":
         print("支线倒计时提醒已关闭，本次不执行收尾巡检。", flush=True)
 
@@ -1286,12 +1232,11 @@ def _run_daily_scoped(
         stop_file=Path(args.stop_file) if args.stop_file else None,
         params=params,
         # 回放测试用：把等待换成「立即返回」，往下透传到每条路线的 run_mode。
-        run_mode=functools.partial(run_mode, sleep=sleep, raw_landscape_capture=raw_landscape_capture),
+        run_mode=functools.partial(run_mode, sleep=sleep),
         build_probe=lambda: _build_daily_probe_reading_account(
             window_backend=args.window_backend,
             stop_file=Path(args.stop_file) if args.stop_file else None,
             sleep=sleep,
-            raw_landscape_capture=raw_landscape_capture,
         ),
         # 段间回大厅也走「按路线分流」这条口径（见 HomeReturn）。
         build_home_return=lambda navigator, runtime, mode: HomeReturn(
@@ -1304,7 +1249,6 @@ def _run_daily_scoped(
                     window_backend=args.window_backend,
                     stop_file=Path(args.stop_file) if args.stop_file else None,
                     sleep=sleep,
-                    raw_landscape_capture=raw_landscape_capture,
                 )
             )
             if args.countdown_reminder == "on"

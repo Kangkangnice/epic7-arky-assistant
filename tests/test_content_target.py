@@ -12,7 +12,6 @@ import numpy as np
 import pytest
 
 from auto_game_unified.tools.lobby_battle_acceptance import make_lobby_battle_review
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, pc_window
 from auto_game_unified.core.content_target import BoundContentFrame, observe_content_pair
 from auto_game_unified.core.emulator_adb import GAME_PACKAGES, AdbDeviceSpec, AdbEmulatorClient
@@ -352,8 +351,8 @@ def test_adb_generated_remote_guard_checks_boot_window_session_and_foreground_be
         )
 
     good = run()
-    legacy = run(display="missing")
-    assert (legacy.returncode, legacy.stdout) == (good.returncode, good.stdout)
+    missing_display = run(display="missing")
+    assert (missing_display.returncode, missing_display.stdout) == (good.returncode, good.stdout)
     for kwargs, code in (
         ({"display": ""}, 44),
         ({"display": "unknown"}, 44),
@@ -419,7 +418,9 @@ def actual_lobby_render():
     path = Path(__file__).parent / "fixtures" / "epic7_navigation" / "lobby_bright_illustration_live_20261215.png"
     bgr = imread(path)
     assert bgr is not None
-    return frame_geometry.render_view(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+    frame = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
@@ -478,7 +479,7 @@ def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
     assert step.source == "lobby" and step.anchor == "lobby_battle" and step.fixed_point is None
     if case == "tutorial" and backend == "emulator":
         pytest.skip("archived PC tutorial fixture has no emulator equivalent")
-    navigator = _read_only_navigator(backend, battle_content_pilot=False, raw=True)
+    navigator = _read_only_navigator(backend)
     foreground = _foreground_reader(backend)
     source_review = make_lobby_battle_review(navigator, foreground, step)
     if case == "obstructed":
@@ -487,7 +488,8 @@ def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
         second_image = _battle_menu_capture()
     elif case == "tutorial":
         path = Path(__file__).parent / "fixtures/epic7_global/tutorial_skip_pc_live_20261106.png"
-        second_image = frame_geometry.render_view(cv2.cvtColor(imread(path), cv2.COLOR_BGR2RGB))
+        second_image = cv2.cvtColor(imread(path), cv2.COLOR_BGR2RGB)
+        frame_geometry.require_render_frame(second_image)
     else:
         second_image = actual_lobby_render
 
@@ -517,16 +519,20 @@ def test_reviewed_pair_uses_exact_backend_or_sends_nothing(
             if case == "tutorial":
                 assert foreground.inspect_original(second).name == "tutorial_skip"
                 assert navigator._observe_page(second).name == "lobby"
-            with patch.object(legacy_frame_archive, "embed_render_frame",
-                              wraps=legacy_frame_archive.embed_render_frame) as embed:
+            with patch.object(navigator, "_observe_page", wraps=navigator._observe_page) as full_reader:
                 if case == "full veto":
                     with patch.object(foreground, "navigation_is_blocked", side_effect=(False, True)):
                         assert source_review(first, second) is None
                     point = None
                 else:
                     point = source_review(first, second)
-            # 完整判页和局部识别都只读原图。
-            embed.assert_not_called()
+            if case == "allow":
+                assert full_reader.called
+            # Every full-page reading uses the unchanged original source frames.
+            for observed in full_reader.call_args_list:
+                frame = observed.args[0]
+                frame_geometry.require_render_frame(frame)
+                assert np.array_equal(frame, first) or np.array_equal(frame, second)
         if case in {"unknown", "obstructed", "tutorial", "full veto"}:
             assert point is None
             return None
@@ -615,14 +621,10 @@ def test_reviewed_lobby_click_checks_arrival_on_dispatch_target(
     step = MODE_SPECS["expedition"].navigation_plan.steps[0]
     assert "battle_menu" in step.targets
     guard = _foreground_reader(backend)
-    navigator = _read_only_navigator(backend, battle_content_pilot=False, raw=True)
+    navigator = _read_only_navigator(backend)
     with matching_backend(backend):
         observe_arrival = window.click_content_after_review(make_lobby_battle_review(navigator, guard, step))
 
-    def no_padding(*args, **kwargs):
-        pytest.fail("arrival must read the original content without rebuilding the canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_padding)
     if outcome == "other target":
         state["pid" if backend == "pc" else "transport"] = 999
         with pytest.raises(SceneEvidenceUnconfirmed, match="原点击目标已变化"):
@@ -654,12 +656,12 @@ def test_review_factory_refuses_route_step_variants_before_observing_any_image()
     from auto_game_unified.tools.frame_geometry_check import _read_only_navigator
     from auto_game_unified.tools.frame_geometry_pair import _foreground_reader
 
-    navigator = _read_only_navigator("emulator", battle_content_pilot=False, raw=True)
+    navigator = _read_only_navigator("emulator")
     guard = _foreground_reader("emulator")
     step = MODE_SPECS["expedition"].navigation_plan.steps[0]
     for variant in (
         replace(step, source="season_menu"),
-        replace(step, fixed_point=(1818, 538)),
+        replace(step, fixed_point=(1818, 486)),
         replace(step, scroll_before_retry="list"),
         replace(step, targets=("expedition_home",)),
     ):
@@ -868,12 +870,14 @@ def _battle_menu_capture(name="expedition_battle_menu.png"):
     path = Path(__file__).parent / "fixtures" / "epic7_navigation" / name
     bgr = imread(path)
     assert bgr is not None
-    return frame_geometry.render_view(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+    frame = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 def _replay_bound_lobby_hop(window, frames, get_phase, before_dispatch):
     """Run Expedition's declared first step, not a hand-picked fake navigation path."""
-    from auto_game_unified.games.epic7.lobby_text_evidence import locate_battle_in_render
+    from auto_game_unified.games.epic7.lobby_text_evidence import locate_lobby_battle
     from auto_game_unified.games.epic7.modes import MODE_SPECS
     from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
     from auto_game_unified.games.epic7.navigation_plan import NavigationPlan
@@ -891,23 +895,23 @@ def _replay_bound_lobby_hop(window, frames, get_phase, before_dispatch):
     def capture():
         ticket = window.capture_bound_content()
         phase = get_phase()
-        # Feed normal page observation the very same pixels as the native ticket.
-        canvas = frames[phase]
-        assert np.array_equal(ticket.rgb, frame_geometry.render_view(canvas))
+        # Normal route observation is bound to the original captured pixels.
+        expected = frames[phase]
+        frame_geometry.require_render_frame(ticket.rgb)
+        assert np.array_equal(ticket.rgb, expected)
         captures.append((phase, ticket))
-        return canvas
+        return ticket.rgb
 
-    def dispatch(legacy_point):
+    def dispatch(point):
         source, ticket = captures[-1]
         assert source == "lobby" and navigator.observe(frames[source]).name == "lobby"
-        match = locate_battle_in_render(ticket.rgb, navigator.templates.lobby_battle)
+        match = locate_lobby_battle(ticket.rgb, navigator.templates.lobby_battle)
         assert match is not None
         dx, dy = navigator._click_offset(step.anchor)
-        native_point = (match.center[0] + dx, match.center[1] + dy)
-        # Oracle comparison only: the actual tap is not calculated from the legacy point.
-        assert native_point == frame_geometry.to_render_point(legacy_point) == (1818, 486)
+        reviewed = (match.center[0] + dx, match.center[1] + dy)
+        assert point == reviewed == (1818, 486)
         before_dispatch()
-        window.click_bound_content(ticket, native_point)
+        window.click_bound_content(ticket, point)
 
     runtime = Runtime(capture, dispatch, emit=logs.append, monotonic=lambda: clock)
     navigator = Epic7Navigator(
@@ -955,7 +959,7 @@ def _bound_lobby_hop(adb, lobby, destination, *, next_destination=None, invalida
         elif invalidate == "other transport":
             state["transport"] = 12
 
-    frames = {name: legacy_frame_archive.embed_render_frame(rgb) for name, rgb in raw.items()}
+    frames = raw
     navigator, plan, runtime, captures, logs = _replay_bound_lobby_hop(
         window, frames, sampled_phase, before_dispatch,
     )
@@ -967,10 +971,8 @@ def _assert_distinct_native_arrival(monkeypatch, navigator, plan, captures):
     first, second = (ticket.rgb for _, ticket in captures[-2:])
     assert not np.array_equal(first, second)
 
-    def no_padding(_):
-        pytest.fail("original-frame arrival recognition must not add legacy padding")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_padding)
+    for frame in (first, second):
+        frame_geometry.require_render_frame(frame)
     pages = [navigator.observe_battle_menu_anchors_content(image).name for image in (first, second)]
     assert pages[0] == pages[1] == "battle_menu"
     assert pages[0] in plan.steps[0].targets
@@ -1086,7 +1088,7 @@ def _setup_bound_pc_lobby_hop(pc_lobby_os, lobby, destination, *, next_destinati
     rgb = {"lobby": lobby, "destination": destination}
     if next_destination is not None:
         rgb["destination_stable"] = next_destination
-    frames = {name: legacy_frame_archive.embed_render_frame(frame) for name, frame in rgb.items()}
+    frames = rgb
     window._wgc = MagicMock(hwnd=123, active=True)
     window._test_capture = MagicMock(side_effect=lambda hwnd: rgb[state["phase"]])
     window._read_client_wgc = lambda hwnd: (window._test_capture(hwnd), window._wgc)

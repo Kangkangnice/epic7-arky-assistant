@@ -130,13 +130,17 @@ def test_risk_points_stay_free_and_plain():
 
 def test_setup_points_cover_the_limits_users_actually_hit():
     setup = " ".join(onboarding.SETUP_POINTS)
-    for phrase in ("简体中文", "1920 × 1080", "单开", "Steam", "STOVE", "DPI 280", "ADB 本地连接", "管理员身份", "自动识别运行端"):
+    for phrase in (
+        "简体中文", "1920 × 1080", "同一运行端仅运行一个游戏实例", "助手每次只使用一端",
+        "Steam", "STOVE", "DPI 280", "ADB 本地连接", "管理员身份", "自动识别运行端",
+    ):
         assert phrase in setup
     assert "大厅" not in setup
     assert "必须保持前台" not in setup
     pc = next(point for point in onboarding.SETUP_POINTS if point.startswith("PC 客户端"))
     emulator = next(point for point in onboarding.SETUP_POINTS if point.startswith("安卓模拟器"))
     assert "窗口模式" in pc
+    assert "游戏以管理员身份运行时，助手也须以管理员身份运行" in pc
     assert "支持后台运行" in pc
     assert "游戏窗口不要最小化" in pc
     assert "模拟器窗口可最小化" in emulator

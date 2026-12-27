@@ -222,12 +222,12 @@ def test_default_story_battle_receipt_without_old_canvas(monkeypatch, tmp_path, 
 
 def test_default_activity_manual_selector_without_old_canvas(monkeypatch, tmp_path, backend):
     _forbid_full_canvas(monkeypatch)
-    replay_activity_manual_selector(monkeypatch, tmp_path, backend, raw=None)
+    replay_activity_manual_selector(monkeypatch, tmp_path, backend)
 
 
 def test_default_side_story_exhausted_closeout_without_old_canvas(monkeypatch, tmp_path, backend):
     _forbid_full_canvas(monkeypatch)
-    replay_side_story_exhausted(monkeypatch, tmp_path, backend, raw=None)
+    replay_side_story_exhausted(monkeypatch, tmp_path, backend)
 
 
 def test_default_hero_synthesis_receipt_without_old_canvas(monkeypatch, tmp_path, backend):
@@ -237,7 +237,7 @@ def test_default_hero_synthesis_receipt_without_old_canvas(monkeypatch, tmp_path
 
 def test_default_community_runs_landscape_and_portrait_with_no_old_canvas(monkeypatch, tmp_path):
     _forbid_full_canvas(monkeypatch, allow_portrait=True)
-    _replay_community_original(monkeypatch, tmp_path, raw=None)
+    _replay_community_original(monkeypatch, tmp_path)
 
 
 def test_default_tower_card_receipt_without_old_canvas(monkeypatch, tmp_path, backend):

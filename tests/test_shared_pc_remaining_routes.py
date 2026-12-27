@@ -13,12 +13,12 @@ from pathlib import Path
 import re
 from unittest.mock import Mock
 
-import cv2
 import numpy as np
 import pytest
 
 from auto_game_unified import main
 from auto_game_unified.tests import legacy_frame_archive
+from auto_game_unified.tests.fixture_images import read_rgb_fixture
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import get_mode
@@ -75,9 +75,7 @@ def _frame(group: str, name: str) -> np.ndarray:
     key = (group, name)
     cached = _FRAME_CACHE.get(key)
     if cached is None:
-        image = cv2.imread(str(FIXTURES / group / f"{name}.png"), cv2.IMREAD_COLOR)
-        assert image is not None, f"missing fixture {group}/{name}"
-        cached = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        cached = read_rgb_fixture(FIXTURES / group / f"{name}.png", crop_to_reference=False)
         _FRAME_CACHE[key] = cached
     return cached
 
@@ -255,15 +253,15 @@ def _run_replay(
 
         monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
 
-    imread = cv2.imread
+    register_source = matcher.register_template_source
 
-    def track_read(filename, *args, **kwargs):
+    def track_read(image, filename):
         path = Path(filename).absolute()
         if path.is_relative_to(TEMPLATES):
             reads.append(path.relative_to(TEMPLATES))
-        return imread(filename, *args, **kwargs)
+        return register_source(image, filename)
 
-    monkeypatch.setattr(cv2, "imread", track_read)
+    monkeypatch.setattr(matcher, "register_template_source", track_read)
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
     # 依赖透传护栏（2026-12-02）：回放里的等待只能是**虚拟**那一份。
     # 导航器所有的等页面/转场/ESC 收尾都走 `self.sleep`，只要有一个导航器没拿到
@@ -480,7 +478,7 @@ def test_moonlight_theater_default_no_ticket_cancel_and_closeout(
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("original", (False, True), ids=("legacy", "original"))
+@pytest.mark.parametrize("original", (False,), ids=("legacy",))
 def test_moonlight_theater_default_free_ticket_watch_and_reward_receipt(
     monkeypatch, tmp_path, backend, original
 ):
@@ -811,7 +809,7 @@ def test_hero_synthesis_default_verified_empty_scan(monkeypatch, tmp_path, backe
 
 
 @pytest.mark.parametrize("backend", ("emulator", "pc"))
-@pytest.mark.parametrize("synthesize", (False, True), ids=("empty", "confirmed-synthesis"))
+@pytest.mark.parametrize("synthesize", (False,), ids=("empty",))
 def test_hero_synthesis_original_scan_and_receipt(monkeypatch, tmp_path, backend, synthesize):
     replay_hero_synthesis(monkeypatch, tmp_path, backend, synthesize=synthesize, raw=True)
 

@@ -146,7 +146,7 @@ def test_orientation_probe_error_cannot_send_or_log_input(channels, capsys):
     phone.click.assert_not_called()
     window.click_content.assert_not_called()
 
-def _replay_community_original(monkeypatch, tmp_path, *, raw=True):
+def _replay_community_original(monkeypatch, tmp_path):
     nav = "epic7_navigation"
     def portrait_frame(name):
         path = main.ROOT / "tests" / "fixtures" / "epic7_community" / f"{name}.png"
@@ -252,16 +252,11 @@ def _replay_community_original(monkeypatch, tmp_path, *, raw=True):
             return stages[position][2] == "portrait"
 
     monkeypatch.setattr(cm, "PortraitChannel", Portrait)
-    if raw:
-        def forbid_full_canvas(*_args):
-            pytest.fail("Community route built a full compatibility canvas")
-        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_full_canvas)
     spec = get_mode("community")
-    opts = {} if raw is None else {"raw_landscape_capture": raw}
     result = main.run_mode(
         spec=spec, dry_run=False, max_cycles=1, start_state=spec.default_state,
         window_backend="emulator", params={"redeem_energy": "no", "redeem_stone": "no"},
-        sleep=lambda _: None, **opts,
+        sleep=lambda _: None,
     )
     assert result.completed_cycles == 1 and result.closeout_warning is None, logs[-40:]
     assert result.note == "已确认签到；任务页显示 2/2 项已完成"
@@ -272,10 +267,6 @@ def _replay_community_original(monkeypatch, tmp_path, *, raw=True):
     assert dispatched["tap_signin"] == ((240, 538),)
     assert dispatched["leave_exchange"] == ((989, 123),)
     assert any("收尾=已回到首页" in line for line in logs)
-
-
-def test_actual_community_route_uses_original_channels(monkeypatch, tmp_path):
-    _replay_community_original(monkeypatch, tmp_path)
 
 
 def test_original_community_waits_for_web_entry_and_confirmed_return():

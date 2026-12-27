@@ -150,7 +150,7 @@ class BossSceneTests(unittest.TestCase):
         回地图时推进（`_scene_action`），单页用例必须自己摆好这一位。
         """
 
-        machine = build_side_story_machine(TEMPLATES)
+        machine = build_side_story_machine(TEMPLATES, content_pixels=True)
         machine._segment = _SEG_BOSS
         screen = boss_scene()
 
@@ -171,7 +171,7 @@ class BossSceneTests(unittest.TestCase):
         验收不过 ⇒ 干等 45 秒，整条路线以退出码 1 收场（8 分 31 秒那次）。
         """
 
-        machine = build_side_story_machine(TEMPLATES)
+        machine = build_side_story_machine(TEMPLATES, content_pixels=True)
         self.assertEqual(_SEG_NORMAL, machine._segment)
 
         action = machine.next_action(boss_scene())
@@ -182,16 +182,16 @@ class BossSceneTests(unittest.TestCase):
         self.assertEqual(1, machine._arrow_misses)
 
     def test_dim_next_stage_arrow_has_priority_over_next_difficulty(self):
-        machine = build_side_story_machine(TEMPLATES)
+        machine = build_side_story_machine(TEMPLATES, content_pixels=True)
         machine._segment = _SEG_BOSS
         screen = boss_scene()
         arrow_region = normal_scene()[650:850, 1700:1920]
-        screen[650:850, 1700:1920] = (arrow_region * 0.64).astype(np.uint8)
+        screen[598:798, 1700:1920] = (arrow_region * 0.64).astype(np.uint8)
         assert machine._locate(screen, "next_difficulty") is not None
 
         action = machine.next_action(screen)
         assert action.name == "advance_stage"
-        assert action.point == (1820, 750)
+        assert action.point == (1820, 698)
         assert machine._boss_advances == 0
 
     def test_a_normal_scene_page_is_not_the_boss_scene(self):
@@ -204,7 +204,7 @@ class BossSceneTests(unittest.TestCase):
     def test_the_action_carries_a_transition_contract(self):
         """本路线开了强制转场契约：动作必须带来源页与落点。"""
 
-        machine = build_side_story_machine(TEMPLATES)
+        machine = build_side_story_machine(TEMPLATES, content_pixels=True)
         machine._segment = _SEG_BOSS
         action = machine.next_action(boss_scene())
 

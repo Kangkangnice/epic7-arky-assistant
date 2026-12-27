@@ -422,8 +422,17 @@ def test_explicit_original_runtime_excludes_padding_and_rejects_wrong_domain(mon
     "labyrinth_stone", "world_boss", "story", "sanctuary", "pet_adoption",
     "penguin_purchase", "craft_equipment", "shop_refresh", "knights_donation",
     "expedition", "repeat", "blacksmith", "tower",
+    "hero_synthesis", "moonlight_theater", "side_story", "activity_story",
 ])
 def test_sample_default_and_explicit_original_assembly(monkeypatch, tmp_path, backend, route):
+    _check_original_assembly(monkeypatch, tmp_path, backend, route)
+
+
+def test_community_original_assembly(monkeypatch, tmp_path):
+    _check_original_assembly(monkeypatch, tmp_path, "emulator", "community")
+
+
+def _check_original_assembly(monkeypatch, tmp_path, backend, route):
     """Both entry forms select the same native runtime and registered route factory.
 
     Full business execution, including actions, receipts and closeout, belongs

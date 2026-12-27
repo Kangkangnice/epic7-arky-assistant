@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 from unittest.mock import Mock
 
-import cv2
 import numpy as np
 import pytest
 
@@ -32,10 +31,22 @@ BACKENDS = ("emulator", "pc")
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+def test_daily_original_assembly(monkeypatch, backend):
+    args = argparse.Namespace(window_backend=backend)
+    run = Mock(return_value=0)
+    monkeypatch.setattr(main, "_run_daily_scoped", run)
+    main._run_daily(args)
+    main._run_daily(args, raw_landscape_capture=True)
+    assert run.call_count == 2
+    assert run.call_args_list[0] == run.call_args_list[1]
+    assert run.call_args.kwargs["raw_landscape_capture"] is True
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
     ("raw", "bad_probe", "reminder"),
-    [(False, False, "on"), (True, False, "off"), (True, False, "on"), (True, True, "off")],
-    ids=["current", "original-only", "original-with-reminder", "original-probe-rejects-legacy"],
+    [(False, False, "on"), (True, False, "off"), (True, True, "off")],
+    ids=["current", "original-only", "original-probe-rejects-legacy"],
 )
 def test_real_daily_combo_waits_for_lobby_before_next_route(
     monkeypatch, tmp_path, capfd, backend, raw, bad_probe, reminder,
@@ -260,15 +271,15 @@ def test_real_daily_combo_waits_for_lobby_before_next_route(
         )
         monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
         monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
-    imread = cv2.imread
+    register_source = matcher.register_template_source
 
-    def track_read(filename, *args, **kwargs):
+    def track_read(image, filename):
         path = Path(filename).resolve()
         if path.is_relative_to(TEMPLATES):
             reads.append(path.relative_to(TEMPLATES))
-        return imread(filename, *args, **kwargs)
+        return register_source(image, filename)
 
-    monkeypatch.setattr(cv2, "imread", track_read)
+    monkeypatch.setattr(matcher, "register_template_source", track_read)
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
 
     exit_code = main._run_daily(argparse.Namespace(

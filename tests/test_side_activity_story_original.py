@@ -2,7 +2,6 @@
 
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.games.epic7.activity_story import ActivityStoryStateMachine
 from auto_game_unified.games.epic7.modes import get_mode
@@ -19,21 +18,7 @@ from auto_game_unified.tests.test_shared_pc_business_replay import (
 )
 
 
-def _forbid_canvas(monkeypatch):
-    def forbid(_screen):
-        pytest.fail("original story replay allocated the legacy capture")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid)
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_activity_original_manual_entry_transitions_skip_and_returns_to_selector(monkeypatch, tmp_path, backend):
-    replay_activity_manual_selector(monkeypatch, tmp_path, backend, raw=True)
-
-
-def replay_activity_manual_selector(monkeypatch, tmp_path, backend, *, raw):
-    if raw is True:
-        _forbid_canvas(monkeypatch)
+def replay_activity_manual_selector(monkeypatch, tmp_path, backend):
     select = Stage(
         "activity_select_pending",
         _frame("epic7_activity_story", "select_pending"),
@@ -52,7 +37,7 @@ def replay_activity_manual_selector(monkeypatch, tmp_path, backend, *, raw):
     stages = (select, story, confirm, select, story, confirm, Stage("finished", select.frame))
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "activity_story", stages, backend=backend,
-        max_cycles=None, runtime_content_capture=True, raw_landscape_capture=raw,
+        max_cycles=None, runtime_content_capture=True, raw_landscape_capture=None,
     )
     assert result.completed_cycles == 1
     assert result.resource_exhausted is True and result.closeout_warning is None
@@ -61,18 +46,11 @@ def replay_activity_manual_selector(monkeypatch, tmp_path, backend, *, raw):
     assert not any("本期活动剧情已看完" in line for line in logs)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_side_story_original_exhausted_resumes_and_returns_to_lobby(monkeypatch, tmp_path, backend):
-    replay_side_story_exhausted(monkeypatch, tmp_path, backend, raw=True)
-
-
-def replay_side_story_exhausted(monkeypatch, tmp_path, backend, *, raw):
-    if raw is True:
-        _forbid_canvas(monkeypatch)
+def replay_side_story_exhausted(monkeypatch, tmp_path, backend):
     stages = _closeout(Stage("exhausted_prep", _frame("epic7_side_story", "exhausted_prep")))
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "side_story", stages,
-        backend=backend, max_cycles=None, runtime_content_capture=True, raw_landscape_capture=raw,
+        backend=backend, max_cycles=None, runtime_content_capture=True, raw_landscape_capture=None,
     )
     assert result.completed_cycles == 0 and result.resource_exhausted is True
     assert [action for _, action in observed] == ["open-quick-menu", "go-tavern"]

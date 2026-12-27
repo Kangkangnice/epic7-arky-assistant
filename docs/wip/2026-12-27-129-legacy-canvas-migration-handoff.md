@@ -3,7 +3,7 @@ route: "#129 全量测试提速 · 旧画布逐模块退役与坐标迁移"
 status: in-progress
 owner: WorkBuddy（接手自上一云端执行器）
 started: 2026-12-27
-next_step: 宠物领养、迷宫及共享商品行已迁移，导航与全局弹窗仍需统一坐标。
+next_step: 圣所、远征已迁移并推送；按 月塔 → 世界首领 → 竞技场 → 导航收口 继续，每块迁移后补跑共享测试与素材门禁。
 ---
 
 # 交接单：#129 旧画布逐模块退役与测试提速（perf/129-resume）
@@ -24,11 +24,16 @@ next_step: 宠物领养、迷宫及共享商品行已迁移，导航与全局弹
 
 ## 一、现在做到哪一步
 
-- 专项分支 `perf/129-resume` 的骑士团回放修复已推送至 `258b7f6b`。
-- 复查 tests/fixtures 下的 PNG，583 张旧画布中已无损迁移 135 张，删除 4 张，还剩 444 张，其中 408 张为纯黑边。
-- 已完整迁移 4 个模块并推送：企鹅购买/圣所复核图（`711d5514`）、装备制作（`270adcab`，另 `30eb3599` 修结果页 OCR 兜底）、骑士团（`58648bac`）。
-  每块均做素材逐像素无损裁切核验（`canonical_render_view` 与原图逐像素一致；400 组、304 组、323 组模板/区域对照零差异）。
-- `258b7f6b` 修复下表涉及的五个测试文件。本地 58 项和 25 个子测试通过。[云端定向验证](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/52069384569) 四组测试通过，汇总因 10 张骑士团人工复核图未登记而阻塞。已为这些图补充骑士团选测规则及未登记目录反例。正式全量 A/B 与 PR 尚未开始。
+- 专项分支 `perf/129-resume` 已推送到 `origin/perf/129-resume`，当前包含：
+  - 既有提交：`711d5514` 企鹅购买/圣所复核图、`270adcab` + `30eb3599` 装备制作、`58648bac` 骑士团；
+  - `36306cc0` 成就四分类与每日组合回放直接核对游戏原图；
+  - `d447a43b` 圣所（33 个文件；19 张夹具逐像素无损裁切；受影响回归 946 passed, 4 skipped, 184 subtests passed）；
+  - `9d0811f9` 远征（44 个文件；21 张夹具逐像素无损裁切；远征关联 30 个测试文件 1386 passed, 12 skipped, 446 subtests passed）；
+  - `459e4f71` 共享护栏补充：`test_safety_fail_closed.py` 全黑负例清单加 `expedition`、`test_vision_backend_scope.py` 迷宫构造去掉 `content_pixels`（82 passed）。
+- `tests/fixtures` 尺寸现状：1982×1132 旧尺寸 PNG 393 张，1920×1080 原图 190 张，其他尺寸（竖屏 / PC 窗口等）32 张。
+- 原图化共享门禁抽查：`test_project_layout`、`test_anchor_ledger`、`test_vision_backend_parity`、`test_vision_backend_scope`、
+  `test_frame_geometry_check`、`test_safety_fail_closed`、`test_default_raw_cutover_gate` 共 272 passed（包含上面的两处修复）。
+- 云端定向结果看本次推送的 Actions run；全量 A/B 与正式 PR 尚未开始。
 
 历史云端失败清单（run 52054728219）：
 
@@ -48,13 +53,20 @@ next_step: 宠物领养、迷宫及共享商品行已迁移，导航与全局弹
 | 同上 + `docs/maintenance/penguin_purchase.md` | 同步维护手册口径，提交 `711d5514` |
 | `games/epic7/evidence/craft_equipment.py`、`games/epic7/craft_equipment.py`、`games/epic7/modes.py`、`tests/fixtures/epic7_craft_equipment/*.png`（25 张）、`tests/test_epic7_craft_equipment.py`、`tests/test_navigation_craft_content.py`、`tests/test_shared_pc_business_replay.py`、`tests/test_navigation.py`、`tests/test_safety_fail_closed.py`、`docs/maintenance/craft_equipment.md` | 装备制作模块统一原图：素材无损裁切，REGIONS y-52、右缘裁到 1920；删除 `content_pixels` 双路径与 `modes` 双工厂；测试改原图口径（overtime 断言按画面真实状态补 setup）；`30eb3599` 修 `_visible_result_title` 误用 `trace_reference_window`（旧坐标再减 52）改走 `trace_content_search` + `ContentSearchRegion` |
 | `games/epic7/evidence/knights_donation.py`、`games/epic7/knights_donation.py`、`games/epic7/knights_support_digits.py`、`games/epic7/modes.py`、`tests/fixtures/epic7_knights_donation/*.png`（14 张）、`tests/fixtures/epic7_knights_donation_pc/*.png`（5 张）、`tests/test_knights_donation.py`、`tests/test_knights_donation_resume.py`、`docs/maintenance/knights_donation.md` | 骑士团模块统一原图：素材无损裁切；16 个 REGIONS、角标区 DOT_ZONES、`SUPPORT_LIMIT_*` 改原图；`_visual_region` 统一 `return region, RENDER_SIZE`；删除 `content_pixels` 双路径；测试假 Runtime 默认 `raw_landscape_capture=True` + `landscape_input_is_content=True`，坐标断言 y-52 |
+| 圣所：`games/epic7/evidence/sanctuary.py`、`games/epic7/sanctuary.py`、`games/epic7/navigation.py`（判页分支）、`games/epic7/modes.py`、`docs/maintenance/sanctuary.md`、`tests/fixtures/epic7_sanctuary/*.png`（19 张）、`tests/test_sanctuary*.py`、`tests/test_repeated_row_identity.py`、`tests/test_epic7_penguin_purchase.py`、`tests/test_navigation_raw_capture.py`、`tests/test_navigation_lobby_content_anchors.py`、`tests/test_shared_pc_business_replay.py`、`tests/test_default_raw_cutover_gate.py` 等 | 圣所统一原图坐标域：`REFERENCE_SIZE = RENDER_SIZE`、REGIONS y-52；`CLAIM_ROW_CENTERS=(393,566,739)`、`CARE_BOX=(1622,819,128,43)`；删除 `content_pixels` 分支与 `probe_care_content`；导航判页对 `(1080,1920,3)` 帧直读 `SANCTUARY_FOREST_ROW`；提交 `d447a43b` |
+| 远征：`games/epic7/evidence/expedition.py`、`games/epic7/expedition.py`、`games/epic7/modes.py`、`docs/maintenance/expedition.md`、`tests/fixtures/epic7_expedition/*.png`（21 张）、`tests/test_epic7_expedition.py`、`tests/test_expedition_evidence.py`、`tests/test_expedition_resume.py`、`tests/test_expedition_runner.py`、`tests/test_navigation_expedition_*.py`、`tests/test_shared_pc_business_replay.py`、`tests/test_quick_battle_route_integration.py`、`tests/test_battle_safety_invariants.py`、`tests/test_vision_class_transfer.py`、`tests/test_vision_text_mapping.py`、`tests/test_epic7_battle_controls.py`、`tests/test_frame_geometry_pair.py`、`tests/test_global_popups.py`、`tests/test_pc_text_transitions.py`、`tests/test_navigation_tower_home_content.py`、`tests/test_epic7_tower_raw_battle.py`、`tests/test_tower_content_auto_hint.py`、`tests/test_arena_resume.py`、`tests/test_runtime_evidence_diagnostics.py` 等 | 远征统一原图：REGIONS y-52、右缘裁到 1920；删除 `content_pixels` 双路径、旧坐标读取与 `trace_reference_window`；`_measure_match` / `_pixel_window` / `_button_color` / `_locate` 统一 `require_render_frame` + 原图坐标；难度槽、空传单文本区、`wake-campfire-ui` 点改原图；同批迁移共享回放、战斗安全、门禁与导航判页测试；提交 `9d0811f9` |
+| `tests/test_safety_fail_closed.py`、`tests/test_vision_backend_scope.py` | 收尾补齐：全黑负例清单加 `expedition`；迷宫状态机构造去掉已删除的 `content_pixels` 参数；提交 `459e4f71` |
 | 交接前已有提交 `df9d1f1f`、`adb699aa`、`1c3a1499` | 清理四张带按键映射的主线截图并合并已核对重复回放；核对剩余 11 对回放并迁移支线首领原图；铁匠之路直读原图并迁移骑士团复核图 |
 
 ## 三、没做完的是什么
 
 - [x] 骑士团行识别与周结算改用原图验证，捐赠走默认入口。共享回放仍兼容旧导航素材，待导航迁移后删除转换。
-- [ ] 剩余模块逐块迁移（仍声明 `REFERENCE_SIZE=(1982,1132)` 的模块）：
-  `expedition`、`sanctuary`、`shop_refresh`、`side_story`、`tower`、`world_boss`、`hero_synthesis`、`moonlight_theater`、`story`、`repeat`、`arena`、`navigation`、`account_profile`、`pre_battle`（与 arena 共用）。
+- [x] 圣所（`d447a43b`）、远征（`9d0811f9`）迁移完成并提交。
+- [ ] 剩余模块逐块迁移（仍声明 `REFERENCE_SIZE=(1982,1132)` 的模块），建议顺序：
+  `tower`（月塔）→ `world_boss`（世界首领）→ `arena`（竞技场）→ `navigation`（导航收口，含公共弹窗）；
+  之后 `shop_refresh`、`side_story`、`hero_synthesis`、`moonlight_theater`、`story`、`repeat`、`account_profile`、`pre_battle`。
+  目前 `navigation.py` 对已迁移模块留有 `screen.shape == (1080,1920,3)` 的就地原图分支（圣所 `SANCTUARY_FOREST_ROW`、远征 `observe_expedition_home_anchors_content`），
+  导航收口时应统一成单路径并删掉旧分支。
 - [ ] 36 张黑边含非黑像素的旧素材（主线 16、竞技场 10、导航 6、英雄 3、月光剧场 1，见 issue 清单）：不能补边凑 1920，需从可信原图或实机补证；已按用户要求删除主线带映射的 `bonus_reward/reward/clear/results`，这四张不计入待补清单。竞技场普通胜利结算仍需核实。
 - [ ] 删除 `tests/legacy_frame_archive.py` 及全部引用；删除 `core/frame_geometry.py` 的旧 API（`render_view`、`to_render_point`、`to_legacy_point`、`clip_legacy_region_to_render`、`compatible_render_roi` 等）；生产代码旧尺寸/旧 API 引用清零（保留非法尺寸拒绝反例）。
 - [ ] 全量 A/B：同机同依赖，A=main `790bef13` 基线，B=`perf/129-resume`；刷新 `tools/test_timing/per_file_seconds.json` 后四组预演与实测；零旧画布解码/构造/补边/回缩；通过后建正式 PR。
@@ -69,11 +81,23 @@ next_step: 宠物领养、迷宫及共享商品行已迁移，导航与全局弹
 测试均为原图口径，旧坐标断言 y-52；`modes.py` 的 `build_machine` 与 `build_content_machine` 指向同一工厂；
 `docs/maintenance/<路线>.md` 同步措辞（提交信息需 `Doc-reviewed:` 行）。
 
+迁移一个模块时，除模块自己的测试外，必须同批检查这些共享消费者（圣所/远征踩过的）：
+
+- 业务回放与门禁：`tests/test_shared_pc_business_replay.py`、`tests/test_default_raw_cutover_gate.py`、`tests/test_quick_battle_route_integration.py`；
+- 战斗与安全：`tests/test_battle_safety_invariants.py`、`tests/test_epic7_battle_controls.py`、`tests/test_safety_fail_closed.py`；
+- 视觉/证据工具：`tests/test_vision_class_transfer.py`、`tests/test_vision_text_mapping.py`、`tests/test_vision_backend_scope.py`、`tests/test_frame_geometry_pair.py`、`tests/test_runtime_evidence_diagnostics.py`、`tests/test_global_popups.py`；
+- 导航与章节转场：`tests/test_navigation_*_content.py`、`tests/test_navigation_raw_capture.py`、`tests/test_navigation_lobby_content_anchors.py`、`tests/test_pc_text_transitions.py`；
+- 复用同批素材的其他路线测试（如远征图被塔/竞技场/主线战斗控件测试引用：`tests/test_arena_resume.py`、`tests/test_epic7_tower_raw_battle.py`、`tests/test_tower_content_auto_hint.py`）。
+
 ## 五、坑（试过但没用的）
 
 - `trace_reference_window(screen, screen, rect)` 会把 rect 当**旧坐标**再减 52；已迁原图的模块不能再用它读 ROI，否则 OCR 兜底会静默错位 52 像素（`craft_equipment._visible_result_title` 踩过，改 `trace_content_search` + `ContentSearchRegion`）。
-- 素材裁切必须与**全部消费者**同批：骑士团裁切后，共享行识别测试（`test_repeated_row_identity.py`）、OCR 测试（`test_knights_support_digits.py`、`test_knights_donation_ocr_reading.py`）、弹窗测试（`test_global_popups.py`）与回放导航（`test_shared_pc_remaining_routes.py`）全部因旧坐标/旧入口失败；不要以为单模块测试绿就完事。
+- 素材裁切必须与**全部消费者**同批：骑士团裁切后，共享行识别测试（`test_repeated_row_identity.py`）、OCR 测试（`test_knights_support_digits.py`、`test_knights_donation_ocr_reading.py`）、弹窗测试（`test_global_popups.py`）与回放导航（`test_shared_pc_remaining_routes.py`）全部因旧坐标/旧入口失败；不要以为单模块测试绿就完事。远征裁切后同样牵动 17 个其他测试文件。
+- 测试里对**已裁原图夹具**再调 `frame_geometry.render_view()` 会报 `expected legacy RGB canvas`；测试辅助应按 shape 判断（`frame.copy() if frame.shape == (1080,1920,3) else frame_geometry.render_view(frame)`）或直接 `.copy()`。
+- 双路径对照测试（`raw=(False,)` 参数化、`legacy.next_action` 与 `native.next_action` 对比）在模块迁移后要改单路径；`test_runtime_evidence_diagnostics.py` 的两条圣所诊断用例已改成原图单路径（`save_runtime_evidence_diagnostic` 的旧画布自动换算按 `atom.reference_size == REFERENCE_SIZE` 判断，原图 profile 不再触发）。
+- 多路线共用一个测试帧时（`test_quick_battle_route_integration.py`、`test_battle_safety_invariants.py`），只给已迁移路线传 `frame_geometry.render_view(legacy_frame)`，未迁移路线继续收旧画布帧；不要改共享 `fixture()`。
+- `Runtime` 必须带 `raw_landscape_capture=True` 才会走原图；否则报「当前通道不接受横屏原图坐标」（`SceneEvidenceUnconfirmed`）或 `expected raw game RGB frame`。回放里更常见的是 `raw_landscape_capture=None`（走真实装配、断言未开启旧模式）。
 - `cv2.imread` 在中文路径会返回 None；统一用 `np.fromfile` + `cv2.imdecode`。
 - 按后台 Bash/heredoc 传 `\n` 的字符串替换易被写成 `/n` 导致 AssertionError；多行改动优先用 Edit 工具逐处改。
 - 云端 `tests` workflow 对同一分支 push 会取消在跑的旧 run（concurrency）；一次推送后等约 10~20 分钟出结果再推下一块。
-- 提交钩子强制 Python 3.13.14（`AUTO_GAME_PYTHON` 指向 `D:\AI\codex\auto_game\.venv\Scripts\python.exe`），且提交信息必须有 `Doc-reviewed:` 行。
+- 提交钩子强制 Python 3.13.14（在 PowerShell 里先 `$env:AUTO_GAME_PYTHON = 'D:\AI\codex\auto_game\.venv\Scripts\python.exe'`），且提交信息必须有 `Doc-reviewed:` 行。

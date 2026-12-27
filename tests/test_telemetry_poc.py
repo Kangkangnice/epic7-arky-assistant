@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
@@ -91,6 +92,51 @@ class TelemetryTest(unittest.TestCase):
                 t.app_started(self.root, "0.1.7")
                 t.close()
         self.assertEqual([row["event_kind"] for row in self.rows], ["app_start"])
+
+    def test_failures_are_invisible_at_all_business_entrypoints(self):
+        from types import SimpleNamespace
+        with deployment(self.root), patch.object(t, "_config", side_effect=OSError("disk")):
+            t.app_started(self.root, "0.1.7")
+            t.environment_result(self.root, "0.1.7", "pc", passed=True,
+                                 error_code=None, brand="", recheck=False)
+            self.assertEqual(t.request_context("pc", SimpleNamespace(), root=self.root), {})
+            self.assertIsNone(t.route_session(self.root, "0.1.7", "pc", True))
+        with deployment(self.root), patch.object(t, "_post", self.receive):
+            with patch.object(t.Session, "offer", side_effect=RuntimeError("queue")):
+                t.app_started(self.root, "0.1.7")
+                t.environment_result(self.root, "0.1.7", "pc", passed=True,
+                                     error_code=None, brand="", recheck=False)
+                route = t.route_session(self.root, "0.1.7", "pc", True)
+                self.assertIsNotNone(route)
+                route.start("shop_refresh")
+                route.finish(SimpleNamespace(mode="shop_refresh"))
+            t.close()
+
+    def test_cloud_failure_never_delays_exit(self):
+        entered = threading.Event()
+        release = threading.Event()
+        finished = threading.Event()
+
+        def slow_post(endpoint, body):
+            entered.set()
+            release.wait(5)
+            finished.set()
+            return False
+
+        with deployment(self.root), patch.object(t, "_post", slow_post):
+            t.app_started(self.root, "0.1.7")
+            self.assertTrue(entered.wait(3))
+            session = t._SESSION
+            assert session is not None
+            started = time.monotonic()
+            try:
+                t.close()
+                self.assertLess(time.monotonic() - started, 0.75)
+            finally:
+                release.set()
+                self.assertTrue(finished.wait(3))
+                session.sender.join(timeout=3)
+                self.assertFalse(session.sender.is_alive())
 
     def test_app_environment_events_and_local_queue_retry(self):
         with deployment(self.root), patch.object(t, "_post", return_value=False):

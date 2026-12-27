@@ -7,6 +7,8 @@ import queue
 import re
 import sqlite3
 import threading
+import time
+from functools import wraps
 import uuid
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -27,8 +29,20 @@ ENV_CODE = re.compile(r"ENV-(?:ADB|CAP|DPI|GAME|PC|SYS)-\d{3}|ENV-(?:ADB|PC)-INI
 MAX_ROWS = 256
 MAX_BATCH = 32
 MAX_BODY = 16384
+MAX_CLOSE_WAIT = 0.20
 _SESSION: Session | None = None
 _SESSION_LOCK = threading.Lock()
+
+
+def _best_effort(func):
+    """Telemetry failures are never business failures."""
+    @wraps(func)
+    def guarded(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        except Exception:
+            return None
+    return guarded
 
 
 def _id() -> str:
@@ -116,13 +130,16 @@ def _dimensions(backend: str, values: dict[str, str]) -> dict[str, str]:
 
 def request_context(backend: str, report: Any, *, root: Path | None = None) -> dict[str, str]:
     """Read already-confirmed preflight metadata without discovering or probing again."""
-    if _config(root) is None or report is None:
+    try:
+        if _config(root) is None or report is None:
+            return {}
+        return _dimensions(backend, {
+            "brand": getattr(report, "brand", ""),
+            "pc_client": getattr(report, "pc_client", ""),
+            "server_group": getattr(report, "emulator_region", "") or "",
+        })
+    except Exception:
         return {}
-    return _dimensions(backend, {
-        "brand": getattr(report, "brand", ""),
-        "pc_client": getattr(report, "pc_client", ""),
-        "server_group": getattr(report, "emulator_region", "") or "",
-    })
 
 
 def _encode(rows: list[dict[str, str]]) -> bytes:
@@ -286,8 +303,11 @@ class Session:
     def close(self) -> None:
         self.stop.set()
         self.wake.set()
-        self.writer.join(timeout=1)
-        self.sender.join(timeout=4)
+        # Give the local journal a short chance to persist the final row. Never wait
+        # for the cloud: the daemon sender may finish or the next process can retry.
+        deadline = time.monotonic() + MAX_CLOSE_WAIT
+        self.writer.join(timeout=MAX_CLOSE_WAIT)
+        self.sender.join(timeout=max(0.0, deadline - time.monotonic()))
 
 
 def _session(data_root: Path, version: str) -> Session | None:
@@ -305,6 +325,7 @@ def _session(data_root: Path, version: str) -> Session | None:
         return None
 
 
+@_best_effort
 def close() -> None:
     global _SESSION
     s = _SESSION
@@ -313,12 +334,14 @@ def close() -> None:
         s.close()
 
 
+@_best_effort
 def app_started(data_root: Path, version: str) -> None:
     s = _session(data_root, version)
     if s is not None:
         s.offer("app_start", "unknown")
 
 
+@_best_effort
 def environment_result(data_root: Path, version: str, backend: str, *, passed: bool,
                        error_code: str | None, brand: str, recheck: bool,
                        pc_client: str = "", server_group: str = "") -> None:
@@ -337,6 +360,7 @@ class RouteTelemetry:
         self.dimensions = _dimensions(backend, dimensions or {})
         self.active: dict[str, tuple[str, str]] = {}
 
+    @_best_effort
     def start(self, route: str) -> None:
         if route not in ROUTES:
             return
@@ -345,6 +369,7 @@ class RouteTelemetry:
                               **self.dimensions):
             self.active[route] = (eid, day)
 
+    @_best_effort
     def finish(self, outcome: Any) -> None:
         key = self.active.pop(outcome.mode, None)
         if key is None:
@@ -362,6 +387,7 @@ class RouteTelemetry:
                            closeout="unconfirmed" if outcome.closeout_warning else "unknown",
                            **self.dimensions)
 
+@_best_effort
 def route_session(data_root: Path, version: str, backend: str, live: bool) -> RouteTelemetry | None:
     s = _session(data_root, version) if live else None
     if s is None:

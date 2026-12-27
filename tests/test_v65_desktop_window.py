@@ -896,7 +896,7 @@ def test_usage_detail_is_default_and_can_be_returned_to(desktop_window):
     assert window.detail_title.text() == "任务使用说明"
     usage = window.detail_body.text()
     assert "世界首领战等使用游戏自身自动编队功能的特殊任务除外" in usage
-    assert "<b>运行期间不要手动操作游戏或最小化游戏窗口</b>" in usage
+    assert "<b>运行期间不要手动操作游戏；模拟器窗口可最小化，PC 游戏窗口不要最小化</b>" in usage
     assert "**" not in usage
 
     window._show_route_detail("hero_synthesis")

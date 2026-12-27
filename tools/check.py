@@ -151,6 +151,9 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     # 测试共用的夹具读图与缓存（不是 ``test_*.py``，按 prefixes 规则映射不到）。
     "tests/fixture_images.py": ("fixture_images", "unicode_paths"),
     "tools/check.py": ("check_gate",),
+    ".github/workflows/cnb-release-mirror.yml": ("cnb_release_mirror", "cloud_scope"),
+    "tools/cnb_mirror_release.mjs": ("cnb_release_mirror", "cloud_scope"),
+    "tools/tests/cnb_mirror_release.test.mjs": ("cnb_release_mirror", "cloud_scope"),
     "tools/pr_tests.py": ("check_gate", "governance_selfcheck"),
     "tools/regression_scope.py": ("check_gate", "governance_selfcheck"),
     "tools/content_click_replay.py": ("content_click_replay",),

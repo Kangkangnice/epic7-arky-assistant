@@ -18,7 +18,7 @@ const apiResponses=(rel)=>{
  const requests=[];return {requests,fetcher:async (u,o={})=>{requests.push([u,o.method,o.headers]);if(u.startsWith("https://api.github.com/"))return Response.json(valid);if(u.includes("/tags/"))return Response.json(rel);throw Error("Unexpected write");}};
 };
 let v=0; const good=apiResponses({tag_name:tag,id:"1",prerelease:false,draft:false,assets:[]});
-const common={tag,slug,token:"fake",prepare:async()=>({path:process.platform==="win32"?"NUL":"/dev/null"}),verify:async()=>{v++}};
+const common={tag,slug,token:"fake",prepare:async()=>({path:process.execPath}),verify:async()=>{v++}};
 assert.equal((await sync({...common,fetcher:good.fetcher})).status,"already-published-and-verified");
 assert.equal(v,1);assert.equal(good.requests.filter(x=>x[1]&&x[1]!=="GET").length,0);
 const conflict=apiResponses({tag_name:tag,id:"1",prerelease:false,draft:true,assets:[{name:filename,size:3}]});
@@ -31,7 +31,7 @@ const calls=[];let checked=false;const fake=async(u,o={})=>{
  if(u.includes("/tags/"))return new Response(null,{status:404});
  if(u.endsWith("/-/releases")&&o.method==="POST")return Response.json(draft,{status:201});
  if(u.endsWith("/asset-upload-url"))return Response.json({upload_url:"https://asset.cnb.cool/upload?signature=demo",verify_url:"/"+CNB+"/-/releases/1/asset-upload-confirmation/one"});
- if(u.includes("asset.cnb.cool/upload")){assert.equal(o.headers.Authorization,undefined);for await(const _ of o.body){};return new Response(null,{status:204})}
+ if(u.includes("asset.cnb.cool/upload")){assert.equal(o.headers.Authorization,undefined);for await(const _ of o.body){break;};return new Response(null,{status:204})}
  if(u.includes("/asset-upload-confirmation/"))return new Response(null,{status:204});
  if(o.method==="GET")return Response.json({...draft,assets:[{name:filename,size:3}]});
  if(o.method==="PATCH"){assert.equal(checked,false);return Response.json({...draft,draft:false})}

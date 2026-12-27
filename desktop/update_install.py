@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import shutil
 import stat
 import sys
 import tempfile
+from time import monotonic
 from typing import Callable
 from urllib.parse import urlsplit
 from urllib.request import Request, HTTPRedirectHandler, build_opener
@@ -39,6 +41,10 @@ HOSTS = {
     "release-assets.githubusercontent.com",
     "objects.githubusercontent.com",
 }
+CNB_HOSTS = {"cnb.cool", "asset.cnb.cool"}
+CNB_RELEASES_PAGE = f"https://cnb.cool/{REPO}/-/releases"
+CNB_TIMEOUT_SECONDS = 10
+CNB_TRANSFER_SECONDS = 15 * 60
 #: Windows 保留设备名（含扩展名同样保留，例如 ``CON.txt``）。``PurePath.is_reserved``
 #: 在 Python 3.15 计划移除，这里用固定集合，跨 3.11/3.13/3.15 行为一致。
 _RESERVED_NAMES = frozenset(
@@ -79,18 +85,22 @@ def _is_reserved(part: str) -> bool:
     return stem in _RESERVED_NAMES
 
 
-def trusted_url(url: str) -> bool:
+def _trusted_url(url: str, hosts: set[str]) -> bool:
     try:
         u = urlsplit(url)
         return (
             u.scheme == "https"
-            and u.hostname in HOSTS
+            and u.hostname in hosts
             and u.port in (None, 443)
             and u.username is None
             and u.password is None
         )
     except ValueError:
         return False
+
+
+def trusted_url(url: str) -> bool:
+    return _trusted_url(url, HOSTS)
 
 
 class _Redirect(HTTPRedirectHandler):
@@ -114,6 +124,40 @@ def _open(url: str, timeout: int = 15):
         ),
         timeout=timeout,
     )
+
+
+class _CnbRedirect(HTTPRedirectHandler):
+    max_redirections = 5
+    max_repeats = 2
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _trusted_url(newurl, CNB_HOSTS):
+            raise UpdateError("CNB 下载跳转到非受信任地址。")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open_cnb(url: str):
+    if not _trusted_url(url, CNB_HOSTS):
+        raise UpdateError("CNB 下载地址不受信任。")
+    return build_opener(_CnbRedirect()).open(
+        Request(url, headers={
+            "User-Agent": "ArkyAssistant-Updater",
+            "Accept": "application/octet-stream",
+            "Accept-Encoding": "identity",
+        }),
+        timeout=CNB_TIMEOUT_SECONDS,
+    )
+
+
+def _cnb_url(release: Release) -> str:
+    # Only a canonical GitHub release determines the mirror path.
+    m = RELEASE_TAG.fullmatch(release.tag)
+    if m is None or ".".join(str(int(v)) for v in m.groups()) != release.version:
+        raise UpdateError("发行版本无效。")
+    name = f"ArkyAssistant-v{release.version}-win-x64.zip"
+    if release.url != f"https://github.com/{REPO}/releases/download/{release.tag}/{name}":
+        raise UpdateError("发行下载地址无效。")
+    return f"{CNB_RELEASES_PAGE}/download/{release.tag}/{name}"
 
 
 def release_from_payload(payload: object, current: str) -> Release | None:
@@ -176,25 +220,72 @@ def fetch_release(current: str) -> Release | None:
     return release_from_payload(json.loads(data), current)
 
 
-def download(release: Release, dest: Path, progress: Callable[[int, int], None], *, opener=_open) -> None:
-    if dest.exists():
-        raise UpdateError("下载目标已存在。")
+class _SourceFailure(UpdateError):
+    """A transfer source failed; local file/progress errors are not retryable here."""
+
+
+def _download_source(
+    release: Release,
+    dest: Path,
+    progress: Callable[[int, int], None],
+    *,
+    url: str,
+    opener,
+    deadline: float | None = None,
+) -> None:
     digest = hashlib.sha256()
     received = 0
+    created = False
     try:
-        with opener(release.url) as response, dest.open("xb") as out:
-            while chunk := response.read(1024**2):
+        try:
+            response = opener(url)
+        except (OSError, HTTPException, UpdateError) as error:
+            raise _SourceFailure("无法连接更新下载源。") from error
+        with response, dest.open("xb") as out:
+            created = True
+            # HTTPResponse.read1 bounds each read to one underlying buffered read.
+            # Use it for the mirror so even a trickling response has a total time budget.
+            read = response.read if deadline is None else getattr(response, "read1", response.read)
+            while True:
+                if deadline is not None and monotonic() >= deadline:
+                    raise _SourceFailure("CNB 下载超时。")
+                try:
+                    chunk = read(1024**2)
+                except (OSError, HTTPException, UpdateError) as error:
+                    raise _SourceFailure("更新下载中断。") from error
+                if deadline is not None and monotonic() >= deadline:
+                    raise _SourceFailure("CNB 下载超时。")
+                if not chunk:
+                    break
                 received += len(chunk)
                 if received > release.size:
-                    raise UpdateError("下载大小超过发行记录。")
+                    raise _SourceFailure("下载大小超过发行记录。")
                 digest.update(chunk)
                 out.write(chunk)
                 progress(received, release.size)
         if received != release.size or digest.hexdigest() != release.sha256:
-            raise UpdateError("更新包大小或 SHA256 不匹配。")
+            raise _SourceFailure("更新包大小或 SHA256 不匹配。")
     except BaseException:
-        dest.unlink(missing_ok=True)
+        if created:
+            dest.unlink(missing_ok=True)
         raise
+
+
+def download(
+    release: Release, dest: Path, progress: Callable[[int, int], None], *, opener=None
+) -> None:
+    """CNB first, then original GitHub asset; verify both against GitHub metadata."""
+    if dest.exists():
+        raise UpdateError("下载目标已存在。")
+    mirror_url = _cnb_url(release)
+    try:
+        _download_source(
+            release, dest, progress, url=mirror_url,
+            opener=opener or _open_cnb, deadline=monotonic() + CNB_TRANSFER_SECONDS,
+        )
+    except _SourceFailure:
+        progress(0, release.size)
+        _download_source(release, dest, progress, url=release.url, opener=opener or _open)
 
 
 def _parts(name: str) -> tuple[str, ...]:

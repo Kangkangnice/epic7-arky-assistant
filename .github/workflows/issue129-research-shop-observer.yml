@@ -1,0 +1,55 @@
+name: issue129-research-shop-observer
+on:
+  push:
+    branches: ["research/129-shop-observer"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  snapshot:
+    name: Existing 14 native shop evidence tests with actual OCR output audit
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      BASE_SHA: 639699605565b3e37316d529361eac9c3b5b52f7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: research_source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 639699605565b3e37316d529361eac9c3b5b52f7
+          path: auto_game_unified
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13.14"
+      - name: Verify exact baseline and install exact dependencies
+        run: |
+          if ((git -C auto_game_unified rev-parse HEAD) -ne $env:BASE_SHA) { throw 'Wrong baseline SHA' }
+          if ((git -C auto_game_unified rev-parse 'HEAD^{tree}') -ne 'eed5764a69705379224aac248a6bf5f336b38d70') { throw 'Wrong baseline tree' }
+          python -m pip install --upgrade pip==26.3.1
+          python -m pip install -r auto_game_unified/requirements-dev.txt -c research_source/research/issue129/windows-lock.txt
+          python -m pip check
+      - name: Run existing original-vs-archive assertions and capture observed native business output
+        env:
+          PYTHONPATH: "${{ github.workspace }};${{ github.workspace }}/research_source/research/issue129"
+          ARKY129_SHOP_SNAPSHOT: "${{ runner.temp }}/arky129-shop/shop-native.json"
+        run: |
+          New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/arky129-shop" | Out-Null
+          python -m pip freeze --all | Out-File "$env:RUNNER_TEMP/arky129-shop/dependencies.txt" -Encoding utf8
+          python -m pytest -q -p shop_snapshot_audit --junitxml "$env:RUNNER_TEMP/arky129-shop/junit.xml" auto_game_unified/tests/test_shop_refresh_original_observer.py::test_original_shop_exact_business_evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue129-shop-native-baseline
+          path: |
+            ${{ runner.temp }}/arky129-shop/shop-native.json
+            ${{ runner.temp }}/arky129-shop/snapshot-status.json
+            ${{ runner.temp }}/arky129-shop/dependencies.txt
+            ${{ runner.temp }}/arky129-shop/junit.xml
+          if-no-files-found: error
+          retention-days: 14

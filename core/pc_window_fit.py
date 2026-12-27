@@ -67,14 +67,14 @@ def can_convert_window(state: WindowState) -> bool:
         return False
     requested = tuple(
         native + outer - client
-        for native, outer, client in zip(RENDER_SIZE, state.outer.size, state.client.size)
+        for native, outer, client in zip(RENDER_SIZE, state.outer.size, state.client.size, strict=True)
     )
     limited = tuple(min(needed, available)
-                    for needed, available in zip(requested, state.monitor.size))
+                    for needed, available in zip(requested, state.monitor.size, strict=True))
     return state.outer.size == limited and any(
         needed > available and client < native
         for needed, available, client, native
-        in zip(requested, state.monitor.size, state.client.size, RENDER_SIZE)
+        in zip(requested, state.monitor.size, state.client.size, RENDER_SIZE, strict=True)
     )
 
 

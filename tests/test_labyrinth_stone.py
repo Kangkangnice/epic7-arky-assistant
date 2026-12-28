@@ -34,7 +34,7 @@ from auto_game_unified.games.epic7.labyrinth_stone import (
     detect_resume_point,
 )
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
-from auto_game_unified.tests.fixture_images import iter_named_frames
+from auto_game_unified.tests.fixture_images import iter_named_frames, read_rgb_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE_ROOT = ROOT / "games" / "epic7" / "templates"
@@ -43,9 +43,7 @@ REFERENCE_SIZE = (1920, 1080)
 
 
 def frame(name: str) -> np.ndarray:
-    raw = imread(str(FIXTURES / f"{name}.png"), cv2.IMREAD_COLOR)
-    assert raw is not None, f"缺夹具 {name}.png"
-    return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
+    return read_rgb_fixture(FIXTURES / f"{name}.png")
 
 
 def build_machine(**flags):
@@ -642,9 +640,7 @@ def shop_frame_with_bookmark_icon(kind: str) -> np.ndarray:
     类别与名字仍写着「强化拳套」，能不能买就**只取决于图标判据**接没接上。
     """
     source_name, (sx, sy) = BOOKMARK_ICON_SOURCES[kind]
-    raw = imread(str(SHOP_FIXTURES / f"{source_name}.png"), cv2.IMREAD_COLOR)
-    assert raw is not None, f"缺夹具 {source_name}.png"
-    source = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
+    source = read_rgb_fixture(SHOP_FIXTURES / f"{source_name}.png")
     frame_geometry.require_render_frame(source)
     half_w, half_h = 94, 70
     patch = source[sy - half_h : sy + half_h, sx - half_w : sx + half_w]
@@ -1358,9 +1354,7 @@ PC_LAB_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone_pc"
 
 
 def pc_lab_frame(name: str) -> np.ndarray:
-    raw = imread(str(PC_LAB_FIXTURES / f"{name}.png"), cv2.IMREAD_COLOR)
-    assert raw is not None, f"缺 PC 夹具 {name}.png"
-    return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
+    return read_rgb_fixture(PC_LAB_FIXTURES / f"{name}.png")
 
 
 def pc_lab_machine(**flags):

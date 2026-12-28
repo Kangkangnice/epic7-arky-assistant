@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 import pytest
 
-from auto_game_unified.core.image_io import imread
+from auto_game_unified.tests.fixture_images import read_rgb_fixture
 from auto_game_unified.core.vision_numbers import parse_fraction
 from auto_game_unified.games.epic7.blacksmith import (
     BlacksmithState,
@@ -22,10 +22,7 @@ TEMPLATES = Path(__file__).resolve().parents[1] / "games" / "epic7" / "templates
 
 
 def _screen(name: str) -> np.ndarray:
-    image = imread(str(FIXTURES / name))
-    assert image is not None, name
-    # 运行期 window.capture 给的是 RGB，imread 给 BGR，这里对齐。
-    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    return read_rgb_fixture(FIXTURES / name)
 
 
 def test_reward_progress_without_gold():

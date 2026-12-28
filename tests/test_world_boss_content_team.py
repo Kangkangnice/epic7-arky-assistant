@@ -8,9 +8,9 @@ import cv2
 import pytest
 
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.tests.fixture_images import WORLD_BOSS_EXPECTED_CLICK_POINTS as CLICK_POINTS
+from auto_game_unified.tests.fixture_images import read_rgb_fixture
 from auto_game_unified.games.epic7.world_boss import (
     WorldBossState,
     WorldBossStateMachine,
@@ -48,9 +48,7 @@ def test_raw_team_evidence_matches_archived_route_frames(
 
 
 def _assert_raw_team_parity(file, state, configured, action_name, monkeypatch):
-    bgr = imread(FIXTURES / f"{file}.png")
-    assert bgr is not None
-    render = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    render = read_rgb_fixture(FIXTURES / f"{file}.png")
     frame_geometry.require_render_frame(render)
     machine = WorldBossStateMachine(TEMPLATES)
 
@@ -122,9 +120,7 @@ def test_raw_world_boss_archive_keeps_business_and_battle_decisions(backend, mon
     assert len(files) == 34
     with matching_backend(backend):
         for fixture, key in files:
-            bgr = imread(fixture)
-            assert bgr is not None
-            raw = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            raw = read_rgb_fixture(fixture)
             frame_geometry.require_render_frame(raw)
             machine = WorldBossStateMachine(TEMPLATES)
             case = expected[f"{backend}/{key}"]

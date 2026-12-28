@@ -14,6 +14,7 @@ import pytest
 from auto_game_unified.core.frame_geometry import is_content_point
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.runtime import ManualStop
+from auto_game_unified.tests.fixture_images import read_rgb_fixture
 from auto_game_unified.games.epic7.blacksmith import (
     BlacksmithRunner,
     BlacksmithTimeUp,
@@ -53,9 +54,21 @@ _FRAMES["full_home"] = FULL_HOME
 
 
 def _frame(name: str) -> np.ndarray:
-    image = imread(str(FIXTURES / _FRAMES[name]))
-    assert image is not None, name
-    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    return read_rgb_fixture(FIXTURES / _FRAMES[name])
+
+
+class _ScenarioFrames(dict):
+    """Decode only the original pages this scenario actually visits.
+
+    Entries are private writable copies; repeated accesses within one runtime
+    retain the same array so intentional frame edits are not lost.
+    """
+    def __missing__(self, key):
+        if key not in _FRAMES:
+            raise KeyError(key)
+        pixels = _frame(key)
+        self[key] = pixels
+        return pixels
 
 
 class ScriptedRuntime:
@@ -72,7 +85,7 @@ class ScriptedRuntime:
         max_captures: int = 200,
         auto_advance: tuple[str, int, str] | None = None,
     ) -> None:
-        self.frames = {name: _frame(name) for name in _FRAMES}
+        self.frames = _ScenarioFrames()
         # 用真实低库存区域隔离挑战和狂热，原挑战帧 138/175 应先卖。
         self.frames[HOME][803:968, 1200:1460] = self.frames["low"][803:968, 1200:1460]
         self.frames["fever"] = self.frames["skills_ready"].copy()
@@ -642,3 +655,24 @@ def test_pc_upgrade_first_affordable_then_fifth():
     with matching_backend("pc"), pytest.raises(ManualStop):
         BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep).run(1)
     assert [point for point, name in rt.clicks if name == "upgrade_skill"] == [(561, 943), (1584, 943)]
+
+
+def test_scripted_runtime_original_assets_and_lazy_copy_isolation():
+    # Previously every runtime eagerly decoded all 15 assets, even when only
+    # one page was exercised. Keep every asset's real decode as a separate
+    # explicit contract, and assert per-runtime writable isolation.
+    for name, filename in _FRAMES.items():
+        direct = cv2.cvtColor(imread(str(FIXTURES / filename)), cv2.COLOR_BGR2RGB)
+        cached = _frame(name)
+        assert cached.shape == (1080, 1920, 3) and cached.dtype == np.uint8
+        np.testing.assert_array_equal(cached, direct)
+        assert not np.shares_memory(cached, direct)
+    first = ScriptedRuntime(HOME, {})
+    second = ScriptedRuntime(HOME, {})
+    assert "reward" not in first.frames and "reward" not in second.frames
+    a, b = first.frames["reward"], second.frames["reward"]
+    np.testing.assert_array_equal(a, b)
+    assert not np.shares_memory(a, b)
+    a[0, 0, 0] ^= 255
+    assert a[0, 0, 0] != b[0, 0, 0]
+    assert first.frames["reward"] is a

@@ -68,9 +68,11 @@ from auto_game_unified.games.epic7.evidence.world_boss import (
     SHARED_TEXT_ANCHORS,
     build_world_boss_evidence,
 )
+from auto_game_unified.games.epic7.evidence.story import TITLE_LITERALS
 from auto_game_unified.games.epic7.shared_text import (
     button_highlight_visible,
     confirm_text_template,
+    locate_scoped_modal_title,
     find_foreground_white_text,
 )
 from auto_game_unified.games.epic7.knights_donation import KNIGHTS_GUILD_HOME_PAGE
@@ -688,6 +690,11 @@ class WorldBossStateMachine:
         template = getattr(self.templates, name, None)
         if template is None:
             return None
+        if name == "stamina_popup":
+            return locate_scoped_modal_title(
+                name, screen, template, region, TITLE_LITERALS[name], reference_size,
+                self._THRESHOLD,
+            )
         # 走 ``locate_with_fallback``（与导航层、视觉诊断**同一把尺子**）：原样先比，
         # 不过阈才按 ``SMOOTH_FALLBACK_ANCHORS`` / ``SCALE_FALLBACK_ANCHORS`` 补一次。
         # 名字不在任何名单里时，这里的判定与从前逐字节一致。

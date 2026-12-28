@@ -27,7 +27,8 @@ from auto_game_unified.games.epic7.evidence.common import (
     EvidenceProfile,
     EvidenceState,
 )
-from auto_game_unified.games.epic7.shared_text import read_literal_atom
+from auto_game_unified.games.epic7.evidence.story import TITLE_LITERALS
+from auto_game_unified.games.epic7.shared_text import confirm_scoped_modal_title, read_literal_atom
 
 
 @dataclass(frozen=True)
@@ -140,6 +141,21 @@ def inspect_profile(
                 "status": "measured" if valid else "unknown",
                 "match": asdict(match) if valid and match is not None else None,
             })
+            # The shared modal titles have the same scoped, literal-backed
+            # fallback as their non-strict runtime readers. Keep the raw
+            # measurement alongside any independently corroborated result.
+            if atom.title_literal and TITLE_LITERALS.get(key) == atom.title_literal:
+                confirmed = confirm_scoped_modal_title(
+                    screen, template, atom.region, atom.title_literal, atom.reference_size,
+                    atom.threshold, match,
+                )
+                if confirmed is not None:
+                    details.append({
+                        "template": str(path), "mode": "smooth+exact_text",
+                        "cardinality": atom.cardinality, "status": "measured",
+                        "match": asdict(confirmed),
+                    })
+                    match, valid = confirmed, True
             if match is not None and valid and (best is None or match.score > best.score):
                 best, best_path = match, path
         candidate_details[key] = details

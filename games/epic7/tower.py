@@ -63,7 +63,8 @@ from auto_game_unified.games.epic7.evidence.tower import (
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.route_action import RouteAction
-from auto_game_unified.games.epic7.shared_text import confirm_text_template
+from auto_game_unified.games.epic7.evidence.story import TITLE_LITERALS
+from auto_game_unified.games.epic7.shared_text import confirm_text_template, locate_scoped_modal_title
 from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.transactional_runner_base import (
     TransactionalRunnerBase,
@@ -438,6 +439,11 @@ class TowerStateMachine:
         self, screen: np.ndarray, template: np.ndarray, name: str,
         region: tuple[int, int, int, int], size: tuple[int, int],
     ) -> Match | None:
+        if name == "battle_guide_title":
+            return locate_scoped_modal_title(
+                name, screen, template, region, TITLE_LITERALS[name], size,
+                self._THRESHOLDS.get(name, self._THRESHOLD),
+            )
         # 与导航、竞技场、诊断共用 `locate_with_fallback`：先原样，再按锚点配置平滑或尺度回退。
         if (self.templates.shared_only or overseas_text_enabled()) and name in ("prepare_title", "team_battle_start"):
             # PC 的平滑图会透过弹窗命中控件，前景白描边可排除遮盖态。
@@ -584,6 +590,14 @@ class TowerStateMachine:
         签名与 ``next_stamina_decision`` 要的 ``locate`` 一致，所以两段式决策
         可以直接拿它当参数，不必在路线里复刻一遍预处理。
         """
+        if name == "stamina_popup":
+            return self._measure_match(
+                screen, STAMINA_REGIONS[name],
+                lambda pixels, region, size: locate_scoped_modal_title(
+                    name, pixels, getattr(self.templates, name), region,
+                    TITLE_LITERALS[name], size, self._STAMINA_POPUP_THRESHOLD,
+                ),
+            )
         return self._measure_match(
             screen, STAMINA_REGIONS[name],
             lambda pixels, region, size: find_template(
@@ -748,15 +762,18 @@ class TowerStateMachine:
             height, width = pixels.shape[:2]
             local_region = (0, 0, width, height)
             local_size = (width, height)
-            hit = locate_with_fallback(
-                name, pixels, template,
-                self._THRESHOLDS.get(name, self._THRESHOLD),
-                region=local_region, reference_size=local_size,
-                mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
-            )
-            text = SHARED_TEXT_LABELS.get(name)
-            if hit is None and text is not None:
-                hit = confirm_text_template(pixels, template, local_region, text, local_size)
+            if name == "battle_guide_title":
+                hit = self._locate_window(pixels, template, name, local_region, local_size)
+            else:
+                hit = locate_with_fallback(
+                    name, pixels, template,
+                    self._THRESHOLDS.get(name, self._THRESHOLD),
+                    region=local_region, reference_size=local_size,
+                    mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
+                )
+                text = SHARED_TEXT_LABELS.get(name)
+                if hit is None and text is not None:
+                    hit = confirm_text_template(pixels, template, local_region, text, local_size)
         if hit is None:
             return None
         x, y = region[:2]
@@ -824,11 +841,8 @@ class TowerStateMachine:
             )):
                 return None
             for name in ("stamina_popup", "stamina_material", "stamina_confirm"):
-                x, y, w, h = frame_geometry.ContentSearchRegion(STAMINA_REGIONS[name]).rect
                 # A partial modal is enough to veto an overlay-sensitive geometry hint.
-                if find_template(
-                    render[y:y+h, x:x+w], getattr(self.templates, name), self._STAMINA_POPUP_THRESHOLD,
-                ) is not None:
+                if self._find_stamina(render, name) is not None:
                     return None
             anchor = self._content_battle_match(render, "auto_off")
             if anchor is None or not frame_geometry.is_content_point(anchor.center):

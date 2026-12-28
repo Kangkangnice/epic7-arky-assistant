@@ -46,6 +46,7 @@ from pathlib import Path
 from auto_game_unified.core.matcher import MATCH_MODE_RAW, MATCH_MODE_WHITE_MASK
 
 from auto_game_unified.core.visual_evidence import VisualKind
+from auto_game_unified.games.epic7.evidence.story import TITLE_LITERALS
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 
@@ -181,6 +182,7 @@ def build_tower_evidence(template_dir: Path) -> EvidenceProfile:
             match_mode=MATCH_MODES.get(name, MATCH_MODE_RAW),
             visual_kind=_VISUAL_KINDS[name],
             text_fallback=name in _TEXT_FALLBACK_ATOMS,
+            title_literal=TITLE_LITERALS[name] if name == "battle_guide_title" else "",
         )
         for name in _TEMPLATE_NAMES
     }

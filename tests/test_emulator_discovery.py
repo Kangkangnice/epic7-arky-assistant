@@ -217,14 +217,17 @@ def test_ldplayer_rejects_inactive_ambiguous_or_invalid_owner(text):
 
 
 @pytest.mark.parametrize("owner_name", ["Ld9BoxHeadless.exe", "LdBBoxHeadless.exe", "LdBoxHeadless.exe"])
-def test_ldplayer_manager_restores_discovery_with_unknown_backend_name(tmp_path, monkeypatch, owner_name):
+@pytest.mark.parametrize("frontend, manager", [
+    ("dnplayer.exe", "ldconsole.exe"), ("dnplayer.exe", "dnconsole.exe"), ("LDPlayer.exe", "ldconsole.exe"),
+])
+def test_ldplayer_manager_restores_discovery_with_unknown_backend_name(tmp_path, monkeypatch, owner_name, frontend, manager):
     adb = _adb_file(tmp_path)
     vendor = tmp_path / "LDPlayer9"
     vendor.mkdir()
-    tool = vendor / "ldconsole.exe"
+    tool = vendor / manager
     tool.write_bytes(b"fake")
     # Official auxiliary backend may be outside the installation root.
-    _snapshot(monkeypatch, [_process(100, "dnplayer.exe", vendor / "dnplayer.exe"),
+    _snapshot(monkeypatch, [_process(100, frontend, vendor / frontend),
                           _process(200, owner_name, tmp_path / "dnplayerext2" / owner_name),
                           _process(300, "unrelated.exe", tmp_path / "other.exe")],
               [_listener(200, 5567), _listener(300, 5555), _listener(200, 5569),
@@ -285,6 +288,25 @@ def test_exact_manager_owner_cannot_be_reinterpreted_as_fallback(tmp_path, monke
         endpoints = discovery._ldplayer_report("0,雷电,10,20,1,100,200\n0,雷电,10,20,1,100,300")
     monkeypatch.setattr(emulator_adb, "reported_ports", lambda *_: {"ldplayer": endpoints})
     assert emulator_adb._local_emulator_ports(adb) == []
+
+
+@pytest.mark.parametrize("reason", ["owner_path_missing", "outside_installation", "owner_lifetime_unconfirmed"])
+def test_mumu_owner_rejection_explains_which_evidence_failed(tmp_path, monkeypatch, reason):
+    root = tmp_path / "MuMu"
+    path = None if reason == "owner_path_missing" else (
+        tmp_path if reason == "outside_installation" else root) / "backend.exe"
+    _snapshot(monkeypatch, [_process(1, "MuMuNxMain.exe", root / "nx_main" / "MuMuNxMain.exe"),
+                            _process(2, "backend.exe", path)], [_listener(2, 16448)],
+              current={2: 2.0} if reason == "owner_lifetime_unconfirmed" else {})
+    monkeypatch.setattr(emulator_adb, "reported_ports", lambda *_: {
+        "mumu_nx": {discovery.ReportedPort(16448, install_root=root)}})
+    trace = EnvironmentTrace("emulator", "test")
+    with collect_environment(trace):
+        assert emulator_adb._local_emulator_ports(_adb_file(tmp_path)) == []
+    event = next(row for row in trace.events if row["event"] == "adb_vendor_endpoint_evidence")
+    assert event["ownership_mismatch"] == [16448]
+    assert event["reason"] == [reason]
+    assert str(tmp_path) not in str(event)
 
 
 def test_mumu_partial_manager_and_installation_owner(tmp_path, monkeypatch):

@@ -1,0 +1,21 @@
+{
+  "A": [
+    "tests/test_shared_pc_business_replay.py::test_activity_story_default_manual_start[emulator]",
+    "tests/test_shared_pc_remaining_routes.py::test_side_story_default_exhausted_entry_terminal[emulator]",
+    "tests/test_shared_pc_business_replay.py::test_activity_story_default_manual_start[pc]",
+    "tests/test_shared_pc_remaining_routes.py::test_side_story_default_exhausted_entry_terminal[pc]",
+    "tests/test_shared_pc_remaining_routes.py::test_hero_synthesis_original_scan_and_receipt[empty-emulator]",
+    "tests/test_default_raw_cutover_gate.py::test_default_activity_manual_selector_in_original_pixels[emulator]",
+    "tests/test_default_raw_cutover_gate.py::test_default_side_story_exhausted_closeout_in_original_pixels[emulator]",
+    "tests/test_default_raw_cutover_gate.py::test_default_activity_manual_selector_in_original_pixels[pc]",
+    "tests/test_default_raw_cutover_gate.py::test_default_side_story_exhausted_closeout_in_original_pixels[pc]",
+    "tests/test_shared_pc_remaining_routes.py::test_hero_synthesis_default_verified_empty_scan[emulator]"
+  ],
+  "B": [
+    "tests/test_shared_pc_business_replay.py::test_activity_story_default_manual_start[emulator]",
+    "tests/test_shared_pc_remaining_routes.py::test_side_story_default_exhausted_entry_terminal[emulator]",
+    "tests/test_shared_pc_business_replay.py::test_activity_story_default_manual_start[pc]",
+    "tests/test_shared_pc_remaining_routes.py::test_side_story_default_exhausted_entry_terminal[pc]",
+    "tests/test_shared_pc_remaining_routes.py::test_hero_synthesis_original_scan_and_receipt[empty-emulator]"
+  ]
+}

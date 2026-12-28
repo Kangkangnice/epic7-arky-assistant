@@ -157,7 +157,10 @@ def inspect_profile(
                         "match": asdict(confirmed),
                     })
                     match, valid = confirmed, True
-            if key == "floor_select_team" and atom.text_fallback and (not valid or match.score < atom.threshold):
+            if (
+                key == "floor_select_team" and atom.text_fallback
+                and (match is None or not valid or match.score < atom.threshold)
+            ):
                 fallback = locate_with_fallback(
                     key, screen, template, atom.threshold, region=atom.region,
                     reference_size=atom.reference_size, mode=atom.match_mode, text=True,

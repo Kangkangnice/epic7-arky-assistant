@@ -1,5 +1,5 @@
 import ast, collections, json, pathlib, subprocess
-root=pathlib.Path(__file__).resolve().parent
+root=pathlib.Path(__file__).resolve().parents[2]
 def git(*args):
     return subprocess.check_output(["git", *args], cwd=root)
 refs=["5a386807dff58ed06023739d3d57625f91741131","414e87e96f1eb45a2faa57c8fb1392528b136d73","639699605565b3e37316d529361eac9c3b5b52f7","9ef2070faf3da03a68377e5025ae734ec1cbdeb1","9ca6463549424acce62776d0784fe6e9aa77f8c8","d30a284dfd1f7ed1e4e25caddedfb4bfffb7ed47","07a4cda576a9deb8a673c8bfab3432bcc3d9ff03"]

@@ -72,14 +72,37 @@ def pytest_unconfigure(config):
     }), encoding="utf-8")
 
 
+# Research-only candidate: preserve immediate reclaim under pressure, batch
+# healthy-memory nodes. Never change the tests, report outcomes, or assertion paths.
+_TRIM_COUNTS = {"nodes": 0, "calls": 0, "low_available": 0, "rss_threshold": 0, "periodic": 0}
+_TRIM_SINCE_LAST = 0
+
 if sys.platform == "win32":
+    import psutil
+    _TRIM_PROCESS = psutil.Process()
     _PSAPI = ctypes.WinDLL("psapi")
     _KERNEL32 = ctypes.WinDLL("kernel32")
     _KERNEL32.GetCurrentProcess.restype = ctypes.c_void_p
 
     def _release_working_set() -> None:
-        """把本进程的工作集**交还系统**（页面进 standby，随时可被回收）。"""
-
+        global _TRIM_SINCE_LAST
+        _TRIM_COUNTS["nodes"] += 1
+        _TRIM_SINCE_LAST += 1
+        memory = _TRIM_PROCESS.memory_info()
+        available = psutil.virtual_memory().available
+        # Existing per-node reclaim remains mandatory below 1 GiB available;
+        # also keep 100 MiB headroom below the formal 400 MiB peak goal.
+        if available < 1024 * 1024**2:
+            reason = "low_available"
+        elif memory.rss >= 300 * 1024**2:
+            reason = "rss_threshold"
+        elif _TRIM_SINCE_LAST >= 16:
+            reason = "periodic"
+        else:
+            return
+        _TRIM_COUNTS[reason] += 1
+        _TRIM_COUNTS["calls"] += 1
+        _TRIM_SINCE_LAST = 0
         _PSAPI.EmptyWorkingSet(ctypes.c_void_p(_KERNEL32.GetCurrentProcess()))
 else:
 
@@ -88,6 +111,7 @@ else:
 
 
 def pytest_sessionfinish(session, exitstatus):
+    print("[working-set-pressure] " + json.dumps(_TRIM_COUNTS), flush=True)
     if os.environ.get("EPIC7_TEST_CACHE_STATS") == "1":
         c = fixture_image_cache
         print(

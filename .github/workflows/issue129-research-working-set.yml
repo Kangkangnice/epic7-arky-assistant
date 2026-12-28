@@ -1,0 +1,76 @@
+name: issue129-research-working-set
+on:
+  push:
+    branches: ["research/129-working-set-pressure"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  trial:
+    name: "${{ matrix.group }} / ABBA"
+    runs-on: windows-latest
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [heavy, many]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      BASE_REV: 57921af17a5736160e4eb8dd0832df8e5655ff56
+      GROUP: ${{ matrix.group }}
+      CANDIDATE_REV: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13.14"
+      - name: Install exact dependencies
+        run: |
+          python -m pip install --upgrade pip==26.3.1
+          python -m pip install -r auto_game_unified/requirements-dev.txt -c auto_game_unified/research/issue129/windows-lock.txt
+          python -m pip check
+      - name: Same-machine pressure adaptive reclaim ABBA
+        run: |
+          $r = "auto_game_unified/research/issue129"
+          $targets = "$r/working-set-$env:GROUP-targets.json"
+          $rounds = "ABBA"
+          python "$r/bench129.py" --repo auto_game_unified --a $env:BASE_REV --b $env:CANDIDATE_REV --rounds $rounds --targets-json $targets --output "$env:RUNNER_TEMP/arky129-working-set" --work "$env:RUNNER_TEMP/arky129-working-set-work"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import json,sys; r=json.load(open(sys.argv[1],encoding='utf-8')); assert len({(x['node_digest'],x['report_digest']) for x in r})==1" "$env:RUNNER_TEMP/arky129-working-set/summary.json"
+      - name: Print measured time, memory, per-file costs and verification
+        if: always()
+        run: |
+          if (Test-Path "$env:RUNNER_TEMP/arky129-working-set/summary.json") { 
+            $summary = Get-Content "$env:RUNNER_TEMP/arky129-working-set/summary.json" -Raw | ConvertFrom-Json
+            foreach ($row in $summary) {
+              Write-Output ("TRIAL " + $row.round + " " + $row.label + " " + $row.nodes + " wall=" + $row.wall_seconds + " digest=" + $row.report_digest)
+              $row.per_file_seconds | ConvertTo-Json -Compress | Write-Output
+              
+              $folder = "{0:D2}-{1}" -f [int]$row.round,$row.label
+              if (Test-Path "$env:RUNNER_TEMP/arky129-working-set/$folder/process.json") { Get-Content "$env:RUNNER_TEMP/arky129-working-set/$folder/process.json" -Raw | Write-Output }
+              if (Test-Path "$env:RUNNER_TEMP/arky129-working-set/$folder/stdout.txt") { Select-String -Path "$env:RUNNER_TEMP/arky129-working-set/$folder/stdout.txt" -Pattern "\[working-set-pressure\]" | ForEach-Object { $_.Line } }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue129-working-set-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/arky129-working-set/environment.json
+            ${{ runner.temp }}/arky129-working-set/dependencies.txt
+            ${{ runner.temp }}/arky129-working-set/summary.json
+            ${{ runner.temp }}/arky129-working-set/*/collected.json
+            ${{ runner.temp }}/arky129-working-set/*/protocol.json
+            ${{ runner.temp }}/arky129-working-set/*/reports.jsonl
+            ${{ runner.temp }}/arky129-working-set/*/session.json
+            ${{ runner.temp }}/arky129-working-set/*/summary.json
+            ${{ runner.temp }}/arky129-working-set/*/process.json
+            ${{ runner.temp }}/arky129-working-set/*/stdout.txt
+            ${{ runner.temp }}/arky129-working-set/*/junit.xml
+          if-no-files-found: error
+          retention-days: 14

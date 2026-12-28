@@ -1,0 +1,14 @@
+{
+  "A": [
+    "tests/test_blacksmith_runner.py",
+    "tests/test_epic7_blacksmith.py",
+    "tests/test_labyrinth_stone.py",
+    "tests/test_world_boss_content_team.py"
+  ],
+  "B": [
+    "tests/test_blacksmith_runner.py",
+    "tests/test_epic7_blacksmith.py",
+    "tests/test_labyrinth_stone.py",
+    "tests/test_world_boss_content_team.py"
+  ]
+}

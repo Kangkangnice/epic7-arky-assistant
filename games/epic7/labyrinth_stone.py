@@ -270,6 +270,8 @@ SHOP_TOP_BUY_ROWS = (247, 464, 682, 899)
 SHOP_BOTTOM_OFFSET = 325
 SHOP_BOTTOM_BUY_ROWS = (139, 356, 574, 791, 1009)
 SHOP_BOTTOM_ROW_TOLERANCE = 5
+# 购买控件右侧易压入英雄头像；逐行读取只比左侧 60 列，再把中心补回完整模板中心。
+_BUY_BUTTON_MATCH_WIDTH = 60
 
 
 def state_label(state: LabyrinthStoneState) -> str:
@@ -563,16 +565,31 @@ class LabyrinthStoneStateMachine:
         许可补测），返回顺序仍是分数从高到低 —— 与旧 ``find_all_templates`` 一致。
         """
         atom = self.templates.evidence.atom(name)
+        template = getattr(self.templates, name)
+        trim_right = 0
+        if name == "buy_button":
+            trim_right = template.shape[1] - _BUY_BUTTON_MATCH_WIDTH
+            template = template[:, :_BUY_BUTTON_MATCH_WIDTH]
         with self._search_window(screen, atom.region) as (pixels, region, size):
             scan = scan_repeated_with_fallback(
-                name, pixels, getattr(self.templates, name), atom.threshold,
+                name, pixels, template, atom.threshold,
                 region=region, reference_size=size, text=atom.text_fallback,
             )
         if scan.rejection is not None:
             # 结构性问题（画面比例对不上、模板比搜索区大、候选预算耗尽）不能被
             # 当成「这一页没有这几行」，否则商店会静默变成「无可购买项」。
             raise InvalidVisualMeasurement(f"迷宫逐行锚点 {name}: {scan.rejection}")
-        return [found for match in scan.matches if (found := self._screen_match(match, atom.region)) is not None]
+        matches = []
+        for match in scan.matches:
+            if trim_right:
+                match = replace(
+                    match,
+                    center=(match.center[0] + trim_right // 2, match.center[1]),
+                )
+            found = self._screen_match(match, atom.region)
+            if found is not None:
+                matches.append(found)
+        return matches
 
     def _required(self, screen: np.ndarray, name: str) -> Match:
         """拿不到就失败关闭：**绝不猜坐标**。"""

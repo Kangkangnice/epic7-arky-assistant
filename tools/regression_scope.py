@@ -208,9 +208,10 @@ FILES = {
 # 只有这些公共行为的实现变化才可申请全量。先排除纯注释、排版以及日志展示。
 GLOBAL = {
     "core/matcher.py": ("F1", "best_match _compute_best_match _match_key _prepare_search _resize_template "
-                        "_prepare _template_search find_best_template find_template load_template "
+                        "_prepare _template_search _declared_original_rejection find_best_template find_template load_template "
                         "_imdecode_bytes best_match_with_fallback _legacy_best_match_with_fallback "
-                        "locate_with_fallback SCALE_FALLBACK_STEPS active_backend matching_backend", MATCH),
+                        "locate_with_fallback SCALE_FALLBACK_STEPS active_backend matching_backend",
+                        MATCH + " frame_geometry content_search default_raw_cutover_gate"),
     "core/vision_session.py": ("F1", "invalidate note_capture vision_execution route_vision_execution", "vision_tracking"),
     "core/visual_evidence.py": ("F1", "evaluate evaluate_strict evaluate_pages truth", "visual_evidence"),
     "core/image_io.py": ("F1", "imread", "matcher unicode_paths"),

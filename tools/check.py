@@ -60,8 +60,47 @@ HERO_ROSTER_TESTS = ("hero_catalog", "hero_roster_check", "arena_hero_lists", "a
 
 
 # 已用历史故障验过的独立行为。提交与 PR 使用同一组必需文件，缺项时 PR 转全量。
+# 本分支已删除的共享素材/维护图仍出现在主线差异中；审核探针只读、
+# 按实际生产判据或采集入口的独立消费者选择，不将维护素材视为游戏整帧。
+BOUNDED_BEHAVIOR_TESTS = {
+    "docs/maintenance/route_finish_points_arena_ticket_exhausted.png": (
+        "test_docs_index.py", "test_finish_at_home.py", "test_arena_purchase_popup.py",
+    ),
+    "games/epic7/public_flow_verification.py": (
+        "test_public_flow_verification.py", "test_route_metadata.py", "test_main_story.py",
+    ),
+    "games/epic7/templates/navigation/expedition_home.png": (
+        "test_navigation.py", "test_navigation_expedition_home_content.py", "test_expedition_evidence.py", "test_home_return_original_contracts.py",
+    ),
+    "tests/fixtures/vision_baseline.json": (
+        "test_vision_baseline.py",
+    ),
+    "tests/fixtures/vision_category_cases.json": (
+        "test_vision_category_probe.py", "test_vision_text_mapping.py", "test_visual_control_catalog.py",
+    ),
+    "tools/_probe_craft_exclusion.py": (
+        "test_epic7_craft_equipment.py", "test_navigation_craft_content.py", "test_frame_geometry.py", "test_matcher.py",
+    ),
+    "tools/_probe_craft_matrix.py": (
+        "test_epic7_craft_equipment.py", "test_navigation_craft_content.py", "test_frame_geometry.py", "test_matcher.py",
+    ),
+    "tools/audit_scale_fallback.py": (
+        "test_matcher.py", "test_scaled_template_matching.py", "test_vision_backend_parity.py", "test_anchor_ledger.py",
+    ),
+    "tools/capture_fixture.py": (
+        "test_window_capture.py", "test_frame_geometry.py", "test_unicode_paths.py",
+    ),
+    "tools/vision_notice_probe.py": (
+        "test_global_popup_original_contracts.py", "test_global_popups_content.py", "test_vision_text_mapping.py",
+    ),
+    "tools/vision_risk_probe.py": (
+        "test_hero_synthesis.py", "test_shop_refresh_evidence.py", "test_vision_calibration.py",
+    ),
+}
+
+
 def bounded_behavior_tests(path: str) -> set[str]:
-    return set()
+    return set(BOUNDED_BEHAVIOR_TESTS.get(path, ()))
 
 
 TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {

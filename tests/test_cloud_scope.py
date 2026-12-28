@@ -188,6 +188,28 @@ def test_explicit_original_evidence_manifests_select_actual_consumers(path, cons
     ("tests/fixtures/epic7_pet_adoption/house_loading_pc_live_20261203.png", {"epic7_story"}),
     ("tests/fixtures/epic7_shop_refresh/shop_frame_blackout_pc_live_20261126.png", {"epic7_story"}),
     ("tests/fixtures/epic7_repeat/battle.png", {"epic7_story"}),
+    ("docs/maintenance/route_finish_points_arena_ticket_exhausted.png",
+     {"docs_index", "finish_at_home", "arena_purchase_popup"}),
+    ("games/epic7/public_flow_verification.py",
+     {"public_flow_verification", "route_metadata", "main_story"}),
+    ("games/epic7/templates/navigation/expedition_home.png",
+     {"navigation", "navigation_expedition_home_content", "expedition_evidence", "home_return_original_contracts"}),
+    ("tests/fixtures/vision_baseline.json",
+     {"vision_baseline"}),
+    ("tests/fixtures/vision_category_cases.json",
+     {"vision_category_probe", "vision_text_mapping", "visual_control_catalog"}),
+    ("tools/_probe_craft_exclusion.py",
+     {"epic7_craft_equipment", "navigation_craft_content", "frame_geometry", "matcher"}),
+    ("tools/_probe_craft_matrix.py",
+     {"epic7_craft_equipment", "navigation_craft_content", "frame_geometry", "matcher"}),
+    ("tools/audit_scale_fallback.py",
+     {"matcher", "scaled_template_matching", "vision_backend_parity", "anchor_ledger"}),
+    ("tools/capture_fixture.py",
+     {"window_capture", "frame_geometry", "unicode_paths"}),
+    ("tools/vision_notice_probe.py",
+     {"global_popup_original_contracts", "global_popups_content", "vision_text_mapping"}),
+    ("tools/vision_risk_probe.py",
+     {"hero_synthesis", "shop_refresh_evidence", "vision_calibration"}),
     ("tests/fixtures/epic7_arena_local/rating.png", {"arena_local_result_and_vs"}),
     ("tests/fixtures/epic7_arena_local/README.md", {"arena_local_result_and_vs"}),
     ("tests/fixtures/epic7_arena_selected/README.md", {"arena_selected_local_evidence"}),
@@ -446,7 +468,8 @@ def test_matcher_geometry_import_keeps_formal_gate_without_blocking_draft():
     old = "def _template_search(screen, region): return screen[region]"
     new = ("from auto_game_unified.core import frame_geometry\n"
            "def _template_search(screen, region):\n"
-           "    return frame_geometry.crop_at_legacy_region(screen, region)")
+           "    frame_geometry.require_render_frame(screen)\n"
+           "    return screen[region]")
     outcome = source("core/matcher.py", old, new)
     assert {"matcher", "frame_geometry", "vision_backend_parity"} <= outcome.tests
     assert not outcome.unknown
@@ -454,6 +477,16 @@ def test_matcher_geometry_import_keeps_formal_gate_without_blocking_draft():
     assert ci.decision(outcome, "submit") == "full"
     unrelated = new + "\nfrom auto_game_unified.core import window\n"
     assert ci.decision(source("core/matcher.py", old, unrelated), "develop") == "blocked"
+
+
+def test_matcher_original_geometry_rejection_is_shared_fail_closed_behavior():
+    old = "def _declared_original_rejection(screen, reference_size): return None"
+    new = "def _declared_original_rejection(screen, reference_size): return screen.shape != reference_size"
+    outcome = source("core/matcher.py", old, new)
+    assert {"matcher", "frame_geometry", "content_search", "default_raw_cutover_gate"} <= outcome.tests
+    assert not outcome.unknown
+    assert ci.decision(outcome, "develop") == "targeted"
+    assert ci.decision(outcome, "submit") == "full"
 
 
 def test_unregistered_production_module_and_changed_test_contract():

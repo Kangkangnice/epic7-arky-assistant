@@ -211,3 +211,23 @@ def test_floor_diagnostic_records_title_rejection_without_changing_raw_score(mon
     candidate = report.candidate_details["floor_select_team"][-1]
     assert candidate["status"] == "rejected"
     assert candidate["reason"] == "tower_floor_title_absent"
+
+
+def test_real_pc_labyrinth_button_is_not_a_tower_floor():
+    from auto_game_unified.core.matcher import locate_with_fallback
+    from auto_game_unified.games.epic7.tower import detect_resume_point
+    from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+
+    frame = screen("epic7_labyrinth_stone_pc/region1_completed_pc_20261104.png")
+    with matching_backend("pc"), overseas_text_scope():
+        tower = TowerStateMachine(TEMPLATES / "tower", initial_state=TowerState.FLOOR_LIST)
+        roi = tower._REGIONS["floor_select_team"]
+        raw = find_best_template(frame, tower.templates.floor_select_team, roi, (1920, 1080))
+        assert raw.score < .88
+        broad = locate_with_fallback("floor_select_team", frame, tower.templates.floor_select_team,
+                                     .88, roi, (1920, 1080), text=True)
+        assert broad.score >= .88 and broad.scale != 1.0
+        assert tower._locate(frame, "floor_select_team") is None
+        assert detect_resume_point(tower, frame) is None
+        with pytest.raises(UnrecognizedScreen):
+            tower.next_action(frame)

@@ -1,0 +1,29 @@
+{
+  "A": [
+    "tests/test_blacksmith_runner.py",
+    "tests/test_default_raw_cutover_gate.py",
+    "tests/test_epic7_blacksmith.py",
+    "tests/test_global_popup_original_contracts.py",
+    "tests/test_labyrinth_stone.py",
+    "tests/test_navigation.py",
+    "tests/test_navigation_original_regions.py",
+    "tests/test_shared_pc_business_replay.py",
+    "tests/test_shared_pc_daily_combo.py",
+    "tests/test_shared_pc_remaining_routes.py",
+    "tests/test_shared_pc_scenarios.py"
+  ],
+  "B": [
+    "tests/test_blacksmith_runner.py",
+    "tests/test_default_raw_cutover_gate.py",
+    "tests/test_epic7_blacksmith.py",
+    "tests/test_global_popup_original_contracts.py",
+    "tests/test_labyrinth_stone.py",
+    "tests/test_navigation.py",
+    "tests/test_navigation_original_regions.py",
+    "tests/test_scoped_vision_reuse.py",
+    "tests/test_shared_pc_business_replay.py",
+    "tests/test_shared_pc_daily_combo.py",
+    "tests/test_shared_pc_remaining_routes.py",
+    "tests/test_shared_pc_scenarios.py"
+  ]
+}

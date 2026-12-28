@@ -85,6 +85,14 @@ def test_real_pytest_shards_include_selected_skips_and_reject_failures(tmp_path,
     for index in range(1, 5):
         assert shards.run(index, reports / f"shard-{index}.json") == 0
     assert shards.verify(reports, KEY, REVISION) == 8
+    for path in reports.glob("shard-*.json"):
+        report = json.loads(path.read_text(encoding="utf-8"))
+        assert set(report["per_file_seconds"]) == {n.split("::", 1)[0] for n in report["nodeids"]}
+        assert all(seconds >= 0 for seconds in report["per_file_seconds"].values())
+        assert report["timing_unmeasured_nodes"] == 0
+        assert report["timing_coverage"] == {
+            "all_files": 4, "missing_files": 4, "all_nodes": 8, "missing_nodes": 8,
+        }
     for index in range(4):
         (tests / f"test_example_{index}.py").unlink()
         (tests / f"test_new_failure_{index}.py").write_text(
@@ -135,3 +143,21 @@ def test_targeted_wrong_plan_and_empty_inventory_fail_closed(tmp_path, monkeypat
         shards.run(1, tmp_path / "shard-1.json", targets=targets, target_hash="a" * 64)
     with pytest.raises(ValueError, match="未收集到"):
         shards.partition([], {}, targeted=True)
+
+
+def test_timing_coverage_counts_missing_or_invalid_seed_without_omitting_tests():
+    timings = {"test_0.py": 2.0, "test_1.py": -1, "test_2.py": float("nan"),
+               "test_3.py": 0.0}
+    assert shards.timing_coverage(IDS, timings) == {
+        "all_files": 8, "missing_files": 6, "all_nodes": 36, "missing_nodes": 31,
+    }
+    assert set().union(*shards.partition(IDS, timings)) == set(IDS)
+
+
+def test_missing_timing_diagnostic_does_not_change_completion_inventory():
+    from types import SimpleNamespace
+
+    shard = shards.Shard(1, {})
+    shard.pytest_runtest_logreport(SimpleNamespace(nodeid=IDS[0], when="teardown"))
+    assert shard.finished == {IDS[0]}
+    assert not shard.node_seconds

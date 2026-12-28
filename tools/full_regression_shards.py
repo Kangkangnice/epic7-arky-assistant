@@ -26,6 +26,23 @@ def inventory_digest(ids):
     return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
+def observed_seconds(path, timings):
+    val = timings.get(path, timings.get(Path(path).name))
+    if isinstance(val, (int, float)) and math.isfinite(val) and val >= 0:
+        return float(val)
+    return None
+
+
+def timing_coverage(nodeids, timings):
+    files = defaultdict(int)
+    for nodeid in nodeids:
+        files[nodeid.split("::", 1)[0]] += 1
+    missing = {path: count for path, count in files.items()
+               if observed_seconds(path, timings) is None}
+    return {"all_files": len(files), "missing_files": len(missing),
+            "all_nodes": len(nodeids), "missing_nodes": sum(missing.values())}
+
+
 def partition(nodeids, timings, *, targeted=False):
     """按文件保留 fixture 局部性，优先分配预计耗时最长的文件。"""
     groups = defaultdict(list)
@@ -46,18 +63,12 @@ def partition(nodeids, timings, *, targeted=False):
             assignments[index % SHARDS].add(nodeid)
         return tuple(assignments)
 
-    def observed(path):
-        val = timings.get(path, timings.get(Path(path).name))
-        if isinstance(val, (int, float)) and math.isfinite(val) and val >= 0:
-            return float(val)
-        return None
-
     supported = [(secs + 0.3) / len(ids) for path, ids in groups.items()
-                 if (secs := observed(path)) is not None]
+                 if (secs := observed_seconds(path, timings)) is not None]
     typical = max(0.05, median(supported)) if supported else 0.1
     weighted = []
     for path, ids in groups.items():
-        seconds = observed(path)
+        seconds = observed_seconds(path, timings)
         weighted.append(((len(ids) * typical if seconds is None else seconds) + 0.3, path))
     totals = [0.0] * SHARDS
     assignments = [set() for _ in totals]
@@ -76,6 +87,7 @@ class Shard:
         self.all_ids = []
         self.selected = set()
         self.finished = set()
+        self.node_seconds = defaultdict(float)
 
     def pytest_collection_modifyitems(self, config, items):
         self.all_ids = [item.nodeid for item in items]
@@ -85,6 +97,12 @@ class Shard:
         items[:] = [item for item in items if item.nodeid in self.selected]
 
     def pytest_runtest_logreport(self, report):
+        # Base test reports cover setup, call and teardown. Nested subtest
+        # reports describe work within call; counting them again overstates it.
+        seconds = getattr(report, "duration", None)
+        if (type(report).__name__ == "TestReport" and isinstance(seconds, (int, float))
+                and math.isfinite(seconds) and seconds >= 0):
+            self.node_seconds[report.nodeid] += seconds
         if report.when == "teardown":
             self.finished.add(report.nodeid)
 
@@ -110,6 +128,9 @@ def run(index, manifest, *, targets=None, target_hash=None):
     timings = json.loads(timing.read_text(encoding="utf-8"))
     shard = Shard(index, timings.get("timings", timings), targeted=targeted)
     result = pytest.main(["-q", "--durations=10", *(targets if targeted else [str(ROOT / "tests")])], plugins=[shard])
+    coverage = timing_coverage(shard.all_ids, shard.timings)
+    print(f"[分片权重] 缺少实测权重 {coverage['missing_files']}/{coverage['all_files']} 文件，"
+          f"{coverage['missing_nodes']}/{coverage['all_nodes']} 用例；未覆盖文件使用既有估算。")
     # 定向小于四个用例时允许合法空片；必须确实收集到非空的整体范围。
     empty_targeted = targeted and shard.all_ids and not shard.selected and result == pytest.ExitCode.NO_TESTS_COLLECTED
     if result != pytest.ExitCode.OK and not empty_targeted:
@@ -121,6 +142,16 @@ def run(index, manifest, *, targets=None, target_hash=None):
               "nodeids": sorted(shard.finished)}
     if targeted:
         record["target_hash"] = target_hash
+    else:
+        # Diagnostic timing is not part of the gate signature; the same
+        # exact four-shard inventory and failure checks above still apply.
+        per_file = defaultdict(float)
+        measured = shard.finished.intersection(shard.node_seconds)
+        for node in sorted(measured):
+            per_file[node.split("::", 1)[0]] += shard.node_seconds[node]
+        record["timing_unmeasured_nodes"] = len(shard.finished - measured)
+        record["per_file_seconds"] = {p: round(seconds, 6) for p, seconds in sorted(per_file.items())}
+        record["timing_coverage"] = coverage
     manifest.parent.mkdir(parents=True, exist_ok=True)
     with manifest.open("x", encoding="utf-8") as output:
         json.dump(record, output, ensure_ascii=True)

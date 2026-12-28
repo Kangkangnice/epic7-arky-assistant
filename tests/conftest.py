@@ -88,6 +88,9 @@ else:
 
 
 def pytest_sessionfinish(session, exitstatus):
+    if os.environ.get("EPIC7_TEST_SCOPED_VISION_REUSE") == "verify" or os.environ.get("EPIC7_TEST_CACHE_STATS") == "1":
+        from auto_game_unified.tests.scoped_vision_reuse import STATS
+        print("[scoped-vision-reuse] " + json.dumps(STATS), flush=True)
     if os.environ.get("EPIC7_TEST_CACHE_STATS") == "1":
         c = fixture_image_cache
         print(
@@ -154,3 +157,20 @@ def _isolate_matcher_backend():
         yield
     finally:
         matcher.set_active_backend("pc")
+
+ 
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_runtest_protocol(item, nextitem):
+    # Research plugins maintain their own explicit all-off/all-on baselines.
+    # Even their "off" label must not silently turn on this default scope.
+    if any(item.config.getoption(option, default=None) is not None
+           for option in ("--source-match", "--strict-peaks", "--ladder-preparation",
+                          "--exact-response")):
+        yield
+        return
+    mode = os.environ.get("EPIC7_TEST_SCOPED_VISION_REUSE", "reuse")
+    if mode not in ("off", "verify", "reuse"):
+        raise pytest.UsageError("EPIC7_TEST_SCOPED_VISION_REUSE must be off, verify, or reuse")
+    from auto_game_unified.tests.scoped_vision_reuse import scoped_reuse
+    with scoped_reuse(item.nodeid, mode):
+        yield

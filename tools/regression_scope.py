@@ -110,6 +110,7 @@ FILES = {
     "tools/doc_review.py": "doc_review governance_selfcheck",
     "tools/check_evidence.py": "evidence_diagnostics",
     "tools/regression_scope.py": GATE,
+    "tests/scoped_vision_reuse.py": "scoped_vision_reuse labyrinth_stone default_raw_cutover_gate shared_pc_remaining_routes shared_pc_business_replay navigation navigation_original_regions global_popup_original_contracts shared_pc_daily_combo shared_pc_scenarios blacksmith_runner epic7_blacksmith",
     "tests/fixtures/epic7_arena/original_expectations.json": ROUTES["arena"],
     "tests/fixtures/epic7_world_boss/original_expectations.json": ROUTES["world_boss"],
     "tests/fixtures/epic7_navigation/original_expectations.json": "navigation_original_regions navigation navigation_plans",

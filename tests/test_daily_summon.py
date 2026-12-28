@@ -35,7 +35,7 @@ def test_only_on_stove_pc():
 
 def test_different_pool_and_price(machine):
     entry = frame("entry")
-    assert machine.reader.single_offer(entry) is None
+    assert machine.reader.free_offer(entry) is None
     assert machine.next_action(entry).name == "choose-covenant"
     offer = frame("offer")
     assert machine.next_action(offer).point == (1399, 993)
@@ -52,13 +52,13 @@ def test_missing_field(machine, box):
     s = frame("offer")
     x, y, right, bottom = box
     s[y:bottom, x:right] = 0
-    assert machine.reader.single_offer(s) is None
+    assert machine.reader.free_offer(s) is None
 
 
 def test_overlay_and_wrong_size(machine):
     s = frame("offer")
     for image in (s // 2, s[::2, ::2]):
-        assert not machine.reader.single_offer(image)
+        assert not machine.reader.free_offer(image)
         assert machine.reader.tab(image) is None
 
 
@@ -110,7 +110,7 @@ def test_single_through_animation_and_paid_return(machine):
 def test_paid_reentry(machine):
     calls = []
     paid = frame("paid")
-    assert machine.reader.single_offer(paid) is None
+    assert machine.reader.free_offer(paid) is None
     assert replay(machine, lambda: paid, calls.append) == 1
     assert not calls and "跳过" in machine.note
 
@@ -167,7 +167,7 @@ def test_field_mismatch_even_with_matching_templates(machine, monkeypatch):
         daily_summon, "read_field",
         lambda image: original(image).replace("免费1次", "免费11次"),
     )
-    assert machine.reader.single_offer(frame("offer")) is None
+    assert machine.reader.free_offer(frame("offer")) is None
 
 
 def test_incomplete_template_set(tmp_path):
@@ -178,7 +178,7 @@ def test_incomplete_template_set(tmp_path):
 def test_dimmed_button_alone_blocks_summon(machine):
     s = frame("offer")
     s[944:1045, 1136:1505] //= 2
-    assert machine.reader.single_offer(s) is None
+    assert machine.reader.free_offer(s) is None
 
 
 @pytest.mark.parametrize(("count", "expected"), [
@@ -263,7 +263,6 @@ def test_ten_never_reissues_or_claims_unrelated_summary(machine):
     assert calls == [(1783, 995)]
 
 
-
 @pytest.mark.parametrize("stop_after", [1, 2, 3])
 def test_manual_stop_after_ten_prevents_more_input(machine, stop_after):
     images = [frame(n) for n in ("eleven", "reveal", "summary")]
@@ -306,3 +305,144 @@ def test_summon_rejects_emulator_before_window_creation():
 
     with pytest.raises(RuntimeError, match="STOVE PC"):
         main._build_runtime("daily_summon", dry_run=False, window_backend="emulator")
+
+
+def _with_counts(name, left, total):
+    """仅替换数字区域，保留实机文字、按钮和布局，经过实际 OCR。"""
+    import cv2
+
+    image = frame(name)
+    if name != "summary":
+        # 左侧蓝色标签随数字位数变宽，保留“次！”。
+        width = 14 if name == "offer" else 28
+        suffix = image[570:600, 70 + width : 117 + width].copy()
+        end = 70 + 14 * len(str(left))
+        image[570:600, 70:end] = (0, 146, 255)
+        image[570:600, end : end + 47] = suffix
+        cv2.putText(image, str(left), (70, 594), cv2.FONT_HERSHEY_SIMPLEX, 0.68,
+                    (255, 255, 255), 2, cv2.LINE_AA)
+
+    # 数字在气泡内居中，汇总页文字左对齐。
+    text = f"{left}/{total}!"
+    summary = name == "summary"
+    scale = 0.91 if summary else 0.8
+    width = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 2)[0][0]
+    if summary:
+        image[897:932, 1548:1800] = (254, 250, 241)
+        x = 1548
+    else:
+        center, start = (1710, 1598) if name == "eleven" else (1324, 1219)
+        label = image[898:932, start : start + 128].copy()
+        image[898:932, center - 150 : center + 150] = (254, 250, 241)
+        x = center + (128 - width) // 2
+        image[898:932, x - 128 : x] = label
+    cv2.putText(image, text, (x, 924), cv2.FONT_HERSHEY_SIMPLEX, scale,
+                (23, 93, 5), 2, cv2.LINE_AA)
+    return image
+
+
+@pytest.mark.parametrize(("left", "total", "batches"), [
+    (1, 1, [1]),
+    (10, 10, [10]),
+    (20, 20, [10, 10]),
+    (23, 23, [10, 10, 1, 1, 1]),
+    (13, 23, [10, 1, 1, 1]),
+])
+def test_dynamic_counts_through_ocr_and_runner(machine, left, total, batches):
+    images = []
+    expected = []
+    balance = frame("paid")[:80, 1000:1445]
+    remaining = left
+    for batch in batches:
+        ten = batch == 10
+        pool = _with_counts("eleven" if ten else "offer", remaining, total)
+        pool[:80, 1000:1445] = balance
+        images.append(pool)
+        remaining -= batch
+        if ten:
+            summary = _with_counts("summary", remaining, total)
+            if remaining == 0:
+                # 额度用尽时，无免费提示也必须能从汇总安全返回并检查付费报价。
+                summary[840:943, 1380:1885] = 0
+            images.extend([frame("reveal"), summary])
+            expected.extend([(1783, 995), (1829, 56), (246, 989)])
+        else:
+            images.append(frame("result"))
+            expected.extend([(1399, 993), (227, 993)])
+    images.append(frame("paid"))
+    calls = []
+    assert replay(machine, lambda: images[len(calls)], calls.append) == 1
+    assert calls == expected
+    assert f"{left}次" in machine.note
+
+
+@pytest.mark.parametrize("text", [
+    "可免费召唤2/1！", "可免费召唤-1/20", "可免费召唤1/0", "可免费召唤1/",
+    "可免费召唤1/20/20", "可免费召唤1O/20", "剩余1/20！", "可免费召唤01/20！",
+])
+def test_invalid_free_count(text):
+    from auto_game_unified.games.epic7.evidence.daily_summon import parse_count
+
+    assert parse_count(text) is None
+
+
+def test_dynamic_offer_requires_matching_badge_quote_and_price(machine):
+    ten = _with_counts("eleven", 20, 20)
+    one = _with_counts("offer", 3, 20)
+    conflict = ten.copy()
+    conflict[554:608, 10:220] = one[554:608, 10:220]
+    assert machine.reader.free_offer(conflict) is None
+    conflict = ten.copy()
+    conflict[892:938, 1150:1500] = one[892:938, 1150:1500]
+    assert machine.reader.free_offer(conflict) is None
+    assert machine.reader.free_offer(_with_counts("eleven", 3, 20)) is None
+    assert machine.reader.free_offer(_with_counts("offer", 0, 20)) is None
+    ten[966:1015, 1580:1668] = frame("paid")[966:1015, 1580:1668]
+    assert machine.reader.free_offer(ten) is None
+
+
+def test_ten_price_paid_only_allows_explicit_free_single(machine):
+    screen = _with_counts("offer", 10, 20)
+    assert machine.next_action(screen).name == "open-free-single"
+
+
+@pytest.mark.parametrize(("left", "total"), [(20, 20), (9, 20), (10, 21), (11, 20)])
+def test_wrong_free_count_after_return_blocks_all_input(machine, left, total):
+    first = _with_counts("eleven", 20, 20)
+    returned = _with_counts("eleven" if left >= 10 else "offer", left, total)
+    returned[:80] = first[:80]
+    images = [first, _with_counts("summary", 10, 20), returned]
+    calls = []
+    with pytest.raises(PurchaseReceiptUnclear, match="次数"):
+        replay(machine, lambda: images[len(calls)], calls.append)
+    assert calls == [(1783, 995), (246, 989)]
+    assert machine.pending and not machine.completed_cycles
+
+
+def test_changed_denominator_needs_two_matching_frames(machine):
+    frames = [_with_counts("eleven", 10, 10), _with_counts("eleven", 10, 20)]
+    calls = []
+
+    def capture():
+        if not frames:
+            raise ManualStop("停止")
+        return frames.pop(0)
+
+    with pytest.raises(ManualStop):
+        replay(machine, capture, calls.append)
+    assert not calls
+
+
+def test_last_ten_not_complete_until_paid_and_balances_checked(machine):
+    s = _with_counts("summary", 10, 20)
+    assert machine.reader.summary_back(s, expected=(0, 20)) is None
+    assert machine.reader.summary_back(s, expected=(10, 10)) is None
+    assert machine.reader.summary_back(s, expected=(10, 20))
+    s[840:943, 1380:1885] = 0
+    assert machine.reader.summary_back(s, expected=(10, 20)) is None
+    first = _with_counts("eleven", 10, 10)
+    calls = []
+    images = [first, s, frame("paid")]
+    with pytest.raises(PurchaseReceiptUnclear, match="余额"):
+        replay(machine, lambda: images[len(calls)], calls.append)
+    assert calls == [(1783, 995), (246, 989)]

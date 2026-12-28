@@ -21,10 +21,10 @@ SHARED_ROUTES = sorted(set(MODE_SPECS) - PC_ONLY_ROUTES - {
     "community",  # The game exposes this workflow in the emulator only.
 })
 
-# PC 正常入口装得起来的共享路线。
+# PC 正常入口可装配的共享路线和 PC 专属路线。
 # ``hero_synthesis`` 除外（2026-12-01）：共享素材里没有列表页的满 SSS 判据，缺了它
 # 列表页上的 SSS 英雄会被当材料合掉，所以装配期直接失败关闭，界面也不再放行。
-PC_ASSEMBLED_ROUTES = [route for route in SHARED_ROUTES if route != "hero_synthesis"]
+PC_ASSEMBLED_ROUTES = sorted((set(SHARED_ROUTES) | PC_ONLY_ROUTES) - {"hero_synthesis"})
 
 
 @pytest.fixture
@@ -46,15 +46,18 @@ def assembly(monkeypatch):
     # A warm cache can hide template reads from an earlier legacy or shared run.
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
     image_reads = []
-    imread = cv2.imread
+    def track(reader):
+        def track_image_read(filename, *args, **kwargs):
+            path = Path(filename).absolute()
+            if path.is_relative_to(TEMPLATE_ROOT):
+                image_reads.append(path.relative_to(TEMPLATE_ROOT))
+            return reader(filename, *args, **kwargs)
 
-    def track_image_read(filename, *args, **kwargs):
-        path = Path(filename).absolute()
-        if path.is_relative_to(TEMPLATE_ROOT):
-            image_reads.append(path.relative_to(TEMPLATE_ROOT))
-        return imread(filename, *args, **kwargs)
+        return track_image_read
 
-    monkeypatch.setattr(cv2, "imread", track_image_read)
+    # 非 ASCII 工作区使用字节解码，两个真实读取入口都须检查。
+    monkeypatch.setattr(cv2, "imread", track(cv2.imread))
+    monkeypatch.setattr(matcher, "_imdecode_bytes", track(matcher._imdecode_bytes))
 
     def assemble(route):
         spec = replace(MODE_SPECS[route], runner_type=runner_type)

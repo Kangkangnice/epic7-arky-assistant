@@ -1,6 +1,7 @@
 """STOVE PC 简中圣约召唤。文字、同卡报价和选中态必须相符。"""
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
@@ -24,12 +25,29 @@ def _free_price(screen, left):
     return np.count_nonzero((red > 214) & (green > 175) & (blue < 115)) >= 300
 
 
+@dataclass(frozen=True)
+class FreeOffer:
+    remaining: int
+    total: int
+    single: tuple[int, int]
+    ten: tuple[int, int] | None
+
+
+def parse_count(text: str) -> tuple[int, int] | None:
+    """完整文案中的分子才是剩余次数。零只可用于末批回执。"""
+    match = re.fullmatch(r"可免费召唤(0|[1-9][0-9]*)[/／]([1-9][0-9]*)[!！]?", text)
+    if not match:
+        return None
+    remaining, total = map(int, match.groups())
+    return (remaining, total) if remaining <= total else None
+
+
 class SummonReader:
     ENTRY_BOX = (1720, 584, 190, 175)
     KEYS = (
         "title", "side", "active", "wishlist", "free", "single", "badge", "quote",
         "ten", "fifty", "five", "entrance", "back", "detail", "artifact",
-        "eleven", "ten_quote", "ten_free", "skip", "next", "summary", "summary_back",
+        "ten_free", "skip", "next", "summary", "summary_back",
     )
 
     def __init__(self, root: Path, *, navigation=False):
@@ -38,6 +56,11 @@ class SummonReader:
             name: load_template(str(root / "daily_summon" / f"{name}.png"))
             for name in keys
         }
+
+        if not navigation:
+            # 只保留“免费”和“可免费召唤”，裁掉随活动变化的数字和标点。
+            self.images["badge"] = self.images["badge"][:, :48]
+            self.images["quote"] = self.images["quote"][:, :133]
 
     def locate(self, screen, key, region, threshold=0.93):
         if screen.shape != (1080, 1920, 3):
@@ -67,57 +90,55 @@ class SummonReader:
             return self.locate(screen, "active", (15, 110, 325, 923), 0.91)
         return None
 
-    def single_offer(self, screen):
-        """只匹配已取证的单抽。计数气泡中的分母不能作为可用次数。"""
+    def free_offer(self, screen) -> FreeOffer | None:
+        """模板只取计数前的固定文字，数字由两个独立区域的 OCR 交叉核对。"""
         selected = self.active(screen)
         if not selected:
             return None
         y = selected.center[1]
-        badge = self.locate(screen, "badge", (12, y - 96, 148, 55))
         single = self.locate(screen, "single", (1300, 948, 200, 90))
-        if not (
-            single and badge
-            and self.locate(screen, "free", (1188, 956, 115, 69), 0.97)
-            and self.locate(screen, "quote", (1180, 880, 286, 67), 0.97)
-            and self.locate(screen, "ten", (1686, 946, 200, 90))
-            and self.locate(screen, "fifty", (1577, 956, 103, 75), 0.96)
-        ):
-            return None
-        if not _free_price(screen, 1202):
-            return None
-        if (
-            read_field(screen[y - 94 : y - 50, 10:138]) == "免费1次！"
-            and read_field(screen[892:938, 1187:1463]) == "可免费召唤1/11！"
-            and read_field(screen[966:1015, 1203:1292]) == "免费"
-            and read_field(screen[965:1025, 1325:1470]) == "召唤1次"
-            and read_field(screen[967:1016, 1589:1664]) == "50"
-            and read_field(screen[964:1026, 1700:1869]) == "召唤10次"
-        ):
-            return single.center
-        return None
-
-    def ten_offer(self, screen):
-        """仅授权已验证的 11/11 组合，气泡在十连按钮上方。"""
-        selected = self.active(screen)
-        if not selected:
-            return None
-        y = selected.center[1]
         ten = self.locate(screen, "ten", (1686, 946, 200, 90))
-        if (
-            ten and self.locate(screen, "eleven", (12, y - 96, 148, 55), 0.97)
-            and self.locate(screen, "ten_quote", (1540, 880, 340, 67), 0.97)
-            and self.locate(screen, "ten_free", (1577, 956, 103, 75), 0.97)
-            and self.locate(screen, "single", (1300, 948, 200, 90))
+        if not (
+            single and ten and _free_price(screen, 1202)
             and self.locate(screen, "free", (1188, 956, 115, 69), 0.97)
-            and _free_price(screen, 1202) and _free_price(screen, 1582)
-            and read_field(screen[y - 100 : y - 46, 10:156]) == "免费11次！"
-            and read_field(screen[892:938, 1560:1868]) == "可免费召唤11/11！"
+        ):
+            return None
+
+        ten_free = bool(
+            self.locate(screen, "ten_free", (1577, 956, 103, 75), 0.97)
+            and _free_price(screen, 1582)
+            and read_field(screen[966:1015, 1580:1668]) == "免费"
+        )
+        if not ten_free and not (
+            self.locate(screen, "fifty", (1577, 956, 103, 75), 0.96)
+            and read_field(screen[967:1016, 1589:1664]) == "50"
+        ):
+            return None
+
+        # 免费气泡随可用档位移动，另一档不能同时出现计数提示。
+        one_quote = screen[892:938, 1150:1500]
+        ten_quote = screen[892:938, 1530:1890]
+        quote, other = (ten_quote, one_quote) if ten_free else (one_quote, ten_quote)
+        badge = screen[y - 100 : y - 46, 10:220]
+        if not (
+            find_template(badge, self.images["badge"], 0.93)
+            and find_template(quote, self.images["quote"], 0.97)
+            and not find_template(other, self.images["quote"], 0.93)
+        ):
+            return None
+        count = parse_count(read_field(quote))
+        if not count:
+            return None
+        remaining, total = count
+        if remaining == 0 or (ten_free and remaining < 10):
+            return None
+        if (
+            read_field(badge) in (f"免费{remaining}次", f"免费{remaining}次！")
             and read_field(screen[966:1015, 1203:1292]) == "免费"
             and read_field(screen[965:1025, 1325:1470]) == "召唤1次"
-            and read_field(screen[966:1015, 1580:1668]) == "免费"
             and read_field(screen[964:1026, 1700:1869]) == "召唤10次"
         ):
-            return ten.center
+            return FreeOffer(remaining, total, single.center, ten.center if ten_free else None)
         return None
 
     def reveal_skip(self, screen):
@@ -135,16 +156,22 @@ class SummonReader:
             return skip.center
         return None
 
-    def summary_back(self, screen):
+    def summary_back(self, screen, *, expected: tuple[int, int] | None = None):
         back = self.locate(screen, "summary_back", (155, 942, 160, 99))
-        if (
+        if not (
             back and self.locate(screen, "summary", (16, 17, 305, 120))
             and np.count_nonzero(screen[966:1013, 207:285].min(axis=2) > 205) > 140
             and read_field(screen[27:118, 30:296]) == "召唤结果"
             and read_field(screen[949:1034, 175:290]) == "返回"
-            and read_field(screen[855:896, 1390:1660]) == "继续进行圣约召唤"
-            and read_field(screen[894:933, 1390:1670]) == "可免费召唤1/11！"
         ):
+            return None
+        caption = read_field(screen[855:896, 1389:1859])
+        text = read_field(screen[894:934, 1389:1859])
+        if expected and expected[0] == 0 and not caption and not text:
+            # 整十末批可能没有免费气泡。只允许返回，必须回池核对两档付费和余额。
+            return back.center
+        count = parse_count(text)
+        if caption == "继续进行圣约召唤" and count and (expected is None or count == expected):
             return back.center
         return None
 
@@ -173,11 +200,11 @@ class SummonReader:
             and self.locate(screen, "single", (1300, 948, 200, 90))
             and self.locate(screen, "ten", (1686, 946, 200, 90))
             and self.locate(screen, "fifty", (1577, 956, 103, 75), 0.96)
-            and not self.locate(screen, "badge", (12, y - 96, 148, 55))
-            and not self.locate(screen, "quote", (1180, 880, 286, 67))
-            and not read_field(screen[y - 94 : y - 50, 10:138])
-            and not read_field(screen[892:938, 1187:1463])
-            and not read_field(screen[892:938, 1560:1868])
+            and not find_template(screen[y - 100 : y - 46, 10:220], self.images["badge"], 0.93)
+            and not find_template(screen[892:938, 1150:1890], self.images["quote"], 0.93)
+            and not read_field(screen[y - 100 : y - 46, 10:220])
+            and not read_field(screen[892:938, 1150:1500])
+            and not read_field(screen[892:938, 1530:1890])
             and read_field(screen[965:1025, 1325:1470]) == "召唤1次"
             and read_field(screen[964:1026, 1700:1869]) == "召唤10次"
             and read_field(screen[967:1016, 1589:1664]) == "50"

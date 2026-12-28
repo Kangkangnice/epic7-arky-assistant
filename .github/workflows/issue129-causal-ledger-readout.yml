@@ -1,0 +1,40 @@
+name: issue129-causal-ledger-readout
+on:
+  push:
+    branches: ["research/129-causal-ledger-readout"]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51885445086
+          name: historical-inventory
+          path: causal-ledger/old
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51885445086
+          name: current-inventory
+          path: causal-ledger/mid
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52252544869
+          name: issue129-final-serial-comparison
+          path: causal-ledger/final
+      - name: Compute actual historical and current file/node changes (no rerun)
+        run: python research/issue129/causal_readout.py causal-ledger
+      - uses: actions/upload-artifact@v4
+        with:
+          name: issue129-causal-ledger
+          path: causal-ledger/causal-ledger.json
+          if-no-files-found: error
+          retention-days: 14

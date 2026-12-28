@@ -1,0 +1,73 @@
+name: issue129-final-serial-comparison
+on:
+  push:
+    branches: ["research/129-full-serial-final"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  full:
+    name: Full single-process baseline and candidate on one runner
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      BASE_REV: 9ef2070faf3da03a68377e5025ae734ec1cbdeb1
+      CANDIDATE_REV: 9ca6463549424acce62776d0784fe6e9aa77f8c8
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13.14"
+      - name: Install exact dependencies
+        run: |
+          python -m pip install --upgrade pip==26.3.1
+          python -m pip install -r auto_game_unified/requirements-dev.txt -c auto_game_unified/research/issue129/windows-lock.txt
+          python -m pip check
+      - name: Full serial A/B exact inventories (no visual audit timing overhead)
+        run: |
+          $r = "auto_game_unified/research/issue129"
+          python "$r/bench129.py" --repo auto_game_unified --a $env:BASE_REV --b $env:CANDIDATE_REV --rounds AB --fixture-stats --output "$env:RUNNER_TEMP/arky129-full" --work "$env:RUNNER_TEMP/arky129-full-work"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python "$r/compare_full_serial.py" "$env:RUNNER_TEMP/arky129-full"
+      - name: Print wall clock CPU memory and measured file weights
+        if: always()
+        run: |
+          if (Test-Path "$env:RUNNER_TEMP/arky129-full/summary.json") {
+            $summary = Get-Content "$env:RUNNER_TEMP/arky129-full/summary.json" -Raw | ConvertFrom-Json
+            foreach ($row in $summary) {
+              Write-Output ("TRIAL " + $row.round + " " + $row.label + " " + $row.nodes + " wall=" + $row.wall_seconds + " digest=" + $row.report_digest)
+              $row.report_counts | ConvertTo-Json -Compress | Write-Output
+              $row.per_file_seconds | ConvertTo-Json -Compress | Write-Output
+              $folder = "{0:D2}-{1}" -f [int]$row.round,$row.label
+              if (Test-Path "$env:RUNNER_TEMP/arky129-full/$folder/process.json") { Get-Content "$env:RUNNER_TEMP/arky129-full/$folder/process.json" -Raw | Write-Output }
+              if (Test-Path "$env:RUNNER_TEMP/arky129-full/$folder/session.json") { Get-Content "$env:RUNNER_TEMP/arky129-full/$folder/session.json" -Raw | Write-Output }
+              if (Test-Path "$env:RUNNER_TEMP/arky129-full/$folder/stdout.txt") { Select-String -Path "$env:RUNNER_TEMP/arky129-full/$folder/stdout.txt" -Pattern '\[scoped-vision-reuse\]|\[fixture-cache\]' | ForEach-Object { $_.Line } }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue129-final-serial-comparison
+          path: |
+            ${{ runner.temp }}/arky129-full/environment.json
+            ${{ runner.temp }}/arky129-full/dependencies.txt
+            ${{ runner.temp }}/arky129-full/summary.json
+            ${{ runner.temp }}/arky129-full/*/collected.json
+            ${{ runner.temp }}/arky129-full/*/protocol.json
+            ${{ runner.temp }}/arky129-full/*/reports.jsonl
+            ${{ runner.temp }}/arky129-full/*/session.json
+            ${{ runner.temp }}/arky129-full/*/summary.json
+            ${{ runner.temp }}/arky129-full/*/process.json
+            ${{ runner.temp }}/arky129-full/*/stdout.txt
+            ${{ runner.temp }}/arky129-full/*/junit.xml
+            ${{ runner.temp }}/arky129-full/comparison.json
+          if-no-files-found: error
+          retention-days: 14

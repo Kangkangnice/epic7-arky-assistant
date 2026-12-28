@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 from statistics import median
 import sys
+import time
 
 from auto_game_unified.tools.full_regression import current_identity
 
@@ -76,6 +77,9 @@ class Shard:
         self.all_ids = []
         self.selected = set()
         self.finished = set()
+        self._started_at = {}
+        self._timed = set()
+        self.file_seconds = defaultdict(float)
 
     def pytest_collection_modifyitems(self, config, items):
         self.all_ids = [item.nodeid for item in items]
@@ -83,6 +87,18 @@ class Shard:
         excluded = [item for item in items if item.nodeid not in self.selected]
         config.hook.pytest_deselected(items=excluded)
         items[:] = [item for item in items if item.nodeid in self.selected]
+
+    def pytest_runtest_logstart(self, nodeid, location):
+        # Measure the complete test protocol once, including setup and teardown.
+        # Subtest reports are not counted a second time.
+        if nodeid in self.selected:
+            self._started_at[nodeid] = time.perf_counter()
+
+    def pytest_runtest_logfinish(self, nodeid, location):
+        started = self._started_at.pop(nodeid, None)
+        if started is not None and nodeid not in self._timed:
+            self._timed.add(nodeid)
+            self.file_seconds[nodeid.split("::", 1)[0]] += time.perf_counter() - started
 
     def pytest_runtest_logreport(self, report):
         if report.when == "teardown":
@@ -119,6 +135,11 @@ def run(index, manifest, *, targets=None, target_hash=None):
     record = {"shard": index, "revision": revision, "key": key,
               "all_count": len(shard.all_ids), "all_digest": inventory_digest(shard.all_ids),
               "nodeids": sorted(shard.finished)}
+    # Workload telemetry is optional; correctness remains the existing exact
+    # collection/finished-node verification, independent of elapsed times.
+    if shard._timed == shard.finished and not shard._started_at:
+        record["file_seconds"] = {path: round(seconds, 6)
+                                  for path, seconds in sorted(shard.file_seconds.items())}
     if targeted:
         record["target_hash"] = target_hash
     manifest.parent.mkdir(parents=True, exist_ok=True)

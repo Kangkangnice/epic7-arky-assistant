@@ -1,0 +1,8 @@
+{
+  "A": [
+    "tests/test_shared_pc_business_replay.py::test_labyrinth_original_purchase_scroll_and_return"
+  ],
+  "B": [
+    "tests/test_shared_pc_business_replay.py::test_labyrinth_original_purchase_scroll_and_return"
+  ]
+}

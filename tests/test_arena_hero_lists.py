@@ -37,7 +37,8 @@ NEEDS_LIBRARY = unittest.skipUnless(
 
 def load_frame(name: str) -> np.ndarray:
     image = cv2.imread(str(FIXTURES / f"{name}.png"))
-    return cv2.cvtColor(image[:1132, :1982], cv2.COLOR_BGR2RGB)
+    assert image.shape == (1080, 1920, 3)
+    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
 
 def team(index: int, heroes: list[str], unknown: int = 0) -> OpponentTeam:
@@ -103,27 +104,37 @@ class JudgeRowTests(unittest.TestCase):
 class RecognitionTests(unittest.TestCase):
     """识别层：真帧上该认的认出、弱证据不许猜。"""
 
-    # 这一页实际出现的英雄。
-    # 官方头像标定：安洁莉卡两槽 good=167/179、内点 163/172、次名 6/8；阵容以整帧样本期望值为准。
-    KNOWN = ["维多丽卡", "安洁莉卡", "蒙茉朗西", "泰妮布里雅", "卡麦萝兹", "克劳蒂亚"]
+    # 真实原图 failed_first_opponent 的三个对手阵容。
+    TEAMS = (
+        ("灵眼的瑟琳", "调香师维波里丝", "迪埃妮", "天秤之主"),
+        ("执行官维德瑞", "组长亚露嘉", "天秤之主", "深海之眼芙米尔"),
+        ("起源拉斯", "调香师维波里丝", "诺托斯", "战术型可丽"),
+    )
+    KNOWN = sorted({name for row in TEAMS for name in row})
 
     def test_recorded_list_page_is_recognised(self):
         matcher = HeroMatcher(default_library_dir(), self.KNOWN)
         self.assertEqual([], matcher.missing_names)
-        teams = matcher.identify_screen(load_frame("list"))
-
-        self.assertIn("维多丽卡", teams[0].heroes)
-        self.assertEqual({"安洁莉卡", "维多丽卡", "蒙茉朗西", "泰妮布里雅"}, set(teams[1].heroes))
-        self.assertEqual({"安洁莉卡", "维多丽卡", "卡麦萝兹", "克劳蒂亚"}, set(teams[2].heroes))
-        # 第 1 行只有一名英雄，其余三个槽位是空的。
-        self.assertEqual(3, teams[0].unknown)
+        teams = matcher.identify_screen(load_frame("failed_first_opponent"))
+        self.assertEqual(3, len(teams))
+        for expected, observed in zip(self.TEAMS, teams, strict=True):
+            self.assertEqual(set(expected), set(observed.heroes))
+            self.assertEqual(0, observed.unknown)
 
     def test_empty_slots_are_not_guessed(self):
         """第 1 行除首格外三个空槽位必须全部计入 unknown，禁止猜测英雄身份。"""
         matcher = HeroMatcher(default_library_dir(), self.KNOWN)
-        teams = matcher.identify_screen(load_frame("list"))
+        # 人工遮住三个头像，仅用于证伪空槽猜测；不是实机原图覆盖。
+        from auto_game_unified.games.epic7.hero_match import OPPONENT_COLUMNS, OPPONENT_RADIUS, OPPONENT_ROWS
+
+        frame = load_frame("failed_first_opponent").copy()
+        y = OPPONENT_ROWS[0]
+        r = OPPONENT_RADIUS
+        for x in OPPONENT_COLUMNS[1:]:
+            frame[y-r:y+r, x-r:x+r] = 0
+        teams = matcher.identify_screen(frame)
         self.assertEqual(3, teams[0].unknown)
-        self.assertEqual({"维多丽卡"}, set(teams[0].heroes))
+        self.assertEqual({"灵眼的瑟琳"}, set(teams[0].heroes))
 
     def test_screen_cache_keeps_the_same_verdict_for_the_same_frame(self):
         """同一帧只识别一次：主循环每秒都问，重复识别会拖慢整条路线。"""
@@ -132,7 +143,7 @@ class RecognitionTests(unittest.TestCase):
         runner = ArenaRunner(
             machine,
             runtime,  # type: ignore[arg-type]
-            hero_blacklist=["维多丽卡"],
+            hero_blacklist=["天秤之主", "诺托斯"],
         )
         matcher = runner._hero_matcher
         calls: list[np.ndarray] = []
@@ -143,12 +154,11 @@ class RecognitionTests(unittest.TestCase):
             return original(screen)
 
         matcher.identify_screen = spy  # type: ignore[method-assign]
-        frame = load_frame("list")
+        frame = load_frame("failed_first_opponent")
         runner.machine.opponent_filter(frame, [0, 1, 2])
         runner.machine.opponent_filter(frame, [0, 1, 2])
         self.assertEqual(1, len(calls))
-        # 这一页三名对手**都**带了维多丽卡（实测并排比对：同一名英雄），
-        # 所以黑名单把它排除之后整页无可用行 —— 正好也是「整页被否掉」那一路。
+        # 实机第一、二行命中天秤之主，第三行命中诺托斯，整页被否掉。
         self.assertEqual([], list(runner.machine.opponent_filter(frame, [0, 1, 2])))
 
 
@@ -173,7 +183,7 @@ class RecognitionTests(unittest.TestCase):
                 "auto_game_unified.games.epic7.arena.read_opponent_points",
                 return_value=(999, 1, 500),
             ):
-                frame = load_frame("list")
+                frame = load_frame("weekly_reward_claimed_live_20261117")
                 kept = list(runner.machine.opponent_filter(frame, [0, 1, 2]))
         # 第 2 行命中两名白名单英雄但积分只有 1；仍排第一。
         self.assertEqual(1, kept[0])
@@ -194,7 +204,7 @@ class RecognitionTests(unittest.TestCase):
             OpponentTeam(index=2, heroes=["丙"]),
         ]
         with patch.object(HeroMatcher, "identify_screen", return_value=others):
-            frame = load_frame("list")
+            frame = load_frame("weekly_reward_claimed_live_20261117")
             kept = list(runner.machine.opponent_filter(frame, [0, 1, 2]))
         self.assertEqual([0, 1, 2], kept)
         self.assertIn("无优先名单命中", runner.machine.filter_note)
@@ -218,7 +228,7 @@ class RecognitionTests(unittest.TestCase):
                 "auto_game_unified.games.epic7.arena.read_opponent_points",
                 return_value=(999, 1, 500),
             ):
-                frame = load_frame("list")
+                frame = load_frame("weekly_reward_claimed_live_20261117")
                 kept = list(runner.machine.opponent_filter(frame, [0, 1, 2]))
         # 第 2 行积分最低（1），但它命中白名单 ⇒ 仍然排第一。
         self.assertEqual(1, kept[0])
@@ -283,7 +293,7 @@ class NpcBattlePreferenceTests(unittest.TestCase):
         machine.opponent_filter = lambda screen, safe: list(safe)
         machine.filter_note = "优先名单组=[1] 普通组=[0]"
 
-        action = machine._list_action(load_frame("list"))
+        action = machine._list_action(load_frame("weekly_reward_claimed_live_20261117"))
 
         self.assertIn("优先名单组=[1]", action.reason)
 
@@ -308,7 +318,7 @@ class EmptyPageStopTests(unittest.TestCase):
         with patch.object(HeroMatcher, "identify_screen", return_value=all_black):
             for index in range(5):
                 # 各帧彼此不同，绕过「同一帧复用结论」的缓存。
-                frame = np.zeros((1132, 1982, 3), dtype=np.uint8)
+                frame = load_frame("failed_first_opponent").copy()
                 frame[0, index] = 255
                 self.assertEqual([], runner.machine.opponent_filter(frame, [0, 1, 2]))
         self.assertEqual(5, runner._hero_filter_empty_streak)
@@ -328,7 +338,7 @@ class _FakeRuntime:
         return 0.0
 
     def capture(self) -> np.ndarray:
-        return np.zeros((1132, 1982, 3), dtype=np.uint8)
+        return np.zeros((1080, 1920, 3), dtype=np.uint8)
 
     def click(self, point, name) -> None:
         del point, name
@@ -344,7 +354,7 @@ def test_unmeasured_hero_correlation_not_reported_as_zero(tmp_path):
 
     imwrite(tmp_path / "hero.png", np.zeros((112, 112, 3), dtype=np.uint8))
     match = HeroMatcher(tmp_path, ["hero"])
-    screen = np.zeros((1000, 1400, 3), dtype=np.uint8)
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
     with recognition_scope():
         teams = match.identify_screen(screen)
         records = recognition_snapshot()

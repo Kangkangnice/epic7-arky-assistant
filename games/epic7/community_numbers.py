@@ -1,9 +1,7 @@
-"""社区竖屏数字读数：1080x1920 画布，业务统一使用逐字字形模板。
+"""社区竖屏数字读数：1080x1920 竖屏原图，业务统一使用逐字字形模板。
 
 积分余额读取非负整数；任务进度和每日限购用 read_pair 读取 x/y。
 读数失败返回 None，不猜数或据未知值提交兑换。
-网页亚像素栅格化使原尺寸整串匹配波动；标定整串 11/13、归一化字形 19/19。
-read_string / load_string_templates 仅保留供回归与兼容，不进入业务读数。
 现行暗字亮底采用灰度与 Otsu 反相，三处灰度标定 142/132/124~255；
 light_on_dark 用于显式指定相反极性。
 """
@@ -17,13 +15,10 @@ from typing import Optional
 import cv2
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import PORTRAIT_SIZE as PORTRAIT_SIZE
 from auto_game_unified.core.matcher import best_match, load_template
 from auto_game_unified.core.recognition_trace import record_observation
 
-# 竖屏基准画布（宽, 高）—— 与 ``core.portrait.PORTRAIT_CANVAS`` 同值。
-# 不直接 import 是为了让本模块能脱离模拟器环境单独测试；改一处要改两处，
-# 所以下面有一条守卫测试钉着等值关系。
-PORTRAIT_SIZE = (1080, 1920)
 
 # 字形归一化画布（宽, 高）。与 ``knights_support_digits.GLYPH_CANVAS`` 规格不同，
 # 但**不能共用模板文件**：两边字体不同（游戏内 vs 网页），实测跨用分数极低。
@@ -47,15 +42,8 @@ GLYPH_MAX_COUNT = 12
 # 0.73 以上，所以这个门槛留了余量又不至于放进「像但不对」的字形。
 GLYPH_MATCH_MIN_SCORE = 0.70
 
-# 整串命中门槛与领先优势。整串之间**前缀高度重合**（``0/1`` 与 ``0/2`` 只差最后一位），
-# 所以除了绝对分，还要看**和次高分的差**，否则「0/1」的模板能在「0/2」的图上拿到
-# 不低的分。两个数都由 ``_probe_community_numbers.py`` 在真机帧上实测得出。
-STRING_MIN_SCORE = 0.90
-STRING_MIN_MARGIN = 0.04
-
 REQUIRED_DIGITS = tuple(range(10))
 DIGITS_DIRNAME = "digits"
-STRINGS_DIRNAME = "strings"
 
 
 @dataclass(frozen=True)
@@ -156,29 +144,6 @@ def load_digit_glyphs(template_dir: Path) -> dict[int, np.ndarray]:
             image = image[:, :, 0]
         glyphs[digit] = (image >= 128).astype(np.uint8) * 255
     return glyphs
-
-
-def load_string_templates(template_dir: Path, group: str) -> dict[str, np.ndarray]:
-    """读 ``<template_dir>/strings/<group>/<名字>.png`` 的整串模板。
-
-    文件名 = 该串本身（``1/2`` 写成 ``1_2.png``，因为 ``/`` 不能做文件名），
-    下划线还原成斜杠。
-
-    ⚠️ ``group`` 是**必需的**，不是可选：整串模板走**原尺寸**比对（不做高度归一），
-    所以 26px 的任务进度字与 16px 的限购角标字**不能混在一个目录里** ——
-    混了就会拿错尺子去量（实测两档差 1.6 倍，分数会掉到 0.5 上下）。
-    """
-    directory = template_dir / STRINGS_DIRNAME / group
-    templates: dict[str, np.ndarray] = {}
-    if not directory.is_dir():
-        return templates
-    for path in sorted(directory.glob("*.png")):
-        text = path.stem.replace("_", "/")
-        image = load_template(str(path))
-        if image.ndim == 3:
-            image = image[:, :, 0]
-        templates[text] = (image >= 128).astype(np.uint8) * 255
-    return templates
 
 
 # ---------------------------------------------------------------- 读数
@@ -299,51 +264,3 @@ def read_pair(
                        region=region, threshold=min_score, score=worst,
                        details={"value": value, "score_kind": "minimum_digit_score"})
     return Readout(value, worst, "字形×2")
-
-
-def read_string(
-    screen: np.ndarray,
-    region: tuple[int, int, int, int],
-    templates: dict[str, np.ndarray],
-    *,
-    light_on_dark: bool = False,
-    min_score: float = STRING_MIN_SCORE,
-    min_margin: float = STRING_MIN_MARGIN,
-) -> Readout:
-    """**备用路径**（不在生产上）：在 ``region`` 里找**整串**模板（如 ``1/2``、``3/3``）。
-
-    取「最高分且过阈、且比次高分领先 ``min_margin``」的那一串；否则弃权。
-    ⚠️ 领先优势是必需的：``0/1`` 与 ``0/2`` 只差最后一位，光看绝对分两者都会过阈。
-
-    ⚠️ 之所以闲置：原尺寸逐像素比对对**网页重新栅格化**（排版位置的半像素差异）
-    很敏感，跨帧实测 11/13。它唯一的长处是**不需要字模**，所以保留 —— 万一将来
-    某个页面出现「排版完全固定、连续多帧一模一样」的场景，它可以顶上。
-    """
-    if not templates:
-        return Readout(None, 0.0, "没有整串模板")
-
-    x, y, width, height = region
-    patch = screen[y : y + height, x : x + width]
-    if patch.size == 0:
-        return Readout(None, 0.0, "空区域")
-    mask = binarize(patch, light_on_dark=light_on_dark).astype(np.float32)
-
-    scored: list[tuple[float, str]] = []
-    for text, template in templates.items():
-        if template.shape[0] > mask.shape[0] or template.shape[1] > mask.shape[1]:
-            continue
-        score, _location = best_match(mask, template.astype(np.float32))
-        value = float(score)
-        if np.isfinite(value):
-            scored.append((value, text))
-    if not scored:
-        return Readout(None, 0.0, "模板比区域还大")
-
-    scored.sort(reverse=True)
-    best_score, best_text = scored[0]
-    runner_up = scored[1][0] if len(scored) > 1 else 0.0
-    if best_score < min_score:
-        return Readout(None, best_score, "最高分没过阈")
-    if best_score - runner_up < min_margin:
-        return Readout(None, best_score, f"和次高「{scored[1][1]}」分不开")
-    return Readout(best_text, best_score, f"整串(次高 {runner_up:.3f})")

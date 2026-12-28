@@ -11,8 +11,8 @@ from auto_game_unified.games.epic7.modes import get_mode
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULT_FIXTURES = {
-    "story": "tests/fixtures/epic7_story/results.png",
-    "arena": "tests/fixtures/epic7_arena/result.png",
+    "story": "tests/fixtures/epic7_side_story/results.png",
+    "arena": "tests/fixtures/epic7_arena/result_defeat_live_20260925.png",
     "expedition": "tests/fixtures/epic7_expedition/result.png",
     "repeat": "tests/fixtures/epic7_repeat/results.png",
 }
@@ -26,9 +26,10 @@ def adapter_case():
         machine = spec.build_machine(template_root, spec.default_state)
         if case == "result":
             path = ROOT / RESULT_FIXTURES[mode]
-            image = np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+            image = np.asarray(Image.open(path).convert("RGB"))
         else:
-            image = np.zeros((1132, 1982, 3), dtype=np.uint8)
+            size = (1080, 1920, 3)
+            image = np.zeros(size, dtype=np.uint8)
         return machine, image
 
     return build
@@ -41,7 +42,7 @@ def runner_case(tmp_path):
         spec = get_mode(mode)
         machine = spec.build_machine(template_root, spec.default_state)
         runtime = Runtime(
-            lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
+            lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
             lambda point: None,
             diagnostic_dir=tmp_path / mode,
             emit=lambda line: None,
@@ -105,6 +106,7 @@ class _WindowAction:
     def __init__(self, *, name, source_state, target_states, starts_battle=False):
         self.name = name
         self.point = (1, 1)
+        self.frame_size = (1920, 1080)
         self.source_state = source_state
         self.target_states = target_states
         self.starts_battle = starts_battle
@@ -132,7 +134,7 @@ class _ScriptedMachine:
 
 def _window_runner(tmp_path, action):
     runtime = Runtime(
-        lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
+        lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
         lambda point: None,
         diagnostic_dir=tmp_path,
         emit=lambda line: None,
@@ -224,7 +226,7 @@ def test_taking_over_a_running_battle_never_confirms_a_leftover_dialog(backend, 
         Image.open(
             ROOT / "tests/fixtures/epic7_global/battle_start_confirm_emulator_live_20261129.png"
         ).convert("RGB")
-    )[:1132, :1982]
+    )
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     tick = [0.0]
@@ -315,7 +317,7 @@ def test_supervisor_handoff_without_the_start_click_has_no_authorization(backend
         Image.open(
             ROOT / "tests/fixtures/epic7_global/battle_start_confirm_emulator_live_20261129.png"
         ).convert("RGB")
-    )[:1132, :1982]
+    )
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []
     tick = [0.0]
@@ -398,7 +400,7 @@ def test_prepare_battle_landing_in_battle_never_confirms_leftover_dialog(tmp_pat
         Image.open(
             ROOT / "tests/fixtures/epic7_global/battle_start_confirm_emulator_live_20261129.png"
         ).convert("RGB")
-    )[:1132, :1982]
+    )
     clicks: list[tuple[tuple[int, int], str]] = []
     logs: list[str] = []
     tick = [0.0]
@@ -413,7 +415,7 @@ def test_prepare_battle_landing_in_battle_never_confirms_leftover_dialog(tmp_pat
     frames = iter([popup] * 6)
 
     def capture():
-        return next(frames, np.zeros((1132, 1982, 3), dtype=np.uint8))
+        return next(frames, np.zeros((1080, 1920, 3), dtype=np.uint8))
 
     runtime = Runtime(
         capture,
@@ -486,12 +488,16 @@ def test_prepare_battle_landing_in_battle_never_confirms_leftover_dialog(tmp_pat
 
 def _load_battle_matrix_fixture(group: str, name: str) -> np.ndarray:
     path = ROOT / "tests" / "fixtures" / group / f"{name}.png"
-    return np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+    return np.asarray(Image.open(path).convert("RGB"))
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
 @pytest.mark.parametrize("landing", ["normal", "battle", "late-confirm"])
-def test_arena_quick_switch_and_battle_authorization(tmp_path, backend, landing):
+@pytest.mark.parametrize("battle_witness", [
+    "battle_auto_dead_one_live_20260814",
+    "battle_manual_stuck_live_20260814",
+])
+def test_arena_quick_switch_and_battle_authorization(tmp_path, backend, landing, battle_witness):
     """快速页可切到普通页或直进局内，结算采样也必须遵守授权边界。"""
     from auto_game_unified.games.epic7.arena import (
         ArenaRunner,
@@ -515,9 +521,19 @@ def test_arena_quick_switch_and_battle_authorization(tmp_path, backend, landing)
     popup = _load_battle_matrix_fixture(
         "epic7_global", "battle_start_confirm_emulator_live_20261129"
     )
-    battle = _load_battle_matrix_fixture("epic7_arena", "battle")
-    result = _load_battle_matrix_fixture("epic7_arena", "result")
-    blank = np.zeros((1132, 1982, 3), dtype=np.uint8)
+    # Different independently recorded battle controls exercise the same authorization gate.
+    # Use the actual PC victory confirmation only on PC; native emulator victory receipt
+    # remains a separate original-frame requirement in test_arena_original_contracts.
+    result_witness = (
+        "result_victory_pc_live_20261101"
+        if backend == "pc" and battle_witness == "battle_manual_stuck_live_20260814"
+        else "result_defeat_live_20260925"
+    )
+    battle = _load_battle_matrix_fixture("epic7_arena", battle_witness)
+    result = _load_battle_matrix_fixture("epic7_arena", result_witness)
+    assert battle.shape == (1080, 1920, 3), f"缺少可信竞技场战斗原图：{battle_witness}"
+    assert result.shape == (1080, 1920, 3), f"缺少可信竞技场结算原图：{result_witness}"
+    blank = np.zeros((1080, 1920, 3), dtype=np.uint8)
     before_battle = [quick, quick, popup, popup]
     if landing == "battle":
         before_battle.extend([battle, battle, popup])
@@ -601,7 +617,7 @@ def test_story_resume_closes_authorization_if_supervisor_starts_a_battle(backend
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
     team = _load_battle_matrix_fixture("epic7_story", "team_live_20260917")
-    result = _load_battle_matrix_fixture("epic7_story", "results")
+    result = _load_battle_matrix_fixture("epic7_side_story", "results")
     frames = iter([team, team, result, result])
     clicks = []
     runtime = Runtime(lambda: next(frames), clicks.append, emit=lambda _line: None)
@@ -636,15 +652,20 @@ def test_expedition_quick_switch_then_real_start_confirms_once(tmp_path, backend
     )
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
-    quick = _load_battle_matrix_fixture(
+    def raw_frame(frame: np.ndarray) -> np.ndarray:
+        from auto_game_unified.core.frame_geometry import require_render_frame
+        require_render_frame(frame)
+        return frame
+
+    quick = raw_frame(_load_battle_matrix_fixture(
         "epic7_arena", "quick_battle_selected_live_20260826"
-    )
-    team = _load_battle_matrix_fixture("epic7_expedition", "team")
-    battle = _load_battle_matrix_fixture("epic7_expedition", "battle")
-    popup = _load_battle_matrix_fixture(
+    ))
+    team = raw_frame(_load_battle_matrix_fixture("epic7_expedition", "team"))
+    battle = raw_frame(_load_battle_matrix_fixture("epic7_expedition", "battle"))
+    popup = raw_frame(_load_battle_matrix_fixture(
         "epic7_global", "battle_start_confirm_emulator_live_20261129"
-    )
-    blank = np.zeros((1132, 1982, 3), dtype=np.uint8)
+    ))
+    blank = np.zeros((1080, 1920, 3), dtype=np.uint8)
     frames = iter(
         [
             quick, quick,
@@ -677,23 +698,22 @@ def test_expedition_quick_switch_then_real_start_confirms_once(tmp_path, backend
     )
     original_click = runtime.click
 
-    def record(point, action):
+    def record(point, action, **kwargs):
         clicks.append((point, action))
-        original_click(point, action)
+        original_click(point, action, **kwargs)
 
     runtime.click = record
     templates = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
-    runtime.set_capture_guard(
-        Epic7GlobalPopupGuard(
-            load_network_reconnect_templates(ROOT / "games/epic7/templates/global"),
-            battle_start_confirm_templates=load_battle_start_confirm_templates(
-                templates / "global"
-            ),
-            sleep=sleep,
-            now=now,
-            poll_seconds=0.1,
-        )
+    guard = Epic7GlobalPopupGuard(
+        load_network_reconnect_templates(ROOT / "games/epic7/templates/global"),
+        battle_start_confirm_templates=load_battle_start_confirm_templates(
+            templates / "global"
+        ),
+        sleep=sleep,
+        now=now,
+        poll_seconds=0.1,
     )
+    runtime.set_capture_guard(guard)
 
     machine = ExpeditionStateMachine(
         templates / "expedition", initial_state=ExpeditionState.TEAM
@@ -742,7 +762,7 @@ def test_prepare_battle_to_team_then_real_start_confirms_once(tmp_path, backend)
         "epic7_global", "battle_start_confirm_emulator_live_20261129"
     )
     battle = _load_battle_matrix_fixture("epic7_expedition", "battle")
-    blank = np.zeros((1132, 1982, 3), dtype=np.uint8)
+    blank = np.zeros((1080, 1920, 3), dtype=np.uint8)
     frames = iter([popup] * 6 + [battle, battle, popup, popup])
     clicks: list[tuple[tuple[int, int], str]] = []
     logs: list[str] = []

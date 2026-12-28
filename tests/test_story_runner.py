@@ -5,23 +5,17 @@ from unittest.mock import patch
 from unittest.mock import MagicMock
 
 import numpy as np
-from PIL import Image
 
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.matcher import Match
-from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7.story import StoryAction, StoryRunner, StoryState, StoryStateMachine, build_story_templates
-from auto_game_unified.tests.fixture_images import iter_named_frames
+from auto_game_unified.tests.fixture_images import iter_named_frames, read_rgb_fixture
+from auto_game_unified.tests.fixture_images import story_fixture as fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURES = ROOT / "tests" / "fixtures" / "epic7_story"
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "story"
-
-
-def fixture(name: str) -> np.ndarray:
-    image = np.asarray(Image.open(FIXTURES / f"{name}.png").convert("RGB"))
-    return image[:1132, :1982]
 
 
 class StoryRunnerTests(unittest.TestCase):
@@ -54,7 +48,7 @@ class StoryRunnerTests(unittest.TestCase):
         runner = StoryRunner(
             machine,
             Runtime(
-                lambda: np.zeros((60, 100, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda point: None,
             ),
             battle_supervisor=supervisor,
@@ -74,7 +68,7 @@ class StoryRunnerTests(unittest.TestCase):
         runner = StoryRunner(
             machine,
             Runtime(
-                lambda: np.zeros((60, 100, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda point: None,
             ),
             battle_supervisor=supervisor,
@@ -116,7 +110,7 @@ class StoryRunnerTests(unittest.TestCase):
                 return StoryAction("stuck", (1, 1))
 
         runtime = Runtime(
-            lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
+            lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
             lambda _: None,
             emit=lambda _: None,
         )
@@ -148,11 +142,11 @@ class StoryRunnerTests(unittest.TestCase):
 
     def test_delayed_stage_transition_does_not_repeat_the_click(self):
         after_stage = (
-            "assistant", "team", "story", "skip_confirm",
+            "assistant_live_20260809", "team_live_20260809", "epic7_navigation/story_playing_live_20260813", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
-            "reward", "clear", "results", "complete", "next_stage",
+            "clear", "results", "complete_story_live_20261122", "stage_prepare_battle_ep5",
         )
-        screens = iter_named_frames(fixture, (("stage", 8), *((name, 2) for name in after_stage)))
+        screens = iter_named_frames(fixture, (("stage_battle_ready_updated", 8), *((name, 2) for name in after_stage)))
         logs: list[str] = []
         with TemporaryDirectory() as directory:
             runtime = Runtime(
@@ -176,13 +170,13 @@ class StoryRunnerTests(unittest.TestCase):
 
     def test_retry_click_gets_a_fresh_transition_timeout(self):
         names = [
-            "assistant", "team", "story", "skip_confirm",
+            "assistant_live_20260809", "team_live_20260809", "epic7_navigation/story_playing_live_20260813", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
-            "reward", "clear", "results", "complete", "next_stage",
+            "clear", "results", "complete_story_live_20261122", "stage_prepare_battle_ep5",
         ]
         screens = iter(
-            [fixture("stage")] * 6
-            + [np.zeros((1132, 1982, 3), dtype=np.uint8)]
+            [fixture("stage_battle_ready_updated")] * 6
+            + [np.zeros((1080, 1920, 3), dtype=np.uint8)]
             + [screen for screen in map(fixture, names) for _ in range(2)]
         )
         now = [0.0]
@@ -209,7 +203,7 @@ class StoryRunnerTests(unittest.TestCase):
         sleeps: list[float] = []
         with TemporaryDirectory() as directory:
             runtime = Runtime(
-                lambda: np.zeros((2000, 3200, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 lambda _: None,
                 dry_run=True,
                 diagnostic_dir=Path(directory),
@@ -223,18 +217,25 @@ class StoryRunnerTests(unittest.TestCase):
 
         self.assertEqual([], sleeps)
 
+    def test_runtime_rejects_wrong_size_before_story_input(self):
+        clicks = []
+        runtime = Runtime(lambda: np.zeros((2000, 3200, 3), dtype=np.uint8), clicks.append)
+        with self.assertRaises(SceneEvidenceUnconfirmed):
+            runtime.capture()
+        self.assertEqual([], clicks)
+
     def test_two_cycles_complete_and_enable_auto_once_per_cycle(self):
         names = [
-            "stage", "assistant", "team", "story", "skip_confirm",
+            "stage_battle_ready_updated", "assistant_live_20260809", "team_live_20260809", "epic7_navigation/story_playing_live_20260813", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
-            "story", "skip_confirm", "battle_auto_on_live_20260809",
-            "reward", "clear", "results", "complete", "next_stage",
-            "stage", "team", "story", "skip_confirm",
+            "epic7_navigation/story_playing_live_20260813", "skip_confirm_persisted_live_20260813", "battle_auto_on_live_20260809",
+            "clear", "results", "complete_story_live_20261122", "stage_prepare_battle_ep5",
+            "stage_battle_ready_updated", "team_live_20260809", "epic7_navigation/story_playing_live_20260813", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
-            "reward", "clear", "results", "complete", "bonus_reward", "story_watch_next_ep4",
+            "clear", "results", "complete_story_live_20261122", "story_watch_next_ep4",
         ]
         screens = iter_named_frames(
-            fixture, ((name, 4 if name == "reward" else 2) for name in names)
+            fixture, ((name, 4 if name == "clear" else 2) for name in names)
         )
         clicks: list[tuple[int, int]] = []
         logs: list[str] = []
@@ -250,9 +251,9 @@ class StoryRunnerTests(unittest.TestCase):
             2,
             sum("发起点击 动作=enable-auto-battle 坐标=" in event for event in logs),
         )
-        self.assertEqual(2, sum("发起点击 动作=reward 坐标=" in event for event in logs))
+        self.assertEqual(2, sum("发起点击 动作=clear 坐标=" in event for event in logs))
         self.assertEqual(2, sum("状态=自动战斗已开启" in event for event in logs))
-        self.assertEqual(22, len(clicks))
+        self.assertEqual(19, len(clicks))
 
     def test_story_next_stage_at_target_is_counted_without_clicking_it(self):
         screens = iter(
@@ -276,7 +277,7 @@ class StoryRunnerTests(unittest.TestCase):
     def test_same_action_stops_after_four_failed_clicks(self):
         clicks: list[tuple[int, int]] = []
         clock = [0.0]
-        stage = fixture("stage")
+        stage = fixture("stage_battle_ready_updated")
         with TemporaryDirectory() as directory:
             runtime = Runtime(
                 lambda: stage,
@@ -361,7 +362,7 @@ class StoryRunnerTests(unittest.TestCase):
             # 给诊断目录：万一自救被删掉，这里会在**抛错**时把「动作 stuck …」
             # 带出来（比「未配置诊断截图目录」好读得多）。
             runtime = Runtime(
-                lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 click,
                 diagnostic_dir=Path(directory),
                 emit=lambda _: None,
@@ -380,8 +381,8 @@ class StoryRunnerTests(unittest.TestCase):
 
     def test_source_departure_without_target_never_repeats_old_transition_click(self):
         screens = iter(
-            [fixture("stage")] * 2
-            + [np.zeros((1132, 1982, 3), dtype=np.uint8)] * 2
+            [fixture("stage_battle_ready_updated")] * 2
+            + [np.zeros((1080, 1920, 3), dtype=np.uint8)] * 2
         )
         clicks: list[tuple[int, int]] = []
         now = [0.0]
@@ -410,9 +411,9 @@ class StoryRunnerTests(unittest.TestCase):
 
     def test_skip_confirmation_can_return_to_story_for_another_skip_transaction(self):
         screens = iter(
-            [fixture("skip_confirm")] * 2
-            + [fixture("story")] * 2
-            + [np.zeros((1132, 1982, 3), dtype=np.uint8)] * 4
+            [fixture("skip_confirm_persisted_live_20260813")] * 2
+            + [read_rgb_fixture(ROOT / "tests/fixtures/epic7_navigation/story_playing_live_20260813.png")] * 2
+            + [np.zeros((1080, 1920, 3), dtype=np.uint8)] * 4
         )
         clicks: list[tuple[int, int]] = []
         now = [0.0]
@@ -451,9 +452,9 @@ class StoryRunnerTests(unittest.TestCase):
         complete 往下走，而不是超时。
         """
         screens = iter(
-            [fixture("skip_confirm")] * 2
-            + [fixture("complete")] * 2
-            + [np.zeros((1132, 1982, 3), dtype=np.uint8)] * 8
+            [fixture("skip_confirm_persisted_live_20260813")] * 2
+            + [fixture("complete_story_live_20261122")] * 2
+            + [np.zeros((1080, 1920, 3), dtype=np.uint8)] * 8
         )
         clicks: list[tuple[int, int]] = []
         logs: list[str] = []
@@ -502,7 +503,7 @@ class StoryRunnerTests(unittest.TestCase):
             return None
 
         with patch.object(machine, "_locate", side_effect=locate):
-            action = machine.next_action(np.zeros((1132, 1982, 3), dtype=np.uint8))
+            action = machine.next_action(np.zeros((1080, 1920, 3), dtype=np.uint8))
 
         self.assertEqual("complete", action.name)
         self.assertEqual(StoryState.WAIT_COMPLETE, machine.state)

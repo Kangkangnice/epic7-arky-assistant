@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 
 import cv2
+from auto_game_unified.core.image_io import imread
 import numpy as np
 import pytest
 
@@ -39,17 +40,17 @@ SANCTUARY_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_sanctuary"
 PET_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_pet_adoption"
 TEMPLATE_ROOT = ROOT / "games" / "epic7" / "templates"
 
-REFERENCE_SIZE = (1982, 1132)
+SUPPORT_SIZE = (1920, 1080)
 # 骑士团支援按钮的搜索区与行距（见 ``evidence/knights_donation.py``）。
-SUPPORT_REGION = (1520, 350, 310, 700)
+SUPPORT_REGION = (1520, 298, 310, 700)
 SUPPORT_MIN_GAP = 60
 SUPPORT_PROBE = 0.55
 
 
 def frame_of(directory: Path, name: str) -> np.ndarray:
-    raw = cv2.imread(str(directory / f"{name}.png"), cv2.IMREAD_COLOR)
+    raw = imread(str(directory / f"{name}.png"), cv2.IMREAD_COLOR)
     assert raw is not None, f"缺夹具 {directory.name}/{name}.png"
-    return cv2.cvtColor(raw[:1132, :1982], cv2.COLOR_BGR2RGB)
+    return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
 
 
 def knights_frame(name: str) -> np.ndarray:
@@ -64,7 +65,7 @@ def passed_rows(image: np.ndarray) -> tuple:
     """调用方那套像素口径：按锚点阈值认出已经确认的行。"""
     scan = scan_repeated_templates(
         image, support_template(), 0.80, region=SUPPORT_REGION,
-        reference_size=REFERENCE_SIZE, min_gap=SUPPORT_MIN_GAP,
+        reference_size=SUPPORT_SIZE, min_gap=SUPPORT_MIN_GAP,
     )
     assert scan.rejection is None
     return scan.matches
@@ -72,7 +73,7 @@ def passed_rows(image: np.ndarray) -> tuple:
 
 def scan_rows(image: np.ndarray, *, passed=(), accept="支援1个", reject_prefixes=(), **kwargs):
     return scan_repeated_by_literal(
-        image, support_template(), region=SUPPORT_REGION, reference_size=REFERENCE_SIZE,
+        image, support_template(), region=SUPPORT_REGION, reference_size=SUPPORT_SIZE,
         passed=passed, probe_threshold=SUPPORT_PROBE, min_gap=SUPPORT_MIN_GAP,
         accept=accept, reject_prefixes=reject_prefixes, **kwargs,
     )
@@ -250,7 +251,7 @@ def test_read_row_label_survives_an_ocr_failure(monkeypatch):
 
     monkeypatch.setattr(shared_text, "_read_region", boom)
 
-    assert read_row_label(knights_frame("support_page_two_buttons"), (1681, 569), (266, 70)) is None
+    assert read_row_label(knights_frame("support_page_two_buttons"), (1681, 517), (266, 70)) is None
 
 
 # ---- ⑤ 路线接线：认不全就停（fail-closed），不许静默漏行 ------------------------
@@ -261,8 +262,8 @@ def test_sanctuary_stops_when_a_claim_row_identity_is_unconfirmed(monkeypatch):
     image = frame_of(SANCTUARY_FIXTURES, "forest_two_claimable_00")
     template = load_template(str(TEMPLATE_ROOT / "sanctuary" / "claim_text.png"))
     unconfirmed = scan_repeated_templates(
-        image, template, 0.80, region=(1470, 418, 430, 400),
-        reference_size=REFERENCE_SIZE, min_gap=60,
+        image, template, 0.80, region=(1470, 366, 430, 400),
+        reference_size=image.shape[1::-1], min_gap=60,
     ).matches
     monkeypatch.setattr(
         sanctuary_evidence, "scan_repeated_by_literal",
@@ -278,8 +279,8 @@ def test_pet_stops_when_a_cooldown_row_identity_is_unconfirmed(monkeypatch):
     image = frame_of(PET_FIXTURES, "shop_bottom")
     template = load_template(str(TEMPLATE_ROOT / "pet_adoption" / "shop_cooldown.png"))
     unconfirmed = scan_repeated_templates(
-        image, template, 0.80, region=(720, 200, 320, 920),
-        reference_size=REFERENCE_SIZE, min_gap=120,
+        image, template, 0.80, region=(720, 148, 320, 920),
+        reference_size=image.shape[1::-1], min_gap=120,
     ).matches
     monkeypatch.setattr(
         pet_evidence, "scan_repeated_by_literal",
@@ -331,7 +332,7 @@ def test_pet_probe_threshold_ignores_the_purchase_modal_noise():
 def test_row_family_reads_content_without_changing_identity_or_trace(
     monkeypatch, route, backend, fixture,
 ):
-    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.core import frame_geometry, matcher
     from auto_game_unified.core.matcher import matching_backend
     from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
     from auto_game_unified.games.epic7.knights_donation import KnightsDonationStateMachine
@@ -345,16 +346,43 @@ def test_row_family_reads_content_without_changing_identity_or_trace(
     else:
         directory = PET_FIXTURES if route == "pet" else SANCTUARY_FIXTURES
     screen = frame_of(directory, fixture)
-    original = frame_geometry.render_view
-    used = []
+    frame_geometry.require_render_frame(screen)
+    original = matcher._template_search
+    sampled = []
 
-    def read_content(value):
-        result = original(value)
-        used.append(value is screen)
+    def inspect_native_roi(value, template, region, reference_size, template_scale):
+        # The strict repeated scanner takes the physical ROI in its actual
+        # template-search primitive, before representation preprocessing.
+        result = original(value, template, region, reference_size, template_scale)
+        if value is screen and result is not None:
+            patch, _prepared_template, x, y = result
+            h, w = patch.shape[:2]
+            assert reference_size in (None, frame_geometry.RENDER_SIZE)
+            np.testing.assert_array_equal(patch, screen[y:y+h, x:x+w])
+            assert np.shares_memory(patch, screen)
+            if region is not None:
+                assert (x, y) == region[:2]
+            sampled.append((x, y, w, h))
+        elif route == "pet" and result is not None:
+            # Pet's repeated scanner receives the explicit physical ROI
+            # view, not the whole frame. Prove the precise outer crop and
+            # the actual local matcher crop rather than requiring object identity.
+            outer_x, outer_y, outer_w, outer_h = pet_evidence.REGIONS["shop_cooldown"]
+            assert reference_size == (outer_w, outer_h)
+            assert value.shape == (outer_h, outer_w, 3)
+            assert np.shares_memory(value, screen)
+            np.testing.assert_array_equal(
+                value, screen[outer_y:outer_y+outer_h, outer_x:outer_x+outer_w]
+            )
+            patch, _prepared_template, x, y = result
+            h, w = patch.shape[:2]
+            assert region is not None and (x, y) == region[:2]
+            assert np.shares_memory(patch, value)
+            np.testing.assert_array_equal(
+                patch, screen[outer_y+y:outer_y+y+h, outer_x+x:outer_x+x+w]
+            )
+            sampled.append((outer_x+x, outer_y+y, w, h))
         return result
-
-    def disable_content(_):
-        raise ValueError("compare the legacy matcher path")
 
     def read():
         if route == "knights":
@@ -379,10 +407,12 @@ def test_row_family_reads_content_without_changing_identity_or_trace(
         scans = [event for event in trace.events if event["name"] == "repeated_scan"]
         return result, scans, trace.events
 
-    monkeypatch.setattr(frame_geometry, "render_view", read_content)
+    monkeypatch.setattr(matcher, "_template_search", inspect_native_roi)
     actual = observe()
     assert len(actual[1]) >= 2
-    assert used == [True] * len(actual[1])
-    monkeypatch.setattr(frame_geometry, "render_view", disable_content)
+    assert sampled
+    sample_order = tuple(sampled)
+    sampled.clear()
     assert actual == observe()
+    assert tuple(sampled) == sample_order
     assert all(event["frame"] == 1 for event in actual[1])

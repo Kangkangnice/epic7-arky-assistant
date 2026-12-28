@@ -65,7 +65,7 @@ class BossNodeTemplateTests(unittest.TestCase):
     def test_the_skull_template_is_found_by_locate(self):
         machine = build_side_story_machine(TEMPLATES)
         template = machine.side.boss_node
-        frame = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
         x, y = 700, 300
         frame[y : y + template.shape[0], x : x + template.shape[1]] = template
 
@@ -101,7 +101,7 @@ class BossEntryButtonTests(unittest.TestCase):
         self.assertEqual("boss_open_helper", action.name)
         self.assertEqual("选择难度", action.source_page)
         # 落点是「选择辅助英雄」这颗按钮的中心（同一颗绿胶囊的位置）。
-        self.assertEqual((1621, 1034), action.point)
+        self.assertEqual((1621, 982), action.point)
         # 下一页是助手列表；那一页由主线接（`select_team`），必须写进落点名单。
         self.assertIn("助手选择", action.target_pages)
         self.assertTrue(machine._boss_entered)
@@ -114,19 +114,28 @@ class BossEntryButtonTests(unittest.TestCase):
 
         self.assertIsNotNone(action)
         self.assertEqual("boss_confirm_team", action.name)
-        self.assertEqual((1695, 1070), action.point)
+        self.assertEqual((1682, 1018), action.point)
 
     def test_the_two_labels_do_not_cross_match(self):
         """两种文案互不命中 —— 分开两张模板靠的是文字，不是位置。"""
 
-        machine = build_side_story_machine(TEMPLATES)
+        from auto_game_unified.core.matcher import matching_backend
+
         empty = empty_helper_difficulty()
         filled = boss_difficulty_list()
-
-        self.assertIsNotNone(machine._locate(empty, "boss_select_helper"))
-        self.assertIsNone(machine._locate(empty, "boss_select_team"))
-        self.assertIsNotNone(machine._locate(filled, "boss_select_team"))
-        self.assertIsNone(machine._locate(filled, "boss_select_helper"))
+        scene = normal_scene()
+        for backend in ("emulator", "pc"):
+            with self.subTest(backend=backend), matching_backend(backend):
+                machine = build_side_story_machine(TEMPLATES)
+                self.assertEqual(machine.side.boss_select_team.shape, (90, 475, 3))
+                self.assertIsNotNone(machine._locate(empty, "boss_select_helper"))
+                self.assertIsNone(machine._locate(empty, "boss_select_team"))
+                hit = machine._locate(filled, "boss_select_team")
+                self.assertIsNotNone(hit)
+                self.assertAlmostEqual(hit.score, 1.0, delta=1e-5)
+                self.assertEqual((1682, 1018), hit.center)
+                self.assertIsNone(machine._locate(filled, "boss_select_helper"))
+                self.assertIsNone(machine._locate(scene, "boss_select_team"))
 
     def test_the_helper_list_hands_over_to_the_main_line(self):
         """进了助手列表就把手交回主线：那一页的「选择队伍」由 `select_team` 点。"""
@@ -185,13 +194,13 @@ class BossSceneTests(unittest.TestCase):
         machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_BOSS
         screen = boss_scene()
-        arrow_region = normal_scene()[650:850, 1700:1920]
-        screen[650:850, 1700:1920] = (arrow_region * 0.64).astype(np.uint8)
+        arrow_region = normal_scene()[598:798, 1700:1920]
+        screen[598:798, 1700:1920] = (arrow_region * 0.64).astype(np.uint8)
         assert machine._locate(screen, "next_difficulty") is not None
 
         action = machine.next_action(screen)
         assert action.name == "advance_stage"
-        assert action.point == (1820, 750)
+        assert action.point == (1820, 698)
         assert machine._boss_advances == 0
 
     def test_a_normal_scene_page_is_not_the_boss_scene(self):

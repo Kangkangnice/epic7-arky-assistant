@@ -31,6 +31,7 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.games.epic7.arena import (
     Action,
     ArenaRunner,
@@ -52,16 +53,12 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates"
 
 
 def canvas(path: Path) -> np.ndarray:
-    """读一张帧并按项目口径归一化到基准画布。"""
+    """加载已经审定的游戏原图。"""
     raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
     assert raw is not None, f"读不到帧 {path}"
     rgb = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
-    if rgb.shape[:2] == (1132, 1982):
-        return rgb
-    assert rgb.shape[:2] == (1080, 1920), f"未知尺寸 {rgb.shape}"
-    out = np.zeros((1132, 1982, 3), dtype=np.uint8)
-    out[52:, :1920] = rgb
-    return out
+    assert rgb.shape == (1080, 1920, 3), f"未知尺寸 {rgb.shape}"
+    return rgb
 
 
 class _Frames:
@@ -102,6 +99,7 @@ class _Recorder:
         return self._frames.capture()
 
     def click(self, point: tuple[int, int], action: str) -> None:
+        assert frame_geometry.is_content_point(point)
         self.clicks.append((point, action))
 
     def back(self, action: str = "back") -> None:
@@ -136,7 +134,7 @@ def make_runner(frames: _Frames) -> tuple[ArenaRunner, _Recorder]:
     ("fixture", "offer_confirmed"),
     [
         ("ticket_purchase_popup_pc_live_20261101.png", True),
-        ("arena_purchase_popup_team_pc_live_20261102.png", False),
+        ("ticket_exhausted_popup.png", False),
     ],
 )
 def test_shared_templates_keep_pc_ticket_popup_in_front(monkeypatch, fixture, offer_confirmed):
@@ -145,8 +143,8 @@ def test_shared_templates_keep_pc_ticket_popup_in_front(monkeypatch, fixture, of
     machine = ArenaStateMachine(build_templates(root), initial_state=ArenaState.TEAM)
     screen = canvas(ARENA_FIXTURES / fixture)
     purchase = Action(
-        "purchase-friendship-ticket", (1126, 883),
-        source_state=ArenaState.BATTLE, target_states=(ArenaState.TEAM,),
+        "purchase-friendship-ticket", (1126, 831),
+        source_state=ArenaState.BATTLE, target_states=(ArenaState.TEAM,), frame_size=(1920, 1080),
     )
 
     observation = machine.observe_battle(screen, previous_screen=None)
@@ -165,7 +163,7 @@ def test_shared_templates_keep_pc_ticket_popup_in_front(monkeypatch, fixture, of
             machine.next_action(screen)
         original = Action(
             purchase.name, purchase.point,
-            source_state=ArenaState.TEAM, target_states=(ArenaState.TEAM,),
+            source_state=ArenaState.TEAM, target_states=(ArenaState.TEAM,), frame_size=(1920, 1080),
         )
         assert runner._retry_point(original, screen) is None
 
@@ -173,9 +171,10 @@ def test_shared_templates_keep_pc_ticket_popup_in_front(monkeypatch, fixture, of
 def test_shared_templates_close_only_the_ticket_popup_before_home(monkeypatch):
     root = resolve_template_dir(TEMPLATES, "pc")
     machine = ArenaStateMachine(build_templates(root), initial_state=ArenaState.BATTLE)
+    shop_original = canvas(FIXTURES / "epic7_shop_refresh" / "covenant_purchase_confirm_live_20260831.png")
     unrelated = (
         canvas(LABYRINTH_FIXTURES / "buy_confirm.png"),
-        canvas(FIXTURES / "epic7_shop_refresh" / "covenant_purchase_confirm_live_20260831.png"),
+        shop_original,
     )
     for screen in unrelated:
         observation = machine.observe_battle(screen, previous_screen=None)
@@ -185,12 +184,12 @@ def test_shared_templates_close_only_the_ticket_popup_before_home(monkeypatch):
         assert not runner._dismiss_purchase_popup()
         assert not recorder.clicks
 
-    popup = canvas(ARENA_FIXTURES / "arena_purchase_popup_team_pc_live_20261102.png")
-    team = canvas(ARENA_FIXTURES / "team.png")
+    popup = canvas(ARENA_FIXTURES / "ticket_purchase_popup_pc_live_20261101.png")
+    team = canvas(ARENA_FIXTURES / "normal_battle_ready_live_20260826.png")
     recorder = _Recorder(_Frames([popup, team, team]))
     runner = ArenaRunner(machine, recorder, sleep=lambda _: None)
     assert runner._dismiss_purchase_popup()
-    assert recorder.clicks == [((824, 885), "dismiss-purchase")]
+    assert recorder.clicks == [((798, 833), "dismiss-purchase")]
 
 
 class PurchasePopupDismissTests(unittest.TestCase):
@@ -315,8 +314,8 @@ class RegionSanityTests(unittest.TestCase):
                 x, y, w, h = REGIONS[key]
                 self.assertGreaterEqual(x, 0)
                 self.assertGreaterEqual(y, 0)
-                self.assertLessEqual(x + w, 1982)
-                self.assertLessEqual(y + h, 1132)
+                self.assertLessEqual(x + w, 1920)
+                self.assertLessEqual(y + h, 1080)
 
 
 class PurchaseRefusalTests(unittest.TestCase):

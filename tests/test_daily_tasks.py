@@ -1427,8 +1427,13 @@ def test_main_run_daily_wires_the_real_run_mode(monkeypatch):
     monkeypatch.setattr("auto_game_unified.main.run_daily_tasks", fake_run_daily_tasks)
     monkeypatch.setattr("auto_game_unified.main._notify_daily", lambda **kwargs: None)
 
+    def replay_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr("auto_game_unified.main.telemetry_poc.route_session", lambda *_args: None)
     exit_code = _run_daily(
-        parse_args(["--daily", "--daily-tasks", "arena", "--live", "--confirm", "RUN"])
+        parse_args(["--daily", "--daily-tasks", "arena", "--live", "--confirm", "RUN"]),
+        sleep=replay_sleep,
     )
 
     from auto_game_unified.main import run_mode as real_run_mode
@@ -1436,7 +1441,8 @@ def test_main_run_daily_wires_the_real_run_mode(monkeypatch):
     wired = captured["run_mode"]
     assert isinstance(wired, functools.partial)
     assert wired.func is real_run_mode
-    assert wired.keywords["raw_landscape_capture"] is True
+    assert set(wired.keywords) == {"sleep"}
+    assert wired.keywords["sleep"] is replay_sleep
     assert captured["dry_run"] is False
     assert captured["selected"] == ["arena"]
     assert exit_code == 0
@@ -1464,7 +1470,7 @@ def test_pc_batch_uses_shared_segment_probe_and_keeps_countdown_inspection(monke
         runtime.set_capture_guard.assert_called_once()
         kwargs["inspect"]()
         inspect_countdown.assert_called_once_with(
-            window_backend="pc", stop_file=None, respect_interval=True, raw_landscape_capture=True
+            window_backend="pc", stop_file=None, respect_interval=True
         )
         return DailyReport()
 
@@ -1847,13 +1853,16 @@ def test_inspect_pressing_stop_is_recorded_as_a_manual_stop():
 def _stub_countdown_entry_lock(monkeypatch, main_module):
     """隔离入口锁检查及真实窗口，提供带 capture 接口的探针替身。"""
 
-    class _Probe:
-        def capture_unguarded(self):
-            return None
+    from types import SimpleNamespace
 
-        capture = capture_unguarded
+    import numpy as np
 
-    monkeypatch.setattr(main_module, "_build_daily_probe", lambda **_kw: (_Probe(), None))
+    from auto_game_unified.core.runtime import Runtime
+
+    image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    probe = Runtime(lambda: image, lambda _point: pytest.fail("只读巡检探针不得发输入"))
+    navigator = SimpleNamespace(observe=lambda _frame: SimpleNamespace(name="unknown"))
+    monkeypatch.setattr(main_module, "_build_daily_probe", lambda **_kw: (probe, navigator))
     monkeypatch.setattr(main_module, "_side_story_entry_locked", lambda *_a, **_kw: False)
 
 
@@ -1871,8 +1880,7 @@ def test_countdown_interval_uses_current_probe_owner_before_route(monkeypatch, t
 
     monkeypatch.setenv("EPIC7_DATA_DIR", str(tmp_path))
     render = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    probe = Runtime(lambda: render, lambda _point: pytest.fail("缓存探针不得发输入"),
-                    raw_landscape_capture=True)
+    probe = Runtime(lambda: render, lambda _point: pytest.fail("缓存探针不得发输入"))
     probe.set_capture_guard(lambda *_args: pytest.fail("缓存探针不得执行弹窗守卫"))
     navigator = SimpleNamespace(observe=lambda _frame: SimpleNamespace(name="lobby"))
     monkeypatch.setattr(main_module, "_build_daily_probe", lambda **_kwargs: (probe, navigator))
@@ -1883,7 +1891,7 @@ def test_countdown_interval_uses_current_probe_owner_before_route(monkeypatch, t
         None,
         None,
     ))
-    monkeypatch.setattr(main_module, "read_account_content", lambda _frame: next(owners))
+    monkeypatch.setattr(main_module, "read_account", lambda _frame: next(owners))
     countdown.save_ended(account="账号甲", rank="70")
     monkeypatch.setenv(account.ACCOUNT_ENV, "账号甲")
 
@@ -1972,7 +1980,7 @@ def test_countdown_inspect_reuses_the_side_story_spec_but_drops_resume(monkeypat
     _stub_countdown_entry_lock(monkeypatch, main_module)
 
     payload = main_module.inspect_side_story_countdown(
-        window_backend="emulator", stop_file=None, raw_landscape_capture=False
+        window_backend="emulator", stop_file=None
     )
 
     spec = seen["spec"]
@@ -1987,7 +1995,7 @@ def test_countdown_inspect_reuses_the_side_story_spec_but_drops_resume(monkeypat
     assert isinstance(seen["machine"], SideStoryStateMachine)
     assert seen["machine_countdown_only"] is True, "装配时没打开只读开关"
 
-    # 探针没有画面，账号与等级必须留空，不得沿用其他来源。
+    # 探针画面没有大厅身份，账号与等级必须留空，不得沿用其他来源。
     assert payload == {
         "days": 13,
         "hours": 12,
@@ -2024,7 +2032,7 @@ def test_countdown_inspect_returns_none_when_nothing_was_read(monkeypatch, tmp_p
 
     assert (
         main_module.inspect_side_story_countdown(
-            window_backend="emulator", stop_file=None, raw_landscape_capture=False
+            window_backend="emulator", stop_file=None
         )
         is None
     )
@@ -2061,7 +2069,7 @@ def test_countdown_inspect_ended_saves_an_ended_marker_not_a_fake_zero(
     _stub_countdown_entry_lock(monkeypatch, main_module)
 
     payload = main_module.inspect_side_story_countdown(
-        window_backend="emulator", stop_file=None, raw_landscape_capture=False
+        window_backend="emulator", stop_file=None
     )
 
     assert payload["ended"] is True
@@ -2091,7 +2099,7 @@ def test_countdown_inspect_closeout_stop_preserves_prior_outcomes(monkeypatch):
     ))
 
     report = _run_with_inspect(
-        lambda: main_module.inspect_side_story_countdown(window_backend="emulator", stop_file=None, raw_landscape_capture=False)
+        lambda: main_module.inspect_side_story_countdown(window_backend="emulator", stop_file=None)
     )
 
     assert report.stopped_by_user is True
@@ -2479,14 +2487,14 @@ def test_sanctuary_reports_only_sources_with_a_confirmed_reward_popup():
     from auto_game_unified.games.epic7.evidence.sanctuary import CLAIM_ROW_CENTERS
 
     runner = _note_runner("sanctuary", completed_cycles=1)
-    claim = SimpleNamespace(name="claim-row", point=(1600, CLAIM_ROW_CENTERS[0]), content_pixels=False)
-    care = SimpleNamespace(name="care", point=(1600, CLAIM_ROW_CENTERS[2]), content_pixels=False)
+    claim = SimpleNamespace(name="claim-row", point=(1600, CLAIM_ROW_CENTERS[0]), frame_size=(1920, 1080))
+    care = SimpleNamespace(name="care", point=(1600, CLAIM_ROW_CENTERS[2]), frame_size=(1920, 1080))
     assert "未确认领取结果" in runner.route_note()
     runner._transition_success_detail(care, None)
     assert "未确认领取结果" in runner.route_note()
     runner._transition_success_detail(claim, None)
     assert runner.route_note() == "已确认领取：企鹅巢穴；奖励种类和数量未读取"
-    second = SimpleNamespace(name="claim-row", point=(1600, CLAIM_ROW_CENTERS[1]), content_pixels=False)
+    second = SimpleNamespace(name="claim-row", point=(1600, CLAIM_ROW_CENTERS[1]), frame_size=(1920, 1080))
     runner._transition_success_detail(second, None)
     assert runner.route_note() == "已确认领取：企鹅巢穴、精灵之泉；奖励种类和数量未读取"
     runner.runtime.dry_run = True

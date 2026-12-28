@@ -33,8 +33,8 @@ class _ProposedClick(Exception):
 
 
 class _PlanningRuntime(Runtime):
-    def click(self, point: tuple[int, int], action: str, *, content_pixels: bool = False) -> None:
-        if not content_pixels or not frame_geometry.is_content_point(point):
+    def click(self, point: tuple[int, int], action: str) -> None:
+        if not frame_geometry.is_content_point(point):
             raise SceneEvidenceUnconfirmed("返回动作必须使用原图落点")
         raise _ProposedClick(point, action)
 
@@ -63,11 +63,10 @@ def _propose(
                 raise SceneEvidenceUnconfirmed("返回试点拟操作的截图已变化")
             return observation
 
-    runtime = _PlanningRuntime(capture, _deny, swipe=_deny, wake=_deny, back=_deny, emit=lambda _: None,
-                               raw_landscape_capture=True, landscape_input_is_content=True)
+    runtime = _PlanningRuntime(capture, _deny, swipe=_deny, wake=_deny, back=_deny, emit=lambda _: None)
     planner = FrozenNavigator(
         navigator.templates, runtime, template_root=template_root,
-        sleep=lambda _: None, battle_content_pilot=False,
+        sleep=lambda _: None,
     )
     try:
         planner.return_home()
@@ -82,7 +81,7 @@ def _checked_page(
     foreground = guard.inspect_original(raw)
     if (foreground.status, foreground.reason) != ("not_covered", "unverified-foreground"):
         raise SceneEvidenceUnconfirmed("原图前景阻止返回试点")
-    if guard.navigation_is_blocked(raw) or find_season_commission_close(raw, content_render=raw):
+    if guard.navigation_is_blocked(raw) or find_season_commission_close(raw):
         raise SceneEvidenceUnconfirmed("前景阻止返回试点")
 
     observation = navigator.observe(raw)
@@ -125,8 +124,8 @@ def verify_battle_return(
     def reader() -> tuple[Epic7Navigator, Epic7GlobalPopupGuard]:
         return (
             Epic7Navigator(
-                templates, Runtime(_deny, _deny, emit=lambda _: None, raw_landscape_capture=True),
-                template_root=template_root, battle_content_pilot=False,
+                templates, Runtime(_deny, _deny, emit=lambda _: None),
+                template_root=template_root,
             ),
             _complete_guard(backend, MODE_SPECS["expedition"]),
         )

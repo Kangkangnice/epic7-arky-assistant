@@ -629,7 +629,7 @@ class ParseWmDensityTests(unittest.TestCase):
 
 
 class UnifiedWindowTests(unittest.TestCase):
-    """Epic7Window 就是统一后端：抓图返回原图，输入保留旧坐标兼容换算。"""
+    """Epic7Window 使用原图取图和同一物理坐标的输入。"""
 
     def setUp(self):
         self.device = AdbDeviceSpec(
@@ -1017,14 +1017,15 @@ def test_shop_raw_direct_binds_every_frame_and_fallback(monkeypatch, outcome):
 @pytest.mark.parametrize("stage", ["top", "peak", "bottom"])
 def test_raw_decoder_preserves_all_pixels_of_recorded_shop_frame(stage):
     from auto_game_unified.core.adb_raw_frame import decode_opaque_rgba_bgr
-    from auto_game_unified.core.frame_geometry import RENDER_SIZE, render_view
+    from auto_game_unified.core.frame_geometry import RENDER_SIZE, require_render_frame
     from auto_game_unified.core.image_io import imread
 
     fixture = (Path(__file__).parent / "fixtures" / "epic7_shop_refresh"
                / f"shop_scroll_{stage}_live_20260914_a.png")
     archived = imread(fixture)
     assert archived is not None
-    bgr = render_view(archived)
+    require_render_frame(archived)
+    bgr = archived
     rgba = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGBA)
     encoded = pack("<IIII", *RENDER_SIZE, 1, 1) + rgba.tobytes()
     np.testing.assert_array_equal(decode_opaque_rgba_bgr(encoded, RENDER_SIZE), bgr)

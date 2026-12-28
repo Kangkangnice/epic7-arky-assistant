@@ -55,7 +55,7 @@ def test_nested_vision_execution_has_no_shared_profile():
 def test_actual_pc_lobby_navigation_records_profile_without_input():
     frame = matcher.load_template(str(
         ROOT / "tests/fixtures/epic7_achievement_pc/lobby_pc_live_20261108.png"
-    ))[:1132, :1982]
+    ))
     clicks = []
     logs = []
     with vision_execution("pc") as tracker:

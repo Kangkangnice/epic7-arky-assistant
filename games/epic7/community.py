@@ -31,8 +31,8 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.matcher import load_template
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.portrait import (
-    PORTRAIT_CANVAS,
     OrientationError,
     PortraitChannel,
 )
@@ -52,10 +52,10 @@ from auto_game_unified.games.epic7.community_numbers import Readout, read_pair
 from auto_game_unified.games.epic7.evidence.community_entry import locate_original_web_community
 from auto_game_unified.games.epic7.preview_state import restore as restore_state
 from auto_game_unified.games.epic7.preview_state import snapshot as snapshot_state
-from auto_game_unified.games.epic7.route_action import RouteAction, coordinate_kwargs
+from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import NOT_STABLE, ModeRunnerBase
 
-# 竖屏基准画布坐标；横屏入口另行注明。
+# 社区竖屏原图坐标；横屏入口从实际画面识别。
 
 FEED_SEARCH = (181, 92)
 #: 信息流关闭控件，退出整个社区。各页关闭位置见 _EXIT_CLOSE_POINTS。
@@ -144,11 +144,6 @@ TASK_ATTEMPT_LIMIT = 3
 # 脚本及标签须在引用的坐标常量定义后构造。
 # 未找到未点赞按钮时有界下滑；连续未命中次数在找到并点击后清零。
 LIKE_RESWIPE_LIMIT = 3
-
-# ⚠️ 这一个是**横屏**坐标（1982x1132 兼容画布），不是竖屏的 —— 入口那一下发生在
-# 横屏链路上。它同时是 ``navigation`` 里 ``web_community`` 锚点 (1540,180,400,160)
-# 的中心，改一处要两边一起改。
-WEB_COMMUNITY_ENTRY = (1740, 260)
 
 #: 入口转屏等待预算，与竖屏通道约定一致。
 _ENTRY_ROTATION_WAIT_SECONDS = 20.0
@@ -518,6 +513,7 @@ class CommunityAction(RouteAction):
     """
 
     point: tuple[int, int]
+    frame_size: tuple[int, int] = field(default=frame_geometry.PORTRAIT_SIZE, kw_only=True)
     swipe_end: tuple[int, int] = ()
     #: 出手之后**再停几秒**（0 = 不停）。浏览那一篇要用。睡眠由 Runner 去做 ——
     #: 与 ``swipe_end`` 同一条分工：状态机只声明意图，不碰 ``sleep``。
@@ -691,13 +687,12 @@ def locate_bottom_green_button(screen: np.ndarray) -> tuple[int, int]:
 def is_portrait_frame(screen: np.ndarray) -> bool:
     """这一帧是不是竖屏段（1080x1920）。
 
-    ⚠️ 只认**严格等于** ``PORTRAIT_CANVAS``：竖屏通道自己就承诺拿不到这个尺寸时
+    ⚠️ 只认**严格等于**1080×1920 RGB 原图：竖屏通道自己就承诺拿不到这个尺寸时
     当场报错（见 ``core/portrait.py``），所以这里看到别的尺寸只可能是「还在横屏」
     或「转屏动画的中间帧」—— 两种都该按「不是竖屏」处理（不点、等）。
     """
-    return (
-        screen.shape[0] == PORTRAIT_CANVAS[1] and screen.shape[1] == PORTRAIT_CANVAS[0]
-    )
+    return (screen.shape == (frame_geometry.PORTRAIT_SIZE[1], frame_geometry.PORTRAIT_SIZE[0], 3)
+            and screen.dtype == np.uint8)
 
 
 def _box_patch(screen: np.ndarray, box: tuple[int, int, int, int]) -> Optional[np.ndarray]:
@@ -768,11 +763,11 @@ class CommunityStateMachine:
         *,
         plan: Sequence[RedemptionTarget] = REDEMPTION_PLAN,
         state: CommunityState = CommunityState.WEB_ENTRY,
-        original_web_entry: np.ndarray | None = None,
+        web_entry_template: np.ndarray | None = None,
     ) -> None:
         self.templates = templates
         self.glyphs = glyphs
-        self._original_web_entry = original_web_entry
+        self._web_entry_template = web_entry_template
         self.plan = tuple(plan)
         self.state = state
         # ⚠️ 主循环每轮都读它（`run()` 的循环条件、`_check_cycle_completed`），
@@ -879,6 +874,12 @@ class CommunityStateMachine:
             self.last_reason = "本次社区巡检已结束，未发送输入"
             return None
         portrait = is_portrait_frame(screen)
+        if not portrait and (
+            screen.shape != (frame_geometry.RENDER_SIZE[1], frame_geometry.RENDER_SIZE[0], 3)
+            or screen.dtype != np.uint8
+        ):
+            self.last_reason = "未取得有效方向的游戏原图，不发送输入"
+            return None
         if self.state is CommunityState.CLOSING:
             # 已点「退出社区」⇒ 这段时间**不判页面**：页面正在消失、窗口正在旋转，
             # 拿一堆半截画面去认锚点只会认出一堆 `unknown` 并抛「认不出」。
@@ -886,7 +887,7 @@ class CommunityStateMachine:
             if portrait:
                 self.last_reason = "已点退出社区，等模拟器转回横屏"
                 return None
-            if self._original_web_entry is not None and self._original_landscape_entry(screen) is None:
+            if self._landscape_entry(screen) is None:
                 self.last_reason = "已转回横屏，等待确认网页活动列表"
                 return None
             return self._finish_closing()
@@ -1085,8 +1086,8 @@ class CommunityStateMachine:
         self._finish("社区页已关闭、画面转回横屏" + self._stuck_note())
         return None
 
-    def _original_landscape_entry(self, screen: np.ndarray) -> tuple[int, int] | None:
-        template = self._original_web_entry
+    def _landscape_entry(self, screen: np.ndarray) -> tuple[int, int] | None:
+        template = self._web_entry_template
         if template is None:
             return None
         match = locate_original_web_community(screen, template)
@@ -1094,21 +1095,14 @@ class CommunityStateMachine:
 
     def _on_landscape(self, screen: np.ndarray) -> Optional[CommunityAction]:
         """横屏决策：进入社区、等待方向切换或确认退出。
-        入口必须确认竖屏画布及 _COMMUNITY_ENTRY_PAGES 中任一已知页；
+        入口必须确认竖屏原图及 _COMMUNITY_ENTRY_PAGES 中任一已知页；
         未确认不代表点击无效，等待或按当前入口预算处理。
         """
-        entry_point = WEB_COMMUNITY_ENTRY
-        original_entry = False
-        if (
-            self._original_web_entry is not None
-            and self.state in (CommunityState.WEB_ENTRY, CommunityState.ENTERING)
-        ):
-            point = self._original_landscape_entry(screen)
-            if point is None:
+        if self.state in (CommunityState.WEB_ENTRY, CommunityState.ENTERING):
+            entry_point = self._landscape_entry(screen)
+            if entry_point is None:
                 self.last_reason = "未确认网页活动列表上的游戏社区入口"
                 return None
-            entry_point = point
-            original_entry = True
         if self.state is CommunityState.WEB_ENTRY:
             self.state = CommunityState.ENTERING
             self.last_reason = "网页活动列表上点「游戏社区」，之后模拟器会切成竖屏"
@@ -1118,13 +1112,13 @@ class CommunityStateMachine:
                 source_page="web_activity_list",
                 target_pages=_COMMUNITY_ENTRY_PAGES,
                 reason=self.last_reason,
-                content_pixels=original_entry,
+                frame_size=frame_geometry.RENDER_SIZE,
             )
         if self.state is CommunityState.ENTERING:
             # ⚠️ 这里能收到横屏帧，只说明「**此刻**还没转过来」，
             # 不说明「那一下没点中」—— 转屏动画本身就要一两秒。所以重试的判据是
             # **有界等待**：竖屏通道自己会等 20 秒，进来这里说明那 20 秒已经耗尽了
-            # （或者方向对了但画布还不对）。此时才允许再点一次。
+            # （或者方向对了但原图尺寸尚未稳定）。此时才允许再点一次。
             #
             # 次数与间隔由主循环给（``_action_retry_seconds("enter_community")``
             # 比 20 秒那段等待更长），4 次还不行就响亮失败 —— 不会无限点。
@@ -1138,7 +1132,7 @@ class CommunityStateMachine:
                 source_page="web_activity_list",
                 target_pages=_COMMUNITY_ENTRY_PAGES,
                 reason=self.last_reason,
-                content_pixels=original_entry,
+                frame_size=frame_geometry.RENDER_SIZE,
             )
         if self.state is CommunityState.RECOVERING:
             # 恢复期间已退回横屏，停止本轮，不重新进入社区。
@@ -1160,7 +1154,7 @@ class CommunityStateMachine:
             self._restore(snapshot)
 
     #: 试算时**不参与回滚**的基础设施字段：整个运行期只读。
-    _PREVIEW_STABLE_FIELDS = frozenset({"templates", "glyphs", "plan", "_original_web_entry"})
+    _PREVIEW_STABLE_FIELDS = frozenset({"templates", "glyphs", "plan", "_web_entry_template"})
 
     def _snapshot(self) -> dict[str, Any]:
         """保存状态机字段供预览还原，仅排除 _PREVIEW_STABLE_FIELDS。"""
@@ -2313,7 +2307,7 @@ class ChannelSwitch:
 def attach_dual_channel(runtime: Runtime, portrait: PortraitChannel) -> ChannelSwitch:
     """把竖屏通道接进 ``Runtime`` —— **保留 Runtime 原本的每一层语义**。
 
-    ## 为什么换掉它的四个「原始通道」，而不是在外面垫一层壳
+    ## 通道边界
 
     ``Runtime.capture / click / swipe / back`` 各自还做三件事：查停止请求
     （P 键 / 界面上的 stop 文件）、写运行日志、取图那条再叠一层全局弹窗判据
@@ -2326,7 +2320,7 @@ def attach_dual_channel(runtime: Runtime, portrait: PortraitChannel) -> ChannelS
     它要写 ``Runtime`` 的四个私有属性，所以：
 
     ① 先 ``hasattr`` 探一遍 —— 属性被改名会在**开跑前**当场报错，不会静默失效；
-    ② 只替换这四个，不新增也不删除任何属性；
+    ② 只切换取图和返回通道；坐标输入由 Runtime 根据已确认原图方向派发；
     ③ 干跑**完全不接**（`capture` 直接走原实现）：干跑不该去碰 adb、也不该让模拟器转屏；
     ④ 每个替换点先把原实现存下来，横屏段原样转发。
 
@@ -2342,17 +2336,11 @@ def attach_dual_channel(runtime: Runtime, portrait: PortraitChannel) -> ChannelS
             "（见 community.attach_dual_channel）。"
         )
     landscape_capture = runtime._capture
-    landscape_click: Callable[[tuple[int, int]], None] = runtime._click
-    landscape_swipe: Callable[[tuple[int, int], tuple[int, int], int], None] = (
-        runtime._swipe
-    )
     landscape_back: Callable[[], None] = runtime._back
     switch = ChannelSwitch(portrait, log=runtime.log)
-    raw = getattr(runtime, "raw_landscape_capture", False) is True
 
-    def capture_portrait() -> np.ndarray | PortraitCapture:
-        pixels = portrait.capture()
-        return PortraitCapture(pixels) if raw else pixels
+    def capture_portrait() -> PortraitCapture:
+        return PortraitCapture(portrait.capture())
 
     def _fallback_to_landscape(reason: str) -> np.ndarray | PortraitCapture:
         """竖屏采集失败时仅在实际横屏方向下回退横屏通道；否则继续竖屏重试。"""
@@ -2376,28 +2364,12 @@ def attach_dual_channel(runtime: Runtime, portrait: PortraitChannel) -> ChannelS
         try:
             return capture_portrait()
         except OrientationError as error:
-            # 方向或画布不匹配时，仅按实际设备方向选择回退路径。
+            # 方向或原图尺寸不匹配时，仅按实际设备方向选择采集路径。
             return _fallback_to_landscape(str(error))
         except RuntimeError as error:
             # 注入的竖屏采集器也可能抛 RuntimeError；
             # 仅捕获竖屏采集分支，回退仍须核对实际方向。
             return _fallback_to_landscape(f"{type(error).__name__}: {error}")
-
-    def click(point: tuple[int, int]) -> None:
-        if runtime.dry_run:
-            return
-        if switch.use_portrait():
-            portrait.click(point)
-            return
-        landscape_click(point)
-
-    def swipe(start: tuple[int, int], end: tuple[int, int], duration_ms: int) -> None:
-        if runtime.dry_run:
-            return
-        if switch.use_portrait():
-            portrait.swipe(start, end, duration_ms)
-            return
-        landscape_swipe(start, end, duration_ms)
 
     def back() -> None:
         if runtime.dry_run:
@@ -2407,13 +2379,8 @@ def attach_dual_channel(runtime: Runtime, portrait: PortraitChannel) -> ChannelS
             return
         landscape_back()
 
-    if raw:
-        # Coordinate dispatch uses the physical orientation and last validated
-        # capture, never a pending switch or an inferred coordinate domain.
-        runtime.bind_portrait_input(PortraitInput(portrait.is_portrait, portrait.click, portrait.swipe))
-    else:
-        runtime._click = click
-        runtime._swipe = swipe
+    # 坐标派发以最近有效原图及实际方向为依据。
+    runtime.bind_portrait_input(PortraitInput(portrait.is_portrait, portrait.click, portrait.swipe))
     runtime._capture = capture
     runtime._back = back
     return switch
@@ -2603,7 +2570,6 @@ class CommunityRunner(ModeRunnerBase):
     def run(self, max_cycles: Optional[int] = None) -> int:
         self._attach_channels()
         self._collapse_status_bar()
-        self._enter_community_immediately()
         stopped = False
         try:
             # 主循环委托给基类：收尾（``_close_out``）与结论门槛都在那边。
@@ -2625,44 +2591,6 @@ class CommunityRunner(ModeRunnerBase):
             # 正常路径用不到它（状态机在横屏那一帧才收工），且它是幂等的。
             if not stopped:
                 self._leave_portrait_if_needed()
-
-    def _enter_community_immediately(self) -> None:
-        """导航后尝试提前点击社区入口以缩短等待。
-
-        不保证落点；后续由状态机确认页面。干跑跳过，异常不阻断正常入口流程。
-        """
-        if self.runtime.dry_run or getattr(self.runtime, "raw_landscape_capture", False) is True:
-            # The original-frame route enters through its current-frame evidence and
-            # Runtime's validated orientation, not the historical direct click.
-            return
-        try:
-            screen = self.runtime.capture()
-        except Exception as error:  # noqa: BLE001 —— 加速失败不挡主流程
-            self.runtime.log(
-                f"模式={self._MODE_LABEL} 入口=抢点前的取图失败（已忽略） "
-                f"原因={type(error).__name__}: {error}"
-            )
-            return
-        if is_portrait_frame(screen):
-            return
-        self.runtime.log(
-            f"模式={self._MODE_LABEL} 入口=导航已验收，提前点一次「游戏社区」（只为省几秒，不改变落点）"
-        )
-        try:
-            # 横屏直连窗口时可省去一次方向探测；不据此推断入口落点。
-            window = self._landscape_window()
-            clicker = getattr(window, "click", None)
-            if callable(clicker):
-                clicker(WEB_COMMUNITY_ENTRY)
-            else:
-                self.runtime.click(WEB_COMMUNITY_ENTRY, "enter_community")
-        except Exception as error:  # noqa: BLE001 —— 同上
-            self.runtime.log(
-                f"模式={self._MODE_LABEL} 入口=抢点失败（已忽略） "
-                f"原因={type(error).__name__}: {error}"
-            )
-            return
-        self.sleep(3.0)
 
     def _collapse_status_bar(self) -> None:
         """尝试关闭通知面板，不用于处理 heads-up 通知。"""
@@ -2700,7 +2628,7 @@ class CommunityRunner(ModeRunnerBase):
         self._switch = attach_dual_channel(self.runtime, portrait)
         self.runtime.log(
             f"模式={self._MODE_LABEL} 竖屏通道=已接入 "
-            f"画布={PORTRAIT_CANVAS[0]}x{PORTRAIT_CANVAS[1]} "
+            f"原图={frame_geometry.PORTRAIT_SIZE[0]}x{frame_geometry.PORTRAIT_SIZE[1]} "
             "分工=横屏走窗口链路，点进社区后按方向切到 adb 链路"
         )
 
@@ -2771,7 +2699,6 @@ class CommunityRunner(ModeRunnerBase):
                 end,
                 FEED_TASK_SCROLL_MS,
                 action.name,
-                **coordinate_kwargs(action),
             )
         else:
             super()._perform_action(action)
@@ -2814,7 +2741,7 @@ class CommunityRunner(ModeRunnerBase):
             )
 
     def _capture_with_rotation_wait(self) -> np.ndarray:
-        """方向切换期间有界重试 OrientationError，不以暂时画布异常判断业务失败。"""
+        """方向切换期间有界重试 OrientationError，不以暂时尺寸异常判断业务失败。"""
         # 正式入口的全局弹窗守卫可能发出点击。兑换对账期间只读取画面。
         capture = (
             self.runtime.capture_unguarded if self._receipt_started is not None
@@ -3144,12 +3071,10 @@ class CommunityRunner(ModeRunnerBase):
         )
 
 
-def build_community_machine(
-    template_root: Path, state: str, *, content_pixels: bool = False,
-) -> CommunityStateMachine:
+def build_community_machine(template_root: Path, state: str) -> CommunityStateMachine:
     """``modes.MODE_SPECS`` 用的工厂：把判页模板与数字字模都加载好（fail-closed）。"""
     templates, glyphs = build_screen_reader(template_root / "community")
-    entry = load_template(str(template_root / "navigation" / "web_community.png")) if content_pixels else None
+    entry = load_template(str(template_root / "navigation" / "web_community.png"))
     return CommunityStateMachine(
-        templates, glyphs, state=CommunityState(state), original_web_entry=entry,
+        templates, glyphs, state=CommunityState(state), web_entry_template=entry,
     )

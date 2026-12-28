@@ -37,7 +37,6 @@ from auto_game_unified.core.battle_supervisor import (
     BattleOutcome,
     BattleSupervisor,
     valid_game_frame,
-    valid_game_frame_content,
 )
 from auto_game_unified.core.matcher import (
     Match,
@@ -46,27 +45,26 @@ from auto_game_unified.core.matcher import (
     load_template,
     locate_with_fallback,
 )
-from auto_game_unified.core.recognition_trace import trace_content_search, trace_reference_window
+from auto_game_unified.core.recognition_trace import trace_content_search
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import (
     ResourceExhausted,
     Runtime,
     StaminaExhausted,
 )
-from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
+from auto_game_unified.core.supervisor import meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
     probe_partial_battle_ui,
     BattleControls,
     battle_scene_visible,
-    battle_scene_visible_content,
     observe_battle_controls,
-    observe_battle_controls_content,
 )
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.world_boss import (
     KNIGHTS_ENTRY_REGION,
     KNIGHTS_ENTRY_THRESHOLD,
     REFERENCE_SIZE as WORLD_BOSS_REFERENCE_SIZE,
+    REGIONS as WORLD_BOSS_REGIONS,
     SHARED_TEXT_ANCHORS,
     build_world_boss_evidence,
 )
@@ -142,7 +140,7 @@ def state_label(state: WorldBossState) -> str:
     return STATE_LABELS.get(state, state.value)
 
 
-# 操作位置取自双端原图，只有归档回放才投影到历史画布。奖励按钮优先使用文字中心。
+# 操作位置取自双端原图。奖励按钮优先使用文字中心。
 CLICK_POINTS = {
     "open-team-select": (1781, 1000),   # 主页「选择队伍」
     "build-team": (1631, 986),         # 选择辅助队伍页「组成战斗队伍」
@@ -155,67 +153,35 @@ CLICK_POINTS = {
 }
 
 _LEVEL_REWARD_OPENED_PAGE = "战斗级别奖励（已开箱）"
-_LEVEL_REWARD_BUTTON_TEXT = (880, 960, 160, 65)
+_LEVEL_REWARD_BUTTON_TEXT = (880, 908, 160, 65)
 
-# 选择队伍按钮绿色条带 ROI：基准画布 (1550,1066) 至 (1894,1099)。
-SELECT_TEAM_BAR = (1550, 1066, 344, 33)
+# 选择队伍按钮原图绿色条带 ROI：(1550,1014) 至 (1894,1047)。
+SELECT_TEAM_BAR = (1550, 1014, 344, 33)
 
 # 绿条判据（第一道）：绿色像素占比达到此值即认为按钮可点。
 SELECT_TEAM_ENABLED_GREEN_RATIO = 0.10
 
 # 绝对绿占比在淡入暗帧会下降：亮度减半时 0.5924→0.0102，低于 0.10。
-# 相对亮度标定：可点 1.900~1.952、不可点 0.568~0.615，门槛 1.2。
+# 相对亮度标定：可点约 1.76~1.80、不可点约 0.52~0.57，以实际原图平均亮度作为分母。
 # 两者为次数 OCR 未知时的颜色兜底，不等于可靠读到 0/2。
-SELECT_TEAM_BAR_RELATIVE_V = 1.2
+SELECT_TEAM_BAR_RELATIVE_V = 1.1090628376234164
 
 # HSV 绿色范围，与 fodder 判「亮色按钮」用的是同一套。
 _GREEN_LOWER = np.array([35, 80, 90])
 _GREEN_UPPER = np.array([90, 255, 255])
 
 
-def _read_world_boss_crop(
-    screen: np.ndarray, rect: tuple[int, int, int, int], reference_size: tuple[int, int],
-    *, scale_endpoints: bool = False,
-) -> np.ndarray:
-    """Read a complete canonical interior ROI via the shared content geometry."""
-    if reference_size == frame_geometry.REFERENCE_SIZE and screen.shape[:2] == reference_size[::-1]:
-        return frame_geometry.crop_at_legacy_region(screen, rect)
-
-    # Noncanonical callers retain the original rounding convention for each ROI.
-    x, y, width, height = rect
-    sx, sy = screen.shape[1] / reference_size[0], screen.shape[0] / reference_size[1]
-    left, top = round(x * sx), round(y * sy)
-    if scale_endpoints:
-        right, bottom = round((x + width) * sx), round((y + height) * sy)
-    else:
-        right, bottom = left + round(width * sx), top + round(height * sy)
-    return screen[top:bottom, left:right]
-
-
-def _content_crop(
-    screen: np.ndarray, region: tuple[int, int, int, int], reference_size: tuple[int, int],
-) -> np.ndarray:
-    if reference_size != frame_geometry.REFERENCE_SIZE:
-        raise ValueError("raw World Boss ROI requires the declared reference geometry")
-    with trace_reference_window(screen, screen, region) as patch:
+def _content_crop(screen: np.ndarray, region: tuple[int, int, int, int]) -> np.ndarray:
+    with trace_content_search(screen, frame_geometry.ContentSearchRegion(region)) as patch:
         return patch
 
 
 def _match_content_window(
     screen: np.ndarray, region: tuple[int, int, int, int],
     read: Callable[[np.ndarray, tuple[int, int, int, int], tuple[int, int]], Match | None],
-    *, source: np.ndarray | None = None,
 ) -> Match | None:
-    """Project a local hit from the actual search origin."""
-    if source is None or source is screen:
-        visible = frame_geometry.clip_legacy_region_to_render(region)
-        if visible is None:
-            raise ValueError("World Boss anchor outside game content")
-        region = visible
-        window = trace_content_search(screen, frame_geometry.ContentSearchRegion(visible))
-    else:
-        window = trace_reference_window(source, screen, region)
-    with window as pixels:
+    """Project a local hit to the original game coordinate space."""
+    with trace_content_search(screen, frame_geometry.ContentSearchRegion(region)) as pixels:
         size = (pixels.shape[1], pixels.shape[0])
         match = read(pixels, (0, 0, *size), size)
     if match is None:
@@ -223,23 +189,16 @@ def _match_content_window(
     return replace(match, center=(match.center[0] + region[0], match.center[1] + region[1]))
 
 
-def _frame_value_mean(screen: np.ndarray, *, content_pixels: bool) -> float:
-    values = cv2.cvtColor(screen, cv2.COLOR_RGB2HSV)[:, :, 2]
-    if not content_pixels:
-        return float(values.mean())
-    # The threshold is calibrated against the complete reference area, including nominal zero margins.
-    width, height = WORLD_BOSS_REFERENCE_SIZE
-    return float(values.sum(dtype=np.uint64)) / (width * height)
+def _frame_value_mean(screen: np.ndarray) -> float:
+    frame_geometry.require_render_frame(screen)
+    return float(cv2.cvtColor(screen, cv2.COLOR_RGB2HSV)[:, :, 2].mean())
 
 
 def select_team_green_ratio(
-    screen: np.ndarray, *, reference_size=WORLD_BOSS_REFERENCE_SIZE, content_pixels: bool = False,
+    screen: np.ndarray,
 ) -> float:
     """量「选择队伍」按钮底板的绿色像素占比（0.0~1.0）。"""
-    patch = (
-        _content_crop(screen, SELECT_TEAM_BAR, reference_size) if content_pixels
-        else _read_world_boss_crop(screen, SELECT_TEAM_BAR, reference_size)
-    )
+    patch = _content_crop(screen, SELECT_TEAM_BAR)
     if patch.size == 0:
         return 0.0
     mask = cv2.inRange(cv2.cvtColor(patch, cv2.COLOR_RGB2HSV), _GREEN_LOWER, _GREEN_UPPER)
@@ -247,7 +206,7 @@ def select_team_green_ratio(
 
 
 def select_team_bar_relative_v(
-    screen: np.ndarray, *, reference_size=WORLD_BOSS_REFERENCE_SIZE, content_pixels: bool = False,
+    screen: np.ndarray,
 ) -> float:
     """量「选择队伍」高亮带**相对整幅画面**的亮度比（对整屏压暗免疫）。
 
@@ -255,25 +214,21 @@ def select_team_bar_relative_v(
     「背景照旧、高亮带塌掉」，比值掉到 0.6 上下。实测数据见
     ``SELECT_TEAM_BAR_RELATIVE_V`` 的注释与 ``runtime_logs/_wb_fade_probe.py``。
     """
-    patch = (
-        _content_crop(screen, SELECT_TEAM_BAR, reference_size) if content_pixels
-        else _read_world_boss_crop(screen, SELECT_TEAM_BAR, reference_size)
-    )
+    patch = _content_crop(screen, SELECT_TEAM_BAR)
     if patch.size == 0:
         return 0.0
-    frame_v = _frame_value_mean(screen, content_pixels=content_pixels)
+    frame_v = _frame_value_mean(screen)
     if frame_v <= 0.0:
         return 0.0
     band_v = float(cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)[:, :, 2].mean())
     return band_v / frame_v
 
 
-# 「每周贡献度」宝箱 #1（`27,500,000` 那一档）在画布上的位置与搜索区。
-# 包围盒由用户 1920×1080 实拍截图按 (0,+52) 还原成画布后实测。
-WEEKLY_CHEST_BOX = (1594, 308, 126, 128)
+# 「每周贡献度」宝箱 #1（`27,500,000` 那一档）在游戏原图的位置与搜索区。
+WEEKLY_CHEST_BOX = (1594, 256, 126, 128)
 # 搜索区套住宝箱 #1，且右边界收在 1785 —— **不盖到进度条右侧的宝箱 #2**（x≈1755 起）。
 # 搜索窗口的宽度就是锚点的一部分：放宽会把「是不是宝箱 #1 可领」变成赌注。
-WEEKLY_CHEST_REGION = (1535, 250, 250, 250)
+WEEKLY_CHEST_REGION = (1535, 198, 250, 250)
 
 # 可领 / 未点亮的阈值。全库 193 张夹具实测（`runtime_logs/_wb_chest_build_assets.py`）：
 # 可领 1.0000、未点亮的主页两版都是 0.6559、其它路线最高 0.4878。
@@ -281,9 +236,9 @@ WEEKLY_CHEST_REGION = (1535, 250, 250, 250)
 WEEKLY_CHEST_THRESHOLD = 0.80
 
 # 宝箱形状与亮度须同时满足：已领宝箱形状分实测 0.8069，高于 0.80。
-# 227 帧标定：可领亮度比 2.013、已领 1.081；其他页最高 1.760，
+# 可领真实帧亮度比约 1.86、已领约 1.00；其他页仍须通过独立形状判据，
 # 但形状分只有 0.10~0.31，故不可只凭亮度判断。
-WEEKLY_CHEST_BRIGHTNESS_RATIO = 1.5
+WEEKLY_CHEST_BRIGHTNESS_RATIO = 1.3863285470292706
 
 # 宝箱是「同页动作」：点完不换页，只能靠它自己不再发光来判断生效。
 # 有界收场 —— **真的点了**这么多次还在发光就不再点它（计数在 ``WorldBossRunner``
@@ -295,22 +250,19 @@ WEEKLY_CHEST_BRIGHTNESS_RATIO = 1.5
 # 磨不动通常意味着判据本身出了偏差，此时两个槽位一起撒手是更保守的选择。
 WEEKLY_CHEST_MAX_CLICKS = 3
 
-# 第二宝箱对应 4400 万贡献度，中心 (1824,527)，局部峰值窗口 126×128。
+# 第二宝箱对应 4400 万贡献度，中心 (1824,475)，局部峰值窗口 126×128。
 # 第一宝箱模板在第二位置仅 0.5161；使用独立模板及 ROI。
 # 234 帧标定：正例 1.0000、负例最高 0.4928、第一宝箱 0.4873、
 # 未开启状态 0.2593；门槛 0.80。
-WEEKLY_CHEST2_BOX = (1761, 463, 126, 128)
-# 搜索区只套住 #2：x 上界 1920 就是模拟器渲染区的右边界，不再往外扩到画布黑边
-# （黑边是固定内容，扩进去只会让搜索窗口失去「只框这一个槽位」的意义）。
-WEEKLY_CHEST2_REGION = (1700, 440, 220, 320)
+WEEKLY_CHEST2_BOX = (1761, 411, 126, 128)
+# 搜索区只套住 #2：x 上界 1920 是游戏画面右边缘。
+WEEKLY_CHEST2_REGION = (1700, 388, 220, 320)
 
 
 def weekly_chest_brightness_ratio(
     screen: np.ndarray,
-    reference_size=WORLD_BOSS_REFERENCE_SIZE,
     *,
     box: tuple[int, int, int, int] = WEEKLY_CHEST_BOX,
-    content_pixels: bool = False,
 ) -> float:
     """宝箱区亮度 ÷ 整幅画面亮度。发光时 ≈2.0，不发光时 ≤1.1。
 
@@ -320,13 +272,10 @@ def weekly_chest_brightness_ratio(
     ``box`` 默认宝箱 #1；宝箱 #2 传 ``WEEKLY_CHEST2_BOX``（两档位置不同，
     这块区域必须跟着槽位走，否则量的是隔壁箱子）。
     """
-    patch = (
-        _content_crop(screen, box, reference_size) if content_pixels
-        else _read_world_boss_crop(screen, box, reference_size)
-    )
+    patch = _content_crop(screen, box)
     if patch.size == 0:
         return 0.0
-    frame_v = _frame_value_mean(screen, content_pixels=content_pixels)
+    frame_v = _frame_value_mean(screen)
     if frame_v <= 0.0:
         return 0.0
     box_v = float(cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)[:, :, 2].mean())
@@ -339,8 +288,6 @@ def find_weekly_chest(
     *,
     region: tuple[int, int, int, int] = WEEKLY_CHEST_REGION,
     box: tuple[int, int, int, int] = WEEKLY_CHEST_BOX,
-    reference_size=WORLD_BOSS_REFERENCE_SIZE,
-    content_pixels: bool = False,
 ) -> Optional[Match]:
     """在主页「每周贡献度」面板里找**发光（可领）**的宝箱。命中返回 Match。
 
@@ -352,26 +299,18 @@ def find_weekly_chest(
     两档的外观与位置都不同，**不能混用**（理由见 ``WEEKLY_CHEST2_BOX``）。
     """
     if (
-        weekly_chest_brightness_ratio(screen, reference_size, box=box, content_pixels=content_pixels)
+        weekly_chest_brightness_ratio(screen, box=box)
         < WEEKLY_CHEST_BRIGHTNESS_RATIO
     ):
         return None
-    if content_pixels:
-        return _match_content_window(
-            screen, region,
-            lambda pixels, area, size: find_template(pixels, template, WEEKLY_CHEST_THRESHOLD, area, size),
-        )
-    return find_template(
-        screen,
-        template,
-        WEEKLY_CHEST_THRESHOLD,
-        region=region,
-        reference_size=reference_size,
+    return _match_content_window(
+        screen, region,
+        lambda pixels, area, size: find_template(pixels, template, WEEKLY_CHEST_THRESHOLD, area, size),
     )
 
 
 # 次数字符实测高 24~28、宽 10~16；按钮正文位于 x>=1700，排除在 ROI 外。
-SELECT_TEAM_COUNT_REGION = (1555, 1038, 1680, 1082)
+SELECT_TEAM_COUNT_REGION = (1555, 986, 1680, 1030)
 
 # 六张标定帧（0/2 三张、1/2、2/2、暗帧各一）：正确分 0.95~1.00，
 # 错配最高 0.30（示例 0.287、0.047）；读取门槛 0.80。
@@ -382,7 +321,7 @@ SELECT_TEAM_COUNT_DIGITS = (0, 1, 2)
 
 
 def select_team_count_glyph(
-    screen: np.ndarray, *, reference_size=WORLD_BOSS_REFERENCE_SIZE, content_pixels: bool = False,
+    screen: np.ndarray,
 ) -> Optional[np.ndarray]:
     """切出「x/2」里**最左边那个数字**并归一化到统一画布；切不出返回 None。
 
@@ -392,10 +331,7 @@ def select_team_count_glyph(
     """
     x0, y0, x1, y1 = SELECT_TEAM_COUNT_REGION
     region = (x0, y0, x1 - x0, y1 - y0)
-    patch = (
-        _content_crop(screen, region, reference_size) if content_pixels
-        else _read_world_boss_crop(screen, region, reference_size, scale_endpoints=True)
-    )
+    patch = _content_crop(screen, region)
     if patch.size == 0:
         return None
     gray = cv2.cvtColor(patch, cv2.COLOR_RGB2GRAY)
@@ -414,12 +350,10 @@ def select_team_count_glyph(
 def read_select_team_attempts(
     screen: np.ndarray,
     digits: dict[int, np.ndarray],
-    *,
-    reference_size=WORLD_BOSS_REFERENCE_SIZE,
-    content_pixels: bool = False,
+
 ) -> Optional[int]:
     """优先读取 x/2 的次数，证据不足返回 None，不猜测数字。"""
-    glyph = select_team_count_glyph(screen, reference_size=reference_size, content_pixels=content_pixels)
+    glyph = select_team_count_glyph(screen)
     if glyph is None:
         return None
     best_digit, best_score = None, -1.0
@@ -452,17 +386,17 @@ def load_select_team_digits(template_dir) -> dict[int, np.ndarray]:
     return glyphs
 
 
-def select_team_enabled(screen: np.ndarray, *, content_pixels: bool = False) -> bool:
+def select_team_enabled(screen: np.ndarray) -> bool:
     """次数 OCR 未知时，按绿占比或相对亮度判断按钮可用性。
     两项为或关系；暗帧可能压低绝对绿占比，不能改为同时满足。
     """
-    if select_team_green_ratio(screen, content_pixels=content_pixels) >= SELECT_TEAM_ENABLED_GREEN_RATIO:
+    if select_team_green_ratio(screen) >= SELECT_TEAM_ENABLED_GREEN_RATIO:
         return True
-    return select_team_bar_relative_v(screen, content_pixels=content_pixels) >= SELECT_TEAM_BAR_RELATIVE_V
+    return select_team_bar_relative_v(screen) >= SELECT_TEAM_BAR_RELATIVE_V
 
 
-# 配置队伍页的「三队槽位区」（基准画布坐标）：1/2/3 队的底座与战斗力数字。
-TEAM_SLOTS_ROI = (30, 660, 1450, 900)
+# 配置队伍页的「三队槽位区」（原图坐标）：1/2/3 队的底座与战斗力数字。
+TEAM_SLOTS_ROI = (30, 608, 1450, 848)
 
 # 队伍槽位区域细节量标定：空队伍 347~451、已配置样本 1181，门槛 700。
 # 按钮颜色与配置状态无稳定对应；同为空队伍的样本可出现橙像素 784、
@@ -471,15 +405,12 @@ TEAM_CONFIGURED_DETAIL = 700.0
 
 
 def team_detail(
-    screen: np.ndarray, *, reference_size=WORLD_BOSS_REFERENCE_SIZE,
-    content_pixels: bool = False,
+    screen: np.ndarray,
 ) -> float:
     """量队伍槽位区的画面细节量（拉普拉斯方差；越大越像「有头像」）。"""
     x0, y0, x1, y1 = TEAM_SLOTS_ROI
     region = (x0, y0, x1 - x0, y1 - y0)
-    if content_pixels:
-        return _team_detail(_content_crop(screen, region, reference_size))
-    return _team_detail(_read_world_boss_crop(screen, region, reference_size, scale_endpoints=True))
+    return _team_detail(_content_crop(screen, region))
 
 
 def _team_detail(patch: np.ndarray) -> float:
@@ -489,21 +420,21 @@ def _team_detail(patch: np.ndarray) -> float:
     return float(cv2.Laplacian(gray, cv2.CV_64F).var())
 
 
-def team_configured(screen: np.ndarray, *, content_pixels: bool = False) -> bool:
+def team_configured(screen: np.ndarray) -> bool:
     """三队是否**真的**已经配好（槽位里有英雄，而不是空描边）。
 
     这是配置队伍页的**验收依据**：点了「自动配置」之后，只有当它变 True
     才允许推进到「战斗开始」—— 也就是「按一次、验收一次」。
     """
-    return team_detail(screen, content_pixels=content_pixels) >= TEAM_CONFIGURED_DETAIL
+    return team_detail(screen) >= TEAM_CONFIGURED_DETAIL
 
 
-# 战斗画面右上角「跳过 」的搜索区（画布坐标）。
+# 战斗画面右上角「跳过 」的搜索区（原图坐标）。
 # ⚠️ 这个**窗口宽度就是锚点的一部分**，别放大成整条右上角：
 # 「跳过」这个图形与剧情播放页的跳过是同一个，但两页里它出现的位置不同
 # （世界首领战 x≈1581~1682，剧情播放页 x≈1769~1886）。窗口收到 x<1760 之后，
 # 剧情页从 0.8585 掉到 0.2803，而真实战斗帧仍是 0.9086 —— 间距 0.63。
-BATTLE_SKIP_REGION = (1500, 55, 260, 110)
+BATTLE_SKIP_REGION = (1500, 3, 260, 110)
 
 # 「跳过」阈值。全库 192 张夹具实测（`runtime_logs/_wb_battle_anchor_probe.py`）：
 # 真实战斗帧 0.9086、boss 技能演出帧 0.2529（UI 整块隐藏，预期不命中）、
@@ -515,17 +446,13 @@ BATTLE_SKIP_THRESHOLD = 0.80
 def find_world_boss_skip(
     screen: np.ndarray,
     template: np.ndarray,
-    *,
-    reference_size=WORLD_BOSS_REFERENCE_SIZE,
-    content_pixels: bool = False,
+
 ) -> Optional[Match]:
     """共享「跳过」视觉与文字证据（两端同一份模板与阈值）。"""
-    if content_pixels:
-        return _match_content_window(
-            screen, BATTLE_SKIP_REGION,
-            lambda pixels, region, size: _find_skip(pixels, template, region, size),
-        )
-    return _find_skip(screen, template, BATTLE_SKIP_REGION, reference_size)
+    return _match_content_window(
+        screen, BATTLE_SKIP_REGION,
+        lambda pixels, region, size: _find_skip(pixels, template, region, size),
+    )
 
 
 def _find_skip(screen, template, region, reference_size) -> Match | None:
@@ -546,9 +473,7 @@ def _find_skip(screen, template, region, reference_size) -> Match | None:
 def world_boss_battle_visible(
     screen: np.ndarray,
     template: np.ndarray,
-    *,
-    reference_size=WORLD_BOSS_REFERENCE_SIZE,
-    content_pixels: bool = False,
+
 ) -> bool:
     """这一帧是不是「世界首领战的战斗画面」。
 
@@ -560,11 +485,10 @@ def world_boss_battle_visible(
       （`battle_scene_visible` 在这种帧上恒为 False，见模块 docstring）。
     技能演出帧两条都不命中是**预期行为**：那种帧 UI 整块隐藏，靠下一帧复位看门狗。
     """
-    scene_visible = battle_scene_visible_content if content_pixels else battle_scene_visible
-    if scene_visible(screen):
+    if battle_scene_visible(screen):
         return True
     return find_world_boss_skip(
-        screen, template, reference_size=reference_size, content_pixels=content_pixels
+        screen, template
     ) is not None
 
 @dataclass(frozen=True)
@@ -651,25 +575,13 @@ class WorldBossStateMachine:
 
     _REFERENCE_SIZE = WORLD_BOSS_REFERENCE_SIZE
     _THRESHOLD = 0.80
-    _REGIONS = {
-        "knights_title": (0, 30, 500, 180),
-        "worldboss_title": (0, 30, 500, 180),
-        "select_team_button": (1450, 990, 532, 130),
-        "manage_support_team": (1450, 990, 532, 130),
-        "team_select_title": (0, 140, 520, 140),
-        "team_config_auto": (100, 1000, 300, 110),
-        "level_reward_title": (600, 120, 800, 160),
-        "result_title": (1400, 50, 400, 110),
-        "support_reward_popup": (700, 262, 520, 80),
-        **STAMINA_REGIONS,
-    }
+    _REGIONS = {**WORLD_BOSS_REGIONS, **STAMINA_REGIONS}
 
     def __init__(
         self,
         templates: WorldBossTemplates | Path,
         *,
         initial_state: WorldBossState = WorldBossState.HOME,
-        content_pixels: bool = False,
     ) -> None:
         self.templates = (
             build_world_boss_templates(templates)
@@ -677,7 +589,6 @@ class WorldBossStateMachine:
             else templates
         )
         self.state = initial_state
-        self.content_pixels = content_pixels
         if self.templates.evidence is not None:
             self._REGIONS = {
                 key: atom.region for key, atom in self.templates.evidence.atoms.items()
@@ -743,12 +654,12 @@ class WorldBossStateMachine:
         （体力弹窗的两个步骤的坐标是运行期算出来的，不在表里）。
         """
         self._confirm_page(source_page)
+        point = CLICK_POINTS[name] if point is None else point
+        if not frame_geometry.is_content_point(point):
+            raise ValueError("世界首领战动作点落在游戏内容之外")
         return WorldBossAction(
             name=name,
-            point=point if point is not None else frame_geometry.point_for_capture(
-                CLICK_POINTS[name], content_pixels=self.content_pixels,
-            ),
-            content_pixels=self.content_pixels,
+            point=point,
             source_page=source_page,
             target_pages=target_pages,
             reason=reason,
@@ -759,33 +670,20 @@ class WorldBossStateMachine:
     _TEAM_ANCHORS = ("team_select_title", "team_config_auto", "stamina_popup")
 
     def _locate(self, screen: np.ndarray, name: str) -> Optional[Match]:
+        frame_geometry.require_render_frame(screen)
         if getattr(self.templates, name, None) is None:
             return None
-        if self.content_pixels:
-            match = self._locate_content_anchor(screen, name)
-            if match is None and name == "level_reward_title":
-                return self._read_white_text(screen, (720, 175, 565, 160), "战斗级别奖励")
-            return match
-        if name in self._TEAM_ANCHORS and self._REFERENCE_SIZE == frame_geometry.REFERENCE_SIZE:
-            render = frame_geometry.canonical_render_view(screen)
-            if render is not None:
-                return self._locate_content_anchor(render, name, source=screen)
-        return self._locate_in_window(screen, name, self._REGIONS[name], self._REFERENCE_SIZE)
-
-    def _locate_content_anchor(
-        self, render: np.ndarray, name: str, *, source: np.ndarray | None = None,
-    ) -> Match | None:
-        return _match_content_window(
-            render, self._REGIONS[name],
-            lambda pixels, box, size: self._locate_in_window(
-                pixels, name, box, size, include_level_reward_text=False,
-            ),
-            source=source,
+        match = _match_content_window(
+            screen, self._REGIONS[name],
+            lambda pixels, box, size: self._locate_in_window(pixels, name, box, size),
         )
+        if match is None and name == "level_reward_title":
+            return self._read_white_text(screen, (720, 123, 565, 160), "战斗级别奖励")
+        return match
 
     def _locate_in_window(
         self, screen: np.ndarray, name: str, region: tuple[int, int, int, int],
-        reference_size: tuple[int, int], *, include_level_reward_text: bool = True,
+        reference_size: tuple[int, int],
     ) -> Optional[Match]:
         template = getattr(self.templates, name, None)
         if template is None:
@@ -806,10 +704,6 @@ class WorldBossStateMachine:
                 screen, template, region,
                 SHARED_TEXT_ANCHORS[name], reference_size,
             )
-        if match is None and name == "level_reward_title" and include_level_reward_text:
-            return find_foreground_white_text(
-                screen, (720, 175, 565, 160), "战斗级别奖励", self._REFERENCE_SIZE,
-            )
         if match is None and name == "result_title":
             # 半透明结算面板的底色随战斗画面变化。原匹配失败时在本页区域以
             # 前景白字确认；页面组合仍排除战斗级别奖励面板。
@@ -822,16 +716,13 @@ class WorldBossStateMachine:
     def _read_white_text(
         self, screen: np.ndarray, region: tuple[int, int, int, int], literal: str,
     ) -> Match | None:
-        if not self.content_pixels:
-            return find_foreground_white_text(screen, region, literal, self._REFERENCE_SIZE)
         return _match_content_window(
             screen, region,
             lambda pixels, box, size: find_foreground_white_text(pixels, box, literal, size),
         )
 
     def _reward_button_visible(self, screen: np.ndarray, center: tuple[int, int]) -> bool:
-        size = frame_geometry.RENDER_SIZE if self.content_pixels else self._REFERENCE_SIZE
-        return button_highlight_visible(screen, center, size)
+        return button_highlight_visible(screen, center, frame_geometry.RENDER_SIZE)
 
     def _level_reward_action(self, screen: np.ndarray) -> WorldBossAction | None:
         opened = self._read_white_text(screen, _LEVEL_REWARD_BUTTON_TEXT, "确认")
@@ -869,15 +760,14 @@ class WorldBossStateMachine:
     def battle_visible(self, screen: np.ndarray) -> bool:
         """这一帧是不是世界首领战的战斗画面（含右上角「跳过」锚点）。"""
         return world_boss_battle_visible(
-            screen, self.templates.battle_skip, content_pixels=self.content_pixels,
+            screen, self.templates.battle_skip,
         )
 
     def observe_page(self, screen: np.ndarray) -> Optional[WorldBossState]:
         """优先识别战斗，再按 _PAGE_STATES 的页面证据顺序识别弹窗及业务页。
         世界首领战战斗证据含通用 HUD 或专用跳过按钮；无法识别返回 None。
         """
-        if self.content_pixels:
-            frame_geometry.require_render_frame(screen)
+        frame_geometry.require_render_frame(screen)
         if self.battle_visible(screen):
             return WorldBossState.BATTLE
 
@@ -902,16 +792,11 @@ class WorldBossStateMachine:
         只有接力用得上（停在这一页就跳过「回大厅 → 进骑士团」那两级）。
         """
         if self.templates.knights_entry is not None:
-            if self.content_pixels:
-                return _match_content_window(
-                    screen, KNIGHTS_ENTRY_REGION,
-                    lambda pixels, area, size: find_template(
-                        pixels, self.templates.knights_entry, KNIGHTS_ENTRY_THRESHOLD, area, size,
-                    ),
-                ) is not None
-            return find_template(
-                screen, self.templates.knights_entry, KNIGHTS_ENTRY_THRESHOLD,
-                KNIGHTS_ENTRY_REGION, self._REFERENCE_SIZE,
+            return _match_content_window(
+                screen, KNIGHTS_ENTRY_REGION,
+                lambda pixels, area, size: find_template(
+                    pixels, self.templates.knights_entry, KNIGHTS_ENTRY_THRESHOLD, area, size,
+                ),
             ) is not None
         profile = getattr(self.templates, "evidence", None)
         if profile is None:
@@ -969,11 +854,7 @@ class WorldBossStateMachine:
         screen: np.ndarray,
         previous_screen: np.ndarray | None,
     ) -> BattleObservation:
-        observe_controls = observe_battle_controls_content if self.content_pixels else observe_battle_controls
-        scene_visible = battle_scene_visible_content if self.content_pixels else battle_scene_visible
-        frame_valid = valid_game_frame_content if self.content_pixels else valid_game_frame
-        scene_changed = meaningful_change_content if self.content_pixels else meaningful_change
-        controls = observe_controls(screen)
+        controls = observe_battle_controls(screen)
         auto_state = {
             BattleControls.AUTO_CONTROLS: AutoBattleState.AUTO,
             BattleControls.MANUAL_CONTROLS: AutoBattleState.MANUAL,
@@ -989,20 +870,19 @@ class WorldBossStateMachine:
         # 交给监督去点（``allowed_action``），而不是在观察函数里直接点 ——
         # 监督有「点 4 次没进展就算失败」的有界重试账本，观察函数没有。
         skip = find_world_boss_skip(
-            screen, self.templates.battle_skip, content_pixels=self.content_pixels,
+            screen, self.templates.battle_skip,
         )
         return BattleObservation(
             pre_battle_visible=self._locate(screen, "team_select_title") is not None,
-            battle_visible=scene_visible(screen) or skip is not None,
+            battle_visible=battle_scene_visible(screen) or skip is not None,
             result_visible=result_visible,
-            frame_valid=frame_valid(screen),
+            frame_valid=valid_game_frame(screen),
             auto_state=auto_state,
             auto_evidence=f"布局={controls.value} 自动关图标=未使用(世界首领战默认自动)",
             auto_point=None,
-            content_pixels=self.content_pixels,
             business_progress=(
                 auto_state is AutoBattleState.AUTO
-                and scene_changed(previous_screen, screen)
+                and meaningful_change_content(previous_screen, screen)
             ),
             allowed_action=None if skip is None else ("skip-battle", skip.center),
             pre_battle_business_visible=self._locate(screen, "stamina_popup") is not None,
@@ -1017,7 +897,7 @@ class WorldBossStateMachine:
         两个槽位用各自的模板与搜索区（外观不同、位置不同，理由见 ``WEEKLY_CHEST2_BOX``）。
         """
         chest = find_weekly_chest(
-            screen, self.templates.weekly_chest, content_pixels=self.content_pixels,
+            screen, self.templates.weekly_chest,
         )
         if chest is not None:
             return chest, "#1"
@@ -1026,7 +906,6 @@ class WorldBossStateMachine:
             self.templates.weekly_chest2,
             region=WEEKLY_CHEST2_REGION,
             box=WEEKLY_CHEST2_BOX,
-            content_pixels=self.content_pixels,
         )
         if chest is not None:
             return chest, "#2"
@@ -1039,22 +918,17 @@ class WorldBossStateMachine:
             ("#1", self.templates.weekly_chest, WEEKLY_CHEST_REGION, WEEKLY_CHEST_BOX),
             ("#2", self.templates.weekly_chest2, WEEKLY_CHEST2_REGION, WEEKLY_CHEST2_BOX),
         ):
-            if self.content_pixels:
-                best = _match_content_window(
-                    screen, region, lambda pixels, area, size, tmpl=template: find_best_template(pixels, tmpl, area, size),
-                )
-            else:
-                best = find_best_template(
-                    screen, template, region=region, reference_size=self._REFERENCE_SIZE
-                )
+            best = _match_content_window(
+                screen, region, lambda pixels, area, size, tmpl=template: find_best_template(pixels, tmpl, area, size),
+            )
             shape = best.score if best is not None else 0.0
             lit = weekly_chest_brightness_ratio(
-                screen, self._REFERENCE_SIZE, box=box, content_pixels=self.content_pixels
+                screen, box=box
             )
             parts.append(f"{slot} 形状{shape:.2f}/亮度比{lit:.2f}")
         return (
             "宝箱扫描=" + "，".join(parts)
-            + f"（可领门槛：形状≥{WEEKLY_CHEST_THRESHOLD} 且 亮度比≥{WEEKLY_CHEST_BRIGHTNESS_RATIO}）"
+            + f"（可领门槛：形状≥{WEEKLY_CHEST_THRESHOLD} 且 亮度比≥{WEEKLY_CHEST_BRIGHTNESS_RATIO:.4f}）"
             "⇒ 这一屏未识别到可领宝箱"
         )
 
@@ -1101,7 +975,7 @@ class WorldBossStateMachine:
         if page is WorldBossState.TEAM_CONFIG:
             # 先验收队伍槽位细节量，再授权开战；配置不通过时仍在本页配置。
             self.state = WorldBossState.TEAM_CONFIG
-            if not team_configured(screen, content_pixels=self.content_pixels):
+            if not team_configured(screen):
                 return self._action(
                     "auto-configure",
                     source_page=state_label(WorldBossState.TEAM_CONFIG),
@@ -1158,7 +1032,7 @@ class WorldBossStateMachine:
                 )
             # 优先读次数；仅 OCR 未知时使用颜色判据。
             attempts = read_select_team_attempts(
-                screen, self.templates.digits, content_pixels=self.content_pixels,
+                screen, self.templates.digits,
             )
             if attempts is not None:
                 if attempts <= 0:
@@ -1167,7 +1041,7 @@ class WorldBossStateMachine:
                         f"主页按钮读到 {attempts}/2（今天次数已用完）"
                         + (f"；{note}" if note else "")
                     )
-            elif not select_team_enabled(screen, content_pixels=self.content_pixels):
+            elif not select_team_enabled(screen):
                 self.stop_basis = "未确认「选择队伍」按钮可用，剩余次数未确认"
                 raise AttemptsUnconfirmed(
                     self.stop_basis

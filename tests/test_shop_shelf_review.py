@@ -3,7 +3,6 @@
 import numpy as np
 import pytest
 
-from auto_game_unified.core.frame_geometry import render_view
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.shop_refresh import build_shop_refresh_observer
 from auto_game_unified.games.epic7.shop_refresh import ShopPhase, ShopRefreshRunner, ShopRefreshStateMachine
@@ -17,7 +16,7 @@ from auto_game_unified.tests.test_shop_refresh_runner import _Clock, _fixture
 
 
 def _raw(name):
-    return render_view(_fixture(name)).copy()
+    return _fixture(name).copy()
 
 
 @pytest.fixture
@@ -68,7 +67,7 @@ def test_midway_is_not_full_six_slot_coverage(backend, divider, shift):
     partial[1080-shift:1080,650:1868] = bottom[1080-326:1080-326+shift,650:1868]
     if shift == 108:
         from auto_game_unified.games.epic7.evidence.shop_refresh import shelf_layout
-        assert shelf_layout(partial, content_pixels=True) == "bottom"
+        assert shelf_layout(partial) == "bottom"
     runner, swipes, clicks = _pilot(backend, [top, partial, partial])
     assert review_native_shelf_descent(runner, divider=divider, expected_slots=6) is ShelfScrollReview.ENDPOINT_UNCONFIRMED
     assert len(swipes)==1 and not clicks
@@ -109,13 +108,13 @@ def test_sold_out_row_is_not_dropped_from_geometry(divider):
     assert len(geometry.rails) == 4 and geometry.paired_rows == 3
 
 
-def test_distinct_pc_shelf_has_bounds_but_legacy_stroke_is_inconclusive(divider):
+def test_distinct_pc_shelf_has_bounds_but_narrow_stroke_is_inconclusive(divider):
     import cv2
     root = ROOT / "tests" / "fixtures" / "epic7_shop_refresh_pc"
     for name in ("secret_shop_page_pc_20261104_072013", "secret_shop_page_pc_20261104_072146",
                  "secret_shop_page_pc_20261104_072304"):
         im = cv2.cvtColor(cv2.imread(str(root / (name+".png"))), cv2.COLOR_BGR2RGB)
-        raw = render_view(im).copy()
+        raw = im.copy()
         geometry = read_geometry(raw, divider)
         assert geometry is not None
         # The recorded long stock text intersects x1300. Inconclusive does
@@ -213,7 +212,6 @@ def test_review_refuses_nonisolated_runtime_before_any_capture(backend, fault, d
     if fault == "external_runtime":
         runner.runtime = Runtime(
             external, external, swipe=external, back=external,
-            raw_landscape_capture=True, landscape_input_is_content=True,
         )
     elif fault == "capture_guard":
         runner.runtime.set_capture_guard(external)

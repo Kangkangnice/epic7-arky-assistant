@@ -10,14 +10,14 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 from auto_game_unified.core.recognition_trace import recognition_active, recognition_scope, record_observation
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from functools import wraps
 from typing import Callable, Iterator, ParamSpec, TypeVar
 import math
 
 import numpy as np
 
-from . import frame_geometry, matcher
+from . import matcher
 from .visual_evidence import AtomEvidence, EvidenceTruth, VisualKind
 
 Region = tuple[int, int, int, int]
@@ -61,11 +61,11 @@ class Anchor:
             raise ValueError("Invalid anchor threshold")
         x, y, w, h = self.region
         width, height = self.reference_size
-        # Existing evidence profiles sometimes end beyond the canvas (e.g. arena
-        # list_ready y=900,h=250). The authoritative matcher clips the right/bottom
-        # edge, so preserve that ROI rather than changing its business meaning.
+        # Local image algorithms may declare right/bottom overhangs; the
+        # authoritative matcher clips the local edge. Full game ROIs use
+        # physical coordinates in the current original frame.
         if min(x, y) < 0 or min(w, h, width, height) <= 0 or x >= width or y >= height:
-            raise ValueError("Anchor region outside reference canvas")
+            raise ValueError("Anchor region outside declared image dimensions")
         if self.mode not in matcher.MATCH_MODES:
             raise ValueError("Invalid matching representation")
 
@@ -243,7 +243,7 @@ def calibrate(screen: np.ndarray, anchors: tuple[Anchor, ...]) -> ViewportProfil
     Anchor identity and foreground are supplied by the caller's preflight
     contract. This estimator cannot establish that semantic identity itself.
     Require a scale independently supported by every anchor; a different
-    local score peak alone is not evidence of a different canvas size.
+    local score peak alone is not evidence of a different image extent.
     """
     if len(anchors) < 2 or screen.ndim != 3 or screen.shape[2] != 3 or screen.size == 0:
         return None
@@ -609,50 +609,18 @@ def current_session() -> VisionSession:
 def _profile_measurement(
     screen: np.ndarray, atom: AtomEvidence, template: np.ndarray,
 ) -> NativeAtomReading:
-    frame, region, reference_size = screen, atom.region, atom.reference_size
-    legacy_offset = (0, 0)
-    if atom.prefer_content_view and reference_size == frame_geometry.REFERENCE_SIZE:
-        converted = frame_geometry.clip_legacy_region_to_render(region)
-        if converted is not None and converted[2:] == region[2:]:
-            try:
-                frame = frame_geometry.render_view(screen)
-            except ValueError:
-                pass
-            else:
-                legacy_offset = (0, region[1] - converted[1])
-                region, reference_size = converted, frame_geometry.RENDER_SIZE
-        elif converted is not None:
-            # Keep the full search rectangle even when it crosses padding.
-            patch = frame_geometry.compatible_render_roi(screen, region)
-            if patch is not None:
-                x, y, width, height = region
-                frame, region, reference_size = patch.pixels, (0, 0, width, height), (width, height)
-                legacy_offset = (x, y)
     arena_options = (
         {"arena_state_text": True}
         if matcher.overseas_arena_state_text(atom.key) and not atom.alt_template_paths else {}
     )
-    reading = current_session().read_native_atom(
-        frame, Anchor(template, region, atom.threshold, reference_size, atom.match_mode),
+    return current_session().read_native_atom(
+        screen, Anchor(template, atom.region, atom.threshold, atom.reference_size, atom.match_mode),
         cardinality=atom.cardinality,
         # Smooth matching must not collapse distinct variants onto one template.
         text_fallback=atom.text_fallback and not atom.alt_template_paths,
         **arena_options,
     )
-    if legacy_offset == (0, 0):
-        return reading
 
-    def legacy_match(match: matcher.Match | None) -> matcher.Match | None:
-        if match is None:
-            return None
-        x, y = match.center
-        dx, dy = legacy_offset
-        return replace(match, center=(x + dx, y + dy))
-
-    attempt = reading.attempt
-    return replace(reading, candidate=legacy_match(reading.candidate), attempt=replace(
-        attempt, match=legacy_match(attempt.match), alternative=legacy_match(attempt.alternative),
-    ))
 
 
 def read_profile_atom(

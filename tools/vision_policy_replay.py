@@ -18,7 +18,7 @@ from time import perf_counter
 import numpy as np
 import pytest
 
-from auto_game_unified.core import frame_geometry, matcher, recognition_trace
+from auto_game_unified.core import matcher, recognition_trace
 from auto_game_unified.core.vision_policy import geometry_candidate
 from auto_game_unified.core.vision_session import Anchor, current_tracker
 from auto_game_unified.tools.vision_shadow_replay import _fingerprint
@@ -67,24 +67,23 @@ class Trial:
             matches.append({"origin": origin, "region": [x, y, width, height]})
         return matches
 
-    def projected_fixture_regions(self, screen):
-        """Resolve a checked trace window to bytes of its complete archived source."""
+    def traced_fixture_regions(self, screen):
+        """Attribute a trace crop only to byte-identical original source images."""
         if self.active_window is None or self.active_window[0] is not screen:
             return []
         _, source, (x, y), size = self.active_window
-        identities = self.fixture_origins.get(_fingerprint(source), ())
-        if not identities and source.shape[:2] == frame_geometry.RENDER_SIZE[::-1]:
-            # Replay acquisition may copy original pixels. Prove provenance by
-            # exact image equality, not filenames, dimensions or similar patches.
-            identities = {
-                origin for origin, frame in self.fixture_frames.items()
-                if frame.shape[:2] == frame_geometry.REFERENCE_SIZE[::-1]
-                and np.array_equal(frame_geometry.render_view(frame), source)
-            }
         height, width = screen.shape[:2]
+        if (
+            size != (source.shape[1], source.shape[0])
+            or min(x, y) < 0 or x + width > size[0] or y + height > size[1]
+            or not np.array_equal(source[y:y + height, x:x + width], screen)
+        ):
+            return []
+        identities = self.fixture_origins.get(_fingerprint(source), ())
         return [
             {"origin": origin, "region": [x, y, width, height], "source_size": list(size)}
             for origin in sorted(identities)
+            if np.array_equal(self.fixture_frames[origin], source)
         ]
 
     def record_difference(self, name, status, screen, key, observed, legacy, profile):
@@ -93,7 +92,7 @@ class Trial:
             self.detail_budget_skipped += 1
             return
         digest = _fingerprint(screen)
-        fixture_regions = self.projected_fixture_regions(screen) or self.fixture_regions(screen)
+        fixture_regions = self.traced_fixture_regions(screen) or self.fixture_regions(screen)
 
         def match_data(value):
             return asdict(value) if value is not None and math.isfinite(value.score) else None
@@ -116,20 +115,22 @@ class Trial:
     def match(self, name, screen, template, threshold, region, reference_size, mode):
         tracker = current_tracker()
         profile = None if tracker is None else tracker.session.profile
-        canvas = reference_size or (screen.shape[1], screen.shape[0])
-        roi = region or (0, 0, *canvas)
+        frame_size = (screen.shape[1], screen.shape[0])
+        if reference_size is not None and reference_size != frame_size:
+            raise ValueError("trial requires matching source and search-image sizes")
+        roi = region or (0, 0, *frame_size)
         self.profile_counts["tracker:" + ("absent" if tracker is None else tracker.status)] += 1
         measured = (
             profile is not None and bool(profile.common_scales)
-            and profile.reference_size == canvas
+            and profile.reference_size == frame_size
             and profile.frame_size == (screen.shape[1], screen.shape[0])
         )
         self.profile_counts["measured_calls" if measured else "unmeasured_calls"] += 1
-        sx, sy = screen.shape[1] / canvas[0], screen.shape[0] / canvas[1]
         x, y, w, h = roi
-        left, top = round(x * sx), round(y * sy)
-        patch = screen[top:top + round(h * sy), left:left + round(w * sx)]
-        key = (name, matcher.active_backend(), mode, threshold, roi, canvas, screen.shape, profile,
+        if min(x, y) < 0 or min(w, h) <= 0 or x + w > frame_size[0] or y + h > frame_size[1]:
+            raise ValueError("trial ROI outside observed pixels")
+        patch = screen[y:y + h, x:x + w]
+        key = (name, matcher.active_backend(), mode, threshold, roi, frame_size, screen.shape, profile,
                _fingerprint(patch), _fingerprint(template))
         self.counts["calls"] += 1
         if key in self.cache:
@@ -139,7 +140,7 @@ class Trial:
         else:
             start = perf_counter()
             observed = geometry_candidate(
-                screen, Anchor(template, roi, threshold, canvas, mode),
+                screen, Anchor(template, roi, threshold, frame_size, mode),
                 profile, bounded_trial=self.bounded,
             )
             self.durations.append((perf_counter() - start) * 1000)
@@ -196,6 +197,11 @@ class TrialPlugin:
         self.bounded = bounded
         self.reports = {}
         self.outcomes = {}
+        self.collected = []
+        self.failures = {}
+
+    def pytest_collection_finish(self, session):
+        self.collected = [item.nodeid for item in session.items]
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_call(self, item):
@@ -212,8 +218,8 @@ class TrialPlugin:
         original_window = recognition_trace._trace_window
 
         @contextmanager
-        def track_window(source, patch, origin, size, content):
-            with original_window(source, patch, origin, size, content) as pixels:
+        def track_window(source, patch, origin, size):
+            with original_window(source, patch, origin, size) as pixels:
                 previous = trial.active_window
                 trial.active_window = (pixels, source, origin, size)
                 try:
@@ -229,6 +235,11 @@ class TrialPlugin:
         self.reports[item.nodeid] = trial.report()
 
     def pytest_runtest_logreport(self, report):
+        if report.failed:
+            crash = getattr(report.longrepr, "reprcrash", None)
+            self.failures.setdefault(report.nodeid, []).append({
+                "phase": report.when, "message": getattr(crash, "message", report.longreprtext),
+            })
         if report.when == "call":
             self.outcomes[report.nodeid] = report.outcome
         elif report.skipped or report.failed:
@@ -279,9 +290,10 @@ def main(argv=None):
         ],
     }
     args.report.write_text(json.dumps({
-        "schema": 2, "scope": "offline experimental action replay, not production approval",
+        "schema": 3, "scope": "offline experimental action replay, not production approval",
         "detail_note": "Distinct computations only, not all calls. Origins require decoded image identity or a verified rectangular view; candidate differences are not ground truth.",
         "summary": aggregate, "outcomes": plugin.outcomes, "tests": plugin.reports,
+        "collected": plugin.collected, "failures": plugin.failures,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(aggregate, ensure_ascii=True))
     # Exercise measured-policy decisions, including deliberate vetoes. Search

@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
@@ -26,22 +25,11 @@ CASES = (
 
 
 def _read(name):
-    return read_rgb_fixture(ROOT / "tests" / "fixtures" / name, crop_to_reference=False)
+    return read_rgb_fixture(ROOT / "tests" / "fixtures" / name)
 
 
 def _forbidden(*_args, **_kwargs):
-    pytest.fail("content arrival evidence must not capture, send input or reconstruct padding")
-
-
-def _guard_local_button_window(navigator, monkeypatch):
-    read = frame_geometry.render_roi_for_legacy_region
-
-    def bounded(frame, region, **kwargs):
-        assert frame.shape == (1080, 1920, 3)
-        assert region == navigator._REGIONS["tower_home"]
-        return read(frame, region, **kwargs)
-
-    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", bounded)
+    pytest.fail("content arrival evidence must not capture, send input or issue other input")
 
 
 @pytest.fixture(params=["pc", "emulator"])
@@ -53,35 +41,30 @@ def navigator(request):
 
 
 @pytest.mark.parametrize(("name", "landed"), CASES)
-def test_tower_home_content_archives(navigator, name, landed, monkeypatch):
-    full = _read(name)
-    raw = frame_geometry.render_view(full).copy()
-    before = navigator.observe(full)
+def test_tower_home_original_archives(navigator, name, landed):
+    raw = _read(name)
+    frame_geometry.require_render_frame(raw)
+    before = navigator.observe(raw)
     assert (before.name == "tower_home") is landed
-    hybrid = navigator._observe_page(full, content_render=raw)
-    assert hybrid.name == before.name
-    assert hybrid.confidence == pytest.approx(before.confidence, abs=1e-6, rel=0)
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
-    _guard_local_button_window(navigator, monkeypatch)
     after = navigator.observe_tower_home_anchors_content(raw)
     assert after.name == ("tower_home" if landed else "unknown")
     if landed:
         assert after.confidence == pytest.approx(before.confidence, abs=1e-6, rel=0)
 
 
-def test_tower_home_content_requires_both_anchors(navigator, monkeypatch):
-    tower = frame_geometry.render_view(_read(CASES[0][0])).copy()
-    button_only = frame_geometry.render_view(_read("epic7_moonlight_theater/episode_fresh.png")).copy()
+def test_tower_home_content_requires_both_anchors(navigator):
+    tower = _read(CASES[0][0]).copy()
+    button_only = _read("epic7_moonlight_theater/episode_fresh.png").copy()
+    frame_geometry.require_render_frame(tower)
+    frame_geometry.require_render_frame(button_only)
     title_only = tower.copy()
+    # Constructed counterexamples: one visual anchor, never an actual capture.
     button_band = (slice(898, 1080), slice(1400, 1920))
     button_only[button_band] = tower[button_band]
     title_only[button_band] = 0
 
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
-    _guard_local_button_window(navigator, monkeypatch)
-    title_roi = frame_geometry.ContentSearchRegion.from_legacy((0, 230, 500, 125))
+    title_roi = frame_geometry.ContentSearchRegion((0, 178, 500, 125))
     for frame, button, title in ((button_only, True, False), (title_only, False, True)):
-        assert (navigator._locate(frame, "tower_home", content_render=frame) is not None) is button
+        assert (navigator._locate(frame, "tower_home") is not None) is button
         assert (find_exact_content_text(frame, title_roi, "欧多马顿塔") is not None) is title
         assert navigator.observe_tower_home_anchors_content(frame).name == "unknown"

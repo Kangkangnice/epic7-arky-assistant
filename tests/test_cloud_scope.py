@@ -140,6 +140,142 @@ def test_arena_and_lobby_include_actual_failure():
     assert not result.full and not result.unknown
 
 
+@pytest.mark.parametrize(("path", "consumers"), [
+    ("tests/fixtures/epic7_arena/original_expectations.json",
+     {"arena_original_contracts", "arena_runner", "arena_resume"}),
+    ("tests/fixtures/epic7_world_boss/original_expectations.json",
+     {"world_boss_content_team", "world_boss_evidence", "world_boss_runner"}),
+    ("tests/fixtures/epic7_navigation/home_return_original_expectations.json",
+     {"home_return_original_contracts"}),
+    ("tests/fixtures/epic7_hero/native_gate_expectations.json",
+     {"hero_synthesis"}),
+    ("tests/fixtures/epic7_hero/fixture_provenance.json",
+     {"hero_fixture_provenance"}),
+    ("tests/fixtures/epic7_side_story/original_period_expectations.json",
+     {"epic7_side_story", "side_activity_story_original"}),
+    ("tests/fixtures/epic7_battle_hud_pc/original_provenance.json",
+     {"vision_calibration"}),
+    ("tests/fixtures/epic7_battle_hud_pc/battle_dark_effect.png",
+     {"vision_calibration", "battle_supervisor"}),
+    ("tests/fixtures/_probe_wb_chest/wb_chest_live_probe.png",
+     {"world_boss_evidence", "world_boss_runner"}),
+    ("tests/fixtures/epic7_moonlight_theater/original_expectations.json",
+     {"moonlight_original_contracts"}),
+    ("tests/fixtures/epic7_navigation/original_expectations.json",
+     {"navigation_original_regions", "navigation", "navigation_plans"}),
+    ("tests/fixtures/vision_text_mapping.json",
+     {"vision_text_mapping", "vision_ocr", "pc_text_transitions",
+      "epic7_craft_equipment", "moonlight_theater", "expedition_runner", "story_runner"}),
+    ("tests/fixtures/vision_text_mapping_transfer.json",
+     {"vision_text_mapping", "vision_ocr", "pc_text_transitions",
+      "pet_adoption", "knights_donation", "labyrinth_stone"}),
+])
+def test_explicit_original_evidence_manifests_select_actual_consumers(path, consumers):
+    result = scope.select([path])
+    assert consumers <= result.tests
+    assert not result.unknown and not result.full
+    assert ci.decision(result, "submit") == "targeted"
+    picked, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert {f"test_{name}.py" for name in consumers} <= set(picked)
+    assert not warnings
+
+
+@pytest.mark.parametrize(("path", "consumers"), [
+    ("tests/fixtures/epic7_story/complete_story_live_20261122.png",
+     {"complete_story_popup", "home_return_original_contracts"}),
+    ("tests/fixtures/epic7_navigation/story_playing_live_20260813.png",
+     {"epic7_story", "story_resume", "story_runner", "battle_supervisor"}),
+    ("tests/fixtures/epic7_side_story/story_skip.png",
+     {"epic7_story", "story_resume", "battle_supervisor"}),
+    ("tests/fixtures/epic7_pet_adoption/house_loading_pc_live_20261203.png", {"epic7_story"}),
+    ("tests/fixtures/epic7_shop_refresh/shop_frame_blackout_pc_live_20261126.png", {"epic7_story"}),
+    ("tests/fixtures/epic7_repeat/battle.png", {"epic7_story"}),
+    ("docs/maintenance/route_finish_points_arena_ticket_exhausted.png",
+     {"docs_index", "finish_at_home", "arena_purchase_popup"}),
+    ("games/epic7/public_flow_verification.py",
+     {"public_flow_verification", "route_metadata", "main_story"}),
+    ("games/epic7/templates/navigation/expedition_home.png",
+     {"navigation", "navigation_expedition_home_content", "expedition_evidence", "home_return_original_contracts"}),
+    ("tests/fixtures/vision_baseline.json",
+     {"vision_baseline"}),
+    ("tests/fixtures/vision_category_cases.json",
+     {"vision_category_probe", "vision_text_mapping", "visual_control_catalog"}),
+    ("tools/_probe_craft_exclusion.py",
+     {"epic7_craft_equipment", "navigation_craft_content", "frame_geometry", "matcher"}),
+    ("tools/_probe_craft_matrix.py",
+     {"epic7_craft_equipment", "navigation_craft_content", "frame_geometry", "matcher"}),
+    ("tools/audit_scale_fallback.py",
+     {"matcher", "scaled_template_matching", "vision_backend_parity", "anchor_ledger"}),
+    ("tools/capture_fixture.py",
+     {"window_capture", "frame_geometry", "unicode_paths"}),
+    ("tools/vision_notice_probe.py",
+     {"global_popup_original_contracts", "global_popups_content", "vision_text_mapping"}),
+    ("tools/vision_risk_probe.py",
+     {"hero_synthesis", "shop_refresh_evidence", "vision_calibration"}),
+    ("tests/fixtures/epic7_arena_local/rating.png", {"arena_local_result_and_vs"}),
+    ("tests/fixtures/epic7_arena_local/README.md", {"arena_local_result_and_vs"}),
+    ("tests/fixtures/epic7_arena_selected/README.md", {"arena_selected_local_evidence"}),
+    ("tests/fixtures/epic7_story_evidence/README.md", {"story_resume"}),
+    ("tests/arena_selected_observation.py", {"arena_selected_local_evidence", "arena_runner", "navigation"}),
+    ("tests/fixtures/epic7_arena_selected/selected_bottom_roi.png",
+     {"arena_selected_local_evidence", "arena_runner", "arena_resume", "global_popups", "navigation"}),
+    ("tests/fixtures/epic7_story_evidence/complete_overlap_roi.png", {"story_resume"}),
+    ("tests/fixtures/epic7_story_evidence/next_stage_overlap_roi.png", {"story_resume"}),
+    ("tests/fixtures/epic7_arena_points/opponent_points_window_roi.png", {"arena_points"}),
+    ("tests/fixtures/epic7_community_numbers/task_progress_window_roi_20261006.png", {"community_numbers"}),
+    ("tests/fixtures/epic7_arena/weekly_reward_claimed_live_20261117.png",
+     {"navigation", "navigation_arena_arrival_content", "vision_calibration",
+      "shared_pc_business_replay", "shared_pc_remaining_routes"}),
+    ("tests/fixtures/epic7_arena/result_defeat_live_20260925.png",
+     {"epic7_battle_controls", "battle_safety_invariants", "shared_pc_business_replay"}),
+    ("tests/fixtures/epic7_arena/battle_auto_dead_one_live_20260814.png",
+     {"world_boss_runner", "world_boss_resume", "world_boss_content_team"}),
+    ("tests/fixtures/epic7_expedition/home.png",
+     {"navigation", "navigation_expedition_entry_content", "navigation_expedition_home_content",
+      "home_return_original_contracts"}),
+    ("games/epic7/templates/expedition/home.png",
+     {"navigation", "navigation_expedition_home_content"}),
+    ("tests/fixtures/epic7_global/unregistered_click_close_with_arrow_second_live_20261122.png",
+     {"epic7_story", "global_popups"}),
+    ("tests/fixtures/epic7_world_boss/lobby_with_knights.png", {"navigation_original_regions"}),
+    ("tests/fixtures/epic7_story/stage_battle_ready_updated.png", {"navigation_lobby_content_anchors"}),
+    ("tests/fixtures/epic7_navigation/quick_menu_over_lobby.png", {"shared_pc_scenarios"}),
+    ("tests/fixtures/epic7_side_story/episode_countdown_live_20261112.png", {"shared_pc_scenarios"}),
+    ("tests/fixtures/epic7_side_story/episode_countdown_ended_live_20261126.png", {"shared_pc_scenarios"}),
+    ("tests/fixtures/epic7_side_story/episode_countdown_minutes_live_20261129.png", {"shared_pc_scenarios"}),
+    ("tests/fixtures/epic7_navigation/lobby_activity_updated_live_20261105_1909.png", {"shared_pc_scenarios"}),
+])
+def test_cross_route_original_fixture_selects_explicit_consumers(path, consumers):
+    result = scope.select([path])
+    assert consumers <= result.tests
+    assert not result.unknown
+    picked, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert {f"test_{name}.py" for name in consumers} <= set(picked)
+    assert not warnings
+
+
+@pytest.mark.parametrize("path", sorted(scope.check.NAVIGATION_ORIGINAL_FIXTURES))
+def test_navigation_original_fixture_maps_to_actual_replay(path):
+    result = scope.select([path])
+    assert "navigation_original_regions" in result.tests
+    assert not result.unknown
+    picked, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert "test_navigation_original_regions.py" in picked
+    assert not warnings
+
+
+def test_world_boss_source_maps_to_original_evidence_expectations():
+    result = source("games/epic7/world_boss.py", "test_value = 0", "test_value = 1")
+    assert "world_boss_content_team" in result.tests
+    assert not result.unknown and not result.full
+
+
+def test_unknown_fixture_manifest_still_blocks():
+    result = scope.select(["tests/fixtures/epic7_world_boss/unregistered.json"])
+    assert result.unknown and not result.full
+    assert ci.decision(result, "submit") == "blocked"
+
+
 def test_unknown_does_not_erase_known_work_or_start_full():
     result = scope.select(["README.md", "tools/unmapped.py"])
     assert "docs_index" in result.tests and result.unknown and not result.full
@@ -180,8 +316,11 @@ def test_invalid_diff_cannot_run_the_directory(monkeypatch):
 
 
 def test_default_raw_cutover_gate_is_collected_and_selected():
-    result = scope.select(["tests/default_raw_cutover_gate.py", "tests/test_default_raw_cutover_gate.py"])
+    result = scope.select(["tests/test_default_raw_cutover_gate.py"])
     assert result.tests == {"default_raw_cutover_gate"}
+    deletion = scope.select(["tests/legacy_frame_archive.py"])
+    assert deletion.tests == {"default_raw_cutover_gate", "frame_geometry", "frame_geometry_check"}
+    assert not deletion.unknown and not deletion.full
     assert "test_default_raw_cutover_gate.py" in scope._suite()
     assert not result.unknown and not result.full
     assert ci.decision(result, "develop") == "targeted"
@@ -331,7 +470,8 @@ def test_matcher_geometry_import_keeps_formal_gate_without_blocking_draft():
     old = "def _template_search(screen, region): return screen[region]"
     new = ("from auto_game_unified.core import frame_geometry\n"
            "def _template_search(screen, region):\n"
-           "    return frame_geometry.crop_at_legacy_region(screen, region)")
+           "    frame_geometry.require_render_frame(screen)\n"
+           "    return screen[region]")
     outcome = source("core/matcher.py", old, new)
     assert {"matcher", "frame_geometry", "vision_backend_parity"} <= outcome.tests
     assert not outcome.unknown
@@ -339,6 +479,25 @@ def test_matcher_geometry_import_keeps_formal_gate_without_blocking_draft():
     assert ci.decision(outcome, "submit") == "full"
     unrelated = new + "\nfrom auto_game_unified.core import window\n"
     assert ci.decision(source("core/matcher.py", old, unrelated), "develop") == "blocked"
+
+
+def test_matcher_original_geometry_rejection_is_shared_fail_closed_behavior():
+    old = "def _declared_original_rejection(screen, reference_size): return None"
+    new = "def _declared_original_rejection(screen, reference_size): return screen.shape != reference_size"
+    outcome = source("core/matcher.py", old, new)
+    assert {"matcher", "frame_geometry", "content_search", "default_raw_cutover_gate"} <= outcome.tests
+    assert not outcome.unknown
+    assert ci.decision(outcome, "develop") == "targeted"
+    assert ci.decision(outcome, "submit") == "full"
+
+
+def test_story_complete_close_selects_both_real_business_consumers():
+    for path in ("games/epic7/story.py", "games/epic7/home_return.py"):
+        old = "def close_notice(): return None"
+        new = "def close_notice(): return (964, 722)"
+        outcome = source(path, old, new)
+        assert "complete_story_popup" in outcome.tests
+        assert not outcome.unknown
 
 
 def test_unregistered_production_module_and_changed_test_contract():
@@ -488,3 +647,24 @@ def test_cnb_release_mirror_selects_executable_node_regression(path):
     picked, _, warnings = scope.check.plan_tests([path], scope._suite())
     assert "test_cnb_release_mirror.py" in picked
     assert not warnings
+
+
+@pytest.mark.parametrize("path", sorted(scope.check.HERO_PROVENANCE_FIXTURES))
+def test_hero_real_and_derived_source_pairs_select_provenance_contract(path):
+    result = scope.select([path])
+    assert "hero_fixture_provenance" in result.tests and not result.unknown
+    selected, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert "test_hero_fixture_provenance.py" in selected and not warnings
+
+
+@pytest.mark.parametrize("path", (
+    "tests/fixtures/epic7_arena/normal_battle_ready_live_20260826.png",
+    "tests/fixtures/epic7_navigation/lobby_animated_updated.png",
+    "tests/fixtures/epic7_story/complete_story_live_20261122.png",
+    "tests/fixtures/epic7_global/knights_growth_rank_live_20261030.png",
+))
+def test_home_return_contract_maps_actual_cross_route_sources(path):
+    result = scope.select([path])
+    assert "home_return_original_contracts" in result.tests and not result.unknown
+    selected, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert "test_home_return_original_contracts.py" in selected and not warnings

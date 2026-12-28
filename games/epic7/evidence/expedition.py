@@ -1,36 +1,38 @@
 """Expedition route visual evidence profile."""
 
+from dataclasses import replace
 from pathlib import Path
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.visual_evidence import VisualKind
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 from .story import battle_auto_glyph
 
 
-REFERENCE_SIZE = (1982, 1132)
-POSTERS_TITLE_REGION = (310, 190, 310, 68)
+REFERENCE_SIZE = frame_geometry.RENDER_SIZE
+POSTERS_TITLE_REGION = (310, 138, 310, 68)
 POSTERS_TITLE = "我的通缉传单"
 REGIONS = {
-    "home": (1350, 850, 632, 282),
-    "poster_embark": (250, 280, 1400, 570),
-    "empty_posters": (550, 250, 900, 550),
-    "difficulty_title": (650, 120, 700, 300),
-    "difficulty_3_selected": (900, 580, 450, 300),
-    "difficulty_confirm": (800, 780, 500, 300),
-    "prepare_battle": (1450, 850, 532, 282),
-    "battle_start": (1300, 900, 682, 232),
-    "auto_off": (1550, 0, 300, 200),
+    "home": (1350, 798, 570, 282),
+    "poster_embark": (250, 228, 1400, 570),
+    "empty_posters": (550, 198, 900, 550),
+    "difficulty_title": (650, 68, 700, 300),
+    "difficulty_3_selected": (900, 528, 450, 300),
+    "difficulty_confirm": (800, 728, 500, 300),
+    "prepare_battle": (1450, 798, 470, 282),
+    "battle_start": (1300, 848, 620, 232),
+    "auto_off": (1550, 0, 300, 148),
     # 战斗身份由共享 battle_scene_visible 判定，见 docs/decisions/0015。
-    "result_confirm": (1450, 850, 532, 282),
-    "victory_title": (750, 250, 500, 250),
-    "victory_close": (700, 650, 600, 300),
-    "public_recruit": (800, 900, 500, 232),
-    "public_title": (700, 250, 600, 300),
-    "public_confirm": (650, 650, 700, 482),
-    "public_recruited": (750, 850, 650, 282),
-    "campfire_idle": (650, 80, 700, 420),
-    "expedition_list": (1100, 100, 500, 260),
-    "back": (0, 0, 220, 230),
+    "result_confirm": (1450, 798, 470, 282),
+    "victory_title": (750, 198, 500, 250),
+    "victory_close": (700, 598, 600, 300),
+    "public_recruit": (800, 848, 500, 232),
+    "public_title": (700, 198, 600, 300),
+    "public_confirm": (650, 598, 700, 482),
+    "public_recruited": (750, 798, 650, 282),
+    "campfire_idle": (650, 28, 700, 420),
+    "expedition_list": (1100, 48, 500, 260),
+    "back": (0, 0, 220, 178),
 }
 
 THRESHOLDS = {"campfire_idle": 0.82, "auto_off": 0.80, "public_recruit": 0.85}
@@ -88,7 +90,11 @@ def build_expedition_evidence(template_dir: Path) -> EvidenceProfile:
         )
         for name, visual_kind in _VISUAL_KINDS.items()
     }
-    atoms["auto_off"] = battle_auto_glyph("auto_off", "../story/auto_off.png")
+    atoms["auto_off"] = replace(
+        battle_auto_glyph("auto_off", "../story/auto_off.png"),
+        region=REGIONS["auto_off"],
+        reference_size=REFERENCE_SIZE,
+    )
     return EvidenceProfile(
         atoms=atoms,
         pages=(

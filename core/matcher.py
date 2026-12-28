@@ -817,6 +817,25 @@ def load_template(path: str) -> np.ndarray:
     return image
 
 
+def _declared_original_rejection(
+    screen: np.ndarray, reference_size: tuple[int, int] | None,
+) -> str | None:
+    """Full game observations must be the declared RGB original.
+
+    A local crop can intentionally be grayscale or float32; this is not a
+    second full-frame input format.
+    """
+    if reference_size is None or reference_size not in (frame_geometry.RENDER_SIZE, frame_geometry.PORTRAIT_SIZE):
+        return None
+    if not isinstance(screen, np.ndarray):
+        return "invalid_image"
+    if screen.shape[:2] != reference_size[::-1]:
+        return "viewport_mismatch"
+    if screen.shape != (*reference_size[::-1], 3) or screen.dtype != np.uint8:
+        return "invalid_image"
+    return None
+
+
 def _template_search(
     screen: np.ndarray,
     template: np.ndarray,
@@ -827,6 +846,8 @@ def _template_search(
     """Prepare the same scaled ROI and template for both observation APIs."""
     scale_x = scale_y = float(template_scale)
     if reference_size is not None:
+        if _declared_original_rejection(screen, reference_size) is not None:
+            return None
         canvas_x = screen.shape[1] / reference_size[0]
         canvas_y = screen.shape[0] / reference_size[1]
         if abs(canvas_x - canvas_y) > 0.02:
@@ -854,10 +875,7 @@ def _template_search(
     search = screen
     if region is not None:
         offset_x, offset_y, width, height = region
-        if reference_size == frame_geometry.REFERENCE_SIZE:
-            search = frame_geometry.crop_at_legacy_region(screen, region)
-        else:
-            search = screen[offset_y : offset_y + height, offset_x : offset_x + width]
+        search = screen[offset_y : offset_y + height, offset_x : offset_x + width]
 
     height, width = template.shape[:2]
     if search.shape[0] < height or search.shape[1] < width:
@@ -877,15 +895,15 @@ def find_best_template(
 ) -> Optional[Match]:
     """Return the highest-scoring template position without applying a threshold.
 
-    ``reference_size`` is the image size used to create the template.  When the
-    emulator window is displayed at another uniform scale, both its templates
-    and search region are scaled to the live capture before matching.
+    ``reference_size`` declares the image extent used by a search. Full game
+    inputs must match their declared horizontal or portrait original size.
+    Explicit local image algorithms may use a uniform relative scale.
 
     ``template_scale`` is an **extra** resampling of the
     template on top of that — it exists because the PC client draws the same
     widget at a slightly different physical size between sessions (see
     ``SCALE_FALLBACK_ANCHORS``).  Only the template is rescaled; ``region``
-    is in canvas coordinates and must **not** follow it.
+    is in declared image coordinates and must **not** follow it.
 
     ``mode`` selects the comparison domain (see ``MATCH_MODE_*``); it is applied
     to the already-cropped, already-resized pair.
@@ -893,6 +911,8 @@ def find_best_template(
     _note_match_entry("find_best_template")
     resolver = _SOURCE_MATCH_RESOLVER.get()
     if resolver is not None and MATCH_CACHE_ENABLED:
+        if _declared_original_rejection(screen, reference_size) is not None:
+            return None
         handled, match = resolver(screen, template, region, reference_size, mode, template_scale)
         if handled:
             return match
@@ -959,7 +979,7 @@ def _strict_scan_response(
 ) -> tuple[tuple[np.ndarray, int, int, int, int] | None, str | None]:
     """Shared strict scoring preparation; preserve intentional reference ROI clipping.
 
-    Legacy callers can declare a right/bottom overhang; that remains clipped
+    Explicit local callers can declare a right/bottom overhang; that remains clipped
     exactly as before. Invalid origin, aspect ratio, input or response is not
     a measured negative. Only the response map of this call is retained.
     """
@@ -971,6 +991,9 @@ def _strict_scan_response(
         raise ValueError("Invalid search region")
     if not _strict_image_pair_valid(screen, template):
         return None, "invalid_image"
+    original_rejection = _declared_original_rejection(screen, reference_size)
+    if original_rejection is not None:
+        return None, original_rejection
     if reference_size is not None:
         sx, sy = screen.shape[1] / reference_size[0], screen.shape[0] / reference_size[1]
         if abs(sx - sy) > 0.02:
@@ -1016,6 +1039,10 @@ def scan_unique_template(
         raise ValueError("Invalid unique-template threshold")
     resolver = _STRICT_SCAN_RESOLVER.get()
     if resolver is not None:
+        original_rejection = _declared_original_rejection(screen, reference_size)
+        if original_rejection is not None:
+            # Keep malformed input classification ahead of any optional resolver.
+            return CandidateScan(best=None, rejection=original_rejection)
         resolved = resolver(screen, template, threshold, region, reference_size, mode, template_scale)
         if resolved is not None:
             return resolved
@@ -1097,7 +1124,6 @@ def scan_repeated_templates(
     max_matches: int = 128,
     mode: str = MATCH_MODE_RAW,
     template_scale: float = 1.0,
-    prefer_content_view: bool = False,
 ) -> RepeatedScan:
     """Strict multi-target equivalent of the existing square suppression scan.
 
@@ -1134,20 +1160,8 @@ def scan_repeated_templates(
 
     if not math.isfinite(threshold) or not 0 <= threshold <= 1 or min_gap < 1 or max_matches < 1:
         raise ValueError("Invalid repeated-template scan contract")
-    search_frame, search_box, search_size = screen, region, reference_size
-    legacy_dy = 0
-    if prefer_content_view and region is not None and reference_size == frame_geometry.REFERENCE_SIZE:
-        content_box = frame_geometry.clip_legacy_region_to_render(region)
-        if content_box is not None and content_box[2:] == region[2:]:
-            try:
-                search_frame = frame_geometry.render_view(screen)
-            except ValueError:
-                pass
-            else:
-                search_box, search_size = content_box, frame_geometry.RENDER_SIZE
-                legacy_dy = region[1] - content_box[1]
     prepared, rejection = _strict_scan_response(
-        search_frame, template, search_box, search_size, template_scale, mode,
+        screen, template, region, reference_size, template_scale, mode,
     )
     if prepared is None:
         return finish(RepeatedScan(rejection=rejection))
@@ -1167,7 +1181,7 @@ def scan_repeated_templates(
                 overflow=(len(found) + 1, float(score)),
             )
         found.append(Match(
-            (offset_x + column + width // 2, offset_y + row + height // 2 + legacy_dy),
+            (offset_x + column + width // 2, offset_y + row + height // 2),
             float(score), float(template_scale),
         ))
         work[max(0, row - gap):row + gap, max(0, column - gap):column + gap] = -1.0
@@ -1185,7 +1199,6 @@ def scan_repeated_with_fallback(
     max_matches: int = 128,
     mode: str = MATCH_MODE_RAW,
     text: bool = False,
-    prefer_content_view: bool = False,
 ) -> RepeatedScan:
     """逐行（一屏多实例）读取的唯一公共入口，与单点 ``locate_with_fallback`` 同一套闸。
 
@@ -1209,7 +1222,6 @@ def scan_repeated_with_fallback(
     first = scan_repeated_templates(
         screen, template, threshold, region=region, reference_size=reference_size,
         min_gap=min_gap, max_matches=max_matches, mode=mode,
-        prefer_content_view=prefer_content_view,
     )
     scales = text_fallback_scales()
     if (
@@ -1236,7 +1248,7 @@ def scan_repeated_with_fallback(
             attempt = scan_repeated_templates(
                 screen, template, threshold, region=region, reference_size=reference_size,
                 min_gap=min_gap, max_matches=max_matches, mode=attempt_mode,
-                template_scale=scale, prefer_content_view=prefer_content_view,
+                template_scale=scale,
             )
             if attempt.rejection == "candidate_budget":
                 return attempt
@@ -1410,11 +1422,13 @@ def find_all_templates(
     每一行右侧都有一个一模一样的绿色「支援1个」按钮，而业务需要**逐个**点过去）。
     只拿 ``find_best_template`` 的话永远只能看到分数最高的那一个。
 
-    ``min_gap`` 是非极大值抑制半径（基准画布像素）：与已选中的点距离小于它的
+    ``min_gap`` 是非极大值抑制半径（当前图像像素）：与已选中的点距离小于它的
     候选会被丢掉，避免同一个按钮被沿边缘重复报出来。取值应当**小于两个真实
     实例的间距、大于模板自身尺寸**，否则会把相邻的两个真实实例误当同一个。
     """
     _note_match_entry("find_all_templates")
+    if _declared_original_rejection(screen, reference_size) is not None:
+        return []
     if reference_size is not None:
         scale_x = screen.shape[1] / reference_size[0]
         scale_y = screen.shape[0] / reference_size[1]

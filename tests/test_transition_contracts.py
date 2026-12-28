@@ -16,13 +16,15 @@
 import contextlib
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from types import SimpleNamespace
 
 import numpy as np
 
 from auto_game_unified.games.epic7 import modes
 from auto_game_unified.games.epic7.modes import MODE_SPECS, TRANSITION_EXEMPT
-from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
+from auto_game_unified.games.epic7.runner_base import ConclusionGateBypassed, ModeRunnerBase
+from auto_game_unified.games.epic7.route_action import RouteAction
 
 DOCS = Path(__file__).resolve().parents[1] / "docs" / "TRANSITION_CONTRACTS.md"
 
@@ -41,6 +43,7 @@ class FakeAction:
     def __init__(self, name: str, **fields) -> None:
         self.name = name
         self.point = (10, 10)
+        self.frame_size = (1920, 1080)
         self.__dict__.update(fields)
 
 
@@ -76,7 +79,7 @@ class FakeRuntime:
         return self.now_value
 
     def capture(self):
-        return np.zeros((8, 8, 3), dtype=np.uint8)
+        return np.zeros((1080, 1920, 3), dtype=np.uint8)
 
     def click(self, point, name) -> None:
         self.clicks.append((point, name))
@@ -147,7 +150,7 @@ class CurrentDecisionRetryTests(unittest.TestCase):
 
     def test_changed_coordinate_space_blocks_retry(self):
         changed = FakeAction(
-            "open", source_page="source", target_pages=("target",), content_pixels=True
+            "open", source_page="source", target_pages=("target",), frame_size=(1080, 1920)
         )
         self.assertEqual([((10, 10), "open")], self._clicks_for(changed))
 
@@ -414,3 +417,78 @@ class TransitionContractEnforcementTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ActionCommitSourceTests(unittest.TestCase):
+    def test_commit_without_preview_action_fails_closed(self):
+        screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        machine = Mock()
+        machine.preview.return_value = None, (SimpleNamespace(value="idle"), "无动作")
+        machine.next_action.return_value = RouteAction("unexpected", (100, 100))
+        runtime = FakeRuntime()
+        runner = ModeRunnerBase(machine, runtime)
+        stable = Mock()
+        stable.update.return_value = True
+        with self.assertRaisesRegex(ConclusionGateBypassed, "试算无动作却提交了动作"):
+            runner._stable_next_action(screen, stable)
+        machine.next_action.assert_called_once_with(screen)
+        self.assertEqual(runtime.clicks, [])
+
+    def test_instant_action_cannot_use_current_portrait_capture(self):
+        from auto_game_unified.core.runtime import PortraitCapture, PortraitInput, Runtime, SceneEvidenceUnconfirmed
+
+        landscape = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        portrait = np.zeros((1920, 1080, 3), dtype=np.uint8)
+        clicks = Mock()
+        phone = Mock()
+        runtime = Runtime(lambda: PortraitCapture(portrait), clicks, emit=lambda _: None)
+        runtime.bind_portrait_input(PortraitInput(lambda: True, phone, Mock()))
+        runtime.capture()
+        machine = Mock()
+        action = RouteAction("instant", (100, 100))
+        machine.preview.return_value = action, None
+        machine.next_action.return_value = action
+        runner = ModeRunnerBase(machine, runtime)
+        runner._is_instant_action = lambda _: True
+        with self.assertRaisesRegex(SceneEvidenceUnconfirmed, "动作来源方向"):
+            runner._stable_next_action(landscape, Mock())
+        clicks.assert_not_called()
+        phone.assert_not_called()
+
+    def test_transaction_retry_refuses_changed_direction_before_counting(self):
+        from auto_game_unified.core.runtime import PortraitCapture, PortraitInput, Runtime, SceneEvidenceUnconfirmed
+        from auto_game_unified.games.epic7.arena import Action, ArenaState
+        from auto_game_unified.games.epic7.transactional_runner_base import TransactionalRunnerBase
+
+        landscape = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        portrait = np.zeros((1920, 1080, 3), dtype=np.uint8)
+        current = [False]
+        clicks = []
+        phone = Mock()
+
+        def capture():
+            return PortraitCapture(portrait) if current[0] else landscape
+
+        def click(point):
+            clicks.append(point)
+            current[0] = True
+
+        runtime = Runtime(capture, click, emit=lambda _: None)
+        runtime.bind_portrait_input(PortraitInput(lambda: current[0], phone, Mock()))
+        runtime.capture()
+        machine = Mock()
+        machine.state = ArenaState.LIST
+        machine.action_source_visible.return_value = True
+        machine.action_target_state.return_value = None
+        action = Action("test", (100, 100), source_state=ArenaState.LIST, target_states=(ArenaState.LIST,))
+        runner = TransactionalRunnerBase(machine, runtime, now=lambda: 0, sleep=lambda _: None)
+        with (
+            patch("auto_game_unified.games.epic7.transactional_runner_base.freeze_before_retry") as freeze,
+            patch("auto_game_unified.games.epic7.transactional_runner_base.SourceRetryGate.record_retry") as count,
+            self.assertRaisesRegex(SceneEvidenceUnconfirmed, "动作来源方向"),
+        ):
+            runner._execute_transition(action)
+        self.assertEqual(clicks, [(100, 100)])
+        phone.assert_not_called()
+        freeze.assert_not_called()
+        count.assert_not_called()

@@ -202,7 +202,7 @@ def test_stamina_popup_is_excluded_from_team_config():
 def test_regions_and_thresholds_align_with_measured_scores():
     """阈值必须落在「本路线分」与「跨路线最高分」之间，别拍脑袋。"""
 
-    # 2026-09-21 全库 185 张 1982×1132 夹具扫描的跨路线最高分。
+    # 跨路线已标定的最高分基线，当前原图仍须满足原排他阈值。
     # ``team_config_auto`` 是新加的锚点（原先靠常驻标题栏猜配置队伍页，会不自愈），
     # ``stamina_popup`` 复用 story 的模板、不做跨路线排他扫描（它本来就是全局弹窗）。
     cross_route_best = {
@@ -373,7 +373,7 @@ def test_shared_pc_route_recognizes_business_pages_and_rejects_covered_titles(mo
     assert machine.battle_visible(battle)
     skip = machine.observe_battle(battle, None).allowed_action
     assert skip is not None and skip[0] == "skip-battle"
-    assert 1580 <= skip[1][0] <= 1700 and 70 <= skip[1][1] <= 125
+    assert 1580 <= skip[1][0] <= 1700 and 18 <= skip[1][1] <= 73
     assert not machine.battle_visible(_screen("battle_skill_anim"))
 
 
@@ -387,7 +387,8 @@ def test_shared_pc_navigation_reaches_world_boss_home(monkeypatch):
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
     root = resolve_template_dir(TEMPLATES.parent, "pc")
-    navigator = Epic7Navigator(build_navigation_templates(root), MagicMock(), template_root=root)
+    runtime = MagicMock()
+    navigator = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)
 
     assert navigator.observe(_screen("worldboss_home_pc_live_20261103")).name == "worldboss_home"
     assert navigator.observe(_screen("team_select_pc_live_20261103")).name != "worldboss_home"
@@ -399,6 +400,7 @@ def test_shared_pc_navigation_distinguishes_tower_from_theater(monkeypatch):
     from unittest.mock import MagicMock
 
     from auto_game_unified.core.matcher import load_template
+    from auto_game_unified.core import frame_geometry
     from auto_game_unified.games.epic7.navigation import (
         Epic7Navigator,
         build_navigation_templates,
@@ -406,47 +408,43 @@ def test_shared_pc_navigation_distinguishes_tower_from_theater(monkeypatch):
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
     root = resolve_template_dir(TEMPLATES.parent, "pc")
-    navigator = Epic7Navigator(build_navigation_templates(root), MagicMock(), template_root=root)
+    runtime = MagicMock()
+    navigator = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)
     fixtures = ROOT / "tests" / "fixtures"
 
     assert navigator.observe(load_template(str(fixtures / "epic7_tower/home.png"))).name == "tower_home"
     theater_path = next(fixtures.glob("*/theater_home_pc_20261104_073014.png"))
-    assert navigator.observe(load_template(str(theater_path))).name != "tower_home"
+    theater = load_template(str(theater_path))
+    frame_geometry.require_render_frame(theater)
+    assert navigator.observe(theater).name != "tower_home"
 
 
-def test_world_boss_readers_keep_archived_observations_in_content_geometry(monkeypatch):
+def test_world_boss_readers_use_exact_original_regions_and_refuse_other_geometry(monkeypatch):
+    import pytest
     from auto_game_unified.core import frame_geometry
-    from auto_game_unified.core.image_io import imread
-    from auto_game_unified.games.epic7 import world_boss
+    from auto_game_unified.games.epic7 import world_boss as w
 
-    def read_legacy_crop(screen, rect, reference_size, *, scale_endpoints=False):
-        x, y, w, h = rect
-        sx, sy = screen.shape[1] / reference_size[0], screen.shape[0] / reference_size[1]
-        if scale_endpoints:
-            return screen[round(y * sy):round((y + h) * sy), round(x * sx):round((x + w) * sx)]
-        return screen[round(y * sy):round(y * sy) + round(h * sy),
-                      round(x * sx):round(x * sx) + round(w * sx)]
-
-    digits = world_boss.load_select_team_digits(TEMPLATES)
+    digits = w.load_select_team_digits(TEMPLATES)
 
     def observations(screen):
         return (
-            world_boss.select_team_green_ratio(screen),
-            world_boss.select_team_bar_relative_v(screen),
-            world_boss.read_select_team_attempts(screen, digits),
-            world_boss.team_detail(screen),
-            world_boss.weekly_chest_brightness_ratio(screen),
-            world_boss.weekly_chest_brightness_ratio(screen, box=world_boss.WEEKLY_CHEST2_BOX),
+            w.select_team_green_ratio(screen), w.select_team_bar_relative_v(screen),
+            w.read_select_team_attempts(screen, digits), w.team_detail(screen),
+            w.weekly_chest_brightness_ratio(screen),
+            w.weekly_chest_brightness_ratio(screen, box=w.WEEKLY_CHEST2_BOX),
         )
 
     content_regions = []
-    crop = frame_geometry.crop_at_content_region
+    crop = w._content_crop
 
     def record_read(screen, region):
         content_regions.append(region)
-        return crop(screen, region)
+        x, y, width, height = region
+        result = crop(screen, region)
+        np.testing.assert_array_equal(result, screen[y:y+height, x:x+width])
+        return result
 
-    monkeypatch.setattr(frame_geometry, "crop_at_content_region", record_read)
+    monkeypatch.setattr(w, "_content_crop", record_read)
     names = (
         "worldboss_home", "worldboss_home_pc_live_20261103",
         "worldboss_home_2of2_live_20261127", "worldboss_home_exhausted",
@@ -456,13 +454,13 @@ def test_world_boss_readers_keep_archived_observations_in_content_geometry(monke
         "stamina_popup", "battle_result",
     )
     for name in names:
-        bgr = imread(FIXTURES / f"{name}.png")
-        assert bgr is not None, name
-        archive = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        for screen in (archive, cv2.resize(archive, (1519, 853), interpolation=cv2.INTER_AREA)):
-            actual = observations(screen)
-            with monkeypatch.context() as patch:
-                patch.setattr(world_boss, "_read_world_boss_crop", read_legacy_crop)
-                assert actual == observations(screen), (name, screen.shape)
-    assert content_regions
-    assert (1550, 1066 - frame_geometry.LEGACY_TOP, 344, 33) in content_regions
+        screen = _screen(name)
+        frame_geometry.require_render_frame(screen)
+        observations(screen)
+        with pytest.raises(ValueError, match="raw game RGB frame"):
+            observations(cv2.resize(screen, (1519, 853), interpolation=cv2.INTER_AREA))
+    assert (1550, 1014, 344, 33) in content_regions
+    assert (1555, 986, 125, 44) in content_regions
+    assert (30, 608, 1420, 240) in content_regions
+    assert (1594, 256, 126, 128) in content_regions
+    assert (1761, 411, 126, 128) in content_regions

@@ -19,8 +19,7 @@ from typing import Iterable, Optional, Union
 import numpy as np
 
 from auto_game_unified.core.matcher import best_match, load_template
-from auto_game_unified.core.portrait import PORTRAIT_CANVAS
-from auto_game_unified.games.epic7.community_numbers import PORTRAIT_SIZE
+from auto_game_unified.core.frame_geometry import PORTRAIT_SIZE
 
 # 门槛与项目其它锚点同口径。9 个锚点实测在来源帧上都是 1.0000、对手 ≤0.41，
 # 0.82 处在很宽的空档里。
@@ -410,9 +409,9 @@ def build_page_templates(template_root: Union[str, Path]) -> dict[str, np.ndarra
 
 
 def _assert_portrait(screen: np.ndarray) -> None:
-    if screen.shape[0] != PORTRAIT_CANVAS[1] or screen.shape[1] != PORTRAIT_CANVAS[0]:
+    if screen.shape[0] != PORTRAIT_SIZE[1] or screen.shape[1] != PORTRAIT_SIZE[0]:
         raise ValueError(
-            f"社区页面判据只吃竖屏 {PORTRAIT_CANVAS[0]}x{PORTRAIT_CANVAS[1]}，"
+            f"社区页面判据只吃竖屏 {PORTRAIT_SIZE[0]}x{PORTRAIT_SIZE[1]}，"
             f"拿到 {screen.shape[1]}x{screen.shape[0]}；"
             "横屏帧喂进来会判出莫名其妙的结果"
         )
@@ -535,7 +534,7 @@ class ImageViewerFrame:
         这个点只是「万一返回键那一路没被认出来」时的兜底：落在图片上，
         比落在 ``(0, 0)`` 强得多（点 (0,0) 是最难查的那种失败）。
         """
-        return (PORTRAIT_CANVAS[0] // 2, (self.band[0] + self.band[1]) // 2)
+        return (PORTRAIT_SIZE[0] // 2, (self.band[0] + self.band[1]) // 2)
 
 
 def detect_image_viewer(screen: np.ndarray) -> Optional[ImageViewerFrame]:
@@ -591,7 +590,7 @@ def judge_page(
         band = (  # 区域只用于诊断展示：内容带那一条
             0,
             viewer.band[0],
-            PORTRAIT_CANVAS[0],
+            PORTRAIT_SIZE[0],
             viewer.band[1] - viewer.band[0] + 1,
         )
         return PageJudgement(
@@ -862,23 +861,22 @@ def resolve_stack_root(
     return PageJudgement(root, base.confidence if base else 0.0, tuple(items), fallback=True)
 
 
-def assert_anchor_regions_inside_canvas() -> None:
+def assert_anchor_regions_inside_frame() -> None:
     """构造期自检：每个锚点区域都必须落在竖屏画布内、尺寸为正。
 
     与横屏 ``Epic7Navigator._assert_anchor_templates()`` 同一个用意 ——
     区域写错了（负数、越界）会让匹配悄悄退化成「什么都搜不到」，
     在这里喊出来比在真机上查便宜得多。
     """
-    width, height = PORTRAIT_CANVAS
+    width, height = PORTRAIT_SIZE
     for anchor in ANCHORS:
         x, y, w, h = anchor.region
         if w <= 0 or h <= 0:
             raise ValueError(f"锚点 {anchor.name} 区域尺寸非正：{anchor.region}")
         if x < 0 or y < 0 or x + w > width or y + h > height:
             raise ValueError(
-                f"锚点 {anchor.name} 区域 {anchor.region} 越出竖屏画布 {width}x{height}"
+                f"锚点 {anchor.name} 区域 {anchor.region} 越出竖屏原图 {width}x{height}"
             )
 
 
-assert_anchor_regions_inside_canvas()
-assert PORTRAIT_SIZE == PORTRAIT_CANVAS, "community_numbers 与 portrait 的画布口径必须一致"
+assert_anchor_regions_inside_frame()

@@ -5,7 +5,6 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core.battle_supervisor import (
     AutoBattleState,
     BattleConfig,
@@ -13,7 +12,7 @@ from auto_game_unified.core.battle_supervisor import (
     BattleOutcome,
     BattleSupervisor,
     valid_game_frame,
-    valid_game_frame_content,
+    valid_retry_frame,
 )
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
@@ -21,8 +20,8 @@ from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 
 @pytest.mark.parametrize(("dark", "light", "expected"), [(2, 13, True), (3, 12, False), (0, 0, False)])
 def test_frame_statistics_keep_the_rgb_cutoffs_without_numpy_variance(monkeypatch, dark, light, expected):
-    frame = np.full((40, 50, 3), dark, dtype=np.uint8)
-    frame[1::2] = light
+    frame = np.full((1080, 1920, 3), dark, dtype=np.uint8)
+    frame[5::2] = light
 
     def reject_float_buffer(*args, **kwargs):
         raise AssertionError("RGB frame checks should not build a float64 variance buffer")
@@ -32,33 +31,27 @@ def test_frame_statistics_keep_the_rgb_cutoffs_without_numpy_variance(monkeypatc
 
 
 def test_frame_statistics_keep_numpy_rounding_at_the_variance_cutoff():
-    frame = np.array([0] * 10 + [14] * 52 + [16] * 10, dtype=np.uint8).reshape(2, 12, 3)
-    expected = bool(np.std(frame) >= 5.0)
+    frame = np.zeros((1080,1920,3), np.uint8)
+    pattern = np.array([0] * 10 + [14] * 52 + [16] * 10, dtype=np.uint8)
+    frame[5:] = np.resize(pattern, frame[5:].shape)
+    expected = bool(np.mean(frame[5:]) >= 3.0 and np.std(frame[5:]) >= 5.0)
     assert valid_game_frame(frame) is expected
 
 
 
-def test_content_validity_keeps_legacy_physical_edges_without_building_canvas(monkeypatch):
-
+def test_battle_and_transaction_retry_samples_keep_distinct_physical_edges():
     render = np.zeros((1080, 1920, 3), dtype=np.uint8)
     render[:, 1862:] = 255
-    legacy = legacy_frame_archive.embed_render_frame(render)
-    assert valid_game_frame(legacy)
-    assert not valid_game_frame(render)  # Old implicit ratios would crop away all evidence.
-
-    def forbid_canvas(*_args):
-        pytest.fail("content validation must not allocate an entire legacy canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
-    assert valid_game_frame_content(render)
-    assert not valid_game_frame_content(np.zeros_like(render))
+    assert valid_game_frame(render)
+    assert not valid_retry_frame(render)
+    assert not valid_game_frame(np.zeros_like(render))
     with pytest.raises(ValueError, match="raw game RGB"):
-        valid_game_frame_content(legacy)
+        valid_game_frame(np.zeros((1132,1982,3), np.uint8))
 
 
 def test_uniform_game_frame_cannot_gain_contrast_from_a_virtual_black_border():
     render = np.full((1080, 1920, 3), 200, dtype=np.uint8)
-    assert not valid_game_frame_content(render)
+    assert not valid_game_frame(render)
 
 
 def _raw_battle_runtime(clicks):
@@ -73,8 +66,7 @@ def _raw_battle_runtime(clicks):
         return current
 
     runtime = Runtime(
-        frame, clicks.append, raw_landscape_capture=True,
-        landscape_input_is_content=True, emit=lambda _: None,
+        frame, clicks.append, emit=lambda _: None,
     )
     runtime.failure_history = Mock()
     runtime.capture()
@@ -102,19 +94,24 @@ def _raw_supervisor(runtime, observations):
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-@pytest.mark.parametrize(("fixture", "action"), [("story", "skip"), ("skip_confirm", "skip_confirm")])
-def test_raw_battle_story_skip_clicks_the_detected_button_once(backend, fixture, action):
+@pytest.mark.parametrize(("group", "fixture", "action"), [
+    ("epic7_side_story", "story_skip", "skip"),
+    ("epic7_navigation", "story_playing_live_20260813", "skip"),
+    ("epic7_story", "skip_confirm_persisted_live_20260813", "skip_confirm"),
+])
+def test_raw_battle_story_skip_clicks_the_detected_button_once(backend, group, fixture, action):
     from auto_game_unified.core import frame_geometry
     from auto_game_unified.core.matcher import matching_backend
     from auto_game_unified.games.epic7.story import StoryStateMachine, build_story_templates
     from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
     root = Path(__file__).resolve().parents[1]
-    screen = read_rgb_fixture(root / "tests" / "fixtures" / "epic7_story" / f"{fixture}.png")
-    raw = frame_geometry.render_view(screen)
+    screen = read_rgb_fixture(root / "tests" / "fixtures" / group / f"{fixture}.png")
+    frame_geometry.require_render_frame(screen)
+    raw = screen
     with matching_backend(backend):
         templates = build_story_templates(root / "games" / "epic7" / "templates" / "story")
-        machine = StoryStateMachine(templates, content_pixels=True)
+        machine = StoryStateMachine(templates)
         button = machine._locate(raw, action)
         observed = machine.observe_battle(raw, None)
     assert button is not None
@@ -131,7 +128,7 @@ def test_raw_battle_story_skip_clicks_the_detected_button_once(backend, fixture,
 
 def test_raw_supervisor_sends_auto_and_allowed_action_as_content_points():
     manual = BattleObservation(
-        False, True, False, True, AutoBattleState.MANUAL, auto_point=(1690, 44), content_pixels=True,
+        False, True, False, True, AutoBattleState.MANUAL, auto_point=(1690, 44),
     )
     auto = replace(manual, auto_state=AutoBattleState.AUTO, auto_point=None)
     result = replace(auto, battle_visible=False, result_visible=True)
@@ -149,7 +146,7 @@ def test_raw_supervisor_sends_auto_and_allowed_action_as_content_points():
 
     start = BattleObservation(
         True, False, False, True, AutoBattleState.UNKNOWN,
-        allowed_action=("battle-start", (1258, 991)), content_pixels=True,
+        allowed_action=("battle-start", (1258, 991)),
     )
     auto_start = BattleObservation(False, True, False, True, AutoBattleState.AUTO)
     result_start = replace(auto_start, battle_visible=False, result_visible=True)
@@ -166,31 +163,28 @@ def test_raw_supervisor_sends_auto_and_allowed_action_as_content_points():
     ]
 
 
-@pytest.mark.parametrize(("point", "content_pixels", "reason"), [
-    ((1690, 96), False, "坐标来源"),
-    ((1690, 1080), True, "原图之外"),
-])
-def test_raw_supervisor_rejects_invalid_battle_point_without_input(point, content_pixels, reason):
+@pytest.mark.parametrize("point", [(1690.0, 44), (1690,1080)])
+def test_raw_supervisor_rejects_invalid_battle_point_without_input(point):
     bad = BattleObservation(
-        False, True, False, True, AutoBattleState.MANUAL, auto_point=point, content_pixels=content_pixels,
+        False, True, False, True, AutoBattleState.MANUAL, auto_point=point,
     )
     clicks = []
     runtime = _raw_battle_runtime(clicks)
     supervisor, observe = _raw_supervisor(runtime, [bad, bad, bad])
-    with pytest.raises(SceneEvidenceUnconfirmed, match=reason):
+    with pytest.raises(SceneEvidenceUnconfirmed, match="原图之外"):
         supervisor.run(observe, cycle=1)
     assert clicks == []
 
 
 def test_rejected_battle_start_does_not_authorize_confirmation():
     start = BattleObservation(
-        True, False, False, True, AutoBattleState.UNKNOWN, allowed_action=("battle-start", (1258, 1043)),
+        True, False, False, True, AutoBattleState.UNKNOWN, allowed_action=("battle-start", (1258, 1080)),
     )
     clicks = []
     runtime = _raw_battle_runtime(clicks)
     supervisor, observe = _raw_supervisor(runtime, [start, start])
     supervisor.config = replace(supervisor.config, battle_start_action_name="battle-start")
-    with pytest.raises(SceneEvidenceUnconfirmed, match="坐标来源"):
+    with pytest.raises(SceneEvidenceUnconfirmed, match="原图之外"):
         supervisor.run(observe, cycle=1)
     assert not runtime.battle_entry_committed
     assert clicks == []
@@ -237,13 +231,13 @@ def make_supervisor(
     if still_valid_frames:
         # 「画面有效但完全静止」：有结构（std > 5）所以 frame_valid 为真，
         # 但逐字节相同，meaningful_change 为假。
-        base = np.full((720, 1280, 3), 40, dtype=np.uint8)
+        base = np.full((1080, 1920, 3), 40, dtype=np.uint8)
         base[::8, ::8] = 220
         frames = iter(base.copy() for _ in range(50))
     else:
         frames = iter(
             np.full(
-                (720, 1280, 3),
+                (1080, 1920, 3),
                 index * 7 % 255 if changing_frames else 30,
                 dtype=np.uint8,
             )
@@ -1078,40 +1072,24 @@ def test_supervisor_authorizes_only_the_exact_battle_start_action():
     assert gate.locked is False
 
 
-def test_default_validity_keeps_nonzero_sampled_margin_and_matches_archives(monkeypatch):
-    from auto_game_unified.core import battle_supervisor, frame_geometry
+def test_original_validity_matches_independent_real_pixel_sample():
     from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
     root = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
-    files = (
-        "epic7_navigation/lobby.png",
+    for path in (
         "epic7_navigation/lobby_battle_event_badge_pc_live_20261203.png",
-        "epic7_story/battle_auto_on_live_20260809.png",
+        "epic7_story/battle_auto_skill_cooldown_live_20260818.png",
         "epic7_tower/battle_failed.png",
-    )
-    ready = []
-    original = battle_supervisor.valid_game_frame_content
-
-    def note_content(rgb):
-        ready.append(rgb.shape)
-        return original(rgb)
-
-    monkeypatch.setattr(battle_supervisor, "valid_game_frame_content", note_content)
-    for path in files:
-        recorded = read_rgb_fixture(root / path, crop_to_reference=False)
-        raw = frame_geometry.render_view(recorded)
-        for legacy in (recorded, legacy_frame_archive.embed_render_frame(raw)):
-            start, stop = round(legacy.shape[0] * 0.05), round(legacy.shape[1] * 0.97)
-            exact_old_sample = legacy[start:, :stop]
-            expected = bool(np.mean(exact_old_sample) >= 3.0 and np.std(exact_old_sample) >= 5.0)
-            assert valid_game_frame(legacy) is expected
-    assert ready and set(ready) == {(1080, 1920, 3)}
-
-    invented_margin = legacy_frame_archive.embed_render_frame(np.full((1080, 1920, 3), 3, dtype=np.uint8))
-    invented_margin[:, 1920:1923] = 255
-    n = len(ready)
-    assert valid_game_frame(invented_margin)
-    assert len(ready) == n  # Nonzero sampled margin uses the preserved historical rule.
+        "epic7_navigation/lobby.png",
+        "epic7_story/battle_auto_on_live_20260809.png",
+    ):
+        recorded = read_rgb_fixture(root / path)
+        expected = bool(np.mean(recorded[5:]) >= 3.0 and np.std(recorded[5:]) >= 5.0)
+        assert valid_game_frame(recorded) is expected
+    wrong_size = np.full((1132,1982,3),3,np.uint8)
+    wrong_size[:,1920:] = 255
+    with pytest.raises(ValueError):
+        valid_game_frame(wrong_size)
 
 
 @pytest.mark.parametrize("after_entry", [False, True])
@@ -1131,8 +1109,8 @@ def test_missing_battle_ui_never_authorizes_auto_input(after_entry):
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
-@pytest.mark.parametrize("raw", [False, True])
-def test_confirmed_battle_observes_real_hudless_animation_without_input(backend, raw):
+@pytest.mark.parametrize("active_name", ["battle_auto_on_live_20260809.png", "battle_auto_skill_cooldown_live_20260818.png"])
+def test_confirmed_battle_observes_real_hudless_animation_without_input(backend, active_name):
     """Use real story captures and real route recognition through the shared supervisor."""
     from auto_game_unified.core import frame_geometry
     from auto_game_unified.core.matcher import matching_backend
@@ -1144,12 +1122,13 @@ def test_confirmed_battle_observes_real_hudless_animation_without_input(backend,
     root = Path(__file__).resolve().parents[1]
     def frame(group, filename):
         image = read_rgb_fixture(root / "tests" / "fixtures" / group / filename)
-        return frame_geometry.render_view(image) if raw else image
+        frame_geometry.require_render_frame(image)
+        return image
 
-    active = frame("epic7_story", "battle_auto_on_live_20260809.png")
+    active = frame("epic7_story", active_name)
     animation = frame("epic7_story", "skill_animation_live_20260813.png")
     spectator = frame("epic7_navigation", "lobby_spectator_live_20261122.png")
-    result = frame("epic7_story", "results.png")
+    result = frame("epic7_side_story", "results.png")
     popup = frame("epic7_story", "stamina_popup_after_start_live_20260815.png")
     # At startup even a changing no-HUD image is not proof of battle. The same
     # real animation becomes a candidate only after two recognized HUD frames.
@@ -1158,16 +1137,14 @@ def test_confirmed_battle_observes_real_hudless_animation_without_input(backend,
     logs, clicks, calls = [], [], []
     runtime = Runtime(
         capture=lambda: next(sequence), click=clicks.append, emit=logs.append,
-        raw_landscape_capture=raw, landscape_input_is_content=raw,
     )
     clock = FakeClock()
-    def probe(screen, content):
-        calls.append((screen, content))
-        return probe_partial_battle_ui(screen, content)
+    def probe(screen):
+        calls.append(screen)
+        return probe_partial_battle_ui(screen)
     with matching_backend(backend):
         machine = StoryStateMachine(
             build_story_templates(resolve_template_dir(root / "games" / "epic7" / "templates", backend) / "story"),
-            content_pixels=raw,
         )
         # The ordinary HUD and recognized result do not need the extra probe.
         supervisor = BattleSupervisor(
@@ -1178,13 +1155,12 @@ def test_confirmed_battle_observes_real_hudless_animation_without_input(backend,
         assert supervisor.run(machine.observe_battle, cycle=1) is BattleOutcome.RESULT_REACHED
     assert not clicks
     assert len(calls) == 1
-    assert np.array_equal(calls[0][0], animation) and calls[0][1] is raw
+    assert np.array_equal(calls[0], animation)
     assert sum("状态=技能演示观察" in line for line in logs) == 1
     assert not supervisor.gate.locked
 
 
-@pytest.mark.parametrize("raw", [False, True])
-def test_real_partial_ui_veto_and_full_canvas_contract(raw):
+def test_real_partial_ui_veto_and_original_frame_contract():
     from auto_game_unified.core import frame_geometry
     from auto_game_unified.core.battle_supervisor import BattleUiPresence
     from auto_game_unified.games.epic7.battle_controls import probe_partial_battle_ui
@@ -1199,19 +1175,20 @@ def test_real_partial_ui_veto_and_full_canvas_contract(raw):
         ("epic7_story/skill_animation_live_20260813.png", BattleUiPresence.NOT_RECOGNIZED),
     ):
         image = read_rgb_fixture(root / name)
-        screen = frame_geometry.render_view(image) if raw else image
-        assert probe_partial_battle_ui(screen, raw) is expected
-        assert probe_partial_battle_ui(screen[:500], raw) is BattleUiPresence.UNAVAILABLE
+        frame_geometry.require_render_frame(image)
+        assert probe_partial_battle_ui(image) is expected
+        assert probe_partial_battle_ui(image[:500]) is BattleUiPresence.UNAVAILABLE
 
 
 
-@pytest.mark.parametrize("raw", [False, True])
-@pytest.mark.parametrize("name", [
-    "epic7_story/battle_auto_on_live_20260809.png",
-    "epic7_arena/battle_auto_off_enemy_turn_live_20260826.png",
+@pytest.mark.parametrize(("name", "visible_after_pause_removed"), [
+    ("epic7_story/battle_auto_on_live_20260809.png", True),
+    ("epic7_story/battle_auto_skill_cooldown_live_20260818.png", False),
+    ("epic7_arena/battle_auto_off_enemy_turn_live_20260826.png", True),
+    ("epic7_battle_hud_pc/battle_after_skip.png", True),
 ])
-def test_original_top_edge_auto_glyph_vetoes_hudless_observation_without_pause(raw, name):
-    """Real auto glyph pixels must remain detectable without the old top margin."""
+def test_original_top_edge_auto_glyph_vetoes_hudless_observation_without_pause(name, visible_after_pause_removed):
+    """Real visible glyphs veto hudless observation; pause-only evidence does not imply an auto glyph."""
     from auto_game_unified.core import frame_geometry
     from auto_game_unified.core.battle_supervisor import BattleUiPresence
     from auto_game_unified.games.epic7.battle_controls import probe_partial_battle_ui
@@ -1219,21 +1196,20 @@ def test_original_top_edge_auto_glyph_vetoes_hudless_observation_without_pause(r
     from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
     root = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
-    observed = frame_geometry.render_view(read_rgb_fixture(root / name))
-    no_hud = frame_geometry.render_view(read_rgb_fixture(
-        root / "epic7_story" / "skill_animation_live_20260813.png",
-    ))
+    observed = read_rgb_fixture(root / name)
+    no_hud = read_rgb_fixture(root / "epic7_story" / "skill_animation_live_20260813.png")
+    frame_geometry.require_render_frame(observed)
+    frame_geometry.require_render_frame(no_hud)
     screen = observed.copy()
-    # Substitute only the pause ROI with real nonmatching pixels. The auto
-    # glyph stays untouched; use a finite nonmatch rather than a uniform crop.
-    x, y, w, h = frame_geometry.clip_legacy_region_to_render(REGIONS["pause_icon"])
+    assert probe_partial_battle_ui(observed) is BattleUiPresence.PRESENT
+    # Substitute only the pause ROI with real nonmatching pixels. The three
+    # actual top-edge AUTO-glyph cases retain recognition; in the cooldown
+    # capture the pause icon is present but both auto-glyph scores are below
+    # the registered threshold (0.6408 and 0.5823 vs. 0.80).
+    x, y, w, h = REGIONS["pause_icon"]
     screen[y:y+h, x:x+w] = no_hud[y:y+h, x:x+w]
-    if not raw:
-        # This test-only archive adapter has canonical blank margins.
-        archive = np.zeros((*frame_geometry.REFERENCE_SIZE[::-1], 3), dtype=np.uint8)
-        frame_geometry.render_view(archive)[:] = screen
-        screen = archive
-    assert probe_partial_battle_ui(screen, raw) is BattleUiPresence.PRESENT
+    expected = BattleUiPresence.PRESENT if visible_after_pause_removed else BattleUiPresence.NOT_RECOGNIZED
+    assert probe_partial_battle_ui(screen) is expected
 
 
 def test_contextual_skill_state_cannot_replace_known_page_or_extend_timeout():
@@ -1247,7 +1223,7 @@ def test_contextual_skill_state_cannot_replace_known_page_or_extend_timeout():
     )
     probe = Mock(return_value=BattleUiPresence.NOT_RECOGNIZED)
     supervisor.partial_ui_probe = probe
-    screen = np.zeros((720, 1280, 3), dtype=np.uint8)
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
     for obs, confirmed, recognized, moving, expected in (
         (unknown, False, False, True, BattleScreenState.UNRECOGNIZED),
         (unknown, True, False, False, BattleScreenState.UNRECOGNIZED),

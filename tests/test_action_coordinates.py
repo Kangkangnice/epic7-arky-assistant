@@ -28,14 +28,13 @@ def landscape(monkeypatch, tmp_path, request):
 
 def test_mixed_clicks_and_wake(landscape):
     runtime, window = landscape
-    runtime.click((100, 20), "top", content_pixels=True)
-    for point in ((100, 20), (100, 152)):
-        with pytest.raises(SceneEvidenceUnconfirmed, match="坐标来源"):
-            runtime.click(point, "old")
-    runtime.click((100, 100), "new", content_pixels=True)
-    runtime.click((100, 20), "wake-campfire-ui", content_pixels=True)
-    with pytest.raises(SceneEvidenceUnconfirmed, match="坐标来源"):
-        runtime.click((100, 72), "wake-campfire-ui")
+    runtime.click((100, 20), "top")
+    with pytest.raises(SceneEvidenceUnconfirmed, match="动作来源方向"):
+        runtime.require_action_frame((1080, 1920))
+    runtime.click((100, 100), "new")
+    runtime.click((100, 20), "wake-campfire-ui")
+    with pytest.raises(SceneEvidenceUnconfirmed, match="游戏内容外"):
+        runtime.click((100, 1080), "wake-campfire-ui")
     assert window.click_content.call_args_list == [call((100, 20)), call((100, 100))]
     assert window.wake_content.call_args_list == [call((100, 20))]
     ops = runtime.failure_history.record_operation.call_args_list
@@ -48,36 +47,37 @@ def test_mixed_clicks_and_wake(landscape):
 def test_drag_and_bounds(landscape):
     runtime, window = landscape
     for p in ((0, 0), (1919, 0), (0, 1079), (1919, 1079)):
-        runtime.click(p, "corner", content_pixels=True)
+        runtime.click(p, "corner")
         window.click_content.assert_called_with(p)
     window.click_content.reset_mock()
     for p in ((-1, 1), (0, -1), (1920, 1), (0, 1080), (True, 1), (1, 1.5)):
         with pytest.raises(SceneEvidenceUnconfirmed):
-            runtime.click(p, "invalid", content_pixels=True)
+            runtime.click(p, "invalid")
         for start, end in ((p, (0, 0)), ((0, 0), p)):
             with pytest.raises(SceneEvidenceUnconfirmed):
-                runtime.swipe(start, end, 200, "invalid", content_pixels=True)
+                runtime.swipe(start, end, 200, "invalid")
     window.click_content.assert_not_called()
     window.swipe_content.assert_not_called()
-    with pytest.raises(SceneEvidenceUnconfirmed, match="坐标来源"):
-        runtime.swipe((0, 52), (1919, 1131), 200, "old")
-    runtime.swipe((0, 0), (1919, 1079), 200, "new", content_pixels=True)
+    with pytest.raises(SceneEvidenceUnconfirmed, match="游戏内容外"):
+        runtime.swipe((0, 52), (1919, 1131), 200, "outside")
+    runtime.swipe((0, 0), (1919, 1079), 200, "new")
     assert window.swipe_content.call_args_list == [call((0, 0), (1919, 1079), 200)]
     op = runtime.failure_history.record_operation.call_args
     assert op.kwargs["point_coordinate_space"] == "game_content_px"
     assert op.args[2] == dict(start=(0, 0), end=(1919, 1079), duration_ms=200)
 
 
-def test_legacy_callback_never_assumed_to_accept_content():
+def test_callback_never_assumed_to_accept_input_without_valid_capture():
     callback = Mock()
-    runtime = Runtime(Mock(), callback, swipe=callback, raw_landscape_capture=True)
-    runtime.click((100, 152), "old")
-    callback.assert_called_once_with((100, 152))
-    with pytest.raises(RuntimeError):
-        runtime.click((100, 100), "new", content_pixels=True)
-    with pytest.raises(RuntimeError):
-        runtime.swipe((0, 0), (1, 1), 200, "new", content_pixels=True)
-    assert callback.call_count == 1
+    runtime = Runtime(lambda: np.zeros((1080, 1920, 3), np.uint8), callback, swipe=callback)
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        runtime.click((100, 100), "no-frame")
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        runtime.swipe((0, 0), (1, 1), 200, "no-frame")
+    callback.assert_not_called()
+    runtime.capture()
+    runtime.click((100, 100), "valid")
+    callback.assert_called_once_with((100, 100))
 
 
 def test_rejected_capture_cannot_authorize_new_content_action(landscape):
@@ -86,21 +86,21 @@ def test_rejected_capture_cannot_authorize_new_content_action(landscape):
     with pytest.raises(SceneEvidenceUnconfirmed):
         runtime.capture()
     with pytest.raises(SceneEvidenceUnconfirmed):
-        runtime.click((100, 100), "stale", content_pixels=True)
+        runtime.click((100, 100), "stale")
     window.click_content.assert_not_called()
 
 
 def test_stop_and_dry_run(landscape):
     runtime, window = landscape
     runtime.dry_run = True
-    runtime.click((100, 20), "new", content_pixels=True)
-    runtime.swipe((0, 0), (1, 1), 200, "new", content_pixels=True)
+    runtime.click((100, 20), "new")
+    runtime.swipe((0, 0), (1, 1), 200, "new")
     runtime.dry_run = False
     runtime._stop_requested = Mock(side_effect=[False, True])
     with pytest.raises(ManualStop):
-        runtime.click((100, 20), "new", content_pixels=True)
+        runtime.click((100, 20), "new")
     with pytest.raises(ManualStop):
-        runtime.swipe((0, 0), (1, 1), 200, "new", content_pixels=True)
+        runtime.swipe((0, 0), (1, 1), 200, "new")
     window.click_content.assert_not_called()
     window.swipe_content.assert_not_called()
 
@@ -110,10 +110,11 @@ def test_landscape_action_never_reaches_portrait(channels):
     phone.is_portrait.return_value = True
     switch.expect("portrait")
     assert runtime.capture() is portrait
+    runner = ModeRunnerBase(Mock(), runtime)
     with pytest.raises(SceneEvidenceUnconfirmed):
-        runtime.click((100, 100), "landscape", content_pixels=True)
+        runner._perform_action(RouteAction("landscape", (100, 100)))
     with pytest.raises(SceneEvidenceUnconfirmed):
-        runtime.swipe((0, 0), (1, 1), 200, "landscape", content_pixels=True)
+        runtime.require_action_frame((1920, 1080))
     phone.click.assert_not_called()
     phone.swipe.assert_not_called()
     window.click_content.assert_not_called()
@@ -122,18 +123,18 @@ def test_landscape_action_never_reaches_portrait(channels):
 
 def test_shared_and_instant_clicks(landscape):
     runtime, window = landscape
-    action = RouteAction("test", (100, 20), content_pixels=True)
+    action = RouteAction("test", (100, 20))
     machine = Mock()
     runner = ModeRunnerBase(machine, runtime)
     runner._perform_action(action)
-    with pytest.raises(SceneEvidenceUnconfirmed, match="坐标来源"):
-        runner._perform_action(RouteAction("popup", (100, 152)))
+    with pytest.raises(SceneEvidenceUnconfirmed, match="动作来源方向"):
+        runner._perform_action(RouteAction("popup", (100, 152), frame_size=(1080, 1920)))
     machine.preview.return_value = action, None
     machine.next_action.return_value = replace(action, point=(120, 30))
     runner._is_instant_action = lambda name: True
     runner._stable_next_action(runtime.last_frame(), Mock())
-    machine.next_action.return_value = replace(action, content_pixels=False, point=(120, 82))
-    with pytest.raises(ConclusionGateBypassed, match="坐标来源与试算不一致") as denied:
+    machine.next_action.return_value = replace(action, frame_size=(1080, 1920), point=(120, 82))
+    with pytest.raises(ConclusionGateBypassed, match="动作提交画面方向与试算不一致") as denied:
         runner._stable_next_action(runtime.last_frame(), Mock())
     assert isinstance(denied.value, SceneEvidenceUnconfirmed)
     assert window.click_content.call_args_list == [call((100, 20)), call((120, 30))]
@@ -141,17 +142,18 @@ def test_shared_and_instant_clicks(landscape):
 
 def test_changed_space_requires_fresh_stable_decision(landscape):
     runtime, window = landscape
-    old = RouteAction("test", (100, 152))
-    new = replace(old, content_pixels=True, point=(100, 100))
+    old = RouteAction("test", (100, 152), frame_size=(1080, 1920))
+    new = replace(old, point=(100, 100), frame_size=(1920, 1080))
     machine = Mock()
     runner = ModeRunnerBase(machine, runtime)
     stable = StableObservation()
     machine.preview.side_effect = [(old, None), (new, None), (new, None), (new, None), (new, None)]
     machine.next_action.side_effect = [old, new]
-    for _ in range(2):
+    with pytest.raises(ConclusionGateBypassed, match="动作来源方向与当前原图不一致"):
         runner._stable_next_action(runtime.last_frame(), stable)
+    runner._stable_next_action(runtime.last_frame(), stable)
     machine.next_action.assert_not_called()
-    with pytest.raises(ConclusionGateBypassed, match="坐标来源与试算不一致") as denied:
+    with pytest.raises(ConclusionGateBypassed, match="动作提交画面方向与试算不一致") as denied:
         runner._stable_next_action(runtime.last_frame(), stable)
     assert isinstance(denied.value, SceneEvidenceUnconfirmed)
     # The state machine may have already committed a new state, so the runner
@@ -169,7 +171,7 @@ def test_changed_space_requires_fresh_stable_decision(landscape):
 def test_transaction_retry_uses_fresh_point_in_same_space(landscape):
     runtime, window = landscape
     action = arena.Action("test", (100, 20), source_state=arena.ArenaState.LIST,
-                          target_states=(arena.ArenaState.LIST,), content_pixels=True)
+                          target_states=(arena.ArenaState.LIST,))
     machine = Mock()
     machine.preview.return_value = replace(action, point=(120, 30)), None
     machine.action_source_visible.return_value = True
@@ -180,5 +182,5 @@ def test_transaction_retry_uses_fresh_point_in_same_space(landscape):
     runtime.diagnostic_dir = None
     runner._execute_transition(action)
     assert window.click_content.call_args_list == [call((100, 20)), call((120, 30))]
-    machine.preview.return_value = replace(action, content_pixels=False), None
+    machine.preview.return_value = replace(action, frame_size=(1080, 1920)), None
     assert runner._retry_point(action, runtime.last_frame()) is None

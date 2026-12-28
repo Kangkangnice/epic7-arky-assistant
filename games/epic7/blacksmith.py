@@ -24,7 +24,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Optional
@@ -37,7 +37,7 @@ from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.core.supervisor import DEFAULT_ACTION_RETRY_SECONDS
 from auto_game_unified.core.vision_numbers import (
-    read_fraction, read_fraction_in_content, read_percentage, read_percentage_in_content,
+    read_fraction, read_percentage,
 )
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 from auto_game_unified.core.vision_session import NativeAtomReading, read_profile_atom
@@ -143,10 +143,8 @@ def _sale_due(pair: tuple[int, int] | None) -> bool:
 
 
 def _content_crop(
-    screen: np.ndarray, region: tuple[int, int, int, int], *, content_pixels: bool,
+    screen: np.ndarray, region: tuple[int, int, int, int],
 ) -> np.ndarray:
-    if not content_pixels:
-        return frame_geometry.crop_at_content_region(screen, region)[0]
     box = frame_geometry.ContentSearchRegion(region)
     frame_geometry.require_content_search(screen, box)
     x, y, width, height = box.rect
@@ -154,32 +152,30 @@ def _content_crop(
 
 
 def _fraction(
-    screen: np.ndarray, region: tuple[int, int, int, int], *, content_pixels: bool,
+    screen: np.ndarray, region: tuple[int, int, int, int],
 ) -> tuple[int, int] | None:
-    if content_pixels:
-        frame_geometry.require_render_frame(screen)
-        return read_fraction(screen, region, frame_geometry.RENDER_SIZE)
-    return read_fraction_in_content(screen, region)
+    frame_geometry.require_render_frame(screen)
+    return read_fraction(screen, region, frame_geometry.RENDER_SIZE)
 
 
-def _storage_count(screen: np.ndarray, *, content_pixels: bool = False) -> tuple[int, int] | None:
-    return _fraction(screen, (1280, 916, 175, 49), content_pixels=content_pixels)
+def _storage_count(screen: np.ndarray) -> tuple[int, int] | None:
+    return _fraction(screen, (1280, 916, 175, 49))
 
 
-def _reward_ready(screen: np.ndarray, *, verifying: bool = False, content_pixels: bool = False) -> bool:
-    pair = _fraction(screen, (1595, 218, 160, 50), content_pixels=content_pixels)
+def _reward_ready(screen: np.ndarray, *, verifying: bool = False) -> bool:
+    pair = _fraction(screen, (1595, 218, 160, 50))
     if verifying and pair is None:
         raise UnrecognizedScreen("领奖后原任务进度不清，等待复核")
     return pair is not None and pair[0] == pair[1]
 
 
-def _retry_point(screen: np.ndarray, *, content_pixels: bool = False) -> tuple[int, int] | None:
+def _retry_point(screen: np.ndarray) -> tuple[int, int] | None:
     """只在挑战后的未知结果页找失败标题和结算区按钮，不碰战斗左下角。"""
     engine = get_ocr_engine(single_threaded=True)
     if engine is None:
         return None
-    x0, y0 = frame_geometry.point_for_capture((550, 208), content_pixels=content_pixels)
-    crop = _content_crop(screen, (550, 208, 820, 720), content_pixels=content_pixels)
+    x0, y0 = (550, 208)
+    crop = _content_crop(screen, (550, 208, 820, 720))
     rows, _ = run_ocr(engine, crop[:, :, ::-1].copy(), use_cls=False)
     title = False
     point = None
@@ -194,41 +190,38 @@ def _retry_point(screen: np.ndarray, *, content_pixels: bool = False) -> tuple[i
     return point if title else None
 
 
-def _storage_full(screen: np.ndarray, *, content_pixels: bool = False) -> bool:
-    _, _, white = _channel_counts(_content_crop(screen, _FULL_TAG_CONTENT, content_pixels=content_pixels))
+def _storage_full(screen: np.ndarray) -> bool:
+    _, _, white = _channel_counts(_content_crop(screen, _FULL_TAG_CONTENT))
     return white > _FULL_TAG_WHITE
 
 
-def _fever_full(screen: np.ndarray, *, verifying: bool = False, content_pixels: bool = False) -> bool:
-    _, orange, _ = _channel_counts(_content_crop(screen, _FEVER_CONTENT, content_pixels=content_pixels))
+def _fever_full(screen: np.ndarray, *, verifying: bool = False) -> bool:
+    _, orange, _ = _channel_counts(_content_crop(screen, _FEVER_CONTENT))
     if orange <= _FEVER_ORANGE:
         return False
     box = (1486, 971, 130, 50)
-    percent = (
-        read_percentage(screen, box, frame_geometry.RENDER_SIZE)
-        if content_pixels else read_percentage_in_content(screen, box)
-    )
+    percent = read_percentage(screen, box, frame_geometry.RENDER_SIZE)
     if verifying and percent is None:
         raise UnrecognizedScreen("狂热火焰仍亮，百分比不清，保留重试次数")
     return percent == 100
 
 
-def _skill_upgrade_point(screen: np.ndarray, *, content_pixels: bool = False) -> tuple[int, int] | None:
+def _skill_upgrade_point(screen: np.ndarray) -> tuple[int, int] | None:
     # 五张完整卡。只看费用按钮上沿，避开锁定卡上方的橙色说明。
     x, y, width, height = _SKILL_FIRST_ARROW_CONTENT
     for index in range(5):
         offset = index * _SKILL_CARD_STEP
-        arrow = _content_crop(screen, (x + offset, y, width, height), content_pixels=content_pixels)
+        arrow = _content_crop(screen, (x + offset, y, width, height))
         gold, orange, _ = _channel_counts(arrow)
         if gold + orange > _SKILL_ARROW_MARK:
-            return frame_geometry.point_for_capture((220 + offset, 943), content_pixels=content_pixels)
+            return (220 + offset, 943)
     return None
 
 
-def _challenge_ready(screen: np.ndarray, *, content_pixels: bool = False) -> bool:
+def _challenge_ready(screen: np.ndarray) -> bool:
     """挑战条下方 4 个菱形是否全绿。"""
 
-    diamonds = _content_crop(screen, _DIAMOND_ROW_CONTENT, content_pixels=content_pixels)
+    diamonds = _content_crop(screen, _DIAMOND_ROW_CONTENT)
     r, g, b = diamonds.astype(np.int16).transpose(2, 0, 1)
     band = (g > 110) & (g - r > 40) & (g - b > 40)
     counts = band.sum(axis=0)
@@ -283,10 +276,8 @@ class BlacksmithStateMachine:
         *,
         now=None,
         duration_seconds: Optional[float] = None,
-        content_pixels: bool = False,
     ) -> None:
         self.templates = templates
-        self._content_pixels = content_pixels
         self.state = initial_state
         self.completed_cycles = 0
         self._evidence = templates.evidence
@@ -311,15 +302,8 @@ class BlacksmithStateMachine:
     def _read_atom(self, screen: np.ndarray, key: str) -> NativeAtomReading:
         atom = self._evidence.atom(key)
         template = getattr(self.templates, key)
-        if not self._content_pixels:
-            return read_profile_atom(screen, atom, template)
         frame_geometry.require_render_frame(screen)
-        region = frame_geometry.clip_legacy_region_to_render(atom.region)
-        if region is None:
-            raise UnrecognizedScreen("铁匠之路识别区超出画面")
-        return read_profile_atom(screen, replace(
-            atom, region=region, reference_size=frame_geometry.RENDER_SIZE, prefer_content_view=False,
-        ), template)
+        return read_profile_atom(screen, atom, template)
 
     def _locate(self, screen: np.ndarray, key: str) -> Match | None:
         return self._read_atom(screen, key).candidate
@@ -337,11 +321,11 @@ class BlacksmithStateMachine:
         if action == "upgrade_skill":
             # 同卡升级时图标不换，等级和费用会变。排除闪烁的升级箭头。
             x = self.skill_x
-            icon = _content_crop(screen, (x - 55, 598, 130, 143), content_pixels=self._content_pixels)
-            cost = _content_crop(screen, (x - 38, 920, 99, 39), content_pixels=self._content_pixels)
+            icon = _content_crop(screen, (x - 55, 598, 130, 143))
+            cost = _content_crop(screen, (x - 38, 920, 99, 39))
             return np.concatenate((icon.reshape(-1, 3), cost.reshape(-1, 3)))
         # 只比较任务编号，避开任务描述上扫过的金光。
-        return _content_crop(screen, _REWARD_NUMBER_CONTENT, content_pixels=self._content_pixels)
+        return _content_crop(screen, _REWARD_NUMBER_CONTENT)
 
     def next_action(self, screen: np.ndarray) -> Optional[RouteAction]:
         expired = self._deadline is not None and self._now() >= self._deadline
@@ -350,13 +334,13 @@ class BlacksmithStateMachine:
         self._confirmed_page = ""
         page = self._detect_page(screen)
         if page == "blacksmith.home":
-            title = _content_crop(screen, _HOME_TITLE_CONTENT, content_pixels=self._content_pixels)
+            title = _content_crop(screen, _HOME_TITLE_CONTENT)
             if title.max() < 180:
                 page = None
         if page is None and self._started and self.state in (
             BlacksmithState.BATTLE, BlacksmithState.CHALLENGE_FAILED
         ):
-            self._retry = _retry_point(screen, content_pixels=self._content_pixels)
+            self._retry = _retry_point(screen)
             if self._retry:
                 page = "blacksmith.challenge_failed"
         self._page = page
@@ -386,9 +370,9 @@ class BlacksmithStateMachine:
         if self.pending in _HOME_NAVIGATION and label == _HOME_NAVIGATION[self.pending]:
             self.pending = ""
         if self.pending == "sell_all" and state is not BlacksmithState.STORAGE:
-            if state is not BlacksmithState.HOME or _storage_full(screen, content_pixels=self._content_pixels):
+            if state is not BlacksmithState.HOME or _storage_full(screen):
                 return None
-            count = _storage_count(screen, content_pixels=self._content_pixels)
+            count = _storage_count(screen)
             if not count or _sale_due(count):
                 return None
             self.pending = ""
@@ -416,7 +400,7 @@ class BlacksmithStateMachine:
             return self._home_action(screen)
 
         if state is BlacksmithState.STORAGE:
-            count = _fraction(screen, (851, 192, 218, 48), content_pixels=self._content_pixels)
+            count = _fraction(screen, (851, 192, 218, 48))
             if count is None:
                 raise UnrecognizedScreen("活动保管箱数量不清，等待重新识别")
             if not _sale_due(count):
@@ -430,7 +414,7 @@ class BlacksmithStateMachine:
             )
 
         if state is BlacksmithState.SKILL_PANEL:
-            point = _skill_upgrade_point(screen, content_pixels=self._content_pixels)
+            point = _skill_upgrade_point(screen)
             if point is not None:
                 return self._action(
                     "upgrade_skill",
@@ -441,7 +425,7 @@ class BlacksmithStateMachine:
                 )
             return self._action(
                 "close_skill_panel",
-                frame_geometry.point_for_capture(_SKILL_BACK_POINT, content_pixels=self._content_pixels),
+                _SKILL_BACK_POINT,
                 source_page=label,
                 target_pages=(_PAGE_HOME,),
                 reason="可见卡均无升级箭头，退出面板",
@@ -450,7 +434,7 @@ class BlacksmithStateMachine:
         if state is BlacksmithState.CHALLENGE_PANEL:
             return self._action(
                 "start_challenge",
-                frame_geometry.point_for_capture(_PANEL_CHALLENGE_POINT, content_pixels=self._content_pixels),
+                _PANEL_CHALLENGE_POINT,
                 source_page=label,
                 target_pages=(_PAGE_BATTLE, _PAGE_WIN),
                 reason="升级挑战面板条件齐备，点「挑战」开战",
@@ -466,7 +450,7 @@ class BlacksmithStateMachine:
         if state is BlacksmithState.CHALLENGE_WIN:
             return self._action(
                 "confirm_challenge_win",
-                frame_geometry.point_for_capture(_CONFIRM_POINT, content_pixels=self._content_pixels),
+                _CONFIRM_POINT,
                 source_page=label,
                 target_pages=(_PAGE_HOME,),
                 reason="「升级挑战成功」弹窗，点确认领奖",
@@ -481,22 +465,22 @@ class BlacksmithStateMachine:
         # 只有新任务才重新排序。补点必须由当前帧确认原入口仍有效。
         navigation = self.pending if self.pending in _HOME_NAVIGATION else ""
         if not navigation and _reward_ready(
-            screen, verifying=self.pending == "claim_reward", content_pixels=self._content_pixels,
+            screen, verifying=self.pending == "claim_reward",
         ):
             return self._action(
                 "claim_reward",
-                frame_geometry.point_for_capture(_REWARD_POINT, content_pixels=self._content_pixels),
+                _REWARD_POINT,
                 source_page=_PAGE_HOME,
                 in_page_evidence="任务编号或进度变化",
                 reason="右上任务进度已达标",
             )
         if not navigation or navigation == "open_storage":
-            full = _storage_full(screen, content_pixels=self._content_pixels)
-            count = None if full else _storage_count(screen, content_pixels=self._content_pixels)
+            full = _storage_full(screen)
+            count = None if full else _storage_count(screen)
             if full or _sale_due(count):
                 return self._action(
                     "open_storage",
-                    frame_geometry.point_for_capture(_STORAGE_POINT, content_pixels=self._content_pixels),
+                    _STORAGE_POINT,
                     source_page=_PAGE_HOME,
                     target_pages=(_PAGE_STORAGE,),
                     reason="活动装备已达40件或满箱",
@@ -504,16 +488,16 @@ class BlacksmithStateMachine:
             if not count:
                 raise UnrecognizedScreen("活动保管箱数量不清，等待重新识别")
         if navigation in ("", "open_skill_panel"):
-            entry = _content_crop(screen, _SKILL_ENTRY_CONTENT, content_pixels=self._content_pixels)
+            entry = _content_crop(screen, _SKILL_ENTRY_CONTENT)
             if _channel_counts(entry)[0] > 100:
                 return self._action(
                     "open_skill_panel",
-                    frame_geometry.point_for_capture(_SKILL_ENTRY_POINT, content_pixels=self._content_pixels),
+                    _SKILL_ENTRY_POINT,
                     source_page=_PAGE_HOME,
                     target_pages=(_PAGE_SKILL,),
                     reason="左侧「升级」入口亮起橙色箭头",
                 )
-        if navigation in ("", "open_challenge") and _challenge_ready(screen, content_pixels=self._content_pixels):
+        if navigation in ("", "open_challenge") and _challenge_ready(screen):
             return self._action(
                 "open_challenge",
                 self._center(screen, "challenge_bar"),
@@ -524,11 +508,11 @@ class BlacksmithStateMachine:
         if navigation:
             return None
         if _fever_full(
-            screen, verifying=self.pending == "activate_fever", content_pixels=self._content_pixels,
+            screen, verifying=self.pending == "activate_fever",
         ):
             return self._action(
                 "activate_fever",
-                frame_geometry.point_for_capture(_FEVER_POINT, content_pixels=self._content_pixels),
+                _FEVER_POINT,
                 source_page=_PAGE_HOME,
                 in_page_evidence="狂热百分比明确下降",
                 reason="狂热 100%，点击开启",
@@ -559,7 +543,6 @@ class BlacksmithStateMachine:
         return RouteAction(
             name=name,
             point=point,
-            content_pixels=self._content_pixels,
             source_page=source_page,
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
@@ -697,12 +680,10 @@ class BlacksmithRunner(ModeRunnerBase):
 def build_blacksmith_machine(
     template_dir: Path,
     state: str = BlacksmithState.HOME.value,
-    *, content_pixels: bool = False,
 ) -> BlacksmithStateMachine:
     return BlacksmithStateMachine(
         build_blacksmith_templates(template_dir),
         initial_state=BlacksmithState(state),
-        content_pixels=content_pixels,
     )
 
 

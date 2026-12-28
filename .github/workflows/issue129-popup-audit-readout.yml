@@ -1,0 +1,39 @@
+name: issue129-popup-audit-readout
+on:
+  push:
+    branches: ["research/129-popup-audit-readout"]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52271955157
+          name: issue129-popup-dedup-audit
+          path: popup-audit
+      - name: Read original real-scan ledger
+        run: |
+          python - <<'PY'
+          import collections, json
+          from pathlib import Path
+          paths={p.parent.name:p for p in Path("popup-audit").rglob("replay-audit.json")}
+          A,B=[{r["node"]:r for r in json.loads(paths[k].read_text())["records"]} for k in ("01-A","02-B")]
+          for n,a in A.items():
+              b=B[n]
+              print("SCAN_COUNTS",n,len(a["scans"]),len(b["scans"]))
+              print("PERMISSIONS_A",collections.Counter((v["allow"],v["light"]) for v in a["scans"]))
+              print("PERMISSIONS_B",collections.Counter((v["allow"],v["light"]) for v in b["scans"]))
+              ca=collections.Counter(json.dumps(v,sort_keys=True) for v in a["scans"])
+              cb=collections.Counter(json.dumps(v,sort_keys=True) for v in b["scans"])
+              removed=ca-cb;added=cb-ca
+              print("DIFF",sum(removed.values()),sum(added.values()),collections.Counter((json.loads(k)["allow"],json.loads(k)["light"]) for k,v in removed.items() for _ in range(v)))
+              print("INSPECT_NAV_SAME",a["inspect"]==b["inspect"],a["navigation"]==b["navigation"])
+              print("FIRST_A",[(v["image"][-1][:10],v["allow"],v["light"]) for v in a["scans"][:12]])
+              print("FIRST_B",[(v["image"][-1][:10],v["allow"],v["light"]) for v in b["scans"][:12]])
+          PY

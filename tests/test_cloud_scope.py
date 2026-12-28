@@ -27,7 +27,9 @@ def test_desktop_window_io_consumer_mapping(path, expected):
 
 
 @pytest.mark.parametrize(("path", "expected"), [
-    ("core/emulator_adb.py", {"emulator_adb", "adb_detection_transport", "emulator_discovery",
+    ("core/adb_bound_stream.py", {"adb_detection_transport", "emulator_adb", "content_target", "default_input_guards"}),
+    ("core/maa_discovery.py", {"maa_discovery", "emulator_discovery", "emulator_adb", "desktop_preflight"}),
+    ("core/emulator_adb.py", {"maa_discovery", "emulator_adb", "adb_detection_transport", "emulator_discovery",
                               "desktop_preflight", "content_target"}),
     ("core/emulator_discovery.py", {"emulator_discovery", "emulator_adb", "desktop_preflight"}),
     ("core/emulator_rules.py", {"emulator_discovery", "emulator_adb", "adb_connection",

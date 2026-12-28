@@ -16,6 +16,7 @@
 """
 
 from pathlib import Path
+from importlib.metadata import distribution
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
@@ -52,10 +53,17 @@ import rapidocr_onnxruntime
 _RAPIDOCR_ROOT = Path(rapidocr_onnxruntime.__file__).resolve().parent
 _RAPIDOCR_MODULES = ["ch_ppocr_v3_det", "ch_ppocr_v2_cls", "ch_ppocr_v3_rec"]
 
+# MaaToolkit 及 ADB 枚举所需的原生依赖放在包内独立目录。
+_MAA_BIN = Path(distribution("MaaFw").locate_file("maa/bin"))
+_MAA_LIBRARIES = (
+    "MaaToolkit", "MaaFramework", "MaaControlUnit", "MaaAdbControlUnit", "MaaUtils",
+    "opencv_world4_maa", "fastdeploy_ppocr_maa", "onnxruntime_maa", "webgpu_dawn_maa",
+)
+
 a = Analysis(
     [str(REPO / "packaging" / "entry.py")],
     pathex=[str(WORKSPACE), str(_RAPIDOCR_ROOT)],
-    binaries=[],
+    binaries=[(str(_MAA_BIN / f"{name}.dll"), "maa/bin") for name in _MAA_LIBRARIES],
     datas=[
         (
             str(REPO / "games" / "epic7" / "templates"),

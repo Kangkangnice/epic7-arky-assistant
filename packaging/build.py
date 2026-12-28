@@ -180,6 +180,12 @@ def make_zip(version: str) -> Path:
         raise SystemExit("无法找到构建环境中 adbutils 随附的许可证")
     shutil.copyfile(adbutils.locate_file(adbutils_license), app_dir / "LICENSE-adbutils.txt")
 
+    maafw = distribution("MaaFw")
+    maa_license = next((path for path in maafw.files or () if path.name == "LICENSE.md"), None)
+    if maa_license is None:
+        raise SystemExit("无法找到 MaaFramework 许可证")
+    shutil.copyfile(maafw.locate_file(maa_license), app_dir / "LICENSE-MaaFramework.md")
+
     from auto_game_unified.desktop.update_install import write_manifest
 
     # 执行所有目录写入后再登记，清单必须覆盖 ZIP 随附的许可证。

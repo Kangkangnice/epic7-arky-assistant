@@ -131,6 +131,13 @@ def _self_check() -> int:
     except Exception as error:
         record(False, "ADB 检测通信库", f"{type(error).__name__}: {error}")
 
+    try:
+        from auto_game_unified.core.maa_discovery import verify_installation
+
+        record(True, "MaaFramework", verify_installation())
+    except Exception as error:
+        record(False, "MaaFramework", type(error).__name__)
+
     # ⚠️ 只写一个文本文件证明不了「诊断截图能落盘」：中文用户目录
     # （``C:\Users\张三\AppData\Local\ArkyAssistant``）下，Windows 版 OpenCV 的
     # ``imread``/``imwrite`` 按 ANSI 窄字符路径打开文件，会**静默失败**（返回
@@ -232,6 +239,10 @@ def _use_utf8_stdio() -> None:
 def main() -> int:
     argv = sys.argv[1:]
     _use_utf8_stdio()
+    if argv == ["--maa-find"]:
+        from auto_game_unified.core.maa_discovery import run_finder
+
+        return run_finder()
     if "--self-check" in argv:
         return _self_check()
     # 只认第一个参数：业务参数是界面生成的固定形状，不会把 --worker 塞到后面，

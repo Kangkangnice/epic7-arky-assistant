@@ -152,7 +152,7 @@ FILES = {
     "core/pc_window_fit.py": "pc_window_fit pc_window desktop_preflight",
     "core/pc_window_recovery.py": "pc_window_fit pc_window desktop_preflight desktop_worker desktop_qt_arky",
     "core/pc_window.py": "pc_window pc_window_background pc_live_precondition manual_stop_propagation window_capture content_target default_input_guards desktop_preflight",
-    "core/window.py": "window_capture emulator_adb manual_stop_propagation content_target default_input_guards",
+    "core/window.py": "maa_discovery window_capture emulator_adb manual_stop_propagation content_target default_input_guards",
     "core/pc_capture_wgc.py": "pc_capture_wgc pc_window window_capture manual_stop_propagation",
     "core/pc_capture_gdi.py": "pc_capture_gdi pc_window window_capture",
     "core/adb_detection_transport.py": "adb_detection_transport adb_connection emulator_adb desktop_preflight window_capture",
@@ -162,9 +162,12 @@ FILES = {
     "core/capture_timing.py": "runtime emulator_adb pc_window pc_capture_wgc shop_refresh_runner analyze_shop_timing",
     "tools/benchmark_shop_adb_capture.py": "benchmark_shop_adb_capture",
     "tools/analyze_shop_timing.py": "analyze_shop_timing",
-    "core/emulator_adb.py": "adb_detection_transport adb_process_snapshot emulator_adb emulator_discovery desktop_preflight content_target default_input_guards "
+    "core/adb_bound_stream.py": "adb_detection_transport emulator_adb desktop_preflight content_target default_input_guards "
+                                "home_bound_adb fixed_point_targets autoclicker shop_refresh_runner",
+    "core/maa_discovery.py": "maa_discovery emulator_discovery emulator_adb desktop_preflight adb_connection packaging_self_check",
+    "core/emulator_adb.py": "maa_discovery adb_detection_transport adb_process_snapshot emulator_adb emulator_discovery desktop_preflight content_target default_input_guards "
                             "home_bound_adb fixed_point_targets autoclicker shop_refresh_runner benchmark_shop_adb_capture",
-    "core/emulator_discovery.py": "emulator_discovery adb_process_snapshot emulator_adb desktop_preflight",
+    "core/emulator_discovery.py": "maa_discovery emulator_discovery adb_process_snapshot emulator_adb desktop_preflight",
     "core/emulator_rules.py": "emulator_discovery emulator_adb adb_connection desktop_preflight desktop_diagnostics",
     "core/pc_client_rules.py": "pc_client_rules desktop_preflight",
     "desktop/controller.py": "desktop_controller desktop_session desktop_worker desktop_preflight desktop_qt_arky",

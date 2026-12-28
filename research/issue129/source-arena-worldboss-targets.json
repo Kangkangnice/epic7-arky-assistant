@@ -1,0 +1,10 @@
+{
+  "A": [
+    "tests/test_arena_raw_settlement_slice.py",
+    "tests/test_world_boss_content_team.py"
+  ],
+  "B": [
+    "tests/test_arena_raw_settlement_slice.py",
+    "tests/test_world_boss_content_team.py"
+  ]
+}

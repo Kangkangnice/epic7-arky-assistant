@@ -1,0 +1,10 @@
+{
+  "A": [
+    "tests/test_knights_donation.py",
+    "tests/test_pet_adoption.py"
+  ],
+  "B": [
+    "tests/test_knights_donation.py",
+    "tests/test_pet_adoption.py"
+  ]
+}

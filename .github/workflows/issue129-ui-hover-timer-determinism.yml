@@ -1,0 +1,40 @@
+name: issue129-ui-hover-timer-determinism
+on:
+  push:
+    branches: ["research/129-ui-hover-timer-determinism"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13.14"
+      - name: Install exact dependencies
+        run: |
+          python -m pip install --upgrade pip==26.3.1
+          python -m pip install -r auto_game_unified/requirements-dev.txt -c auto_game_unified/research/issue129/windows-lock.txt
+          python -m pip check
+      - name: Reproduce old boundary against actual timer phase
+        run: |
+          python -m pytest -q -s auto_game_unified/research/issue129/test_hover_timer_phase.py
+      - name: Repeated deterministic real timer and animation assertions
+        run: |
+          for ($i=1; $i -le 8; $i++) {
+            python -m pytest -q auto_game_unified/tests/test_v65_run_strip.py::test_bubble_dismissal_waits_for_the_pointer_to_leave_the_bridge
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Entire existing run strip test file
+        run: |
+          python -m pytest -q auto_game_unified/tests/test_v65_run_strip.py

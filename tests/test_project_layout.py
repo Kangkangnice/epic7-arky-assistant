@@ -145,8 +145,6 @@ class ProjectLayoutTests(unittest.TestCase):
 
     def test_epic7_story_fixture_set_exists(self):
         expected = {
-            "stage.png",
-            "stage_variant.png",
             "assistant_live_20260809.png",
             "team_live_20260809.png",
             # 普通战斗队伍准备页的绿色战斗开始按钮正例。
@@ -164,7 +162,6 @@ class ProjectLayoutTests(unittest.TestCase):
             "stamina_popup_live_20260809.png",
             "stamina_popup_after_start_live_20260815.png",
             "battle.png",
-            "battle_variant.png",
             "battle_auto_off_live_20260809.png",
             "battle_auto_on_live_20260809.png",
             "battle_auto_skill_cooldown_live_20260818.png",
@@ -173,7 +170,6 @@ class ProjectLayoutTests(unittest.TestCase):
             "skill_animation_live_20260813.png",
             "friend_request.png",
             "complete.png",
-            "next_stage.png",
             # 完成故事弹窗；关闭落点为底部关闭控件，ESC 不足以退出。
             "complete_story_live_20261122.png",
             # PC 主线关卡入口共享文字锚点正例（标定 1.0000/0.9997）。

@@ -47,7 +47,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                 with self.assertRaises(story_module.StageTooHard):
                     machine.next_action(frame)
                 self.assertEqual(machine.completed_cycles, before)
-                for name in ("stage", "team_live_20260809", "battle_auto_on_live_20260809",
+                for name in ("stage_battle_ready_updated", "team_live_20260809", "battle_auto_on_live_20260809",
                              "results", "complete", "stamina_popup_live_20260809"):
                     self.assertIsNone(machine._battle_failed(load_fixture(name)), name)
 
@@ -331,14 +331,14 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
     def test_next_stage_variant_still_recognizes_prepare_battle(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
-        action = machine.next_action(load_fixture("stage_variant"))
+        action = machine.next_action(load_fixture("stage_pc_live_20261101"))
 
         self.assertEqual("prepare_battle", action.name)
 
     def test_prepare_battle_does_not_advance_until_target_is_committed(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
-        action = machine.next_action(load_fixture("stage"))
+        action = machine.next_action(load_fixture("stage_battle_ready_updated"))
 
         self.assertEqual("prepare_battle", action.name)
         self.assertEqual(StoryState.STAGE, machine.state)
@@ -379,7 +379,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
 
     def test_optional_assistant_screen_selects_team_before_team_configuration(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
-        machine.next_action(load_fixture("stage_variant"))
+        machine.next_action(load_fixture("stage_pc_live_20261101"))
 
         select_team = machine.next_action(load_fixture("assistant_live_20260809"))
         start_mission = machine.next_action(load_fixture("team_live_20260809"))
@@ -418,7 +418,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
     def test_start_button_does_not_match_other_bottom_right_actions(self):
         templates = build_story_templates(TEMPLATES)
 
-        for name in ("assistant_live_20260809", "stage_variant", "results"):
+        for name in ("assistant_live_20260809", "stage_pc_live_20261101", "results"):
             with self.subTest(name=name):
                 match = story_module.find_start_mission_button(
                     load_fixture(name),
@@ -583,8 +583,8 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
 
         for name in [
             "stage_battle_ready_updated",
-            "stage",
-            "next_stage",
+            "stage_pc_live_20261101",
+            "stage_prepare_battle_ep5",
             "team_live_20260809",
             "results",
         ]:
@@ -616,12 +616,14 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             build_story_templates(TEMPLATES), initial_state=StoryState.ACTIVE
         )
 
-        frame = load_fixture("battle_variant")
-        self.assertNotEqual(frame.shape, (1080, 1920, 3))
+        # Malformed content geometry, independent of historical screenshot pixels.
+        frame = np.zeros((1080, 1919, 3), dtype=np.uint8)
         with self.assertRaises(ValueError):
             machine.observe_battle_controls(frame)
         with self.assertRaises(ValueError):
             machine.next_action(frame)
+        with self.assertRaises(ValueError):
+            story_module.detect_resume_point(machine, frame)
 
     def test_skill_animation_is_valid_but_battle_ui_unconfirmed(self):
         machine = StoryStateMachine(
@@ -727,7 +729,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
         actions = [
-            machine.next_action(load_fixture("stage")),
+            machine.next_action(load_fixture("stage_battle_ready_updated")),
             machine.next_action(load_fixture("team_live_20260809")),
             machine.next_action(load_fixture("story")),
             machine.next_action(load_fixture("skip_confirm_persisted_live_20260813")),
@@ -736,7 +738,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             machine.next_action(load_fixture("clear")),
             machine.next_action(load_fixture("results")),
             machine.next_action(load_fixture("complete")),
-            machine.next_action(load_fixture("next_stage")),
+            machine.next_action(load_fixture("stage_prepare_battle_ep5")),
         ]
 
         self.assertEqual(
@@ -758,7 +760,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
         for name in [
-            "stage", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
+            "stage_battle_ready_updated", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
         ]:
             machine.next_action(load_fixture(name))

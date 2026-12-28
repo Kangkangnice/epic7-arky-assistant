@@ -144,9 +144,9 @@ class StoryRunnerTests(unittest.TestCase):
         after_stage = (
             "assistant_live_20260809", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
-            "clear", "results", "complete", "next_stage",
+            "clear", "results", "complete", "stage_prepare_battle_ep5",
         )
-        screens = iter_named_frames(fixture, (("stage", 8), *((name, 2) for name in after_stage)))
+        screens = iter_named_frames(fixture, (("stage_battle_ready_updated", 8), *((name, 2) for name in after_stage)))
         logs: list[str] = []
         with TemporaryDirectory() as directory:
             runtime = Runtime(
@@ -172,10 +172,10 @@ class StoryRunnerTests(unittest.TestCase):
         names = [
             "assistant_live_20260809", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
-            "clear", "results", "complete", "next_stage",
+            "clear", "results", "complete", "stage_prepare_battle_ep5",
         ]
         screens = iter(
-            [fixture("stage")] * 6
+            [fixture("stage_battle_ready_updated")] * 6
             + [np.zeros((1080, 1920, 3), dtype=np.uint8)]
             + [screen for screen in map(fixture, names) for _ in range(2)]
         )
@@ -226,11 +226,11 @@ class StoryRunnerTests(unittest.TestCase):
 
     def test_two_cycles_complete_and_enable_auto_once_per_cycle(self):
         names = [
-            "stage", "assistant_live_20260809", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
+            "stage_battle_ready_updated", "assistant_live_20260809", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
             "story", "skip_confirm_persisted_live_20260813", "battle_auto_on_live_20260809",
-            "clear", "results", "complete", "next_stage",
-            "stage", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
+            "clear", "results", "complete", "stage_prepare_battle_ep5",
+            "stage_battle_ready_updated", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
             "clear", "results", "complete", "story_watch_next_ep4",
         ]

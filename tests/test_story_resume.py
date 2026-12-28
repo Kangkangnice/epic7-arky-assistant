@@ -68,19 +68,16 @@ EXPECTED_RESUME_POINTS: dict[str, tuple[str, StoryState] | None] = {
     "battle_auto_skill_cooldown_live_20260818.png": ("战斗中", StoryState.WAIT_BATTLE),
     "battle_guide_warning_live_20260815.png": None,
     "battle_manual_skill_variant_live_20260815.png": ("战斗中", StoryState.WAIT_BATTLE),
-    "battle_variant.png": None,
     "clear.png": ("通关结算", StoryState.WAIT_RESULTS),
     "complete.png": ("通关提示", StoryState.WAIT_COMPLETE),
     "friend_request.png": None,
     "friendship_points_popup.png": None,
-    "next_stage.png": ("关卡入口", StoryState.STAGE),
     "results.png": ("结算确认", StoryState.WAIT_RESULTS),
     "skill_animation_live_20260813.png": None,
     "skip_confirm_persisted_live_20260813.png": ("跳过确认", StoryState.WAIT_SKIP_CONFIRM),
-    "stage.png": ("关卡入口", StoryState.STAGE),
     "stage_battle_ready_updated.png": ("关卡入口", StoryState.STAGE),
     "stage_prepare_battle_ep5.png": ("关卡入口", StoryState.STAGE),
-    "stage_variant.png": ("关卡入口", StoryState.STAGE),
+    "stage_pc_live_20261101.png": ("关卡入口", StoryState.STAGE),
     "stamina_popup_after_start_live_20260815.png": None,
     "stamina_popup_live_20260809.png": None,
     "story.png": ("剧情播放", StoryState.ACTIVE),
@@ -97,10 +94,10 @@ EXPECTED_FIRST_ACTION = {
     "assistant_live_20260809.png": "select_team",
     "clear.png": "clear",
     "complete.png": "complete",
-    "next_stage.png": "prepare_battle",
+    "stage_prepare_battle_ep5.png": "prepare_battle",
     "results.png": "results_confirm",
     "skip_confirm_persisted_live_20260813.png": "skip_confirm",
-    "stage.png": "prepare_battle",
+    "stage_battle_ready_updated.png": "prepare_battle",
     "story.png": "skip",
     "story_watch_ready_live_20260810.png": "watch_story",
     "team_live_20260809.png": "start_mission",
@@ -162,7 +159,7 @@ class StoryResumeDetectionTests(unittest.TestCase):
     def test_entry_page_is_resumed_from_the_story_ready_page(self):
         """关卡入口和剧情关卡入口是同一张图上的两个按钮，都落在 STORY_ENTRY_PAGE。"""
         for name, label in (
-            ("stage", "关卡入口"),
+            ("stage_prepare_battle_ep5", "关卡入口"),
             ("stage_battle_ready_updated", "关卡入口"),
             ("story_watch_ready_live_20260810", "剧情关卡入口"),
             ("story_watch_next_ep4", "剧情关卡入口"),
@@ -192,7 +189,7 @@ class StoryResumePriorityTests(unittest.TestCase):
         下碰到 `prepare_battle` 只记轮次不点击。
         """
         machine = new_machine()
-        screen = story_fixture("stage")
+        screen = story_fixture("stage_prepare_battle_ep5")
 
         self.assertIsNotNone(machine._locate(screen, "next_stage"))
         self.assertIsNotNone(machine._locate(screen, "prepare_battle"))
@@ -250,7 +247,7 @@ class StoryResumeProbeTests(unittest.TestCase):
         machine = new_machine()
 
         point = get_mode("story").resume_probe(
-            machine, story_fixture("stage"), self.navigator
+            machine, story_fixture("stage_battle_ready_updated"), self.navigator
         )
 
         self.assertEqual(STORY_ENTRY_PAGE, point.entry)
@@ -495,7 +492,7 @@ class StoryResumeEntryTests(unittest.TestCase):
         _result, navigator, machine, _runtime = self.run_story(
             [
                 navigation_fixture("arena_list"),
-                story_fixture("stage"),
+                story_fixture("stage_battle_ready_updated"),
             ]
         )
 

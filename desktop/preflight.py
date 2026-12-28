@@ -408,6 +408,15 @@ def run_preflight(
         finish_stage(package=getattr(probe, "game_package", ""))
     else:
         probe = discovered_window
+    try:
+        return _probe_emulator(probe)
+    finally:
+        close = getattr(probe, "close", None)
+        if close is not None:
+            close()
+
+
+def _probe_emulator(probe: Epic7Window) -> PreflightReport:
     stage("display_density")
     try:
         density = probe.display_density()

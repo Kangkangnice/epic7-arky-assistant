@@ -56,6 +56,27 @@ class FakePcWindow:
         return screen
 
 
+@pytest.mark.parametrize("reuse", [False, True])
+@pytest.mark.parametrize("failed", [False, True])
+def test_preflight_releases_emulator_connection_on_every_exit(reuse, failed):
+    closed = []
+
+    class Probe(FakeWindow):
+        def capture_task_preview(self):
+            if failed:
+                raise ProbeError("无法锁定游戏实例", "ENV-ADB-009")
+            return self.capture_content()
+
+        def close(self):
+            closed.append(self)
+
+    probe = Probe()
+    report = run_preflight(platform_name="Windows", window_factory=lambda: probe,
+                           discovered_window=probe if reuse else None)
+    assert report.can_start is not failed
+    assert closed == [probe]
+
+
 def test_emulator_preflight_must_not_fall_back_when_target_is_uncertain():
     class UnconfirmedWindow(FakeWindow):
         def capture_task_preview(self):

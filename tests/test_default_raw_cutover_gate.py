@@ -13,7 +13,6 @@ from auto_game_unified.games.epic7 import battle_controls
 from auto_game_unified.games.epic7.modes import MODE_SPECS
 from auto_game_unified.games.epic7.community import attach_dual_channel
 from auto_game_unified.tests.fixture_images import require_original_frame as _require_original_frame
-from auto_game_unified.tests.test_arena_raw_settlement_slice import replay_original_arena
 from auto_game_unified.tests.test_community_original_channel import _replay_community_original
 from auto_game_unified.tests.test_shared_pc_business_replay import (
     _frame,
@@ -148,12 +147,6 @@ def test_default_hero_synthesis_receipt_in_original_pixels(monkeypatch, tmp_path
 def test_default_community_runs_landscape_and_portrait_in_original_pixels(monkeypatch, tmp_path):
     _require_original_frame(monkeypatch, allow_portrait=True)
     _replay_community_original(monkeypatch, tmp_path)
-
-
-@pytest.mark.parametrize("quick", [False, True])
-def test_default_arena_battle_and_receipt_in_original_pixels(monkeypatch, tmp_path, backend, quick):
-    _require_original_frame(monkeypatch)
-    replay_original_arena(monkeypatch, tmp_path, backend, quick, "list", candidate_default=True)
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])

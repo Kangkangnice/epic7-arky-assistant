@@ -73,6 +73,7 @@ CONTROLS.update({
     ) for key in keys.split()
 })
 DEFAULT_NATIVE_REPLAYS = {
+    "arena_raw_settlement_slice::test_original_arena_existing_battle_or_quick_settlement",
     "shared_pc_business_replay::test_activity_story_default_manual_start",
     "shared_pc_remaining_routes::test_side_story_default_exhausted_entry_terminal",
     "shared_pc_business_replay::test_sanctuary_default_claim_receipts_and_closeout",

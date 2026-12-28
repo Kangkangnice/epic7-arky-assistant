@@ -4,6 +4,7 @@ from dataclasses import replace
 import pytest
 
 from auto_game_unified.tests.arena_selected_observation import selected_carrier, selected_observation
+from auto_game_unified.tests.fixture_images import require_original_frame
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import arena, modes
@@ -40,22 +41,17 @@ def _arena_machine(
 @pytest.mark.parametrize("quick", (False, True))
 @pytest.mark.parametrize("entry", ("receipt", "team", "list"))
 def test_original_arena_existing_battle_or_quick_settlement(monkeypatch, tmp_path, backend, quick, entry):
+    require_original_frame(monkeypatch)
     replay_original_arena(monkeypatch, tmp_path, backend, quick, entry)
 
 
-def replay_original_arena(monkeypatch, tmp_path, backend, quick, entry, *, candidate_default=False):
+def replay_original_arena(monkeypatch, tmp_path, backend, quick, entry):
     opened = entry != "receipt"
-
-    def content_machine(root, state):
-        machine = _arena_machine(
-            arena.build_templates(root), initial_state=arena.ArenaState(state), choose_opponent=max,
-        )
-        return machine
     spec = modes.get_mode("arena")
     original_factory = spec.build_machine
 
     def with_deterministic_choice(root, state):
-        machine = original_factory(root, state) if candidate_default else content_machine(root, state)
+        machine = original_factory(root, state)
         machine.choose_opponent = max
         return machine
 

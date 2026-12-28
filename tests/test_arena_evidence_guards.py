@@ -59,18 +59,8 @@ class ArenaEvidenceGuardTests(unittest.TestCase):
     def test_no_non_result_fixture_fires_the_fallback_anchor(self):
         threshold = self.machine._THRESHOLDS["result_rating"]
         offenders: list[str] = []
-        invalid_history = {
-            "list", "selected", "battle", "arena_vs_confirm_pc_live_20261102",
-            "rank_confirm", "team",
-            "arena_purchase_popup_team_pc_live_20261102", "result",
-        }
         valid_paths = []
         for path in sorted(FIXTURES.glob("*.png")):
-            if path.stem in invalid_history:
-                frame = np.asarray(Image.open(path).convert("RGB"))
-                with self.assertRaises(ValueError):
-                    self.machine.outcome_scores(frame)
-                continue
             valid_paths.append(path)
             screen = fixture(path.stem)
             scores = self.machine.outcome_scores(screen)

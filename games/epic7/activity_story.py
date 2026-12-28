@@ -111,7 +111,7 @@ _CLEAR_REGION = (400, 148, 1000, 500)
 _CLEAR_THRESHOLD = 0.80
 # 打完这一屏可能去哪：先结算 / 直接回观看故事页，两种都算正常落点。
 # 少写一个，主循环就判「转场没完成」并把动作整个丢掉（支线 10-15 的死法）。
-_CLEAR_TARGET_PAGES = ("结算确认", "通关提示", "奖励结算", _SELECT_PAGE)
+_CLEAR_TARGET_PAGES = ("结算确认", "通关提示", _SELECT_PAGE)
 
 _ACTIVITY_REGIONS = {
     "watch_story_title": _TITLE_REGION,

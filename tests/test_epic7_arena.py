@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from auto_game_unified.tests.arena_selected_observation import controlled_selected_screen
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import AutoBattleState
 from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
@@ -188,7 +189,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             initial_state=ArenaState.SELECTED,
         )
 
-        action = machine.next_action(load_fixture("selected"))
+        action = machine.next_action(controlled_selected_screen(self))
 
         self.assertEqual("challenge", action.name)
         self.assertEqual(ArenaState.SELECTED, machine.state)
@@ -284,7 +285,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         )
         first = machine.next_action(load_fixture("weekly_reward_claimed_live_20261117"))
         machine.commit(first, ArenaState.SELECTED)
-        challenge = machine.next_action(load_fixture("selected"))
+        challenge = machine.next_action(controlled_selected_screen(self))
         machine.commit(challenge, ArenaState.TEAM)
         machine.state = ArenaState.LIST
 
@@ -398,22 +399,24 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "结果确认后应回到对手列表"):
             machine.next_action(screen)
 
-    def test_current_recorded_flow_has_only_expected_actions(self):
+    def test_current_flow_with_controlled_selected_observation_has_only_expected_actions(self):
         machine = ArenaStateMachine(
             build_templates(TEMPLATES),
             choose_opponent=lambda safe: safe[0],
         )
 
+        selected = controlled_selected_screen(self)
         observed = []
         for fixture_name, target in (
             ("weekly_reward_claimed_live_20261117", ArenaState.SELECTED),
-            ("selected", ArenaState.TEAM),
+            ("controlled-selected", ArenaState.TEAM),
             ("normal_battle_ready_live_20260826", ArenaState.BATTLE),
             ("battle_manual_stuck_live_20260814", ArenaState.RESULT),
             ("result_defeat_live_20260925", ArenaState.CONFIRMING),
             ("result_defeat_live_20260925", ArenaState.CONFIRMING),
         ):
-            action = machine.next_action(load_fixture(fixture_name))
+            frame = selected if fixture_name == "controlled-selected" else load_fixture(fixture_name)
+            action = machine.next_action(frame)
             observed.append(action)
             machine.commit(action, target)
         observed.append(machine.next_action(load_fixture("weekly_reward_claimed_live_20261117")))

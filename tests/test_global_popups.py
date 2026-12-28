@@ -2193,20 +2193,37 @@ def test_weekly_rank_select_popup_rejects_other_arena_pages():
         assert find_weekly_rank_select_action(frame, templates) is None
 
 
-def test_authentic_selected_page_is_not_any_neighbouring_arena_popup():
-    """真实详情页是独立的反例；其完整原图仍须补采，不能被其它普通页替代。"""
-    from auto_game_unified.core.frame_geometry import require_render_frame
-    frame = _arena_screen("selected.png")
-    require_render_frame(frame)
-    for directory in (PC_NAVIGATION_TEMPLATES, NAVIGATION_TEMPLATES):
-        templates = load_arena_rank_reward_templates(directory)
-        assert find_arena_rank_reward_close(frame, templates.title, templates.close) is None
-    record = load_battle_record_templates(NAVIGATION_TEMPLATES)
-    assert find_battle_record_close(frame, record.title, record.close) is None
-    rank_start = load_weekly_rank_start_templates(NAVIGATION_TEMPLATES)
-    assert find_weekly_rank_start_close(frame, rank_start.title, rank_start.close) is None
-    rank_select = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
-    assert find_weekly_rank_select_action(frame, rank_select) is None
+def test_intact_selected_title_regions_are_not_neighbouring_arena_popups():
+    """Actual archived detail pixels reject each popup title without full-frame fabrication."""
+    from unittest.mock import patch
+    from auto_game_unified.games.epic7 import global_popups
+    from auto_game_unified.tests.arena_selected_observation import selected_roi
+
+    frame = _arena_screen("weekly_reward_claimed_live_20261117.png")
+    local = selected_roi("popup_title")
+    assert local.shape == (205, 560, 3)
+
+    def read_title(reader, region, read):
+        left, top, width, height = reader._content_region(region).rect
+        x, y = left - 690, top - 128
+        assert 0 <= x and x + width <= 560
+        assert 0 <= y and y + height <= 205
+        pixels = local[y:y + height, x:x + width]
+        return read(pixels, (0, 0, width, height), (width, height))
+
+    # Each popup must reject its title before examining controls. If a title
+    # unexpectedly matches, even attempting to read a control outside this
+    # real local witness will fail this test instead of manufacturing a negative.
+    with patch.object(global_popups._PopupRegionReader, "_window", read_title):
+        for directory in (PC_NAVIGATION_TEMPLATES, NAVIGATION_TEMPLATES):
+            templates = load_arena_rank_reward_templates(directory)
+            assert find_arena_rank_reward_close(frame, templates.title, templates.close) is None
+        record = load_battle_record_templates(NAVIGATION_TEMPLATES)
+        assert find_battle_record_close(frame, record.title, record.close) is None
+        rank_start = load_weekly_rank_start_templates(NAVIGATION_TEMPLATES)
+        assert find_weekly_rank_start_close(frame, rank_start.title, rank_start.close) is None
+        rank_select = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
+        assert find_weekly_rank_select_action(frame, rank_select) is None
 
 
 def test_guard_selects_the_diamond_then_claims_the_reward():

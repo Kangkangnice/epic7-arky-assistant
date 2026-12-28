@@ -31,6 +31,7 @@ from unittest import mock
 import numpy as np
 from PIL import Image
 
+from auto_game_unified.tests.arena_selected_observation import controlled_selected_screen
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.battle_supervisor import BattleOutcome
@@ -117,14 +118,17 @@ class ArenaResumeDetectionTests(unittest.TestCase):
         return (result.state, result.page) if result is not None else None
 
     def test_detects_the_opponent_detail_page(self):
-        self.assertEqual((ArenaState.SELECTED, "对手详情"), self.detect("selected"))
+        screen = controlled_selected_screen(self)
+        result = detect_resume_point(self.machine, screen)
+        self.assertEqual((ArenaState.SELECTED, "对手详情"), (result.state, result.page))
 
     def test_opponent_detail_wins_over_the_opponent_list(self):
         """选中对手后列表锚点仍然可见，必须优先判详情页，否则又退回列表重选一次。"""
-        screen = arena_fixture("selected")
+        screen = controlled_selected_screen(self)
 
-        self.assertTrue(self.machine.is_in_state(screen, ArenaState.LIST))
-        self.assertEqual(ArenaState.SELECTED, self.detect("selected")[0])
+        self.assertIsNotNone(self.machine._locate(screen, "list_ready"))
+        self.assertFalse(self.machine.is_in_state(screen, ArenaState.LIST))
+        self.assertEqual(ArenaState.SELECTED, detect_resume_point(self.machine, screen).state)
 
     def test_detects_the_opponent_list_page(self):
         self.assertEqual((ArenaState.LIST, "对手列表"), self.detect("weekly_reward_claimed_live_20261117"))
@@ -255,7 +259,8 @@ class ArenaResumePointTests(unittest.TestCase):
         self.assertIs(ArenaState.LIST, self.machine.state)
 
     def test_opponent_detail_page_resumes_the_state_machine(self):
-        point = self.detect(ARENA_FIXTURES, "selected")
+        screen = controlled_selected_screen(self)
+        point = detect_resume_point(self.machine, screen, observed_page=self.navigator.observe(screen).name)
 
         self.assertEqual("对手详情", point.page)
         self.assertIs(ArenaState.SELECTED, point.state)
@@ -351,7 +356,8 @@ class ArenaResumeProbeTests(unittest.TestCase):
     def test_matching_frame_moves_the_machine_onto_that_step(self):
         machine = new_machine()
 
-        point = self.probe(machine, ARENA_FIXTURES, "selected")
+        screen = controlled_selected_screen(self)
+        point = get_mode("arena").resume_probe(machine, screen, self.navigator)
 
         self.assertEqual("对手详情", point.page)
         self.assertIs(ArenaState.SELECTED, machine.state)
@@ -538,7 +544,7 @@ class ArenaResumeEntryTests(unittest.TestCase):
         return result, navigator_type.return_value, captured["machine"], runtime
 
     def test_opponent_detail_page_resumes_where_the_user_stopped(self):
-        result, navigator, machine, runtime = self.run_arena([arena_fixture("selected")])
+        result, navigator, machine, runtime = self.run_arena([controlled_selected_screen(self)])
 
         self.assertEqual(1, result.completed_cycles)
         navigator.navigate.assert_not_called()

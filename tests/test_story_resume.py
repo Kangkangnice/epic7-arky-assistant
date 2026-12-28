@@ -15,7 +15,7 @@
 | 跳过确认 | `skip_confirm` | `wait_skip_confirm` |
 | 剧情播放 | `skip` | `active` |
 | 战斗中 | `battle_scene_visible` | `wait_battle`，交战斗监督等结算（**不按 Back**） |
-| 奖励结算 / 通关结算 | `reward` / `clear` | `wait_results` |
+| 通关结算 | `clear` | `wait_results` |
 | 结算确认 | `results_confirm` | `wait_results` |
 | 通关提示 | `complete` | `wait_complete` |
 | 额外奖励 | `bonus_reward` | `wait_next_stage` |
@@ -200,16 +200,56 @@ class StoryResumePriorityTests(unittest.TestCase):
         self.assertIs(StoryState.STAGE, point.state)
 
     def test_complete_wins_over_next_stage(self):
-        """通关提示页上两者同时可见（完整实测 1.0000 / 0.9780）。"""
+        """同一实景的两个局部锚点，分别验证真实匹配与决策优先级。"""
+        from hashlib import sha256
+
+        from auto_game_unified.core.matcher import Match, locate_with_fallback
+
         machine = new_machine()
-        screen = story_fixture("complete")
+        local_root = ROOT / "tests/fixtures/epic7_story_evidence"
+        # 两块未经缩放的连续原始像素来自同一实景。右缘只保留实际存在的469列，
+        # 不补像素；绿色按钮完整。局部仅进入匹配器，不充当合法游戏整帧。
+        regions = (
+            ("complete", (650, 98, 700, 700), (1000, 336), .999,
+             "9d298f0313c8ee431f6b2f17650a91e3df6e32ab28fbe2d63ec61889479e3219"),
+            ("next_stage", (1450, 878, 469, 202), (1700, 996), .978,
+             "d1df67cc50f4376099765d47479e2e58f9fbeeeadd1a04c56932458c7bc26f5c"),
+        )
+        evidence = {}
+        for name, (x, y, w, h), center, score, digest in regions:
+            pixels = np.asarray(Image.open(local_root / f"{name}_overlap_roi.png").convert("RGB"))
+            self.assertEqual((h, w, 3), pixels.shape)
+            self.assertEqual(digest, sha256(pixels.tobytes()).hexdigest())
+            match = locate_with_fallback(
+                name, pixels, getattr(machine.templates, name), machine._THRESHOLDS.get(name, .80),
+                region=(0, 0, w, h), reference_size=(w, h),
+            )
+            self.assertIsNotNone(match, name)
+            self.assertGreaterEqual(match.score, score - .001)
+            actual = Match((x + match.center[0], y + match.center[1]), match.score)
+            self.assertEqual(center, actual.center)
+            evidence[name] = actual
 
-        self.assertIsNotNone(machine._locate(screen, "next_stage"))
+        # 当前合法实景验证通关主体和关闭目标；仅控制两项同时出现的识别输出，
+        # 真实状态机仍决定接力、完成动作与轮次，不构造或拼接屏幕。
+        screen = story_fixture("complete_story_live_20261122")
+        real_locate = machine._locate
 
-        point = detect_resume_point(machine, screen)
+        def locate(screen, name):
+            return evidence[name] if name in evidence else real_locate(screen, name)
 
-        self.assertEqual("通关提示", point.page)
-        self.assertIs(StoryState.WAIT_COMPLETE, point.state)
+        with mock.patch.object(machine, "_locate", side_effect=locate):
+            point = detect_resume_point(machine, screen)
+            self.assertIsNotNone(point)
+            self.assertEqual(("通关提示", StoryState.WAIT_COMPLETE), (point.page, point.state))
+            machine.state = point.state
+            action = machine.next_action(screen)
+            self.assertIsNotNone(action)
+            self.assertEqual(("complete", "通关提示"), (action.name, action.source_page))
+            self.assertEqual((964, 722), action.point)
+            self.assertIn("下一关入口", action.target_pages)
+            self.assertFalse(action.starts_battle)
+            self.assertEqual(0, machine.completed_cycles)
 
     def test_battle_frame_wins_over_the_auto_off_icon(self):
         """局内 `auto_off` 能到 0.9857（`battle_variant`），必须先判局内。"""

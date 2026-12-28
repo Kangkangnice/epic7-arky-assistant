@@ -1102,9 +1102,9 @@ class ArenaStateMachine:
         不另定一套口径 —— 否则就会长出「接力认得出、跑起来认不出」的第二种说法。
 
         顺序不能颠倒：先看 ``result_victory``（只有赢才有），再看 ``result_defeat``
-        （只有输才有）。``result_rating`` 留在最后兜底 —— 它只在旧基准夹具上有效、
-        真机上只有 0.38（见 ``evidence/arena.py``），留着是为了「横幅还在淡入」的那几帧
-        作为辅助判据。三个判据均未命中时返回 ``UNKNOWN``。
+        （只有输才有）。``result_rating`` 留在最后兜底 —— 独立真实局部积分面板已验证其匹配，
+        当前原图胜负两场的该项得分均低于门槛（见 ``evidence/arena.py``）。用于横幅
+        尚未成立时的辅助判据。三个判据均未命中时返回 ``UNKNOWN``。
 
         快速结算页（``quick=True``）布局不同：只认专有的胜/负横幅，不用普通结算的
         ``result_rating``（快速页没有积分大数字）。认不出同样返回 ``UNKNOWN``。
@@ -2103,7 +2103,7 @@ class ArenaStateMachine:
 
 
 # 「接力」探测顺序 —— **顺序即优先级**，不能改。
-# SELECTED 必须排在 LIST 前面：选中对手时 list_ready 仍然可见（实测 selected.png 上
+# SELECTED 必须排在 LIST 前面：选中对手时 list_ready 仍然可见（局部真实证据
 # list_ready=0.9553 而 challenge=1.0000），只有 challenge 反超才能区分出「已选中」。
 # 若先判 LIST 就会把「已选好对手、停在详情页」误当列表，退回去重点一次对手。
 _ARENA_RESUME_ORDER = (ArenaState.SELECTED, ArenaState.TEAM, ArenaState.LIST)
@@ -2122,7 +2122,7 @@ def _rank_promotion_visible(
     """接力专用：段位提升弹窗是否成立（走 HSV 双锚点那条既有判据）。
 
     两个锚点必须**同时**命中才算，单看任一锚点会被别处的高分骗到
-    （`rank_confirm` 按钮本身在 `selected.png` 上就有 0.7048）。
+    （详情页上的单独 `rank_confirm` 按钮可得到高分）。
     """
     return machine._rank_promotion_match(screen) is not None
 

@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.tests.arena_selected_observation import selected_roi
 from auto_game_unified.core import matcher
 from auto_game_unified.core.frame_geometry import require_render_frame
 from auto_game_unified.core.matcher import find_best_template, find_template
@@ -323,12 +324,13 @@ class NavigationTests(unittest.TestCase):
             "arena_other_tab_live_20261124",
             "weekly_reward_claimed_live_20261117",
             "npc_list",
-            "selected",
         ):
             with self.subTest(page=name):
                 image = arena_fixture(name)
                 self.assertEqual((1080, 1920, 3), image.shape, f"缺少真实原图样本：{name}")
                 self.assertGreaterEqual(best(image), 0.90)
+        local = selected_roi("hub_title")
+        self.assertGreaterEqual(find_best_template(local, template, reference_size=(95, 60)).score, 0.90)
 
     def test_arena_wrong_tab_detection_excludes_battle_and_popup_pages(self):
         """合取判据排他：只有非对战页签会触发回切，对战页/弹窗一律不点。"""
@@ -347,7 +349,7 @@ class NavigationTests(unittest.TestCase):
         )
         self.assertEqual([(1661, 176)], clicks)
         for name in (
-            "weekly_reward_claimed_live_20261117", "npc_list", "selected",
+            "weekly_reward_claimed_live_20261117", "npc_list",
             "normal_battle_ready_live_20260826", "weekly_rank_start_popup",
             "gold_refresh_confirm_pc_live_20261206",
             "quick_wait_early_live_20261209", "quick_wait_live_20261209",
@@ -364,6 +366,26 @@ class NavigationTests(unittest.TestCase):
                     f"{name} 不该被当成站错页签",
                 )
                 self.assertEqual([(1661, 176)], clicks)
+
+        # The archived detail page still has the real list-ready anchor. Inject
+        # that measured local anchor into the decision test, not a full screenshot.
+        from unittest.mock import patch
+        pixels = selected_roi("bottom")
+        ready = find_template(pixels, navigator.templates.arena_ready, .88, reference_size=(520, 229))
+        self.assertIsNotNone(ready)
+        carrier = arena_fixture("weekly_reward_claimed_live_20261117")
+        actual = navigator._locate
+
+        def locate(screen, key, *args, **kwargs):
+            if key == "arena_ready":
+                return ready
+            return actual(screen, key, *args, **kwargs)
+
+        with patch.object(navigator, "_locate", side_effect=locate):
+            self.assertFalse(navigator._recover_arena_wrong_tab(
+                capture_replayed_source(navigator, carrier), unknown, ("arena_ready",), _ArenaTabRecoveryAttempts(),
+            ))
+        self.assertEqual([(1661, 176)], clicks)
 
     def test_arena_navigation_returns_to_the_tab_named_by_opponent_source(self):
         """从「战斗记录」进竞技场：按路线选项切回交战对手 / NPC 对战。

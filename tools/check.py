@@ -66,6 +66,11 @@ def bounded_behavior_tests(path: str) -> set[str]:
 
 TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     ".gitignore": ("check_gate", "governance_selfcheck", "telemetry_poc"),
+    "tests/arena_selected_observation.py": (
+        "arena_selected_local_evidence", "arena_original_contracts", "arena_raw_settlement_slice",
+        "arena_resume", "arena_runner", "epic7_arena", "evidence_diagnostics", "global_popups",
+        "navigation", "resume_contracts", "default_raw_cutover_gate",
+    ),
     # 串跑编排层：主模块 + 桌面入口 + 圣域（它直接调用 daily_tasks 的编排）。
     "games/epic7/daily_tasks.py": (
         "daily_tasks", "desktop_worker", "sanctuary", "shared_pc_daily_combo",
@@ -588,6 +593,16 @@ def asset_test_keywords(path: str) -> set[str]:
 
 
 def _base_asset_test_keywords(path: str) -> set[str]:
+    if path.startswith("tests/fixtures/epic7_arena_local/"):
+        return {"arena_local_result_and_vs"}
+    if path.startswith("tests/fixtures/epic7_arena_selected/"):
+        return {
+            "arena_selected_local_evidence", "arena_original_contracts", "arena_raw_settlement_slice",
+            "arena_resume", "arena_runner", "epic7_arena", "evidence_diagnostics",
+            "global_popups", "navigation", "resume_contracts", "default_raw_cutover_gate",
+        }
+    if path.startswith("tests/fixtures/epic7_story_evidence/"):
+        return {"story_resume"}
     if path == "tests/fixtures/epic7_arena_points/opponent_points_window_roi.png":
         return {"arena_points"}
     if path == "tests/fixtures/epic7_community_numbers/task_progress_window_roi_20261006.png":

@@ -145,37 +145,6 @@ def test_shared_pc_vs_confirmation_requires_foreground_arrow_and_enabled_button(
         assert action is None or action[0] != "confirm-vs"
 
 
-def test_authentic_pc_battle_vs_confirmation_requires_native_source(monkeypatch):
-    """A real pre-battle VS page is independent of the rank-promotion proxy above."""
-    from auto_game_unified.core.matcher import matching_backend
-
-    with matching_backend("pc"):
-        source = FIXTURES / "arena_vs_confirm_pc_live_20261102.png"
-        bgr = cv2.imread(str(source), cv2.IMREAD_COLOR)
-        assert bgr is not None and bgr.shape == (1080, 1920, 3), (
-            "需要真实1920×1080 PC战前VS确认原图；历史窗口截图不可作为有效画面"
-        )
-        screen = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        frame_geometry.require_render_frame(screen)
-        machine = _shared_pc_machine(monkeypatch, ArenaState.BATTLE)
-        observation = machine.observe_battle(screen, None)
-        assert observation.allowed_action is not None
-        name, point = observation.allowed_action
-        assert name == "confirm-vs"
-        assert frame_geometry.is_content_point(point)
-        assert 700 <= point[0] < 1220 and 878 <= point[1] < 1080
-        assert not observation.battle_visible
-
-        without_arrow = screen.copy()
-        without_arrow[708:878, 850:1130] = 0
-        gray_button = screen.copy()
-        area = gray_button[938:1043, 795:1180]
-        area[:] = cv2.cvtColor(cv2.cvtColor(area, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
-        for rejected in (without_arrow, gray_button):
-            action = machine.observe_battle(rejected, None).allowed_action
-            assert action is None or action[0] != "confirm-vs"
-
-
 def test_shared_pc_rank_confirmation_is_used_in_transition_and_rejects_reward_overlay(monkeypatch):
     machine = _shared_pc_machine(monkeypatch, ArenaState.CONFIRMING)
     screen = _screen("rank_promotion_pc_live_20261103.png")

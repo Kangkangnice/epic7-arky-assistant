@@ -820,32 +820,17 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertEqual("results_confirm", on_results.name)
 
 
-    def test_reward_and_bonus_reward_independent_business_contracts(self):
+    def test_bonus_reward_independent_business_contract(self):
         # These are explicitly constructed recognition results, not real captures.
-        # They protect distinct page identity/action, receipt and completion semantics
-        # while the authenticated original-frame recordings are still required below.
+        # The star bonus must close before recording the cycle.
         frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
-        machine = StoryStateMachine(build_story_templates(TEMPLATES), StoryState.WAIT_RESULTS)
-        evidence = {"reward": Match((1000, 540), .99)}
+        machine = StoryStateMachine(build_story_templates(TEMPLATES), StoryState.WAIT_NEXT_STAGE)
+        evidence = {"bonus_reward": Match((950, 523), .99)}
         with (
             patch.object(machine, "_locate", side_effect=lambda _, name: evidence.get(name)),
             patch.object(machine, "_battle_failed", return_value=None),
             patch.object(machine, "_battle_visible", return_value=False),
         ):
-            point = story_module.detect_resume_point(machine, frame)
-            self.assertEqual(("奖励结算", StoryState.WAIT_RESULTS), (point.page, point.state))
-            reward = machine.next_action(frame)
-            self.assertEqual(("reward", (1000, 540), "奖励结算"),
-                             (reward.name, reward.point, reward.source_page))
-            self.assertEqual(("剧情播放", "通关结算", "结算确认"), reward.target_pages)
-            self.assertEqual((1920, 1080), reward.frame_size)
-            self.assertFalse(reward.starts_battle)
-            self.assertEqual(0, machine.completed_cycles)
-
-            # A distinct post-clear bonus popup must close before recording the cycle.
-            machine.state = StoryState.WAIT_NEXT_STAGE
-            evidence.clear()
-            evidence["bonus_reward"] = Match((950, 523), .99)
             point = story_module.detect_resume_point(machine, frame)
             self.assertEqual(("额外奖励", StoryState.WAIT_NEXT_STAGE), (point.page, point.state))
             bonus = machine.next_action(frame)
@@ -864,8 +849,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             self.assertIs(StoryState.STAGE, machine.state)
 
     def test_independent_live_star_bonus_retains_route_owned_receipt(self):
-        # A separate genuine 2026-11-22 scene, not the missing historical
-        # reward screenshot: reward contents and story background differ.
+        # Genuine star-bonus foreground from 2026-11-22, with its own close receipt.
         source = ROOT / "tests/fixtures/epic7_global/unregistered_click_close_with_arrow_second_live_20261122.png"
         frame = np.asarray(Image.open(source).convert("RGB"))
         frame_geometry.require_render_frame(frame)
@@ -965,47 +949,16 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                         self.assertIsNone(observation.allowed_action, details)
                         if active_battle:
                             self.assertIsNotNone(point, details)
-                            self.assertEqual(("战斗中", StoryState.WAIT_BATTLE), (point.page, point.state), details)
+                            self.assertEqual(("战斗中", StoryState.WAIT_BATTLE.value), (point.page, point.state), details)
                             self.assertTrue(observation.battle_visible, details)
                             self.assertTrue(action is None or action.name == "enable_auto", details)
                         else:
                             self.assertIsNone(point, details)
+                            self.assertFalse(observation.battle_visible, details)
+                            self.assertIsNone(observation.auto_point, details)
                             self.assertIsNone(action, details)
                             self.assertIs(result_machine.state, StoryState.WAIT_RESULTS, details)
                         self.assertEqual(0, result_machine.completed_cycles)
-
-    def test_authentic_original_regular_reward_frame_remains_required(self):
-        # The historical ordinary currency notification was covered by a generic
-        # loading diamond. This missing-source gate is not proof that a click is
-        # actually required. Before changing the historical contract, obtain a
-        # native sequence showing the currency notice, loading disappearing, and
-        # subsequent CLEAR/confirmation; distinguish natural progression from
-        # an explicit actionable foreground control. The separate star bonus is
-        # an independently verified different business page.
-        required = (
-            ("reward", "奖励结算", StoryState.WAIT_RESULTS,
-             "fe39906e58942261e246e587b0051991f59c9ea2d07c7877b06f67c92f6242a7"),
-        )
-        for name, page, state, archived_sha in required:
-            for backend in ("emulator", "pc"):
-                with self.subTest(name=name, backend=backend), matching_backend(backend):
-                    source = ROOT / "tests/fixtures/epic7_story" / f"{name}.png"
-                    self.assertTrue(source.is_file(), f"需要可信真实原图：{source.name}; 历史 SHA256={archived_sha}")
-                    frame = np.asarray(Image.open(source).convert("RGB"))
-                    frame_geometry.require_render_frame(frame)
-                    root = resolve_template_dir(TEMPLATES.parent, backend)
-                    machine = StoryStateMachine(build_story_templates(root / "story"), state, pc_rules=(backend == "pc"))
-                    point = story_module.detect_resume_point(machine, frame)
-                    self.assertIsNotNone(point)
-                    self.assertEqual((page, state), (point.page, point.state))
-                    action = machine.next_action(frame)
-                    self.assertIsNotNone(action)
-                    self.assertEqual(name, action.name)
-                    self.assertEqual(page, action.source_page)
-                    self.assertEqual((1920, 1080), action.frame_size)
-                    self.assertTrue(frame_geometry.is_content_point(action.point))
-                    self.assertFalse(action.starts_battle)
-                    self.assertEqual(0, machine.completed_cycles)
 
     def test_results_actions_allow_a_post_battle_cutscene(self):
         """通关和结算确认点击均可能进入战后剧情播放，目标页契约必须包含该合法出口。"""

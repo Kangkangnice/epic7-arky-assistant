@@ -204,24 +204,24 @@ def test_check_evidence_prints_maintenance_location_and_region():
     assert "页面 key=arena.team 状态=SAFE" in result.stdout
 
 
-def test_check_evidence_selected_page_requires_authentic_original_capture():
-    # Preserve the selected-opponent positive page separately from the team
-    # diagnostics output test. Historical selected.png is not a game original.
-    from auto_game_unified.core.image_io import imread
-    from auto_game_unified.core.frame_geometry import require_render_frame
+def test_selected_page_diagnostics_classify_measured_local_anchor_observations():
+    # The CLI's complete original-frame contract is exercised independently.
+    # This unique historical detail witness keeps real local scores only.
+    from auto_game_unified.games.epic7.arena import ArenaStateMachine, build_templates
+    from auto_game_unified.games.epic7.evidence.arena import evaluate_arena_pages
+    from auto_game_unified.games.epic7.evidence.common import AtomObservation
+    from auto_game_unified.tests.arena_selected_observation import selected_anchor
 
     root = Path(__file__).resolve().parents[1]
-    source = root / "tests" / "fixtures" / "epic7_arena" / "selected.png"
-    frame = imread(source)
-    assert frame is not None, "需要真实原图：竞技场已选中对手页 selected.png"
-    require_render_frame(frame)
-    result = subprocess.run(
-        [sys.executable, str(root / "tools" / "check_evidence.py"),
-         "--mode", "arena", "--screen", str(source)],
-        capture_output=True, encoding="utf-8", errors="replace", check=False,
-    )
-    assert result.returncode == 0
-    assert "页面 key=arena.selected 状态=SAFE" in result.stdout
+    machine = ArenaStateMachine(build_templates(root / "games" / "epic7" / "templates"))
+    observations = {}
+    for key in ("challenge", "list_ready"):
+        match = selected_anchor(machine, key)
+        observations[key] = AtomObservation(
+            key, key, "local-selected-witness", machine._REGIONS[key], (1920, 1080),
+            machine._THRESHOLDS[key], True, match.score, match.center,
+        )
+    assert evaluate_arena_pages(observations)["arena.selected"] is EvidenceState.SAFE
 
 
 def test_check_evidence_survives_a_non_utf8_windows_console(monkeypatch):

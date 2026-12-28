@@ -41,7 +41,7 @@ FREE_REFRESH_CONFIRM_REGION = (1050, 648, 400, 180)
 # 标定（runtime_logs/_arena_defeat_probe.txt）：胜局 0.8761~0.8816，227 张非结果
 # 夹具最高 0.2724；败局 0.9871~1.0000，胜局反例 0.1090~0.1129，
 # 全库反例最高 0.3828（远征结算）。两横幅门槛均为 0.80。
-# 固定回归帧：tests/fixtures/epic7_arena/result.png、result_defeat_live_20260925.png；
+# 固定回归帧：真实 PC 胜场、模拟器败场，以及独立局部积分/确认控件证据；
 # 轮换诊断目录不是回归依赖。
 ARENA_RESULT_RATING_REGION = (922, 605, 73, 41)
 ARENA_RESULT_BANNER_REGION = (683, 326, 558, 83)

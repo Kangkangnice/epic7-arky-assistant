@@ -350,13 +350,6 @@ def test_pc_shared_mapping_has_no_quick_page_false_positives():
         machine = pc_machine()
         for path in frames:
             screen = np.asarray(Image.open(path).convert("RGB"))
-            if path.name in {
-                "arena_vs_confirm_pc_live_20261102.png",
-                "arena_purchase_popup_team_pc_live_20261102.png",
-            }:
-                with pytest.raises(ValueError):
-                    machine.next_action(screen)
-                continue
             assert screen.shape == (1080, 1920, 3), path.name
             assert not machine._quick_wait_visible(screen), path.name
             assert not machine._quick_result_visible(screen), path.name

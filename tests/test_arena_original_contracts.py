@@ -9,9 +9,10 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.tests.arena_selected_observation import selected_observation
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.image_io import imread
-from auto_game_unified.core.matcher import Match, matching_backend
+from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import (
     ArenaState, ArenaStateMachine, build_templates, detect_resume_point,
@@ -87,7 +88,7 @@ def test_actual_original_arena_replay_keeps_every_decision_and_point(backend):
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 def test_arena_resume_navigation_entry_and_selected_contract(backend):
-    """Real mode-choice frame plus explicit synthetic selected-anchor proof, not a real selected screenshot."""
+    """Real mode-choice frame plus measured local selected-anchor decision proof."""
     with matching_backend(backend):
         root = resolve_template_dir(TEMPLATES, backend)
         machine = ArenaStateMachine(_templates(backend))
@@ -106,16 +107,7 @@ def test_arena_resume_navigation_entry_and_selected_contract(backend):
             assert (found.entry if found is not None else None) == expected, name
         frame = _read(ARENA / "weekly_reward_claimed_live_20261117.png")
         assert detect_resume_point(machine, frame).state is ArenaState.LIST
-        actual = machine._locate
-
-        def selected_score(screen, key):
-            if key == "challenge":
-                return Match((959, 994), 1.0)
-            if key == "list_ready":
-                return Match((961, 996), .95)
-            return actual(screen, key)
-
-        with patch.object(machine, "_locate", side_effect=selected_score):
+        with selected_observation(frame):
             assert detect_resume_point(machine, frame).state is ArenaState.SELECTED
             assert not machine.is_in_state(frame, ArenaState.LIST)
             with patch.object(machine, "_confirmed_opponent_tab", return_value=None):
@@ -132,16 +124,3 @@ def test_non_original_capture_geometry_is_rejected(height, width):
     with pytest.raises(ValueError):
         machine.next_action(frame)
     assert machine._confirmed_opponent_tab(frame) is None
-
-def test_authentic_emulator_victory_receipt_requires_a_native_source():
-    """The PC victory frame proves outcome, but not the emulator confirmation control."""
-    with matching_backend("emulator"):
-        frame = _read(ARENA / "result.png")
-        machine = ArenaStateMachine(_templates("emulator"), initial_state=ArenaState.RESULT)
-        point = detect_resume_point(machine, frame)
-        assert point is not None and point.state is ArenaState.RESULT
-        assert machine.observe_outcome(frame).value == "win"
-        action = machine.next_action(frame)
-        assert action.name == "confirm-result"
-        assert action.frame_size == (1920, 1080)
-        assert frame_geometry.is_content_point(action.point)

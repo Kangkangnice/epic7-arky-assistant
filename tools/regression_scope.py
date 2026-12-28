@@ -119,6 +119,14 @@ FILES = {
     "tools/vision_policy_replay.py": "vision_policy vision_class_transfer",
     # This deleted test helper remains in the main-to-candidate diff.
     "tests/legacy_frame_archive.py": "default_raw_cutover_gate frame_geometry frame_geometry_check",
+    "tests/fixtures/epic7_arena_local/README.md": "arena_local_result_and_vs",
+    "tests/fixtures/epic7_arena_selected/README.md": "arena_selected_local_evidence",
+    "tests/fixtures/epic7_story_evidence/README.md": "story_resume",
+    "tests/arena_selected_observation.py": (
+        "arena_selected_local_evidence arena_original_contracts arena_raw_settlement_slice "
+        "arena_resume arena_runner epic7_arena evidence_diagnostics global_popups "
+        "navigation resume_contracts default_raw_cutover_gate"
+    ),
     "tools/_verify_pc_input_elevated.py": "pc_window pc_window_background execution_safety",
     "tools/_verify_hero_tab_elevated.py": "pc_window pc_window_background execution_safety",
     "tools/lobby_battle_acceptance.py": "lobby_battle_acceptance content_target navigation",
@@ -462,6 +470,13 @@ def _asset(result, path):
     folder = parts[2].removeprefix("epic7_") if path.startswith("tests/") else parts[3]
     stem = PurePosixPath(path).stem
     result.add("project_layout template_paths")
+    if path.startswith((
+        "tests/fixtures/epic7_arena_local/",
+        "tests/fixtures/epic7_arena_selected/",
+        "tests/fixtures/epic7_story_evidence/",
+    )):
+        result.add(" ".join(check.asset_test_keywords(path)))
+        return
     if path == "tests/fixtures/epic7_arena_points/opponent_points_window_roi.png":
         result.add("arena_points")
         return

@@ -49,7 +49,7 @@ def test_backend_rule_uses_explicit_markers_only():
     assert ledger.backend_of(ledger.ROOT / "tests/fixtures/epic7_story_pc/lobby_pc_live_20261108.png") == "pc"
     assert ledger.backend_of(ledger.ROOT / "tests/fixtures/epic7_story/lobby.png") == "emu"
     assert ledger.backend_of(ledger.ROOT / "runtime_diagnostics/desktop_worker/20261128_093635_x.png") == "pc"
-    assert ledger.backend_of(ledger.ROOT / "tests/fixtures/epic7_arena/arena_vs_confirm_pc_live_20261102.png") == "pc"
+    assert ledger.backend_of(ledger.ROOT / "tests/fixtures/epic7_arena/rank_promotion_pc_live_20261103.png") == "pc"
 
 
 def test_frame_pool_is_sorted_and_original_size_filtered():

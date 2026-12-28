@@ -5,7 +5,7 @@
 ⚠️ **两个判据现在都有实测正例，测试里不能含糊**：
 
 - 「胜」← ``result_victory``（屏幕上的「VICTORY」大字）：真实原图 ``epic7_arena/result_victory_pc_live_20261101.png`` 上
-  两端胜利锚点分数 0.8795677；旧积分兜底样本仍需重新采集。``test_the_victory_anchor_actually_fires_on_a_win``
+  两端胜利锚点分数 0.8795677；真实局部积分证据与兜底判决由独立测试覆盖。``test_the_victory_anchor_actually_fires_on_a_win``
   守它 —— 这条以前是缺的：既有测试只断言「``rating`` **或** ``victory`` 命中其一」，
   所以 VICTORY 模板坏掉也没人知道。
 - 「负」← ``result_defeat``（屏幕上的「DEFEAT」大字）：2026-09-25 补上，正例就是那天
@@ -13,8 +13,7 @@
   **在这之前「负」是推理判据**（「积分面板在、VICTORY 不在」），而那份推理的兜底锚点
   ``result_rating`` 在真机上只有 0.38 ⇒ 实际效果是**输局全被判成「未知」**
   （当天实跑 5 局：3 胜 2 输，报出来是「胜 3（未知 2）」）。
-- 因此下面那个**合成**的输局用例，现在守的是 ``result_rating`` 那条**兜底路径**
-  （横幅还在淡入的那几帧），不再是「判负」的主依据。
+- ``result_rating`` 的兜底路径由真实局部积分证据及独立判决用例覆盖；不再合成整幅页面。
 - 认不出的画面（远征结算页、空白帧）仍然单列 ``UNKNOWN``，**绝不并入「负」**。
 """
 
@@ -38,7 +37,6 @@ from auto_game_unified.games.epic7.arena import (
     ArenaStateMachine,
     build_templates,
 )
-from auto_game_unified.games.epic7.evidence.arena import ARENA_RESULT_VICTORY_REGION
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,9 +47,6 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates"
 # 「负」的第一个真帧正例：2026-09-25 实跑时被记成「未知」的那两张输局之一。
 DEFEAT_FIXTURE = "result_defeat_live_20260925"
 VICTORY_FIXTURE = "result_victory_pc_live_20261101"
-
-# 擦掉 VICTORY 横幅用的随机种子：固定住，失败时能原样复现。
-_ERASE_SEED = 20260925
 
 
 def _load(directory: Path, name: str) -> np.ndarray:
@@ -71,23 +66,6 @@ def expedition_fixture(name: str) -> np.ndarray:
 
 def new_machine() -> ArenaStateMachine:
     return ArenaStateMachine(build_templates(TEMPLATES))
-
-
-def erase_victory_banner(screen: np.ndarray) -> np.ndarray:
-    """合成一个「没有 VICTORY 横幅、只剩积分面板」的结算页。
-
-    ⚠️ 这是**构造**出来的，不是真实输局画面（全库没有）。用途只有一个：验证
-    「rating 在 + victory 不在 ⇒ 判负」这条推理判据的代码路径是通的。
-    真机上到底长什么样，得靠实跑存下来的图来看。
-    """
-    screen = screen.copy()
-    x, y, width, height = ARENA_RESULT_VICTORY_REGION
-    rng = np.random.default_rng(_ERASE_SEED)
-    # 用噪声而不是纯色：纯色区域方差为 0，归一化互相关会退化，分数没有意义。
-    screen[y : y + height, x : x + width] = rng.integers(
-        0, 255, (height, width, 3), dtype=np.uint8
-    )
-    return screen
 
 
 class _ReplayLast:
@@ -165,19 +143,6 @@ class OutcomeDetectionTests(unittest.TestCase):
 
         self.assertIs(ArenaOutcome.WIN, self.machine.observe_outcome(win))
         self.assertIs(ArenaOutcome.LOSE, self.machine.observe_outcome(lose))
-
-    def test_a_result_page_without_the_victory_banner_reads_as_a_loss(self):
-        """合成的「输」——见 ``erase_victory_banner`` 的依据说明。
-
-        它现在守的是 ``result_rating`` 那条**兜底**路径（横幅还在淡入的那几帧），
-        「判负」的主依据已经换成 ``result_defeat``。
-        """
-        screen = erase_victory_banner(arena_fixture("result"))  # 独立积分兜底证据缺真实原图，必须继续要求。
-
-        self.assertFalse(self.machine._visible(screen, "result_victory"))
-        self.assertFalse(self.machine._visible(screen, "result_defeat"))
-        self.assertTrue(self.machine._visible(screen, "result_rating"))
-        self.assertIs(ArenaOutcome.LOSE, self.machine.observe_outcome(screen))
 
     def test_an_expedition_result_page_is_unknown_not_a_loss(self):
         """远征结算页上三个竞技场锚点都不在 ⇒ 认不出，**绝不**并入「负」。

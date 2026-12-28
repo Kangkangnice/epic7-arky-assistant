@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from auto_game_unified.tests.arena_selected_observation import controlled_selected_screen
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.matcher import matching_backend
@@ -147,8 +148,9 @@ class ArenaRunnerTests(unittest.TestCase):
             build_templates(TEMPLATES),
             initial_state=ArenaState.SELECTED,
         )
-        action = machine.next_action(fixture("selected"))
-        selected, team = fixture("selected"), fixture("normal_battle_ready_live_20260826")
+        selected = controlled_selected_screen(self)
+        action = machine.next_action(selected)
+        team = fixture("normal_battle_ready_live_20260826")
         clock = [0.0]
         clicks: list[tuple[int, int]] = []
         times = []
@@ -178,7 +180,8 @@ class ArenaRunnerTests(unittest.TestCase):
         machine = ArenaStateMachine(
             build_templates(TEMPLATES), initial_state=ArenaState.SELECTED,
         )
-        selected, team = fixture("selected"), fixture("normal_battle_ready_live_20260826")
+        selected = controlled_selected_screen(self)
+        team = fixture("normal_battle_ready_live_20260826")
         current = machine.next_action(selected)
         old = replace(current, point=(10, 10))
         clock = [0.0]
@@ -202,8 +205,9 @@ class ArenaRunnerTests(unittest.TestCase):
             build_templates(TEMPLATES),
             initial_state=ArenaState.SELECTED,
         )
-        action = machine.next_action(fixture("selected"))
-        screens = iter([fixture("selected"), fixture("selected"), fixture("normal_battle_ready_live_20260826"), fixture("normal_battle_ready_live_20260826")])
+        selected = controlled_selected_screen(self)
+        action = machine.next_action(selected)
+        screens = iter([selected, selected, fixture("normal_battle_ready_live_20260826"), fixture("normal_battle_ready_live_20260826")])
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
             machine,
@@ -225,9 +229,10 @@ class ArenaRunnerTests(unittest.TestCase):
             build_templates(TEMPLATES),
             initial_state=ArenaState.SELECTED,
         )
-        action = machine.next_action(fixture("selected"))
-        loading = np.zeros_like(fixture("selected"))
-        screens = iter([fixture("selected"), loading, loading, fixture("normal_battle_ready_live_20260826"), fixture("normal_battle_ready_live_20260826")])
+        selected = controlled_selected_screen(self)
+        action = machine.next_action(selected)
+        loading = np.zeros_like(selected)
+        screens = iter([selected, loading, loading, fixture("normal_battle_ready_live_20260826"), fixture("normal_battle_ready_live_20260826")])
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
             machine,
@@ -246,10 +251,11 @@ class ArenaRunnerTests(unittest.TestCase):
             build_templates(TEMPLATES),
             initial_state=ArenaState.SELECTED,
         )
-        action = machine.next_action(fixture("selected"))
-        loading = np.zeros_like(fixture("selected"))
+        selected = controlled_selected_screen(self)
+        action = machine.next_action(selected)
+        loading = np.zeros_like(selected)
         screens = iter(
-            [fixture("selected"), fixture("normal_battle_ready_live_20260826"), loading, fixture("normal_battle_ready_live_20260826"), fixture("normal_battle_ready_live_20260826")]
+            [selected, fixture("normal_battle_ready_live_20260826"), loading, fixture("normal_battle_ready_live_20260826"), fixture("normal_battle_ready_live_20260826")]
         )
         runner = ArenaRunner(
             machine,
@@ -441,23 +447,24 @@ class ArenaRunnerTests(unittest.TestCase):
         self.assertEqual([action.point], clicks)
         self.assertEqual(ArenaState.RESULT, machine.state)
 
-    def test_one_recorded_cycle_clicks_each_action_once(self):
+    def test_controlled_selected_cycle_clicks_each_action_once(self):
         machine = ArenaStateMachine(
             build_templates(TEMPLATES),
             choose_opponent=lambda safe: safe[0],
         )
+        selected = controlled_selected_screen(self)
         visual_state = "weekly_reward_claimed_live_20261117"
         clicks: list[tuple[int, int]] = []
 
         def capture():
-            return fixture(visual_state)
+            return selected if visual_state == "controlled-selected" else fixture(visual_state)
 
         def click(point):
             nonlocal visual_state
             clicks.append(point)
             visual_state = {
-                (751, 357): "selected",
-                (960, 993): "normal_battle_ready_live_20260826",
+                (751, 357): "controlled-selected",
+                (958, 994): "normal_battle_ready_live_20260826",
                 (1258, 991): "battle_manual_stuck_live_20260814",
                 (1693, 41): "result_defeat_live_20260925",
                 (1748, 996): "weekly_reward_claimed_live_20261117",
@@ -470,7 +477,7 @@ class ArenaRunnerTests(unittest.TestCase):
 
         self.assertEqual(1, completed)
         self.assertEqual(
-            [(751, 357), (960, 993), (1258, 991), (1693, 41), (1748, 996)],
+            [(751, 357), (958, 994), (1258, 991), (1693, 41), (1748, 996)],
             clicks,
         )
 

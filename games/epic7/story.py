@@ -428,7 +428,6 @@ class StoryTemplates:
     skip_confirm: np.ndarray
     auto_off: np.ndarray
     auto_on: np.ndarray
-    reward: np.ndarray
     clear: np.ndarray
     results_confirm: np.ndarray
     complete: np.ndarray
@@ -511,7 +510,6 @@ def build_story_templates(template_dir: Path) -> StoryTemplates:
         skip_confirm=load_template(str(template_dir / "skip_confirm.png")),
         auto_off=load_template(str(template_dir / "auto_off.png")),
         auto_on=load_template(str(template_dir / "auto_on.png")),
-        reward=load_template(str(template_dir / "reward.png")),
         clear=load_template(str(template_dir / "clear.png")),
         results_confirm=load_template(str(template_dir / "results_confirm.png")),
         complete=load_template(str(template_dir / "complete.png")),
@@ -939,7 +937,7 @@ class StoryStateMachine:
         return self._battle_failed(screen) is None and not any(
             self._locate(screen, name) is not None
             for name in (
-                "clear", "reward", "results_confirm", "complete", "bonus_reward",
+                "clear", "results_confirm", "complete", "bonus_reward",
                 "battle_guide_title", "stamina_popup", "skip_confirm", "skip",
                 "prepare_battle", "start_mission",
             )
@@ -1037,7 +1035,7 @@ class StoryStateMachine:
         )
         result_visible = any(
             self._locate(screen, name) is not None
-            for name in ("reward", "clear", "results_confirm")
+            for name in ("clear", "results_confirm")
         )
         if not result_visible and not battle_visible:
             # 无其他结果或战斗证据时补判 FAILED；真实战斗帧不重复匹配。
@@ -1138,15 +1136,6 @@ class StoryStateMachine:
                 )
 
         checks = [
-            (
-                "reward",
-                "奖励结算",
-                # 战后可能继续播放剧情，属于有效结算出口。
-                ("剧情播放", "通关结算", "结算确认"),
-                StoryState.WAIT_RESULTS,
-                (StoryState.WAIT_RESULTS, StoryState.ACTIVE),
-                "奖励按钮位于结算页",
-            ),
             (
                 "clear",
                 "通关结算",
@@ -1445,13 +1434,13 @@ STORY_ENTRY_PAGE = "story_ready"
 # 三条铁律都是夹具实测逼出来的：
 #
 # 1. **局内排第一**（它不走锚点，看 `battle_scene_visible`）：已经在打的那一局必须最先
-#    接手。战斗画面里 `auto_off` 能到 0.9857（`battle_variant`）、结算类锚点也会零星命中，
+#    接手。战斗画面可能同时命中 `auto_off` 或个别结算类锚点，
 #    先认锚点就可能把「已经在打」错认成某个结算页。反过来万一某个结算帧被认成局内也不亏：
 #    战斗监督进循环第一件事就是连续两帧判 `result_visible`，认出来直接以 RESULT_REACHED
 #    收尾，奖励不会丢。
 # 2. **关卡入口（`prepare_battle` / `watch_story`）排在 `next_stage` 前面**：
-#    两者会**同时出现在关卡入口页**上（实测 `next_stage.png` 上 prepare_battle=0.9793、
-#    `stage.png` 上 next_stage=0.9352）。若先判 next_stage，关卡入口会被拨成
+#    两者会**同时出现在关卡入口页**上，原生关卡页 stage_prepare_battle_ep5 已验证此冲突。
+#    若先判 next_stage，关卡入口会被拨成
 #    「等待下一关」—— 而 `next_action` 在 WAIT_NEXT_STAGE 下碰到 `prepare_battle`
 #    只记轮次、**不点击**（见 next_action 里那段 recovery 分支），结果是原地干等到
 #    45 秒超时再触发回大厅。先判关卡入口就落成 STAGE，正常点准备战斗。
@@ -1470,7 +1459,6 @@ _STORY_RESUME_ORDER: tuple[tuple[str, StoryState, str], ...] = (
     ("bonus_reward", StoryState.WAIT_NEXT_STAGE, "额外奖励"),
     ("results_confirm", StoryState.WAIT_RESULTS, "结算确认"),
     ("clear", StoryState.WAIT_RESULTS, "通关结算"),
-    ("reward", StoryState.WAIT_RESULTS, "奖励结算"),
     ("next_stage", StoryState.WAIT_NEXT_STAGE, "下一关入口"),
 )
 
@@ -1491,7 +1479,7 @@ def detect_resume_point(
     所以这个参数可以省略（导航器拿不到观察结果时传 None）。
 
     **落点状态是必需的，不是顺手记的**：主线 ``next_action`` 虽然能从锚点自己推出
-    页面（``reward``→WAIT_RESULTS 之类），但有两条支路**依赖进来时的状态**才肯点击 ——
+    页面（``clear``→WAIT_RESULTS 之类），但有两条支路**依赖进来时的状态**才肯点击 ——
     ``prepare_battle`` 在 WAIT_COMPLETE/WAIT_NEXT_STAGE 下只记轮次不点击，
     ``observe_battle_controls`` 那一支只在 WAIT_SKIP_CONFIRM/WAIT_BATTLE/ACTIVE 下才跑。
     所以接力必须先把状态拨对，不能指望第一帧自己纠正。

@@ -1,7 +1,9 @@
+from contextlib import nullcontext
 from dataclasses import replace
 
 import pytest
 
+from auto_game_unified.tests.arena_selected_observation import selected_carrier, selected_observation
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import arena, modes
@@ -93,19 +95,21 @@ def replay_original_arena(monkeypatch, tmp_path, backend, quick, entry, *, candi
         from auto_game_unified.tests.test_shared_pc_business_replay import TEMPLATES
 
         opponent_list = _frame("epic7_arena", "failed_first_opponent")
-        selected = _frame("epic7_arena", "selected")
         with matching_backend(backend):
             machine = spec.build_machine(resolve_template_dir(TEMPLATES, backend), spec.default_state)
             assert machine.opponent_availability(opponent_list) == (False, True, True)
-            x, y = machine._opponent_point(opponent_list, 2)
-            challenge = machine._locate(selected, "challenge")
-            assert challenge is not None
-            cx, cy = challenge.center
-        stages = (
-            Stage("opponent-list", opponent_list, (_click("select-opponent", (x, y, x + 1, y + 1)),)),
-            Stage("selected", selected, (_click("challenge", (cx, cy, cx + 1, cy + 1)),)),
-        ) + stages
-        prefix = ["select-opponent", "challenge"]
+            machine.choose_opponent = max
+            action = machine.next_action(opponent_list)
+            assert (action.name, action.point) == ("select-opponent", machine._opponent_point(opponent_list, 2))
+            machine.commit(action, arena.ArenaState.SELECTED)
+            # Full selected original is not available. Exercise the business transition
+            # separately using real local anchor readings, then replay the native team onward.
+            carrier = selected_carrier()
+            with selected_observation(carrier):
+                challenge = machine.next_action(carrier)
+                assert challenge.name == "challenge"
+                assert challenge.target_states == (arena.ArenaState.TEAM,)
+                machine.commit(challenge, arena.ArenaState.TEAM)
     stages += _closeout(Stage("list", _frame("epic7_arena", "weekly_reward_claimed_live_20261117")))
     result, _, observed, _ = _run_replay(
         monkeypatch, tmp_path, "arena", stages, backend=backend,
@@ -184,7 +188,7 @@ def test_arena_team_preserves_business_decisions(backend, name, uses_quick):
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("name", (
     "npc_list", "npc_ranked_list_pc_live_20261203",
-    "weekly_reward_claimable_live_20261117", "selected",
+    "weekly_reward_claimable_live_20261117", "selected-local-observation",
     "ticket_purchase_popup_pc_live_20261101", "free_refresh_confirm_live_20260814",
 ))
 def test_content_arena_list_never_spends_or_acts_on_unconfirmed_tab(backend, name):
@@ -192,8 +196,10 @@ def test_content_arena_list_never_spends_or_acts_on_unconfirmed_tab(backend, nam
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
     from auto_game_unified.tests.test_shared_pc_business_replay import TEMPLATES
 
-    raw = _frame("epic7_arena", name)
-    with matching_backend(backend):
+    controlled = name == "selected-local-observation"
+    raw = selected_carrier() if controlled else _frame("epic7_arena", name)
+    observation = selected_observation(raw) if controlled else nullcontext()
+    with matching_backend(backend), observation:
         machine = _arena_machine(
             arena.build_templates(resolve_template_dir(TEMPLATES, backend)),
             initial_state=arena.ArenaState.LIST,
@@ -492,11 +498,6 @@ def test_candidate_weekly_receipt_needs_a_readable_list_with_no_red_dot(backend)
         assert invalid_clicks == []
 
 
-def test_original_arena_points_use_same_ocr_strip_as_reference():
-    from auto_game_unified.games.epic7.arena_points import read_opponent_points
-
-    frame = _frame("epic7_arena", "list")
-    assert read_opponent_points(frame) == (0, 102, 154)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

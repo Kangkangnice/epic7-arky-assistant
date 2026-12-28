@@ -79,20 +79,17 @@ class ProjectLayoutTests(unittest.TestCase):
 
     def test_epic7_arena_fixture_set_exists(self):
         expected = {
-            "list.png",
             # NPC 与交战对手为同一页的不同列表。
             "npc_list.png",
             # 每周排名开始覆盖层。
             "weekly_rank_start_popup.png",
             # 每周排名奖励选择与领取的正例。
             "weekly_rank_select_popup.png",
-            "selected.png",
             "battle_auto_dead_one_live_20260814.png",
             "battle_auto_dead_three_live_20260814.png",
             "battle_manual_stuck_live_20260814.png",
             "battle_skill_animation_live_20260825.png",
             "battle_auto_off_enemy_turn_live_20260826.png",
-            "result.png",
             # 竞技场负场结算正例。
             "result_defeat_live_20260925.png",
             "rank_promotion_master.png",
@@ -121,7 +118,6 @@ class ProjectLayoutTests(unittest.TestCase):
             # PC 胜场结算页；购买弹窗反例。
             "result_victory_pc_live_20261101.png",
             # PC 段位 VS 确认页。
-            "arena_vs_confirm_pc_live_20261102.png",
             # PC 段位提升弹窗正例。
             "rank_promotion_pc_live_20261103.png",
             # 刷新确认覆盖层；半透明遮罩会影响底页红色状态，禁止当作安全对手列表。
@@ -161,7 +157,6 @@ class ProjectLayoutTests(unittest.TestCase):
             "battle_manual_skill_variant_live_20260815.png",
             "skill_animation_live_20260813.png",
             "friend_request.png",
-            "complete.png",
             # 完成故事弹窗；关闭落点为底部关闭控件，ESC 不足以退出。
             "complete_story_live_20261122.png",
             # PC 主线关卡入口共享文字锚点正例（标定 1.0000/0.9997）。

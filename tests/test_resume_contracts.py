@@ -199,7 +199,6 @@ RESUME_WITNESSES = {
         ('normal_battle_ready_live_20260826.png', 'team', '队伍选择'),
         ('rank_promotion_master.png', 'confirming', '结果确认中'),
         ('result_defeat_live_20260925.png', 'result', '战斗结果'),
-        ('selected.png', 'selected', '对手详情'),
     ),
     'craft_equipment': (
         ('home.png', None, '制作页（未选部位）'),
@@ -367,6 +366,19 @@ def test_the_registered_probe_adopts_each_witness_state(name: str):
                 f"{name} 的探针报了落点状态 {expected_state}，但状态机还停在 "
                 f"{machine.state.value} —— resume_from 没接上。"
             )
+
+
+def test_registered_arena_probe_adopts_controlled_measured_selected_observation():
+    from auto_game_unified.tests.arena_selected_observation import selected_carrier, selected_observation
+
+    spec = MODE_SPECS["arena"]
+    machine = spec.build_machine(TEMPLATE_ROOT, spec.default_state)
+    carrier = selected_carrier()
+    with selected_observation(carrier):
+        point = spec.resume_probe(machine, carrier, None)
+    assert (point.state, point.page) == ("selected", "对手详情")
+    assert machine.state.value == "selected"
+    assert machine.completed_cycles == 0
 
 
 def test_enter_mode_does_not_probe_when_resume_disabled():

@@ -488,3 +488,16 @@ def test_cnb_release_mirror_selects_executable_node_regression(path):
     picked, _, warnings = scope.check.plan_tests([path], scope._suite())
     assert "test_cnb_release_mirror.py" in picked
     assert not warnings
+
+
+@pytest.mark.parametrize("path", ["desktop/update_install.py", "desktop_qt/update_dialog.py"])
+def test_update_cancellation_selects_worker_dialog_and_handoff(path):
+    expected = {"update_install", "update_dialog", "update_entry", "update_gate"}
+    if path == "desktop/update_install.py":
+        expected.add("update_packaging")
+    result = source(path, "def download(): return 0", "def download(): return 1")
+    assert expected <= result.tests
+    assert not result.unknown and not result.full
+    picked, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert {f"test_{name}.py" for name in expected} <= set(picked)
+    assert not warnings

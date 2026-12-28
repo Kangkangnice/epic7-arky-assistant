@@ -13,53 +13,9 @@ from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.tests.test_epic7_side_story import PERIOD, fixture, templates
 from auto_game_unified.tests.test_shared_pc_business_replay import (
     BACKENDS,
-    STORY_BUTTON,
     TEMPLATES,
-    Stage,
-    _click,
-    _closeout,
     _frame,
-    _run_replay,
 )
-
-
-def replay_activity_manual_selector(monkeypatch, tmp_path, backend):
-    select = Stage(
-        "activity_select_pending",
-        _frame("epic7_activity_story", "select_pending"),
-        (_click("start_activity_story", STORY_BUTTON),),
-    )
-    story = Stage(
-        "activity_story_skip",
-        _frame("epic7_side_story", "story_skip"),
-        (_click("skip", (1820, 0, 1919, 98)),),
-    )
-    confirm = Stage(
-        "activity_skip_confirm",
-        _frame("epic7_side_story", "skip_confirm"),
-        (_click("skip_confirm", (700, 598, 1300, 898)),),
-    )
-    stages = (select, story, confirm, select, story, confirm, Stage("finished", select.frame))
-    result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "activity_story", stages, backend=backend,
-        max_cycles=None,
-    )
-    assert result.completed_cycles == 1
-    assert result.resource_exhausted is True and result.closeout_warning is None
-    assert [action for _, action in observed] == ["start_activity_story", "skip", "skip_confirm"] * 2
-    assert any("未确认活动剧情推进" in line for line in logs)
-    assert not any("本期活动剧情已看完" in line for line in logs)
-
-
-def replay_side_story_exhausted(monkeypatch, tmp_path, backend):
-    stages = _closeout(Stage("exhausted_prep", _frame("epic7_side_story", "exhausted_prep")))
-    result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "side_story", stages,
-        backend=backend, max_cycles=None,
-    )
-    assert result.completed_cycles == 0 and result.resource_exhausted is True
-    assert [action for _, action in observed] == ["open-quick-menu", "go-tavern"]
-    assert any("次数已用尽" in line or "可入场次数已全部耗尽" in line for line in logs)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

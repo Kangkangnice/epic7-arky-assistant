@@ -541,6 +541,7 @@ def test_labyrinth_stone_default_real_purchase_and_giveup_receipt(
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_side_story_default_exhausted_entry_terminal(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     stages = _closeout(
         Stage(
             "exhausted_prep",
@@ -720,65 +721,6 @@ def test_tower_default_conquered_terminal(monkeypatch, tmp_path, backend):
     assert any("征服欧多马顿塔" in line or "已经征服" in line for line in logs)
 
 
-@pytest.mark.parametrize("backend", ["emulator"])
-def test_hero_synthesis_default_verified_empty_scan(monkeypatch, tmp_path, backend):
-    """英雄合成的空扫描默认闭环（**只有模拟器**）。
-
-    PC 侧 2026-12-01 起改判为「本路线不可用」：共享素材里没有列表页的满 SSS 判据图，
-    缺了它列表页上的 SSS 英雄会被当材料合掉（不可逆），所以正常入口在装配期就失败
-    关闭，见下一条 `test_hero_synthesis_pc_normal_entry_is_refused_before_any_frame`。
-    """
-    stages = (
-        Stage(
-            "lobby",
-            _frame("epic7_navigation", "lobby_activity_updated_live_20261105_1909"),
-            (_click("打开快捷菜单", LOBBY_MENU),),
-        ),
-        Stage(
-            "quick_menu",
-            _frame("epic7_navigation", "quick_menu_over_lobby"),
-            (_click("进入英雄列表", HERO_MENU_ENTRY),),
-        ),
-        Stage(
-            "hero_list",
-            _frame("epic7_hero", "list_end_of_cards"),
-            (_click("open_filter", (1450, 68, 1650, 228)),),
-        ),
-        Stage(
-            "filter_open",
-            _frame("epic7_hero", "filter_open"),
-            (_click("select_grade_sort", (1500, 198, 1700, 278)),),
-        ),
-        Stage(
-            "hero_list_after_sort",
-            _frame("epic7_hero", "list_unfiltered"),
-            (_click("open_filter", (1450, 68, 1650, 228)),),
-        ),
-        Stage(
-            "filter_grade_sort",
-            _frame("epic7_hero", "filter_open_star3_grade_sort"),
-            (_click("close_filter", (1450, 68, 1650, 228)),),
-        ),
-    ) + _closeout(Stage("hero_list_end", _frame("epic7_hero", "list_end_of_cards")))
-
-    result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "hero_synthesis", stages, backend=backend
-    )
-    assert result.completed_cycles == 1
-    assert result.resource_exhausted is False
-    assert [action for _, action in observed] == [
-        "打开快捷菜单",
-        "进入英雄列表",
-        "open_filter",
-        "select_grade_sort",
-        "open_filter",
-        "close_filter",
-        "open-quick-menu",
-        "go-tavern",
-    ]
-    assert not any("confirm_synthesis" in line or "confirm_transmit" in line for line in logs)
-
-
 @pytest.mark.parametrize("backend", ("emulator", "pc"))
 @pytest.mark.parametrize("synthesize", (False,), ids=("empty",))
 def test_hero_synthesis_original_scan_and_receipt(monkeypatch, tmp_path, backend, synthesize):
@@ -868,6 +810,8 @@ def replay_hero_synthesis(monkeypatch, tmp_path, backend, *, synthesize):
         "go-tavern",
     ]
     assert not any("confirm_transmit" in line for line in logs)
+    if not synthesize:
+        assert not any("confirm_synthesis" in line for line in logs)
 
 
 def test_hero_synthesis_pc_normal_entry_assembles_and_classifies_unknown(monkeypatch):

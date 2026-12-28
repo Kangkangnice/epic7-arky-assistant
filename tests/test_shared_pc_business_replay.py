@@ -460,6 +460,7 @@ def test_route_rejected_before_opening_device_without_registered_factory(monkeyp
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_activity_story_default_manual_start(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     select = Stage(
         "activity_select_pending",
         _frame("epic7_activity_story", "select_pending"),

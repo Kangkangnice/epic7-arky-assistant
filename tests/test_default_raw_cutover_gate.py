@@ -25,10 +25,6 @@ from auto_game_unified.tests.test_shared_pc_business_replay import (
     _replay_penguin_purchase,
     _replay_pet_adoption,
 )
-from auto_game_unified.tests.test_side_activity_story_original import (
-    replay_activity_manual_selector,
-    replay_side_story_exhausted,
-)
 from auto_game_unified.tests.test_shared_pc_remaining_routes import replay_hero_synthesis
 
 
@@ -142,16 +138,6 @@ def test_default_labyrinth_purchase_scroll_and_return_in_original_pixels(monkeyp
 def test_default_blacksmith_sale_in_original_pixels(monkeypatch, tmp_path, backend):
     _require_original_frame(monkeypatch)
     _replay_blacksmith(monkeypatch, tmp_path, backend, scenario="sale")
-
-
-def test_default_activity_manual_selector_in_original_pixels(monkeypatch, tmp_path, backend):
-    _require_original_frame(monkeypatch)
-    replay_activity_manual_selector(monkeypatch, tmp_path, backend)
-
-
-def test_default_side_story_exhausted_closeout_in_original_pixels(monkeypatch, tmp_path, backend):
-    _require_original_frame(monkeypatch)
-    replay_side_story_exhausted(monkeypatch, tmp_path, backend)
 
 
 def test_default_hero_synthesis_receipt_in_original_pixels(monkeypatch, tmp_path, backend):

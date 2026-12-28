@@ -73,6 +73,8 @@ CONTROLS.update({
     ) for key in keys.split()
 })
 DEFAULT_NATIVE_REPLAYS = {
+    "shared_pc_business_replay::test_activity_story_default_manual_start",
+    "shared_pc_remaining_routes::test_side_story_default_exhausted_entry_terminal",
     "shared_pc_business_replay::test_sanctuary_default_claim_receipts_and_closeout",
     "shared_pc_business_replay::test_world_boss_default_two_battles_receipt_and_closeout",
     "shared_pc_business_replay::test_expedition_battle_to_result_receipt",

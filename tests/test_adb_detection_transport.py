@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from auto_game_unified.core.adb_detection_transport import DetectionRunner, confirmed_alias_query
-from auto_game_unified.core.emulator_adb import GAME_PACKAGES, reuse_confirmed_game_device
+from auto_game_unified.core.emulator_adb import GAME_PACKAGES, EmulatorNotFound, discover_game_device, reuse_confirmed_game_device
 
 
 class AdbHandler(socketserver.StreamRequestHandler):
@@ -202,6 +202,33 @@ def test_distinct_or_unproved_alias_requires_full_discovery(bad):
             output = alias_output() if args[1] == "one" else bad
         return subprocess.CompletedProcess(args, 0, output, b"")
     assert reuse_confirmed_game_device(Path("adb.exe"), "one", PKG, DIGEST, runner) is None
+
+
+@pytest.mark.parametrize("other, same", [("456 123", True), ("123 789", False), ("123", False)])
+def test_discovery_and_recheck_compare_the_complete_pid_set(other, same):
+    def runner(adb, args, **kwargs):
+        if args == ["devices"]:
+            output = b"one\tdevice\ntwo\tdevice\n"
+        else:
+            pid = "123 456" if args[1] == "one" else other
+            if args[-1] == confirmed_alias_query(PKG):
+                output = alias_output(pid=pid)
+            elif "boot_id" in args[-1]:
+                output = BOOT
+            else:
+                assert args[3:] == ["pidof", PKG]
+                output = pid.encode()
+        return subprocess.CompletedProcess(args, 0, output, b"")
+
+    adb = Path("adb.exe")
+    reused = reuse_confirmed_game_device(adb, "one", PKG, DIGEST, runner)
+    if same:
+        assert reused == discover_game_device(adb, game_packages=(PKG,), runner=runner)
+        assert reused.serial == "one"
+    else:
+        assert reused is None
+        with pytest.raises(EmulatorNotFound, match="多个"):
+            discover_game_device(adb, game_packages=(PKG,), runner=runner)
 
 
 def test_previously_confirmed_window_reuses_identity_and_keeps_runtime_cli(tmp_path, monkeypatch):

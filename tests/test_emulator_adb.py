@@ -32,6 +32,7 @@ from auto_game_unified.core.emulator_adb import (
     parse_wm_density,
     region_for_package,
 )
+from auto_game_unified.core.environment_trace import EnvironmentTrace, ProbeError, collect_environment, stage
 from auto_game_unified.core.window import Epic7Window
 
 
@@ -87,6 +88,107 @@ class FindAdbTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(EmulatorNotFound, "未找到 adb.exe"):
                 find_adb()
+
+
+@pytest.mark.parametrize("listing, reason", [
+    (b"one device product:android model:sdk", "missing_transport_id"),
+    (b"one device transport_id:11 transport_id:bad", "invalid_transport_id"),
+    (b"one device transport_id:11\ntwo device transport_id:11", "ambiguous_transport_id"),
+    (b"one device transport_id:11\none device transport_id:12", "ambiguous_device"),
+    (b"one offline transport_id:11", "device_not_online"),
+    (b"two device transport_id:11", "device_missing"),
+])
+def test_unconfirmed_transport_is_never_used_or_reported_as_png_failure(listing, reason):
+    def runner(adb, args):
+        assert args == ["devices", "-l"]
+        return _result(listing)
+
+    client = AdbEmulatorClient(Path("HD-Adb.exe"), AdbDeviceSpec("one", 42, GAME_PACKAGES[0]), runner=runner)
+    trace = EnvironmentTrace("emulator", "test")
+    with collect_environment(trace), pytest.raises(ProbeError) as error:
+        stage("capture")
+        client.content_target()
+    assert error.value.code == ("ENV-ADB-009" if reason == "missing_transport_id" else "ENV-ADB-008")
+    assert trace.events[-1]["reason"] == reason
+    assert trace.events[-1]["stage"] == "capture"
+
+
+def test_capture_rejection_keeps_both_detection_stage_and_guard_reason():
+    from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
+
+    def runner(adb, args):
+        if args == ["devices", "-l"]:
+            return _result(b"one device transport_id:11")
+        if args[2] == "shell":
+            return _result(b"12345678-1234-1234-1234-123456789abc")
+        return _result(b"ARKY_GUARD_45\n")
+
+    client = AdbEmulatorClient(Path("adb.exe"), AdbDeviceSpec("one", 42, GAME_PACKAGES[0]), runner=runner)
+    trace = EnvironmentTrace("emulator", "test")
+    with collect_environment(trace), pytest.raises(SceneEvidenceUnconfirmed):
+        stage("capture")
+        client.capture_content_target(client.content_target())
+    assert trace.events[-1]["stage"] == "capture"
+    assert trace.events[-1]["reason"] == "物理显示器或画布"
+
+
+@pytest.mark.parametrize("tool, serial, package, density, transport, expected", [
+    ("adb.exe", "127.0.0.1:16448", GAME_PACKAGES[0], "280", "transport_id:11", None),
+    ("adb.exe", "emulator-5554", "com.stove.epic7.google", "320\nOverride density: 280", "transport_id:11", None),
+    ("HD-Adb.exe", "127.0.0.1:5555", "com.stove.epic7.google", "280", "transport_id:11", None),
+    ("HD-Adb.exe", "127.0.0.1:5555", "com.stove.epic7.google", "280", "", "ENV-ADB-009"),
+    ("adb.exe", "emulator-5554", GAME_PACKAGES[0], "280\nOverride density: 320", "", "ENV-DPI-002"),
+])
+def test_emulator_preflight_and_startup_use_same_read_only_checks(
+    tmp_path, monkeypatch, tool, serial, package, density, transport, expected,
+):
+    from auto_game_unified.core import window
+    from auto_game_unified.core.adb_detection_transport import confirmed_alias_query
+    from auto_game_unified.desktop.preflight import run_preflight, preflight_failure_hint
+
+    adb = tmp_path / tool
+    adb.touch()
+    boot = "12345678-1234-1234-1234-123456789abc"
+    focus = f"mResumedActivity: ActivityRecord{{123 u0 {package}/.Main t7}}"
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    screen[:100] = 255
+    png = cv2.imencode(".png", screen)[1].tobytes()
+    responses = {
+        ("devices",): f"{serial} device",
+        ("-s", serial, "shell", "pidof", package): "42",
+        ("-s", serial, "shell", "cat", "/proc/sys/kernel/random/boot_id"): boot,
+        ("-s", serial, "shell", "wm density"): f"Physical density: {density}",
+        ("devices", "-l"): f"{serial} device model:Android {transport}",
+        ("-t", "11", "shell", "cat", "/proc/sys/kernel/random/boot_id"): boot,
+        ("-s", serial, "shell", confirmed_alias_query(package)): (
+            f"ARKY_DISCOVERY_BOOT\n{boot}\nARKY_DISCOVERY_FOCUS\n{focus}\n"
+            "ARKY_DISCOVERY_PID\n42\nARKY_DISCOVERY_END\n"),
+    }
+    captures = []
+    def runner(path, args, **kwargs):
+        assert path == adb
+        if "dumpsys" in args:
+            return _result(focus.encode())
+        if args[:3] == ["-t", "11", "exec-out"]:
+            assert args[-1].endswith('exec screencap -d "$physical" -p')
+            captures.append(args[-1])
+            return _result(b"8|a11:42:u0a10178\n" + png)
+        return _result(responses[tuple(args)].encode())
+
+    monkeypatch.setattr(window, "_run", runner)
+    monkeypatch.setattr(window, "find_adb", lambda: adb)
+    monkeypatch.setenv("ADB_SERVER_SOCKET", "tcp:127.0.0.1:5037")
+    first = run_preflight(platform_name="Windows")
+    assert first.error_code == expected, first.message
+    if expected:
+        assert not first.can_start and not captures
+        if not transport and expected.startswith("ENV-ADB"):
+            assert "会话编号" in preflight_failure_hint(first.message, error_code=expected)
+    else:
+        assert first.can_start and first.adb_connection.serial == serial
+        again = run_preflight(adb_connection=first.adb_connection, platform_name="Windows")
+        assert again.can_start and again.adb_connection == first.adb_connection
+        assert len(captures) == 2 and captures[0] == captures[1]
 
 
 class DiscoverGameDeviceTests(unittest.TestCase):

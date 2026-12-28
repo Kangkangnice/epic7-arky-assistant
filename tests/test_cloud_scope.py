@@ -12,7 +12,7 @@ def source(path, old, new):
 
 @pytest.mark.parametrize(("path", "expected"), [
     ("desktop/controller.py", {"desktop_controller", "desktop_session", "desktop_worker", "desktop_preflight", "desktop_qt_arky"}),
-    ("desktop/preflight.py", {"desktop_preflight", "pc_live_precondition", "desktop_controller", "desktop_qt_arky", "pc_window", "pc_window_background"}),
+    ("desktop/preflight.py", {"emulator_adb", "desktop_preflight", "pc_live_precondition", "desktop_controller", "desktop_qt_arky", "pc_window", "pc_window_background"}),
     ("core/pc_window.py", {"pc_window", "pc_window_background", "desktop_preflight", "default_input_guards"}),
     ("desktop/session.py", {"desktop_session", "desktop_controller", "desktop_qt_arky", "desktop_worker"}),
 ])
@@ -27,6 +27,8 @@ def test_desktop_window_io_consumer_mapping(path, expected):
 
 
 @pytest.mark.parametrize(("path", "expected"), [
+    ("core/emulator_adb.py", {"emulator_adb", "adb_detection_transport", "emulator_discovery",
+                              "desktop_preflight", "content_target"}),
     ("core/emulator_discovery.py", {"emulator_discovery", "emulator_adb", "desktop_preflight"}),
     ("core/emulator_rules.py", {"emulator_discovery", "emulator_adb", "adb_connection",
                                 "desktop_preflight", "desktop_diagnostics"}),

@@ -38,14 +38,13 @@ def inspect_battle_tab(
     title: Match,
     name: BattleTab,
     assets: tuple[np.ndarray, np.ndarray],
-    *, content: bool = False,
 ) -> BattleTabEvidence:
     """Measure the target's own state on a confirmed battle-menu frame.
 
     The caller owns page confirmation. Unknown is never evidence that the
-    target is unselected. The title and returned point use the frame's domain.
+    target is unselected. The title and returned point use original game pixels.
     """
-    width, height = frame_geometry.RENDER_SIZE if content else frame_geometry.REFERENCE_SIZE
+    width, height = frame_geometry.RENDER_SIZE
     if rgb.shape != (height, width, 3) or rgb.dtype != np.uint8:
         return _UNKNOWN
     tx, ty = title.center
@@ -96,10 +95,10 @@ def _state_pixels(rgb: np.ndarray, x: int, y: int) -> tuple[float, float]:
 
 
 def has_optional_tab_selected(
-    rgb: np.ndarray, title: Match, season: Match, *, content: bool = False,
+    rgb: np.ndarray, title: Match, season: Match,
 ) -> bool:
     """Read the next seat's white glyphs and blue glow; its caption can vary."""
-    width, height = frame_geometry.RENDER_SIZE if content else frame_geometry.REFERENCE_SIZE
+    width, height = frame_geometry.RENDER_SIZE
     if rgb.shape != (height, width, 3) or rgb.dtype != np.uint8:
         return False
     x, y = season.center

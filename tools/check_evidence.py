@@ -9,13 +9,10 @@ import cv2
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from auto_game_unified.core.frame_geometry import RENDER_SIZE
+from auto_game_unified.core.frame_geometry import require_render_frame
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
-from auto_game_unified.games.epic7.evidence.arena import (
-    REFERENCE_SIZE,
-    build_arena_evidence,
-)
+from auto_game_unified.games.epic7.evidence.arena import build_arena_evidence
 from auto_game_unified.games.epic7.evidence.common import validate_profile
 
 
@@ -23,7 +20,6 @@ def _parser() -> ArgumentParser:
     parser = ArgumentParser(description="检查第七史诗路线视觉证据")
     parser.add_argument("--mode", required=True)
     parser.add_argument("--screen", required=True, type=Path)
-    parser.add_argument("--content-pixels", action="store_true", help="输入为未补边的 1920×1080 游戏原图")
     return parser
 
 
@@ -51,25 +47,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"截图不存在或无法读取: {args.screen}")
         return 2
     screen = cv2.cvtColor(screen_bgr, cv2.COLOR_BGR2RGB)
-    is_content_size = screen.shape[1::-1] == RENDER_SIZE
-    if args.content_pixels and not is_content_size:
-        print("原图模式要求 1920×1080 游戏画面")
+    try:
+        require_render_frame(screen)
+    except ValueError:
+        print("要求 1920×1080 RGB 游戏原图")
         return 2
-    if not args.content_pixels and is_content_size:
-        print("1920×1080 游戏原图请明确指定 --content-pixels")
-        return 2
-    if args.content_pixels:
-        print("image_coordinate_space=game_content_px evidence_coordinate_space=game_content_px")
-    reference_width, reference_height = REFERENCE_SIZE
-    scale_x = screen.shape[1] / reference_width
-    scale_y = screen.shape[0] / reference_height
-    if (
-        abs(scale_x - scale_y) > 0.02
-        and screen.shape[1] >= reference_width
-        and screen.shape[0] >= reference_height
-    ):
-        screen = screen[:reference_height, :reference_width]
-    report = inspect_profile(screen, profile, template_root, content_pixels=args.content_pixels)
+    print("image_coordinate_space=game_content_px evidence_coordinate_space=game_content_px")
+    report = inspect_profile(screen, profile, template_root)
     for observation in report.atoms.values():
         print(
             "证据 "

@@ -31,7 +31,9 @@ from unittest import mock
 import numpy as np
 from PIL import Image
 
-from auto_game_unified import main as main_module
+from auto_game_unified.tests.arena_selected_observation import controlled_selected_screen
+from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import (
@@ -41,7 +43,6 @@ from auto_game_unified.games.epic7.arena import (
     ArenaStateMachine,
     build_templates,
     detect_resume_point,
-    detect_resume_state,
     find_rank_promotion_confirm,
 )
 from auto_game_unified.games.epic7.modes import (
@@ -60,8 +61,8 @@ EXPEDITION_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_expedition"
 NAVIGATION_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_navigation"
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
 
-# 「结果确认中」= 段位提升弹窗，两张夹具是同一弹窗的不同段位文案。
-RANK_PROMOTION_FIXTURES = ("rank_confirm", "rank_promotion_master")
+# 「结果确认中」= 段位提升弹窗，分别由真实模拟器和 PC 画面验证。
+RANK_PROMOTION_FIXTURES = (("rank_promotion_master", "emulator"), ("rank_promotion_pc_live_20261103", "pc"))
 
 # 局内实时帧：识别方式与是否可辨识各不相同，但都不该被当成「对战那几步」。
 UNCONFIRMED_BATTLE_FIXTURES = (
@@ -77,7 +78,8 @@ WATCH_BATTLE_FIXTURES = (
 
 def _load(directory: Path, name: str) -> np.ndarray:
     image = np.asarray(Image.open(directory / f"{name}.png").convert("RGB"))
-    return image[:1132, :1982]
+    frame_geometry.require_render_frame(image)
+    return image
 
 
 def arena_fixture(name: str) -> np.ndarray:
@@ -92,15 +94,16 @@ def expedition_fixture(name: str) -> np.ndarray:
     return _load(EXPEDITION_FIXTURES, name)
 
 
-def new_machine() -> ArenaStateMachine:
-    return ArenaStateMachine(build_templates(TEMPLATES))
+def new_machine(backend: str = "emulator") -> ArenaStateMachine:
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    return ArenaStateMachine(build_templates(resolve_template_dir(TEMPLATES, backend)))
 
 
 def real_navigator() -> Epic7Navigator:
     """只用来跑 observe() 的真导航器（capture 不会被调用）。"""
     return Epic7Navigator(
         build_navigation_templates(TEMPLATES),
-        Runtime(lambda: np.zeros((1132, 1982, 3), np.uint8), lambda _point: None),
+        Runtime(lambda: np.zeros((1080, 1920, 3), np.uint8), lambda _point: None),
     )
 
 
@@ -111,20 +114,24 @@ class ArenaResumeDetectionTests(unittest.TestCase):
         self.machine = new_machine()
 
     def detect(self, name: str):
-        return detect_resume_state(self.machine, arena_fixture(name))
+        result = detect_resume_point(self.machine, arena_fixture(name))
+        return (result.state, result.page) if result is not None else None
 
     def test_detects_the_opponent_detail_page(self):
-        self.assertEqual((ArenaState.SELECTED, "对手详情"), self.detect("selected"))
+        screen = controlled_selected_screen(self)
+        result = detect_resume_point(self.machine, screen)
+        self.assertEqual((ArenaState.SELECTED, "对手详情"), (result.state, result.page))
 
     def test_opponent_detail_wins_over_the_opponent_list(self):
         """选中对手后列表锚点仍然可见，必须优先判详情页，否则又退回列表重选一次。"""
-        screen = arena_fixture("selected")
+        screen = controlled_selected_screen(self)
 
-        self.assertTrue(self.machine.is_in_state(screen, ArenaState.LIST))
-        self.assertEqual(ArenaState.SELECTED, self.detect("selected")[0])
+        self.assertIsNotNone(self.machine._locate(screen, "list_ready"))
+        self.assertFalse(self.machine.is_in_state(screen, ArenaState.LIST))
+        self.assertEqual(ArenaState.SELECTED, detect_resume_point(self.machine, screen).state)
 
     def test_detects_the_opponent_list_page(self):
-        self.assertEqual((ArenaState.LIST, "对手列表"), self.detect("list"))
+        self.assertEqual((ArenaState.LIST, "对手列表"), self.detect("weekly_reward_claimed_live_20261117"))
 
     def test_detects_the_team_page(self):
         for name in (
@@ -138,24 +145,39 @@ class ArenaResumeDetectionTests(unittest.TestCase):
         """买票弹窗压在队伍页上，自动战斗锚点仍可见；接力过去会直接点到弹窗上。"""
         screen = arena_fixture("friendship_ticket_offer_live_20260826")
 
-        self.assertTrue(self.machine.is_in_state(screen, ArenaState.TEAM))
+        # Genuine underlying battle-start anchor is still visible. Positive foreground
+        # evidence must veto the page itself, not only the later resume dispatch.
+        self.assertIsNotNone(self.machine._locate(screen, "battle_start"))
+        self.assertIsNotNone(self.machine._locate(screen, "purchase_title"))
+        self.assertIsNotNone(self.machine._locate(screen, "purchase_cancel"))
+        self.assertTrue(self.machine._has_overlay(screen))
+        self.assertFalse(self.machine.is_in_state(screen, ArenaState.TEAM))
         self.assertIsNone(self.detect("friendship_ticket_offer_live_20260826"))
 
     def test_watch_battle_frames_are_never_mistaken_for_the_pre_battle_steps(self):
-        for name in (*WATCH_BATTLE_FIXTURES, *UNCONFIRMED_BATTLE_FIXTURES):
+        # Actual original controls distinguish the three observable battles from
+        # the two transitional frames. Neither group may be treated as pre-battle.
+        for name in WATCH_BATTLE_FIXTURES:
             with self.subTest(fixture=name):
+                screen = arena_fixture(name)
+                self.assertFalse(self.machine.is_in_state(screen, ArenaState.TEAM))
+                self.assertEqual((ArenaState.BATTLE, "战斗中"), self.detect(name))
+        for name in UNCONFIRMED_BATTLE_FIXTURES:
+            with self.subTest(fixture=name):
+                screen = arena_fixture(name)
+                self.assertFalse(self.machine.is_in_state(screen, ArenaState.TEAM))
                 self.assertIsNone(self.detect(name))
 
     def test_detects_the_battle_result_page(self):
         """结算页本身靠「确认」按钮 + 一个竞技场专有内容锚点共同认定。"""
-        self.assertEqual((ArenaState.RESULT, "战斗结果"), self.detect("result"))
+        self.assertEqual((ArenaState.RESULT, "战斗结果"), self.detect("result_defeat_live_20260925"))
 
     def test_detects_the_rank_promotion_popup_as_confirming(self):
-        for name in RANK_PROMOTION_FIXTURES:
-            with self.subTest(fixture=name):
-                self.assertEqual(
-                    (ArenaState.CONFIRMING, "结果确认中"), self.detect(name)
-                )
+        for name, backend in RANK_PROMOTION_FIXTURES:
+            with self.subTest(fixture=name, backend=backend), matching_backend(backend):
+                point = detect_resume_point(new_machine(backend), arena_fixture(name))
+                self.assertIsNotNone(point)
+                self.assertEqual((ArenaState.CONFIRMING, "结果确认中"), (point.state, point.page))
 
     def test_result_page_needs_the_arena_exclusive_anchor(self):
         """「确认」按钮是竞技场和远征共用的结算条，光有它不足以认定竞技场结算页。
@@ -169,7 +191,7 @@ class ArenaResumeDetectionTests(unittest.TestCase):
         self.assertTrue(self.machine._visible(screen, "confirm"))
         self.assertFalse(self.machine._visible(screen, "result_rating"))
         self.assertFalse(self.machine._visible(screen, "result_victory"))
-        self.assertIsNone(detect_resume_state(self.machine, screen))
+        self.assertIsNone(detect_resume_point(self.machine, screen))
 
     def test_a_real_defeat_result_page_is_still_resumed_as_the_result_page(self):
         """真机**输局**结算页也要能接力。
@@ -184,14 +206,15 @@ class ArenaResumeDetectionTests(unittest.TestCase):
 
     def test_result_anchors_are_not_visible_on_the_rank_promotion_popup(self):
         """两步互斥：段位弹窗上结算锚点不可见，结算页上晋级箭头不可见。"""
-        for name in RANK_PROMOTION_FIXTURES:
-            with self.subTest(fixture=name):
+        for name, backend in RANK_PROMOTION_FIXTURES:
+            with self.subTest(fixture=name, backend=backend), matching_backend(backend):
                 screen = arena_fixture(name)
-                self.assertFalse(self.machine._visible(screen, "confirm"))
-                self.assertFalse(self.machine._visible(screen, "result_rating"))
-                self.assertFalse(self.machine._visible(screen, "result_victory"))
+                machine = new_machine(backend)
+                self.assertFalse(machine._visible(screen, "confirm"))
+                self.assertFalse(machine._visible(screen, "result_rating"))
+                self.assertFalse(machine._visible(screen, "result_victory"))
 
-        result = arena_fixture("result")
+        result = arena_fixture("result_defeat_live_20260925")
         self.assertIsNone(
             find_rank_promotion_confirm(
                 result,
@@ -203,15 +226,16 @@ class ArenaResumeDetectionTests(unittest.TestCase):
 
     def test_later_steps_never_shadow_the_earlier_ones(self):
         """新加的结果页/段位弹窗排在列表之后，但前三页锚点在这两页上都不可见。"""
-        for name in ("result",) + RANK_PROMOTION_FIXTURES:
-            with self.subTest(fixture=name):
+        for name, backend in (("result_defeat_live_20260925", "emulator"), *RANK_PROMOTION_FIXTURES):
+            with self.subTest(fixture=name, backend=backend), matching_backend(backend):
                 screen = arena_fixture(name)
+                machine = new_machine(backend)
                 for state in (
                     ArenaState.LIST,
                     ArenaState.SELECTED,
                     ArenaState.TEAM,
                 ):
-                    self.assertFalse(self.machine.is_in_state(screen, state))
+                    self.assertFalse(machine.is_in_state(screen, state))
 
 
 class ArenaResumePointTests(unittest.TestCase):
@@ -235,14 +259,15 @@ class ArenaResumePointTests(unittest.TestCase):
         self.assertIs(ArenaState.LIST, self.machine.state)
 
     def test_opponent_detail_page_resumes_the_state_machine(self):
-        point = self.detect(ARENA_FIXTURES, "selected")
+        screen = controlled_selected_screen(self)
+        point = detect_resume_point(self.machine, screen, observed_page=self.navigator.observe(screen).name)
 
         self.assertEqual("对手详情", point.page)
         self.assertIs(ArenaState.SELECTED, point.state)
         self.assertIsNone(point.entry)
 
     def test_opponent_list_page_needs_no_navigation(self):
-        point = self.detect(ARENA_FIXTURES, "list")
+        point = self.detect(ARENA_FIXTURES, "weekly_reward_claimed_live_20261117")
 
         self.assertIs(ArenaState.LIST, point.state)
         self.assertIsNone(point.entry)
@@ -268,16 +293,16 @@ class ArenaResumePointTests(unittest.TestCase):
         （此前这里断言的是 ``assertIsNone`` —— 当时 ``confirm`` 是唯一判据，
         而它和远征结算页共用，所以只能拒绝接力。）
         """
-        point = self.detect(ARENA_FIXTURES, "result")
+        point = self.detect(ARENA_FIXTURES, "result_defeat_live_20260925")
 
         self.assertEqual("战斗结果", point.page)
         self.assertIs(ArenaState.RESULT, point.state)
         self.assertIsNone(point.entry)
 
     def test_rank_promotion_popup_resumes_the_state_machine(self):
-        for name in RANK_PROMOTION_FIXTURES:
-            with self.subTest(fixture=name):
-                self.machine = new_machine()
+        for name, backend in RANK_PROMOTION_FIXTURES:
+            with self.subTest(fixture=name, backend=backend), matching_backend(backend):
+                self.machine = new_machine(backend)
                 point = self.detect(ARENA_FIXTURES, name)
 
                 self.assertEqual("结果确认中", point.page)
@@ -331,7 +356,8 @@ class ArenaResumeProbeTests(unittest.TestCase):
     def test_matching_frame_moves_the_machine_onto_that_step(self):
         machine = new_machine()
 
-        point = self.probe(machine, ARENA_FIXTURES, "selected")
+        screen = controlled_selected_screen(self)
+        point = get_mode("arena").resume_probe(machine, screen, self.navigator)
 
         self.assertEqual("对手详情", point.page)
         self.assertIs(ArenaState.SELECTED, machine.state)
@@ -348,7 +374,7 @@ class ArenaResumeProbeTests(unittest.TestCase):
     def test_resumed_cycle_is_not_counted_before_it_actually_finishes(self):
         machine = new_machine()
 
-        self.probe(machine, ARENA_FIXTURES, "list")
+        self.probe(machine, ARENA_FIXTURES, "weekly_reward_claimed_live_20261117")
 
         self.assertEqual(0, machine.completed_cycles)
 
@@ -356,7 +382,7 @@ class ArenaResumeProbeTests(unittest.TestCase):
         """落在结算页：确认还没点，这一轮由本进程走完，不能提前记成已完成。"""
         machine = new_machine()
 
-        point = self.probe(machine, ARENA_FIXTURES, "result")
+        point = self.probe(machine, ARENA_FIXTURES, "result_defeat_live_20260925")
 
         self.assertEqual("战斗结果", point.page)
         self.assertIs(ArenaState.RESULT, machine.state)
@@ -367,7 +393,7 @@ class ArenaResumeProbeTests(unittest.TestCase):
         """落在结果确认中：用户已经打完并点过确认，这一轮算完成、回到列表时 +1。"""
         machine = new_machine()
 
-        point = self.probe(machine, ARENA_FIXTURES, "rank_confirm")
+        point = self.probe(machine, ARENA_FIXTURES, "rank_promotion_master")
 
         self.assertEqual("结果确认中", point.page)
         self.assertIs(ArenaState.CONFIRMING, machine.state)
@@ -379,7 +405,7 @@ class ArenaResumeProbeTests(unittest.TestCase):
         machine = new_machine()
         machine.resume_from(ArenaState.CONFIRMING)
 
-        machine.next_action(arena_fixture("list"))
+        machine.next_action(arena_fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertEqual(1, machine.completed_cycles)
         self.assertFalse(machine._cycle_pending)
@@ -390,13 +416,13 @@ class ArenaResumeProbeTests(unittest.TestCase):
         machine = new_machine()
         machine.resume_from(ArenaState.RESULT)
 
-        action = machine.next_action(arena_fixture("result"))
+        action = machine.next_action(arena_fixture("result_defeat_live_20260925"))
         self.assertEqual("confirm-result", action.name)
         self.assertEqual(0, machine.completed_cycles)
 
         machine.commit(action, ArenaState.CONFIRMING)
         self.assertTrue(machine._cycle_pending)
-        machine.next_action(arena_fixture("list"))
+        machine.next_action(arena_fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertEqual(1, machine.completed_cycles)
         self.assertFalse(machine._cycle_pending)
@@ -436,7 +462,7 @@ class ArenaResumedBattleTests(unittest.TestCase):
         runtime = mock.MagicMock()
         # 每局结算都会读一帧判胜负（见 ArenaRunner._record_outcome），替身要能供上画面。
         # 空白帧判不出结果，会记进「未知」那一格 —— 不影响本用例关心的「有没有交给监督」。
-        runtime.capture.return_value = np.zeros((1132, 1982, 3), np.uint8)
+        runtime.capture.return_value = np.zeros((1080, 1920, 3), np.uint8)
         supervisor = mock.MagicMock()
         supervisor.run.return_value = BattleOutcome.RESULT_REACHED
         runner = ArenaRunner(
@@ -480,6 +506,7 @@ class ArenaResumeEntryTests(unittest.TestCase):
     """
 
     def run_arena(self, screens: list[np.ndarray]):
+        from auto_game_unified import main as main_module
         runtime = mock.MagicMock()
         captured: dict[str, ArenaStateMachine] = {}
         observer = real_navigator()
@@ -508,7 +535,6 @@ class ArenaResumeEntryTests(unittest.TestCase):
             home_return_type.return_value.side_effect = fake_return_home
             navigator_type.return_value.observe.side_effect = observer.observe
             result = main_module.run_mode(
-                raw_landscape_capture=False,  # Historical padded recording, injected Runtime.
                 spec=get_mode("arena"),
                 dry_run=False,
                 max_cycles=1,
@@ -518,7 +544,7 @@ class ArenaResumeEntryTests(unittest.TestCase):
         return result, navigator_type.return_value, captured["machine"], runtime
 
     def test_opponent_detail_page_resumes_where_the_user_stopped(self):
-        result, navigator, machine, runtime = self.run_arena([arena_fixture("selected")])
+        result, navigator, machine, runtime = self.run_arena([controlled_selected_screen(self)])
 
         self.assertEqual(1, result.completed_cycles)
         navigator.navigate.assert_not_called()
@@ -580,6 +606,8 @@ class ArenaResumeEntryTests(unittest.TestCase):
         （用户 2026-09-26 拍板删掉）。现在 ``HomeReturn`` 是纯转发，没接力的路线
         传 ``stop_probe=None``，走的是同一个 v2 流程。
         """
+        from auto_game_unified import main as main_module
+
         spec = get_mode("hero_synthesis")
         runtime = mock.MagicMock()
         lobby = navigation_fixture("lobby")
@@ -593,7 +621,6 @@ class ArenaResumeEntryTests(unittest.TestCase):
         ):
             navigator_type.return_value.return_home.return_value = lobby
             main_module.run_mode(
-                raw_landscape_capture=False,  # Historical padded recording, injected Runtime.
                 spec=spec,
                 dry_run=False,
                 max_cycles=1,
@@ -612,7 +639,7 @@ class ArenaResumeNavigationGuardTests(unittest.TestCase):
     def test_arena_accepts_its_own_entry_page(self):
         """从模式选择页接力时，直接点「新手竞技场」，跳过大厅那一步。"""
         clicks: list[tuple[int, int]] = []
-        screens = iter([navigation_fixture("arena_list")] * 12)
+        screens = iter([navigation_fixture("arena_mode")] + [navigation_fixture("arena_list")] * 12)
         navigator = Epic7Navigator(
             build_navigation_templates(TEMPLATES),
             Runtime(lambda: next(screens), clicks.append),
@@ -622,13 +649,13 @@ class ArenaResumeNavigationGuardTests(unittest.TestCase):
 
         navigator.navigate(
             "arena",
-            lobby_screen=navigation_fixture("arena_mode"),
+            lobby_screen=navigator.runtime.capture_unguarded(),
             already_at=ARENA_ENTRY_PAGE,
         )
 
         self.assertEqual(1, len(clicks))
         self.assertTrue(400 <= clicks[0][0] <= 1050)
-        self.assertTrue(780 <= clicks[0][1] <= 1132)
+        self.assertTrue(728 <= clicks[0][1] <= 1079)
 
     def test_other_modes_reject_a_resume_page(self):
         for mode, page in (

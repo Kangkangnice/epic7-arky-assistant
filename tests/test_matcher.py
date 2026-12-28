@@ -703,27 +703,90 @@ def test_repeated_scan_retains_candidate_budget_evidence(monkeypatch):
     assert abs(details["overflow_score"] - 0.91) < 1e-5
 
 
-def test_reference_roi_preserves_pixels_scores_and_coordinates(monkeypatch):
+def test_original_roi_preserves_pixels_scores_and_coordinates():
     from auto_game_unified.core import frame_geometry
 
     rng = np.random.default_rng(171)
-    width, height = frame_geometry.REFERENCE_SIZE
+    width, height = frame_geometry.RENDER_SIZE
     screen = rng.integers(0, 256, (height, width, 3), dtype=np.uint8)
-    template = screen[73:103, 1860:1893].copy()
-    regions = ((1800, 52, 120, 100), (1800, 14, 160, 138), (1860, 65, 40, 50))
-    actual = [
-        find_best_template(screen, template, box, (width, height), mode=mode)
-        for box in regions for mode in (matcher.MATCH_MODE_RAW, matcher.MATCH_MODE_WHITE_MASK)
-    ]
-
-    def legacy(frame, box):
+    template = screen[21:51, 1860:1893].copy()
+    regions = ((1800, 0, 120, 100), (1800, 0, 120, 86), (1860, 13, 40, 50))
+    for box in regions:
         x, y, w, h = box
-        return frame[y:y + h, x:x + w]
+        crop = screen[y:y+h, x:x+w]
+        for mode in (matcher.MATCH_MODE_RAW, matcher.MATCH_MODE_WHITE_MASK):
+            actual = find_best_template(screen, template, box, (width, height), mode=mode)
+            local = find_best_template(crop, template, (0, 0, w, h), (w, h), mode=mode)
+            assert actual is not None and local is not None
+            assert actual.center == (local.center[0]+x, local.center[1]+y)
+            assert actual.score == local.score and actual.scale == local.scale
+    assert find_best_template(screen, template, regions[0], (width, height)).center == (1876, 36)
 
-    monkeypatch.setattr(frame_geometry, "crop_at_legacy_region", legacy)
-    before = [
-        find_best_template(screen, template, box, (width, height), mode=mode)
-        for box in regions for mode in (matcher.MATCH_MODE_RAW, matcher.MATCH_MODE_WHITE_MASK)
-    ]
-    assert actual == before
-    assert actual[0].center == (1876, 88) and actual[0].score > 0.99
+
+def test_original_matcher_rejects_rescaled_viewport():
+    screen = np.zeros((540, 960, 3), np.uint8)
+    template = np.arange(27, dtype=np.uint8).reshape(3, 3, 3)
+    assert find_best_template(screen, template, (0, 0, 100, 100), (1920, 1080)) is None
+    scan = matcher.scan_unique_template(screen, template, 0.8, (0, 0, 100, 100), (1920, 1080))
+    assert scan.rejection == "viewport_mismatch"
+
+
+def test_full_frame_repeated_match_rejects_non_native_shape_before_scoring():
+    template = np.random.default_rng(319).integers(0, 256, (20, 20, 3), dtype=np.uint8)
+    for size, bad_shape in (((1920, 1080), (1071, 1904, 3)), ((1080, 1920), (1904, 1071, 3))):
+        screen = np.zeros(bad_shape, dtype=np.uint8)
+        with mock.patch.object(cv2, "matchTemplate", side_effect=AssertionError("invalid frame was scored")):
+            assert find_all_templates(screen, template, 0.90, reference_size=size) == []
+        # A genuine-size frame preserves physical coordinates without projection.
+        raw = np.zeros((*size[::-1], 3), dtype=np.uint8)
+        raw[30:50, 40:60] = template
+        assert [m.center for m in find_all_templates(raw, template, 0.99,
+                    reference_size=size, region=(20, 20, 80, 80))] == [(50, 40)]
+
+
+def test_declared_full_game_images_require_original_rgb_before_scoring_or_cache():
+    for size in ((1920, 1080), (1080, 1920)):
+        for channels, dtype in (((), np.uint8), ((1,), np.uint8),
+                                ((4,), np.uint8), ((3,), np.float32)):
+            shape = (*size[::-1], *channels)
+            frame = np.zeros(shape, dtype=dtype)
+            template = np.arange(30 * 30 * (channels[0] if channels else 1)).astype(dtype).reshape(
+                (30, 30, *channels)
+            )
+            region = (20, 20, 80, 80)
+            with mock.patch.object(cv2, "matchTemplate", side_effect=AssertionError("invalid original scored")):
+                assert find_best_template(frame, template, region, size) is None
+                assert find_template(frame, template, 0.8, region, size) is None
+                assert matcher.scan_unique_template(frame, template, 0.8, region, size).rejection == "invalid_image"
+                assert matcher.scan_repeated_templates(
+                    frame, template, 0.8, region=region, reference_size=size,
+                ).rejection == "invalid_image"
+                assert find_all_templates(frame, template, 0.8, region=region, reference_size=size) == []
+
+
+def test_local_grayscale_measurement_still_uses_exact_local_pixels():
+    frame = np.random.default_rng(101).integers(0, 256, (70, 80), dtype=np.uint8)
+    template = frame[14:24, 26:42].copy()
+    assert find_best_template(frame, template, (0, 0, 80, 70), (80, 70)).center == (34, 19)
+    assert matcher.scan_unique_template(frame, template, 0.99, (0, 0, 80, 70), (80, 70)).best.center == (34, 19)
+
+
+def test_invalid_original_cannot_be_resolved_by_optional_measurement_cache(monkeypatch):
+    size = (1920, 1080)
+    rgb_float = np.zeros((1080, 1920, 3), dtype=np.float32)
+    template = np.arange(27, dtype=np.float32).reshape(3, 3, 3)
+
+    def forbidden(*_args):
+        raise AssertionError("malformed full frame reached an optional measurement resolver")
+
+    monkeypatch.setattr(matcher, "MATCH_CACHE_ENABLED", True)
+    source = matcher._SOURCE_MATCH_RESOLVER.set(forbidden)
+    strict = matcher._STRICT_SCAN_RESOLVER.set(forbidden)
+    try:
+        assert find_best_template(rgb_float, template, (0, 0, 30, 30), size) is None
+        assert matcher.scan_unique_template(
+            rgb_float, template, 0.99, (0, 0, 30, 30), size,
+        ).rejection == "invalid_image"
+    finally:
+        matcher._SOURCE_MATCH_RESOLVER.reset(source)
+        matcher._STRICT_SCAN_RESOLVER.reset(strict)

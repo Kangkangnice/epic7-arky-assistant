@@ -19,7 +19,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.portrait import OrientationError
-from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, Runtime
+from auto_game_unified.core.runtime import ManualStop, PortraitCapture, PortraitInput, PurchaseReceiptUnclear, Runtime
 from auto_game_unified.games.epic7 import community as cm
 from auto_game_unified.games.epic7.daily_tasks import run_daily_tasks
 from auto_game_unified.main import RunResult, _make_stop_requested
@@ -107,15 +107,12 @@ class _Scene:
 
 
 class _OfflineCommunityRunner(cm.CommunityRunner):
-    """只跳过「装配竖屏通道 / 抢点入口 / 收通知栏」三步准备，主循环全用真的。"""
+    """只替代设备装配及通知栏准备，主循环全用真的。"""
 
     def _attach_channels(self) -> None:
         return
 
     def _collapse_status_bar(self) -> None:
-        return
-
-    def _enter_community_immediately(self) -> None:
         return
 
 
@@ -168,8 +165,12 @@ class _RedeemCase(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.diagnostic_dir = Path(directory.name)
+        def capture():
+            pixels = scene.capture()
+            return PortraitCapture(pixels) if cm.is_portrait_frame(pixels) else pixels
+
         runtime = Runtime(
-            scene.capture,
+            capture,
             scene.click,
             back=scene.back,
             emit=logs.append,
@@ -179,8 +180,14 @@ class _RedeemCase(unittest.TestCase):
             stop_requested=lambda: scene.stop_requested(),
             monotonic=clock,
         )
+        runtime.bind_portrait_input(PortraitInput(
+            lambda: cm.is_portrait_frame(scene.frames[scene.index]),
+            scene.click,
+            lambda *_: self.fail("兑换回放不应发送滑动"),
+        ))
         machine = cm.CommunityStateMachine(
-            self.templates, self.glyphs, state=cm.CommunityState.EXCHANGE
+            self.templates, self.glyphs, state=cm.CommunityState.EXCHANGE,
+            web_entry_template=cm.load_template(str(TEMPLATES.parent / "navigation/web_community.png")),
         )
         machine.progress.signed_in = True
         # 睡眠按 5 秒/帧推进假时钟：等回执 60 秒 ≈ 12 帧，用例才不会跑成分钟级。
@@ -368,7 +375,8 @@ class TrustedReceiptTests(_RedeemCase):
         case = self
         scene = TwoPurchases(
             [fixture("exchange_before_redeem_live_20261007"), fixture(ITEM),
-             fixture(CONFIRM), fixture(SUCCESS), np.zeros((1080, 1920, 3), np.uint8)]
+             fixture(CONFIRM), fixture(SUCCESS),
+             cv2.cvtColor(cv2.imread(str(ROOT / "tests/fixtures/epic7_navigation/web_activity_list_live_20261006.png")), cv2.COLOR_BGR2RGB)]
         )
         runner, machine = self.build(scene)
 

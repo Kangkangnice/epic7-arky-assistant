@@ -15,12 +15,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import AutoBattleState, valid_game_frame
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
 from auto_game_unified.core.matcher import find_best_template, load_template, matching_backend
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.evidence.tower import build_tower_evidence
-from auto_game_unified.games.epic7.navigation import REFERENCE_SIZE
+from auto_game_unified.games.epic7.evidence.tower import REFERENCE_SIZE
 from auto_game_unified.games.epic7.stamina import StaminaBudget
 from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
@@ -35,7 +36,7 @@ from auto_game_unified.games.epic7.tower import (
 )
 
 
-SIZE = (1132, 1982, 3)
+SIZE = (1080, 1920, 3)
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES_DIR = ROOT / "games" / "epic7" / "templates" / "tower"
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_tower"
@@ -117,7 +118,7 @@ _SAME_PAGE_VARIANTS: dict[str, frozenset[str]] = {
 def pattern(seed: int) -> np.ndarray:
     """随机噪点模板 —— **只能**用于 `screen_with()` 合成的画面。
 
-    ⚠️ 千万别拿它去匹配真机夹具：噪点模板在 1982×1132 的真图上会随缘落在
+    ⚠️ 千万别拿它去匹配真机夹具：噪点模板在 1920×1080 的真图上会随缘落在
     region 内的任意位置，命中与否完全看运气（本文件初版就是这么写的，
     36 条用例集体变红）。真机夹具一律走 `real_machine()` / `build_tower_templates()`。
     """
@@ -146,17 +147,22 @@ def screen_with(*items: tuple[np.ndarray, tuple[int, int]]) -> np.ndarray:
     return screen
 
 
+def _original(frame):
+    frame_geometry.require_render_frame(frame)
+    return frame
+
+
 PC_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_tower_pc"
 
 
 def recorded_screen(name: str) -> np.ndarray:
     path = FIXTURES / f"{name}.png"
-    return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    return _original(cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB))
 
 
 def recorded_pc_screen(name: str) -> np.ndarray:
     path = PC_FIXTURES / f"{name}.png"
-    return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    return _original(cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB))
 
 
 def real_machine(state: TowerState = TowerState.HOME) -> TowerStateMachine:
@@ -182,7 +188,7 @@ class TowerStateMachineTests(unittest.TestCase):
     def test_the_reset_confirm_popup_is_answered_with_confirm(self):
         """已征服阶段的重置确认覆盖层优先于主页入场；底页 home_enter 仍为 0.9995，须产生 confirm-reset 而非 enter-tower。"""
         machine = self.machine()
-        screen = screen_with((machine.templates.reset_confirm_title, (775, 523)))
+        screen = screen_with((machine.templates.reset_confirm_title, (775, 471)))
 
         action = machine.next_action(screen)
 
@@ -223,7 +229,7 @@ class TowerStateMachineTests(unittest.TestCase):
                     continue
                 match = find_best_template(
                     image, getattr(real, judge), region=TowerStateMachine._REGIONS[judge],
-                    reference_size=(1982, 1132),
+                    reference_size=(1920, 1080),
                 )
                 scores.append(match.score)
 
@@ -358,7 +364,7 @@ class TowerStateMachineTests(unittest.TestCase):
         action = machine.next_action(recorded_screen("battle_guide"))
 
         self.assertEqual("confirm-battle-guide", action.name)
-        self.assertEqual((1122, 794), action.point, "必须点弹窗的「确认」，不是「取消」")
+        self.assertEqual((1122, 742), action.point, "必须点弹窗的「确认」，不是「取消」")
         self.assertIn(TowerState.BATTLE, action.target_states)
 
     def test_the_popup_action_judges_its_source_by_the_popup_itself(self):
@@ -382,7 +388,7 @@ class TowerStateMachineTests(unittest.TestCase):
         action = machine.next_action(recorded_screen("hero_restore"))
 
         self.assertEqual("restore-heroes", action.name)
-        self.assertEqual((1130, 888), action.point, "必须点「恢复」，不是「取消」")
+        self.assertEqual((1130, 836), action.point, "必须点「恢复」，不是「取消」")
         self.assertIn(TowerState.TEAM, action.target_states)
 
     def test_the_restore_page_must_disappear_before_this_step_counts(self):
@@ -495,10 +501,10 @@ class TowerStateMachineTests(unittest.TestCase):
             machine.state = state
             pointed[state] = machine.next_action(recorded_screen(fixture)).point
 
-        self.assertEqual((1640, 1055), pointed[TowerState.HOME])
-        self.assertEqual((1698, 1044), pointed[TowerState.FLOOR_LIST])
-        self.assertEqual((1726, 1040), pointed[TowerState.TEAM])
-        self.assertEqual((1787, 1041), pointed[TowerState.RESULT])
+        self.assertEqual((1640, 1003), pointed[TowerState.HOME])
+        self.assertEqual((1698, 992), pointed[TowerState.FLOOR_LIST])
+        self.assertEqual((1726, 988), pointed[TowerState.TEAM])
+        self.assertEqual((1787, 989), pointed[TowerState.RESULT])
 
     # ---- 三选一：两态分开 ----
 
@@ -508,7 +514,7 @@ class TowerStateMachineTests(unittest.TestCase):
         pick = machine.next_action(recorded_screen("card_unselected"))
 
         self.assertEqual("pick-middle-card", pick.name)
-        self.assertEqual((958, 500), pick.point)
+        self.assertEqual((958, 448), pick.point)
         self.assertEqual((TowerState.CARD_CONFIRM,), pick.target_states)
         # ⚠️ 点击点不许落到左卡(403)/右卡(1514) 上 —— 用户拍板固定选中间那张。
         self.assertNotIn(pick.point[0], (403, 1514))
@@ -520,7 +526,7 @@ class TowerStateMachineTests(unittest.TestCase):
         action = machine.next_action(recorded_screen("card_unselected"))
 
         self.assertNotEqual("decide-device", action.name)
-        self.assertEqual((1138, 1040), self.machine(TowerState.CARD_CONFIRM)
+        self.assertEqual((1138, 988), self.machine(TowerState.CARD_CONFIRM)
                          .next_action(recorded_screen("card_selected")).point)
 
     def test_first_floor_is_counted_only_after_next_floor_returns_to_team(self):
@@ -570,7 +576,7 @@ class TowerStateMachineTests(unittest.TestCase):
 
         实测两张结算页的按钮绿色本体 **bbox 逐像素一致**（`1483,997 → 1879,1092`），
         只有文字不同（「下一层」/「征服」）。**坐标独立写死**成实测值
-        `(1787, 1041)`，不从实现里取常量 —— 否则实现一挪，断言跟着挪，等于没守。
+        `(1787, 989)`，不从实现里取常量 —— 否则实现一挪，断言跟着挪，等于没守。
         """
         machine = self.machine(TowerState.RESULT)
 
@@ -579,8 +585,8 @@ class TowerStateMachineTests(unittest.TestCase):
 
         self.assertEqual("next-floor", normal.name)
         self.assertEqual("next-floor", conquered.name)
-        self.assertEqual((1787, 1041), normal.point)
-        self.assertEqual((1787, 1041), conquered.point)
+        self.assertEqual((1787, 989), normal.point)
+        self.assertEqual((1787, 989), conquered.point)
 
     def test_the_conquered_screen_is_the_end_of_the_route(self):
         """征服终点不再发输入，抛 FloorsConquered，通过 ResourceExhausted 正常业务退出通道结束。"""
@@ -850,15 +856,13 @@ class TowerStateMachineTests(unittest.TestCase):
         self.assertFalse(observation.battle_visible)
         self.assertEqual(AutoBattleState.UNKNOWN, observation.auto_state)
         self.assertIsNone(observation.auto_point)
-        self.assertFalse(machine.auto_click_attempted)
 
-    def test_auto_click_flag_resets_when_a_new_battle_starts(self):
+    def test_a_new_confirmed_battle_can_observe_its_current_auto_point(self):
         machine = self.machine(TowerState.TEAM)
-        machine.auto_click_attempted = True
-
         machine.commit(machine.next_action(recorded_screen("team")), TowerState.BATTLE)
-
-        self.assertFalse(machine.auto_click_attempted)
+        screen = recorded_screen("battle_manual_auto_icon_dead_zone")
+        self.assertEqual((1689, 46), machine.observe_battle(screen, None).auto_point)
+        self.assertIsNone(machine.next_action(screen))
 
 
 #: 月塔**非战斗页**的全部夹具名。独立写死，不遍历实现里的任何名单。
@@ -887,7 +891,7 @@ class AutoOffJudgeIsBackgroundFreeTests(unittest.TestCase):
     #: 但诊断目录按路线滚动清理，所以钉夹具这一张。
     DEAD_ZONE = "battle_manual_auto_icon_dead_zone"
     #: 新口径下这张帧的实测分 —— 三帧真机素材都是这个数。
-    DEAD_ZONE_SCORE = 0.9214
+    DEAD_ZONE_SCORE = 0.9206427932
     #: 月塔页面上「这个图标本不该出现」时的实测上限（最亮的一张 0.4499）。
     NON_BATTLE_CEILING = 0.60
 
@@ -926,11 +930,12 @@ class AutoOffJudgeIsBackgroundFreeTests(unittest.TestCase):
         machine = real_machine(TowerState.BATTLE)
         screen = recorded_screen(self.DEAD_ZONE)
 
-        action = machine.next_action(screen)
-
-        self.assertIsNotNone(action)
-        self.assertEqual("enable-auto-battle", action.name)
-        self.assertEqual(machine._locate(screen, "auto_off").center, action.point)
+        # The production supervisor owns the toggle; next_action may not independently dispatch it.
+        self.assertIsNone(machine.next_action(screen))
+        observation = machine.observe_battle(screen, None)
+        self.assertEqual(AutoBattleState.MANUAL, observation.auto_state)
+        self.assertEqual((1689, 46), observation.auto_point)
+        self.assertEqual(machine._locate(screen, "auto_off").center, observation.auto_point)
 
     def test_the_old_ruler_is_what_was_broken_not_the_threshold(self):
         """同一锚点、同一帧，用**原样 RGB** 比必须仍然过不了阈 —— 修的是尺子。
@@ -944,7 +949,7 @@ class AutoOffJudgeIsBackgroundFreeTests(unittest.TestCase):
             recorded_screen(self.DEAD_ZONE),
             templates.auto_off,
             region=TowerStateMachine._REGIONS["auto_off"],
-            reference_size=(1982, 1132),
+            reference_size=(1920, 1080),
             mode="raw",
         )
 
@@ -1008,7 +1013,7 @@ class AutoOffJudgeIsBackgroundFreeTests(unittest.TestCase):
                 screen,
                 machine.templates.auto_off,
                 region=region,
-                reference_size=(1982, 1132),
+                reference_size=(1920, 1080),
                 mode="white_mask",
             ).score
 
@@ -1123,6 +1128,7 @@ class RetrySuppressionTests(unittest.TestCase):
             return frame
 
         def click(self, point, name) -> None:
+            assert frame_geometry.is_content_point(point)
             self.clicks.append((point, name))
 
         def log(self, message: str) -> None:
@@ -1282,7 +1288,7 @@ class StaminaShortageTests(unittest.TestCase):
 
     def pc_frame(self, name: str) -> np.ndarray:
         path = self.PC_FIXTURES / f"{name}.png"
-        return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)[:1132, :1982]
+        return _original(cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB))
 
     def pc_machine(
         self, state=TowerState.TEAM, *, stamina_enabled=True, stamina_limit=None
@@ -1316,7 +1322,7 @@ class StaminaShortageTests(unittest.TestCase):
     def test_stamina_confirm_source_requires_selected_material_and_current_popup(self):
         # 使用共享体力三件套已有的正样本；PC 月塔历史帧的适配另行实机核验。
         path = ROOT / "tests" / "fixtures" / "epic7_story" / "stamina_popup_live_20260809.png"
-        screen = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+        screen = _original(cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB))
         machine = TowerStateMachine(build_tower_templates(TEMPLATES_DIR), initial_state=TowerState.TEAM)
         with matching_backend("emulator"):
             self.assertTrue(machine._stamina_shortage(screen))
@@ -1353,7 +1359,7 @@ class StaminaShortageTests(unittest.TestCase):
         """跨页反例：战后「给予协助的朋友」弹窗也是模态框，不该被认成体力不足。"""
         machine = self.pc_machine()
         path = ROOT / "tests" / "fixtures" / "epic7_story" / "friend_request_pc_live_20261101.png"
-        screen = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)[:1132, :1982]
+        screen = _original(cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB))
 
         self.assertFalse(machine._stamina_shortage(screen))
 
@@ -1370,7 +1376,7 @@ class ClearPageEndsTheBattleOnPcOnlyTests(unittest.TestCase):
         path = self.PC_FIXTURES / f"{name}.png"
         image = cv2.imread(str(path))
         self.assertIsNotNone(image, path)
-        return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)[:1132, :1982]
+        return _original(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
 
     def pc_machine(self) -> TowerStateMachine:
         root = TemplateDir(TEMPLATES_DIR.parent, "pc")
@@ -1459,7 +1465,7 @@ class ConqueredFloorListTests(unittest.TestCase):
         path = self.PC_FIXTURES / f"{name}.png"
         image = cv2.imread(str(path))
         self.assertIsNotNone(image, path)
-        return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)[:1132, :1982]
+        return _original(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
 
     def pc_machine(self, state: TowerState = TowerState.FLOOR_LIST):
         root = TemplateDir(TEMPLATES_DIR.parent, "pc")
@@ -1497,7 +1503,7 @@ class ConqueredFloorListTests(unittest.TestCase):
 class BattleStartLandingPointIsSharedTests(unittest.TestCase):
     """开战固定落点共享，PC 两种准备页须先通过按钮识别，且落点在框内。参考 PC 原样 0.7295（阈 0.88）、文字佐证 0.9397；本组只运行 PC 装配，不等同于同帧双端对照。"""
 
-    POINT = (1726, 1040)
+    POINT = (1726, 988)
     FRAMES = ("prepare_pc_live_20261103", "prepare_pc_live_small_20261104")
 
     def machine(self, backend: str) -> TowerStateMachine:
@@ -1542,30 +1548,24 @@ class BattleStartLandingPointIsSharedTests(unittest.TestCase):
 class SharedFloorTextTests(unittest.TestCase):
     def test_floor_team_text_scope_and_original_geometry(self):
         from unittest.mock import patch
-        from auto_game_unified.core.frame_geometry import render_view
         from auto_game_unified.core.matcher import configure_overseas_text, overseas_text_scope
         from auto_game_unified.games.epic7 import tower as tower_module
 
         for backend, overseas in (("pc", False), ("emulator", True), ("emulator", False)):
-            for content in (False, True):
-                with self.subTest(backend=backend, overseas=overseas, content=content):
-                    with matching_backend(backend), overseas_text_scope():
-                        configure_overseas_text(overseas)
-                        machine = TowerStateMachine(
-                            build_tower_templates(TEMPLATES_DIR),
-                            initial_state=TowerState.FLOOR_LIST, content_pixels=content,
-                        )
-                        for name in ("floor_list", "floor_list_2", "floor_list_alt"):
-                            screen = recorded_screen(name)
-                            if content:
-                                screen = render_view(screen)
-                            with patch.object(tower_module, "locate_with_fallback",
-                                              wraps=tower_module.locate_with_fallback) as locate:
-                                self.assertTrue(machine.is_in_state(screen, TowerState.FLOOR_LIST))
-                                self.assertTrue(locate.call_args.kwargs["text"])
-                            self.assertEqual("select-team", machine.next_action(screen).name)
-                        for name in ("team", "team_next_floor", "home"):
-                            screen = recorded_screen(name)
-                            if content:
-                                screen = render_view(screen)
-                            self.assertFalse(machine.is_in_state(screen, TowerState.FLOOR_LIST))
+            with self.subTest(backend=backend, overseas=overseas):
+                with matching_backend(backend), overseas_text_scope():
+                    configure_overseas_text(overseas)
+                    machine = TowerStateMachine(
+                        build_tower_templates(TEMPLATES_DIR),
+                        initial_state=TowerState.FLOOR_LIST,
+                    )
+                    for name in ("floor_list", "floor_list_2", "floor_list_alt"):
+                        screen = recorded_screen(name)
+                        with patch.object(tower_module, "locate_with_fallback",
+                                          wraps=tower_module.locate_with_fallback) as locate:
+                            self.assertTrue(machine.is_in_state(screen, TowerState.FLOOR_LIST))
+                            self.assertTrue(locate.call_args.kwargs["text"])
+                        self.assertEqual("select-team", machine.next_action(screen).name)
+                    for name in ("team", "team_next_floor", "home"):
+                        screen = recorded_screen(name)
+                        self.assertFalse(machine.is_in_state(screen, TowerState.FLOOR_LIST))

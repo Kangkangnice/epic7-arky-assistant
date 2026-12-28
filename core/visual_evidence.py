@@ -40,7 +40,7 @@ class AtomEvidence:
     threshold: float
     description: str = ""
     required: bool = True
-    reference_size: tuple[int, int] = (1982, 1132)
+    reference_size: tuple[int, int] = (1920, 1080)
     # 同一个控件的**其它长相**（相对 template_root 的路径）。默认空 ⇒ 绝大多数锚点
     # 仍是单模板。目前唯一使用者是大厅「秘密商店」入口：商店有未读内容时入口图标上
     # 会盖一块红 N 角标，与干净模板的相似度只有 ~0.81（门槛 0.82）⇒ 会被判成
@@ -63,7 +63,7 @@ class AtomEvidence:
     visual_kind: VisualKind = VisualKind.NATIVE
     # PC text fallback is a matching policy independent of visual classification.
     text_fallback: bool = False
-    # A migrated observation can use the strict reader within a legacy page.
+    # A route observation can request the strict unique-candidate reader.
     strict_native: bool = False
     # 标题类锚点声明的**文字语义**。非空时，该锚点的定位在既有口径失败后追加
     # ``games.epic7.shared_text.confirm_text_template``（低通 + 多尺度 + 限区精确
@@ -76,8 +76,6 @@ class AtomEvidence:
     # 纯文字锚点可直接按限区 OCR 读字，不依赖模板像素；默认空 ⇒ 绝大多数锚点不变。
     # 与 title_literal 的区别：title_literal 是模板口径失败后的文字佐证，本字段是唯一读法。
     ocr_literal: str = ""
-    # Opt in to the same legacy search pixels through a content view or exact local window.
-    prefer_content_view: bool = False
 
 
 @dataclass(frozen=True)

@@ -640,7 +640,7 @@ class _FakeImage:
 
 
 class PcSharedNavigationContractTests(unittest.TestCase):
-    """双端共享运行模板及基准画布；本组为不依赖图片素材的框架级断言。"""
+    """双端共享运行模板和规范原图；本组为不依赖图片素材的框架级断言。"""
 
     def test_navigation_builder_has_no_legacy_pc_directory_switch(self):
         self.assertNotIn(
@@ -1184,3 +1184,13 @@ def test_physical_dpi_context_is_reentrant_and_thread_local():
     with game._physical_pixels():
         assert dpi.call_count == 3
     assert dpi.call_count == 4
+    # A failed entry cannot mark this thread active or bypass a subsequent check.
+    dpi.return_value = 0
+    with pytest.raises(RuntimeError, match="物理像素"):
+        with game._physical_pixels():
+            pytest.fail("failed DPI entry must not authorize geometry")
+    assert dpi.call_count == 5
+    dpi.return_value = old_context
+    with game._physical_pixels():
+        assert dpi.call_count == 6
+    assert dpi.call_count == 7

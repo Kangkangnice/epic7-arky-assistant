@@ -40,10 +40,10 @@ python -m auto_game_unified.tools.doc_review --scenario new-route
 检查当前完整截图（只读，不会修改模板）：
 
 ```powershell
-python tools/check_evidence.py --mode arena --screen tests/fixtures/epic7_arena/list.png
+python tools/check_evidence.py --mode arena --screen tests/fixtures/epic7_arena/quick_battle_selected_live_20260826.png
 ```
 
-证据清单中的搜索区域允许延伸到画面底部或右侧边缘，因为现有 matcher 会裁剪截图；区域起点、宽高和阈值仍会被校验。新增路线应先在 `evidence/<route>.py` 建立原子证据和页面组合，再写业务状态机。
+证据清单中的搜索区域必须位于对应方向的完整游戏原图内；边缘搜索区域直接声明可见像素范围。区域起点、宽高、画面方向和阈值均须校验，不裁剪其他分辨率来凑规格。新增路线应先在 `evidence/<route>.py` 建立原子证据和页面组合，再写业务状态机。
 
 检查器会输出 `config`、`template`、`region`、`reference_size`、`score`、`threshold`、`observed` 和 `center`。未达到阈值也必须保留数值 `score`，不能只显示“未命中”。当前命令行检查器只注册了竞技场；主线、远征和英雄合成通过正式失败出口生成同样字段的证据包。
 
@@ -189,7 +189,7 @@ tests/test_hunt_runner.py
 ### 2.2 要记「这个号做过什么」时怎么落盘（2026-11-23）
 
 账号 = 玩家在大厅左上角的昵称，由 `games/epic7/account_profile.py` 自动读出
-（昵称行 + 账号等级行**两行都在**才采信，等级格式为 `Rank.NN` 或带服务器前缀的 `X.Rank.NN`）。
+（昵称行 + 账号等级行**两行都在且左对齐、纵向相邻**才采信，等级格式为 `Rank.NN` 或带服务器前缀的 `X.Rank.NN`）。
 
 程序在两个时刻读它，都写进进程环境（`core/account.py` 的 `ACCOUNT_ENV`）：
 
@@ -213,7 +213,7 @@ path = account_file(
 三条硬约束：
 
 - **未识别（空账号）必须回到加账号之前的老路径**，不许自己造一个「默认账号」目录 ——
-  单号用户不该因为多了这个功能就换一套存档。
+  单号用户不该因为多了这个功能就换一套存档。未识别账号的共用巡检读数不得作为当前账号的 24 小时跳过依据。
 - **不许用「按本机日期记一笔，判断今天做过没有」**实现每日限次。国服/亚服/美服/欧服
   的每日重置点不在本机零点，本地记账必然与游戏不同步；而且同一个号第二次去点，
   游戏自己就会拒绝。正确做法是**看游戏的反应**：点完页面没推进就是游戏拒绝，按资源
@@ -316,7 +316,7 @@ path = account_file(
 - 日志不会在目标证据出现前写“成功”。
 - 每个状态有合理超时。
 - 干跑未知页面立即失败并保存截图。
-- 正式失败出口同时保留 legacy PNG 与同名目录内的 `evidence.json`；诊断失败不能覆盖原业务异常。
+- 正式失败出口同时保留 原图 PNG 与同名目录内的 `evidence.json`；诊断失败不能覆盖原业务异常。
 - 模式恢复状态只接受本模式 Enum。
 - **对「接力」表了态**：有导航的路线要么挂 `resume_probe`，要么进 `RESUME_EXEMPT` 写明理由；
   `tests/test_resume_contracts.py` 过（含「接线真通」与「拿自己的夹具跑真探针」两条）。

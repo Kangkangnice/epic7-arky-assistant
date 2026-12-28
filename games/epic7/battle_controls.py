@@ -29,44 +29,18 @@ class BattleControls(Enum):
     TRANSITION = "transition"
 
 
-_REFERENCE_SIZE = frame_geometry.REFERENCE_SIZE
 _CONTROL_ROI = frame_geometry.ContentSearchRegion((1400, 888, 520, 192))
 _AUTO_CONTROL_CENTERS = (1505, 1623, 1740, 1858)
 _MANUAL_CONTROL_CENTERS = (1534, 1683, 1834)
 
-# 双端共用一套布局及基准画布；同模板双端实帧落点相差约 1 像素。
-# PC 识别异常先核对截图画布口径（docs/PC_TEMPLATE_MIGRATION.md），不得盲加专用坐标。
+# 双端共用原图控制布局；独立同帧证据保护深色手动布局。
 
 
-def _reference_frame(screen: np.ndarray) -> np.ndarray:
-    if screen.shape[:2] == (_REFERENCE_SIZE[1], _REFERENCE_SIZE[0]):
-        return screen
-    return cv2.resize(screen, _REFERENCE_SIZE, interpolation=cv2.INTER_AREA)
-
-
-def observe_battle_controls(screen: np.ndarray) -> BattleControls:
-    """Classify stable lower-right battle controls, ignoring scene artwork."""
-    if screen.shape == (frame_geometry.RENDER_SIZE[1], frame_geometry.RENDER_SIZE[0], 3):
-        return observe_battle_controls_content(screen)
-    frame = _reference_frame(screen)
-
-    roi = frame_geometry.read_content_roi(frame_geometry.render_view(frame), _CONTROL_ROI).pixels
-
-    def has_legacy_padding() -> bool:
-        return (
-            not frame[:frame_geometry.LEGACY_TOP].any()
-            and not frame[:, frame_geometry.RENDER_SIZE[0]:].any()
-        )
-
-    return _classify_controls(roi, has_legacy_padding)
-
-
-def observe_battle_controls_content(
+def observe_battle_controls(
     render: np.ndarray, *, dark_manual_corroboration: Callable[[], bool] | None = None,
 ) -> BattleControls:
-    """Classify raw game RGB without resizing or granting the legacy padding waiver.
+    """Classify control layout from an original RGB buffer without resizing.
 
-    An unpadded buffer carries no evidence about the former full-frame margins.
     Three manual circles alone are insufficient: require bright borders or
     independent same-frame route evidence (auto-off glyph and foreground/result
     vetoes). The callback is evaluated only for an aligned dark manual layout.
@@ -78,7 +52,7 @@ def observe_battle_controls_content(
 
 
 def _classify_controls(
-    roi: np.ndarray, has_legacy_padding: Callable[[], bool] | None = None, *,
+    roi: np.ndarray, *,
     dark_manual_corroboration: Callable[[], bool] | None = None,
 ) -> BattleControls:
     roi_x, roi_y = _CONTROL_ROI.rect[:2]
@@ -156,7 +130,7 @@ def _classify_controls(
             lit_bases >= 3 and aligned_rings >= 2
         )
 
-    # 「圆 >= 3」本身就是手动布局的排他证据：手动 3 钮在 x 1440~1982 上最多
+    # 「圆 >= 3」本身就是手动布局的排他证据：手动 3 钮在 x 1440~1920 上最多
     # 只能擦到 2 个自动槽位（1534→1505、1834→1858，另有 2 个按钮落在槽位窗口外），
     # 所以放宽「亮 >= 1」不会被手动布局误命中；全库 176 张夹具 + 187 张实跑
     # 诊断图上，「圆 >= 3」只出现在真实战斗画面里。
@@ -182,7 +156,6 @@ def _classify_controls(
 
     if (
         all(manual_border_hits)
-        or (has_legacy_padding is not None and has_legacy_padding())
         or (dark_manual_corroboration is not None and dark_manual_corroboration())
     ):
         return BattleControls.MANUAL_CONTROLS
@@ -204,44 +177,27 @@ def resolve_auto_state(
     return controls
 
 
-def battle_scene_visible(screen: np.ndarray) -> bool:
-    """Recognize present battle-control UI; missing UI is inconclusive.
-
-    Auto bases or manual skill controls provide positive layout evidence.
-    Scene artwork and skill effects do not prove that a battle has started.
-    """
-    if screen.shape == (frame_geometry.RENDER_SIZE[1], frame_geometry.RENDER_SIZE[0], 3):
-        return battle_scene_visible_content(screen)
-    return observe_battle_controls(screen) is not BattleControls.TRANSITION
-
-
-def battle_scene_visible_content(render: np.ndarray) -> bool:
+def battle_scene_visible(render: np.ndarray) -> bool:
     """Recognize battle-control UI on raw game RGB.
 
     Missing controls are not evidence that a battle ended or that navigation
     input is safe. Route-specific HUD and settlement evidence remains separate.
     """
-    return observe_battle_controls_content(render) is not BattleControls.TRANSITION
+    return observe_battle_controls(render) is not BattleControls.TRANSITION
 
 
-def probe_partial_battle_ui(screen: np.ndarray, content_pixels: bool) -> BattleUiPresence:
+def probe_partial_battle_ui(screen: np.ndarray) -> BattleUiPresence:
     """Veto hudless observation with existing independent UI glyphs.
 
     Called only after confirmed battle context and the ordinary HUD, results,
     pre-battle and business observations all miss. A match is an observation
     of visible UI, not battle identity, permission to click or progress.
     """
-    render: np.ndarray | None
-    if content_pixels:
-        try:
-            frame_geometry.require_render_frame(screen)
-        except ValueError:
-            return BattleUiPresence.UNAVAILABLE
-        render = screen
-    else:
-        render = frame_geometry.canonical_render_view(screen)
-        if render is None:
-            return BattleUiPresence.UNAVAILABLE
+    try:
+        frame_geometry.require_render_frame(screen)
+    except ValueError:
+        return BattleUiPresence.UNAVAILABLE
+    render = screen
 
     templates = Path(__file__).with_name("templates")
     anchors = (
@@ -253,8 +209,11 @@ def probe_partial_battle_ui(screen: np.ndarray, content_pixels: bool) -> BattleU
          story_evidence.THRESHOLDS["auto_off"]),
     )
     for path, region, threshold in anchors:
-        roi = frame_geometry.render_roi_for_legacy_region(render, region)
-        if roi is None:
+        if region is None:
+            return BattleUiPresence.UNAVAILABLE
+        try:
+            roi = frame_geometry.read_content_roi(render, frame_geometry.ContentSearchRegion(region))
+        except ValueError:
             return BattleUiPresence.UNAVAILABLE
         template = load_template(str(templates / path))
         if path.startswith("story/"):

@@ -5,7 +5,6 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.adb_connection import AdbConnection
 from auto_game_unified.core.emulator_adb import REQUIRED_DISPLAY_DENSITY, DisplayDensity
@@ -209,9 +208,23 @@ def test_pc_preflight_blocks_when_game_runs_elevated_but_assistant_does_not():
 def test_pc_preflight_uses_the_real_permission_gate(
     monkeypatch, client_elevated, assistant_elevated, allowed,
 ):
+    from ctypes import c_void_p
+    from unittest.mock import Mock
+
     from auto_game_unified.core import pc_window
 
     target_pid = os.getpid() + 1
+    physical = c_void_p(-4).value
+    default_context = 1234
+    current_context = default_context
+
+    def set_dpi_context(value):
+        nonlocal current_context
+        previous = current_context
+        current_context = value.value if isinstance(value, c_void_p) else value
+        return previous
+
+    dpi = Mock(side_effect=set_dpi_context)
 
     def get_window_pid(_hwnd, pid):
         pid._obj.value = target_pid
@@ -225,9 +238,15 @@ def test_pc_preflight_uses_the_real_permission_gate(
         IsIconic=lambda _hwnd: False,
         IsZoomed=lambda _hwnd: False,
         GetWindowLongW=lambda _hwnd, _index: 0x00C00000,
+        SetThreadDpiAwarenessContext=dpi,
     )
     monkeypatch.setattr(window, "_find_window", lambda: 1)
-    monkeypatch.setattr(window, "_rect", lambda _hwnd: WindowRect(0, 0, 1920, 1080))
+
+    def physical_rect(_hwnd):
+        assert current_context == physical
+        return WindowRect(0, 0, 1920, 1080)
+
+    monkeypatch.setattr(window, "_rect", physical_rect)
     monkeypatch.setattr(window, "capture_content", FakePcWindow().capture_content)
     monkeypatch.setattr(
         pc_window, "_is_process_elevated",
@@ -238,8 +257,14 @@ def test_pc_preflight_uses_the_real_permission_gate(
         window_backend="pc", pc_window_factory=lambda: window, platform_name="Windows",
     )
     assert report.can_start is allowed
-    if not allowed:
+    assert current_context == default_context
+    if allowed:
+        assert dpi.call_count == 2
+        assert dpi.call_args_list[0].args[0].value == physical
+        assert dpi.call_args_list[1].args == (default_context,)
+    else:
         assert "客户端以管理员权限运行" in report.message
+        dpi.assert_not_called()
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -347,7 +372,7 @@ def test_preflight_always_captures_native_and_preserves_report_size(backend):
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 @pytest.mark.parametrize(("shape", "dtype"), [
-    ((1132, 1982, 3), np.uint8),  # No fallback to the legacy padded frame.
+    ((1132, 1982, 3), np.uint8),  # Reject wrong dimensions.
     ((1080, 1920), np.uint8),
     ((1080, 1920, 4), np.uint8),
     ((1080, 1920, 3), np.float32),
@@ -572,17 +597,13 @@ def test_double_failure_retains_both_platforms_and_detection_ids():
 
 
 @pytest.mark.parametrize("backend", ("pc", "emulator"))
-def test_default_preflight_measures_actual_pixels_only(monkeypatch, backend):
+def test_default_preflight_measures_actual_pixels_only(backend):
     raw = np.ones((1080, 1920, 3), dtype=np.uint8)
     raw[:540, :, 0] = 0
     raw[540:, :, 0] = 2
     assert float(raw[:, :, 0].std()) == 1.0
-    assert float(legacy_frame_archive.embed_render_frame(raw).std()) < 1.0
-
-    def forbid_padding(_render):
-        pytest.fail("Default preflight must not construct the compatibility frame")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_padding)
+    # A channel can contain sufficient variation even when all-channel variance is lower.
+    assert float(raw.std()) < 1.0
     window = CaptureProbe(raw)
     assert _run_capture_probe(window, backend).can_start
     assert window.calls == ["content"]

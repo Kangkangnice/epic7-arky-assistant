@@ -14,7 +14,9 @@
 ![QQ 交流群 173919378](https://img.shields.io/badge/QQ%20群-173919378-blue)
 [![GitHub Stars](https://img.shields.io/github/stars/Kangkangnice/epic7-arky-assistant?style=social)](https://github.com/Kangkangnice/epic7-arky-assistant/stargazers)
 
-**[下载最新版免安装包 · Windows x64](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)**　·　[快速开始](#快速开始)　·　[界面预览](#界面预览)　·　[PC 端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/RJSywG3M0iL9UVkFf8HcOSiKn0f)　·　[模拟器端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/AqF9wl2LZieKePkaIJBcWClWnSc)
+**下载最新版免安装包（Windows x64）：** [GitHub](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)　·　[CNB 国内镜像](https://cnb.cool/Kangkangnice/epic7-arky-assistant/-/releases)　·　[百度网盘](https://pan.baidu.com/s/1CpcyCDHPp6YTLXT1l0uV_A?pwd=cgqf)（提取码：`cgqf`）
+
+[快速开始](#快速开始)　·　[界面预览](#界面预览)　·　[PC 端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/RJSywG3M0iL9UVkFf8HcOSiKn0f)　·　[模拟器端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/AqF9wl2LZieKePkaIJBcWClWnSc)
 
 </div>
 
@@ -22,9 +24,10 @@
 
 ## v0.1.9 Hotfix 更新内容
 
-- 修正模拟器环境检测中顶层焦点字段缺失时的兼容问题。
-- 优化部分 1920 × 1200 等显示器的 PC 游戏窗口适配。
-- 新增 CNB 国内下载镜像；一键更新优先使用国内镜像，下载失败或校验不一致时回退 GitHub。
+- 修复部分模拟器环境检测时的误拦截问题。
+- 改善 PC 端对部分屏幕分辨率（如 1920 × 1200）及 Windows 显示缩放的兼容性。
+- 新增 CNB 国内下载镜像，一键更新优先从国内镜像下载，失败或校验不一致时自动回退 GitHub。
+- 更新使用须知，明确 PC 与模拟器的运行条件。
 
 ## 界面预览
 
@@ -38,7 +41,7 @@
 
 | 运行端 | 环境配置 |
 | --- | --- |
-| PC 客户端 | Steam 或 STOVE，使用窗口模式，**以管理员身份运行亚卡助手**；游戏窗口不要最小化。 |
+| PC 客户端 | Steam 或 STOVE，使用窗口模式，**游戏窗口不要最小化**。游戏以管理员身份运行时，助手也须以管理员身份运行。 |
 | 安卓模拟器 | 横屏 1920 × 1080、DPI 280，开启 ADB 本地连接。修改显示设置后保存并重启模拟器。**模拟器窗口可最小化**，游戏保持在模拟器内前台运行。 |
 
 ### 二、开始任务

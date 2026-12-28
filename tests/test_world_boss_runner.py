@@ -20,7 +20,7 @@ from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.matcher import find_best_template, matching_backend
 from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, StaminaExhausted
 from auto_game_unified.games.epic7.battle_controls import battle_scene_visible
-from auto_game_unified.tests.fixture_images import ARCHIVED_WORLD_BOSS_CLICK_POINTS as CLICK_POINTS
+from auto_game_unified.tests.fixture_images import WORLD_BOSS_EXPECTED_CLICK_POINTS as CLICK_POINTS
 from auto_game_unified.games.epic7.world_boss import (
     BATTLE_SKIP_REGION,
     BATTLE_SKIP_THRESHOLD,
@@ -59,14 +59,21 @@ FIXTURES = ROOT / "tests" / "fixtures" / "epic7_world_boss"
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "world_boss"
 
 
-def fixture(name: str) -> np.ndarray:
-    image = cv2.imread(str(FIXTURES / f"{name}.png"), cv2.IMREAD_COLOR)
-    assert image is not None, f"读不到夹具 {name}"
+ARENA_BATTLE = FIXTURES.parent / "epic7_arena" / "battle_auto_dead_one_live_20260814.png"
+
+
+def _read_fixture(path: Path) -> np.ndarray:
+    image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    assert image is not None, f"读不到夹具 {path}"
     return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
 
+def fixture(name: str) -> np.ndarray:
+    return _read_fixture(FIXTURES / f"{name}.png")
+
+
 def blank() -> np.ndarray:
-    return np.zeros((1132, 1982, 3), dtype=np.uint8)
+    return np.zeros((1080, 1920, 3), dtype=np.uint8)
 
 
 def test_current_level_reward_is_a_battle_result_and_can_open_chests():
@@ -79,10 +86,10 @@ def test_current_level_reward_is_a_battle_result_and_can_open_chests():
             action = machine.next_action(screen)
             assert action is not None and action.name == "open-all-chests"
             assert abs(action.point[0] - 960) <= 5
-            assert abs(action.point[1] - 993) <= 5
+            assert abs(action.point[1] - 941) <= 5
 
             hidden_title = screen.copy()
-            hidden_title[175:335, 720:1285] = 0
+            hidden_title[123:283, 720:1285] = 0
             assert machine.observe_page(hidden_title) is not WorldBossState.LEVEL_REWARD
 
 
@@ -94,8 +101,8 @@ def darkened(image: np.ndarray, scale: float) -> np.ndarray:
 def test_current_level_reward_rejects_dim_or_displaced_action():
     screen = fixture("level_reward_pc_live_20261203")
     displaced = screen.copy()
-    displaced[910:1040, 750:1180] = 0
-    displaced[850:980, 750:1180] = screen[910:1040, 750:1180]
+    displaced[858:988, 750:1180] = 0
+    displaced[798:928, 750:1180] = screen[858:988, 750:1180]
     with matching_backend("pc"):
         machine = WorldBossStateMachine(build_world_boss_templates(TEMPLATES))
         assert machine.observe_page(displaced) is WorldBossState.LEVEL_REWARD
@@ -275,9 +282,9 @@ class WorldBossAttemptsReadTests(unittest.TestCase):
         """读不出数字时退回颜色判据；这一帧绿条还在 ⇒ 仍然去点「选择队伍」。"""
 
         screen = fixture("worldboss_home_2of2_live_20261127").copy()
-        patch = screen[1038:1082, 1555:1680]
+        patch = screen[986:1030, 1555:1680]
         # 把数字区抹成一片平色：切不出字形，但按钮本体（页面识别用的）没动。
-        screen[1038:1082, 1555:1680] = patch.reshape(-1, 3).mean(axis=0).astype(np.uint8)
+        screen[986:1030, 1555:1680] = patch.reshape(-1, 3).mean(axis=0).astype(np.uint8)
 
         self.assertIsNone(read_select_team_attempts(screen, self.digits))
         machine = WorldBossStateMachine(TEMPLATES)
@@ -292,7 +299,7 @@ class WorldBossWeeklyChestTests(unittest.TestCase):
     """
 
     #: 宝箱 #1（27,500,000）实测中心（画布坐标）。
-    CHEST_POINT = (1657, 372)
+    CHEST_POINT = (1657, 320)
 
     def test_claimable_chest_is_found_at_the_measured_centre(self):
         machine = WorldBossStateMachine(TEMPLATES)
@@ -342,8 +349,8 @@ class WorldBossWeeklyChestTests(unittest.TestCase):
         machine = WorldBossStateMachine(TEMPLATES)
         hits = {
             path.name
-            for path in sorted(FIXTURES.glob("*.png"))
-            if find_weekly_chest(fixture(path.stem), machine.templates.weekly_chest)
+            for path in (*sorted(FIXTURES.glob("*.png")), ARENA_BATTLE)
+            if find_weekly_chest(_read_fixture(path), machine.templates.weekly_chest)
             is not None
         }
 
@@ -498,7 +505,7 @@ class WorldBossWeeklyChest2Tests(unittest.TestCase):
     """
 
     #: 宝箱 #2 实测中心（画布坐标，由亮度峰值定位，见 `runtime_logs/_wb_chest2_assets.py`）。
-    CHEST2_POINT = (1824, 527)
+    CHEST2_POINT = (1824, 475)
 
     def _find2(self, name: str):
         machine = WorldBossStateMachine(TEMPLATES)
@@ -568,6 +575,10 @@ class WorldBossWeeklyChest2Tests(unittest.TestCase):
         }
 
         self.assertEqual({"worldboss_home_chest2_claimable.png"}, hits)
+        self.assertIsNone(find_weekly_chest(
+            _read_fixture(ARENA_BATTLE), WorldBossStateMachine(TEMPLATES).templates.weekly_chest2,
+            region=WEEKLY_CHEST2_REGION, box=WEEKLY_CHEST2_BOX,
+        ))
 
     def test_chest2_box_matches_the_template_size(self):
         """裁框与模板必须同尺寸 —— 模板换了框不跟着改，得分会莫名其妙变低。"""
@@ -817,6 +828,7 @@ class WorldBossRunnerTests(unittest.TestCase):
         action = WorldBossAction(
             "stamina_confirm",
             (1, 1),
+            frame_size=(1920, 1080),
             # ⚠️ 替身动作必须**照着真状态机的形状**造：本路线已打开转场契约机器强制
             # （``_REQUIRE_TRANSITION_CONTRACT``），只带名称与坐标的空洞动作会在
             # 发出去之前被拦下。这里补的判据与 ``_handle_stamina`` 里那条一致。
@@ -1009,7 +1021,7 @@ class WorldBossRunnerTests(unittest.TestCase):
     def test_reward_runner_waits_for_opened_receipt_before_closing(self):
         before = fixture("level_reward_pc_live_20261203")
         waiting = before.copy()
-        waiting[945:1045, 750:1170] = 0
+        waiting[893:993, 750:1170] = 0
         opened = fixture("level_reward_opened_pc_live_20261205")
         # 原奖励按钮持续可用，覆盖一次公共5秒补点后再模拟开箱回执。
         held = 10
@@ -1305,7 +1317,7 @@ class WorldBossTeamConfigTwoStageTests(unittest.TestCase):
         frames = [
             fixture("team_config"),  # ① 橙：还没配
             fixture("team_config_configured"),  # ② 蓝：配完了
-            fixture("battle"),  # ③ 战斗画面 = 出口标志
+            _read_fixture(ARENA_BATTLE),  # ③ 战斗画面 = 出口标志
         ]
         with TemporaryDirectory() as directory:
             runner, handoffs, _ = self._run_until_handoff(
@@ -1343,7 +1355,7 @@ class WorldBossTeamConfigTwoStageTests(unittest.TestCase):
         # 落点必须真认得出：拿战斗画面过一遍状态机，得判成 BATTLE。
         self.assertEqual(
             WorldBossState.BATTLE,
-            machine.observe_page(fixture("battle")),
+            machine.observe_page(_read_fixture(ARENA_BATTLE)),
             "战斗画面必须被识别成 BATTLE，否则 target_pages 是空头支票",
         )
 
@@ -1371,7 +1383,7 @@ class WorldBossTeamConfigTwoStageTests(unittest.TestCase):
         )
 
         # 游戏推进到战斗画面：这一帧必须把「战斗中」写成已确认页面。
-        machine.next_action(fixture("battle"))
+        machine.next_action(_read_fixture(ARENA_BATTLE))
         self.assertEqual(
             state_label(WorldBossState.BATTLE),
             machine._confirmed_page,
@@ -1389,7 +1401,7 @@ class WorldBossTeamConfigTwoStageTests(unittest.TestCase):
         clicks: list[tuple[int, int]] = []
         with TemporaryDirectory() as directory:
             runner, handoffs, _ = self._run_until_handoff(
-                [fixture("team_config_configured"), fixture("battle")],
+                [fixture("team_config_configured"), _read_fixture(ARENA_BATTLE)],
                 clicks,
                 diagnostics=directory,
                 hold={0: 4, 1: 2},
@@ -1410,7 +1422,7 @@ class WorldBossTeamConfigTwoStageTests(unittest.TestCase):
         frames = [
             fixture("team_config"),  # 持续为橙 —— 需要反复重试
             fixture("team_config_configured"),  # 终于转蓝
-            fixture("battle"),
+            _read_fixture(ARENA_BATTLE),
         ]
         with TemporaryDirectory() as directory:
             runner, handoffs, clock = self._run_until_handoff(
@@ -1480,9 +1492,8 @@ class WorldBossBattleScreenTests(unittest.TestCase):
     交给监督点掉，很快就衔接到结算页。
     """
 
-    #: 「跳过 」的实测点击中心（画布坐标）。用户 1920×1080 实拍截图按
-    #: ``core/window.py::_legacy_canvas`` 的 (0,+52) 偏移还原后量的亮像素包围盒中心。
-    SKIP_POINT = (1631, 97)
+    #: 「跳过 」的实测点击中心：1920×1080 原图亮像素包围盒中心。
+    SKIP_POINT = (1631, 45)
 
     def test_live_battle_frame_is_recognised_as_the_battle_page(self):
         machine = WorldBossStateMachine(TEMPLATES)

@@ -1,14 +1,14 @@
 """Original-frame account Rank overlay, distinct from arena and level notices."""
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7 import global_popups as popups
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
-from auto_game_unified.tests.fixture_images import read_rgb_fixture
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -17,7 +17,10 @@ RANK_UP = "epic7_global/account_rank_up_pc_live_20261102.png"
 
 
 def _screen(name):
-    return read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
+    with Image.open(FIXTURES / name) as image:
+        frame = np.array(image.convert("RGB"))
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 @pytest.fixture(params=["pc", "emulator"])
@@ -37,31 +40,27 @@ def guard(request):
     ("epic7_navigation/lobby_bright_illustration_live_20261215.png", None),
     ("epic7_navigation/battle_menu_season_tab_glow_live_20261210.png", None),
 ])
-def test_original_account_rank_keeps_legacy_title_and_close_evidence(guard, name, expected, monkeypatch):
+def test_original_account_rank_keeps_frozen_title_and_close_evidence(guard, name, expected):
     guard, profile = guard
     if name == RANK_UP and profile == "emulator":
-        expected = None  # The archived PC title needs its existing PC matcher fallback.
-    legacy = _screen(name)
-    raw = frame_geometry.render_view(legacy).copy()
-
-    def forbid_canvas(*_args, **_kwargs):
-        pytest.fail("account Rank evidence must not embed a full old canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
-    match, old, _, _, _ = guard._find_popup(legacy, allow_battle_start=False)
+        expected = None  # The recorded PC title needs its existing PC matcher fallback.
+    raw = _screen(name)
+    match, identified, _, _, _ = guard._find_popup(raw, allow_battle_start=False)
     evidence = guard.inspect_original(raw)
-    assert evidence.name == old == expected
+    assert evidence.name == identified == expected
     assert evidence.status == ("confirmed" if expected else "not_covered")
-    title, candidate = popups._read_account_rank_up(raw, guard.account_rank_up_templates, content_render=raw)
+    title, candidate = popups._read_account_rank_up(raw, guard.account_rank_up_templates)
     assert title is (expected is not None)
     assert candidate == match
+    if expected:
+        assert candidate.center == (950, 1037)
+        assert candidate.score == pytest.approx(0.9606364965438843, abs=1e-6)
     assert not hasattr(evidence, "action") and not hasattr(evidence, "center")
 
 
-def test_account_rank_title_requires_close_for_legacy_and_vetoes_original(guard, monkeypatch):
+def test_account_rank_title_requires_close_and_vetoes_original(guard, monkeypatch):
     guard, profile = guard
-    legacy = _screen(RANK_UP)
-    raw = frame_geometry.render_view(legacy).copy()
+    raw = _screen(RANK_UP)
     templates = guard.account_rank_up_templates
     assert templates is not None
     locate = popups._PopupRegionReader.locate
@@ -72,7 +71,7 @@ def test_account_rank_title_requires_close_for_legacy_and_vetoes_original(guard,
         return locate(self, template, threshold, region)
 
     monkeypatch.setattr(popups._PopupRegionReader, "locate", without_close)
-    assert popups.find_account_rank_up_close(legacy, templates) is None
+    assert popups.find_account_rank_up_close(raw, templates) is None
     expected = (
         popups.OriginalPopupEvidence("unsafe", "account_rank_up", "close-not-confirmed")
         if profile == "pc"

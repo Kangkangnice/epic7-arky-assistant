@@ -31,7 +31,7 @@ def _profile(tmp_path: Path) -> EvidenceProfile:
                 "anchor.png",
                 (10, 10, 20, 20),
                 0.9,
-                reference_size=(40, 40),
+                reference_size=(1920, 1080),
             )
         },
         pages=(PageEvidence("sample.page", required=("anchor",)),),
@@ -40,7 +40,7 @@ def _profile(tmp_path: Path) -> EvidenceProfile:
 
 def test_inspect_profile_reports_match_score_and_page_state(tmp_path: Path):
     profile = _profile(tmp_path)
-    screen = np.zeros((40, 40, 3), dtype=np.uint8)
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
     template = np.arange(100, dtype=np.uint8).reshape(10, 10)
     screen[10:20, 10:20] = np.repeat(template[:, :, None], 3, axis=2)
 
@@ -69,7 +69,7 @@ def test_inspect_profile_keeps_score_below_threshold(tmp_path: Path):
     template = np.arange(100, dtype=np.uint8).reshape(10, 10)
     changed = template.copy()
     changed[:3, :3] = 0
-    screen = np.zeros((40, 40, 3), dtype=np.uint8)
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
     screen[10:20, 10:20] = np.repeat(changed[:, :, None], 3, axis=2)
 
     report = inspect_profile(screen, profile, tmp_path)
@@ -97,7 +97,9 @@ def test_inspect_profile_honours_the_atom_match_mode(tmp_path: Path):
         tmp_path / "icon.png",
         cv2.cvtColor(template, cv2.COLOR_RGB2BGR),
     )
-    screen = rng.integers(0, 80, (20, 20, 3), dtype=np.uint8)
+    # Constructed diagnostic sample: retain precisely the same local noise and ROI.
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    screen[:20, :20] = rng.integers(0, 80, (20, 20, 3), dtype=np.uint8)
     block = rng.integers(0, 80, (6, 6, 3), dtype=np.uint8)
     block[2:4, 2:4] = 255
     screen[7:13, 7:13] = block
@@ -110,7 +112,7 @@ def test_inspect_profile_honours_the_atom_match_mode(tmp_path: Path):
                     "icon.png",
                     (0, 0, 20, 20),
                     0.95,
-                    reference_size=(20, 20),
+                    reference_size=(1920, 1080),
                     match_mode=mode,
                 )
             }
@@ -187,7 +189,7 @@ def test_check_evidence_prints_maintenance_location_and_region():
             "--mode",
             "arena",
             "--screen",
-            str(root / "tests" / "fixtures" / "epic7_arena" / "selected.png"),
+            str(root / "tests" / "fixtures" / "epic7_arena" / "quick_battle_selected_live_20260826.png"),
         ],
         capture_output=True,
         encoding="utf-8",
@@ -199,7 +201,27 @@ def test_check_evidence_prints_maintenance_location_and_region():
     assert "config=" in result.stdout
     assert "region=" in result.stdout
     assert "reference_size=" in result.stdout
-    assert "页面 key=arena.selected 状态=SAFE" in result.stdout
+    assert "页面 key=arena.team 状态=SAFE" in result.stdout
+
+
+def test_selected_page_diagnostics_classify_measured_local_anchor_observations():
+    # The CLI's complete original-frame contract is exercised independently.
+    # This unique historical detail witness keeps real local scores only.
+    from auto_game_unified.games.epic7.arena import ArenaStateMachine, build_templates
+    from auto_game_unified.games.epic7.evidence.arena import evaluate_arena_pages
+    from auto_game_unified.games.epic7.evidence.common import AtomObservation
+    from auto_game_unified.tests.arena_selected_observation import selected_anchor
+
+    root = Path(__file__).resolve().parents[1]
+    machine = ArenaStateMachine(build_templates(root / "games" / "epic7" / "templates"))
+    observations = {}
+    for key in ("challenge", "list_ready"):
+        match = selected_anchor(machine, key)
+        observations[key] = AtomObservation(
+            key, key, "local-selected-witness", machine._REGIONS[key], (1920, 1080),
+            machine._THRESHOLDS[key], True, match.score, match.center,
+        )
+    assert evaluate_arena_pages(observations)["arena.selected"] is EvidenceState.SAFE
 
 
 def test_check_evidence_survives_a_non_utf8_windows_console(monkeypatch):
@@ -232,15 +254,15 @@ def test_diagnostics_measures_alternate_and_missing_optional_exclusion(tmp_path)
     alternate = rng.integers(0, 256, (10, 10, 3), dtype=np.uint8)
     for name, image in (("primary.png", primary), ("alternate.png", alternate)):
         imwrite(tmp_path / name, cv2.cvtColor(image, cv2.COLOR_RGB2BGR))
-    screen = np.zeros((40, 40, 3), dtype=np.uint8)
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
     screen[10:20, 10:20] = alternate
     page = PageEvidence("page", required=("anchor",), forbidden=("modal",))
     profile = EvidenceProfile(
         atoms={
             "anchor": AtomEvidence("anchor", "primary.png", (0, 0, 40, 40), 0.99,
-                                   reference_size=(40, 40), alt_template_paths=("alternate.png",)),
+                                   reference_size=(1920, 1080), alt_template_paths=("alternate.png",)),
             "modal": AtomEvidence("modal", "missing.png", (0, 0, 40, 40), 0.99,
-                                  required=False, reference_size=(40, 40)),
+                                  required=False, reference_size=(1920, 1080)),
         },
         pages=(page,),
     )
@@ -262,23 +284,44 @@ def test_geometry_writer_rejects_crop_using_different_coordinate_space(tmp_path)
             tmp_path / "mixed", np.zeros((4, 4, 3), dtype=np.uint8),
             mode="arena", action="x", source="a", targets=(), attempt=1,
             evidence={}, conclusion="test", source_region=(1, 1, 1, 1),
-            image_coordinate_space="game_content_px", evidence_coordinate_space="legacy_canvas_px",
+            image_coordinate_space="game_content_px", evidence_coordinate_space="community_portrait_px",
         )
     assert not (tmp_path / "mixed").exists()
 
 
-def test_check_evidence_declares_raw_input_domain(tmp_path):
-    from auto_game_unified.core.frame_geometry import render_view
+def test_check_evidence_declares_original_input_domain(tmp_path):
     from auto_game_unified.core.image_io import imread
 
     root = Path(__file__).resolve().parents[1]
-    archive = imread(root / "tests/fixtures/epic7_arena/selected.png")
+    frame = imread(root / "tests/fixtures/epic7_arena/quick_battle_selected_live_20260826.png")
+    assert frame is not None and frame.shape == (1080, 1920, 3)
     raw_path = tmp_path / "原图.png"
-    imwrite(raw_path, render_view(archive))
+    imwrite(raw_path, frame)
     command = [sys.executable, str(root / "tools/check_evidence.py"), "--mode", "arena", "--screen", str(raw_path)]
-    missing = subprocess.run(command, capture_output=True, encoding="utf-8", check=False)
-    assert missing.returncode == 2 and "--content-pixels" in missing.stdout
-    checked = subprocess.run([*command, "--content-pixels"], capture_output=True, encoding="utf-8", check=False)
+    checked = subprocess.run(command, capture_output=True, encoding="utf-8", check=False)
     assert checked.returncode == 0, checked.stderr
     assert "image_coordinate_space=game_content_px evidence_coordinate_space=game_content_px" in checked.stdout
-    assert "页面 key=arena.selected 状态=SAFE" in checked.stdout
+    assert "页面 key=arena.team 状态=SAFE" in checked.stdout
+
+
+def test_check_evidence_rejects_non_original_rgb_without_crop(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    wrong = tmp_path / "错误尺寸.png"
+    imwrite(wrong, np.zeros((1132, 1982, 3), dtype=np.uint8))
+    result = subprocess.run(
+        [sys.executable, str(root / "tools/check_evidence.py"), "--mode", "arena", "--screen", str(wrong)],
+        capture_output=True, encoding="utf-8", check=False,
+    )
+    assert result.returncode == 2
+    assert "1920×1080" in result.stdout
+    assert "状态=SAFE" not in result.stdout
+
+
+def test_diagnostics_treats_another_orientation_as_unknown(tmp_path):
+    from auto_game_unified.core.visual_evidence import EvidenceTruth
+
+    profile = _profile(tmp_path)
+    portrait = np.zeros((1920, 1080, 3), dtype=np.uint8)
+    report = inspect_profile(portrait, profile, tmp_path)
+    assert report.atom_truths["anchor"] is EvidenceTruth.UNKNOWN
+    assert report.strict_pages["sample.page"] is EvidenceState.UNKNOWN

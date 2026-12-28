@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.tests.fixture_images import png_fixtures_of_size, read_rgb_fixture
@@ -30,19 +31,14 @@ MAX_FRAMES = 12
 
 def _frames(route: str) -> list[Path]:
     folder = FIXTURES / f"epic7_{route}"
-    if not folder.is_dir():
-        return []
-    # 只取 1982×1132（或可补边到该尺寸）的整屏帧；局部截图不是页面证据。
-    paths = list(png_fixtures_of_size(folder, (1982, 1132)))[:MAX_FRAMES]
-    return paths
+    paths = list(png_fixtures_of_size(folder, frame_geometry.RENDER_SIZE))
+    return sorted(paths)[:MAX_FRAMES]
 
 
 @pytest.mark.parametrize("route", PARITY_ROUTES)
 def test_page_observation_matches_across_backends(route):
     frames = _frames(route)
-    if not frames:
-        pytest.skip(f"{route} 没有可用的整屏夹具")
-
+    assert frames, f"{route} 没有可用的整屏夹具"
     spec = get_mode(route)
     machines = {
         backend: spec.build_machine(
@@ -53,6 +49,7 @@ def test_page_observation_matches_across_backends(route):
 
     for path in frames:
         screen = read_rgb_fixture(path)
+        frame_geometry.require_render_frame(screen)
         seen = {}
         for backend, machine in machines.items():
             seen[backend] = machine.observe_page(screen)

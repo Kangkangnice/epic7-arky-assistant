@@ -149,64 +149,68 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_content_motion_preserves_legacy_physical_hud_exclusion():
-    from auto_game_unified.tests.legacy_frame_archive import embed_render_frame
-
+def test_content_motion_observes_calibrated_physical_hud_exclusion():
     before = np.zeros((1080, 1920, 3), dtype=np.uint8)
     after = before.copy()
     after[:, 1835:] = 255
-    assert meaningful_change(embed_render_frame(before), embed_render_frame(after))
-    assert not meaningful_change(before, after)  # The implicit raw rectangle loses the edge.
+    assert not meaningful_change(before, after)
     assert meaningful_change_content(before, after)
     assert not meaningful_change_content(after, after)
     assert not meaningful_change_content(None, after)
+    # Independent direct pixel oracle ensures exact sample and intensity.
+    x, y, w, h = 119, 129, 1744, 702
+    contrast = np.abs(after[y:y+h, x:x+w].astype(np.int16) - before[y:y+h, x:x+w].astype(np.int16))
+    assert meaningful_change_content(before, after) == (np.mean(contrast) >= 2.0)
 
 
-def test_default_motion_reads_same_pixels_as_legacy_archived_pair(monkeypatch):
+def test_default_motion_uses_physical_proportional_roi_on_real_frames():
     from pathlib import Path
-    from auto_game_unified.core import supervisor
+    from auto_game_unified.core import frame_geometry
     from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
     root = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "epic7_navigation"
-    a, b = (read_rgb_fixture(root / name, crop_to_reference=False) for name in (
-        "lobby.png", "lobby_battle_event_badge_pc_live_20261203.png",
+    a, b = (read_rgb_fixture(root / name) for name in (
+        "lobby_animated_updated.png", "lobby_battle_event_badge_pc_live_20261203.png",
     ))
-    delegated = []
-    observe = supervisor.meaningful_change_content
-
-    def track(a, b):
-        delegated.append((a.shape, b.shape))
-        return observe(a, b)
-
-    monkeypatch.setattr(supervisor, "meaningful_change_content", track)
-    width, height = 1982, 1132
+    frame_geometry.require_render_frame(a)
+    frame_geometry.require_render_frame(b)
+    width, height = 1920, 1080
     x1, x2 = round(width * 0.06), round(width * 0.94)
     y1, y2 = round(height * 0.16), round(height * 0.78)
     for after in (a, b):
-        old = np.abs(a[y1:y2, x1:x2].astype(np.int16) - after[y1:y2, x1:x2].astype(np.int16))
-        assert meaningful_change(a, after) == (np.mean(old) >= 2.0)
-    assert delegated == [((1080, 1920, 3), (1080, 1920, 3))] * 2
+        difference = np.abs(a[y1:y2, x1:x2].astype(np.int16) - after[y1:y2, x1:x2].astype(np.int16))
+        assert meaningful_change(a, after) == (np.mean(difference) >= 2.0)
 
 
-def test_freeze_gate_keeps_exact_equality_for_archived_tower_frames():
+def test_historical_lobby_motion_pair_requires_authenticated_original():
+    from pathlib import Path
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    root = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "epic7_navigation"
+    a, b = (read_rgb_fixture(root / name) for name in (
+        "lobby.png", "lobby_battle_event_badge_pc_live_20261203.png",
+    ))
+    frame_geometry.require_render_frame(a)
+    frame_geometry.require_render_frame(b)
+    for after in (a, b):
+        difference = np.abs(a[129:831, 119:1863].astype(np.int16) - after[129:831, 119:1863].astype(np.int16))
+        assert meaningful_change_content(a, after) == (np.mean(difference) >= 2.0)
+
+
+def test_freeze_gate_keeps_exact_equality_for_original_tower_frames():
     from pathlib import Path
 
-    from auto_game_unified.core import frame_geometry as geometry
     from auto_game_unified.core.supervisor import screens_are_identical_content
     from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
     root = Path(__file__).resolve().parent / "fixtures" / "epic7_tower"
-    before = read_rgb_fixture(root / "floor_list.png", crop_to_reference=False)
-    after = read_rgb_fixture(root / "floor_list_2.png", crop_to_reference=False)
-    assert screens_are_identical(before, before.copy())
-    assert screens_are_identical_content(geometry.render_view(before), geometry.render_view(before.copy()))
-    assert not screens_are_identical(before, after)
-    assert not screens_are_identical_content(geometry.render_view(before), geometry.render_view(after))
-    assert not screens_are_identical_content(None, geometry.render_view(after))
-
-    # Captures with genuine legacy-edge pixels retain the historical decision.
-    for y, x in ((0, 0), (geometry.LEGACY_TOP, geometry.RENDER_SIZE[0])):
-        changed_edge = before.copy()
-        changed_edge[y, x, 0] ^= 1
-        assert screens_are_identical_content(geometry.render_view(before), geometry.render_view(changed_edge))
-        assert not screens_are_identical(before, changed_edge)
+    before = read_rgb_fixture(root / "floor_list.png")
+    after = read_rgb_fixture(root / "floor_list_2.png")
+    assert screens_are_identical_content(before, before.copy())
+    assert not screens_are_identical_content(before, after)
+    assert not screens_are_identical_content(None, after)
+    for y, x in ((0, 0), (1079, 1919)):
+        changed = before.copy()
+        changed[y, x, 0] ^= 1
+        assert not screens_are_identical_content(before, changed)

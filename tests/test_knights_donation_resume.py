@@ -57,22 +57,17 @@ ALL_KNIGHTS_FIXTURES = (
 )
 
 
-REFERENCE_WIDTH, REFERENCE_HEIGHT = 1982, 1132
-
-
 def _screen(group: str, name: str) -> np.ndarray:
-    """夹具读成 RGB，并裁到基准尺寸。
+    """夹具读成 RGB，并验证游戏原图尺寸。
 
     - **RGB**：模板是 ``load_template`` 解出来的 RGB，色序必须一致。
-    - **裁到基准**：``epic7_story/bonus_reward.png`` 是 3200×2000 的老夹具，
-      宽高比 1.600 与基准 1.751 不符，原样丢给匹配层会抛
-      「画面宽高比与模板基准不一致」。项目里复核夹具的探针脚本都是这么裁的
-      （见 `.workbuddy/memory/topics/resume.md`）。
     """
+    from auto_game_unified.core import frame_geometry
     bgr = cv2.imread(str(FIXTURES / group / f"{name}.png"), cv2.IMREAD_COLOR)
     assert bgr is not None, f"夹具不存在：{group}/{name}.png"
-    bgr = bgr[:REFERENCE_HEIGHT, :REFERENCE_WIDTH]
-    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    frame_geometry.require_render_frame(rgb)
+    return rgb
 
 
 def _knights(name: str) -> np.ndarray:
@@ -163,7 +158,6 @@ def test_the_reward_popup_is_refused_because_its_evidence_is_not_exclusive():
     for group, name in (
         ("epic7_knights_donation", "reward_popup"),
         ("epic7_hero", "reward_popup"),
-        ("epic7_story", "bonus_reward"),
     ):
         found = detect_resume_point(_machine(), _screen(group, name))
 
@@ -184,10 +178,11 @@ def test_no_fixture_resumes_into_the_activity_panel_fallback():
             assert found.page != "骑士团活动（页签未识别）", name
 
 
-def test_the_lobby_is_not_a_resume_point():
+@pytest.mark.parametrize("name", ["lobby_activity_updated_live_20261105_1909", "lobby"])
+def test_the_lobby_is_not_a_resume_point(name):
     """停在大厅上照旧走「回大厅 → 进骑士团」—— 与接力挂上之前完全一致。"""
 
-    assert detect_resume_point(_machine(), _screen("epic7_navigation", "lobby")) is None
+    assert detect_resume_point(_machine(), _screen("epic7_navigation", name)) is None
 
 
 # ---- 3. 判据与运行期同源 ----
@@ -196,7 +191,7 @@ def test_the_lobby_is_not_a_resume_point():
 def test_the_judgement_is_the_same_anchors_the_runtime_uses():
     """抹掉该页的专属锚点就认不出 —— 证明接力点不是巧合命中。
 
-    夹具都是基准尺寸（1982×1132），所以 ``REGIONS`` 的坐标可以直接用、不需要换算。
+    夹具统一为 1920×1080 游戏原图，``REGIONS`` 直接使用实际像素。
     """
 
     for name, atom in (

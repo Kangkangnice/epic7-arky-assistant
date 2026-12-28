@@ -1,0 +1,26 @@
+name: issue129-route-matrix-timing
+on:
+  push:
+    branches: ["research/129-route-matrix-ledger"]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52252544869
+          name: issue129-final-serial-comparison
+          path: route-ledger
+      - name: Read exact final serial node timings (no test rerun)
+        run: python research/issue129/route_matrix_timing.py route-ledger
+      - uses: actions/upload-artifact@v4
+        with:
+          name: issue129-route-matrix-timing
+          path: route-ledger/route-matrix-timing.json

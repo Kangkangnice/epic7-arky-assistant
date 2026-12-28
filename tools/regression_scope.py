@@ -148,6 +148,7 @@ FILES = {
     "tools/capture_release_screenshots.py": "desktop_qt_arky desktop_v65_assets",
     "tools/probe_background_input.py": "pc_window pc_window_background execution_safety",
     "tools/probe_pc_wgc.py": "pc_window pc_window_background pc_capture_wgc window_capture",
+    "tests/runtime_fixtures.py": "action_coordinates shared_pc_business_replay community_original_channel",
     "requirements-build.txt": PACK, "tests/fixture_images.py": "fixture_images unicode_paths penguin_purchase epic7_craft_equipment pet_adoption knights_donation epic7_expedition labyrinth_stone blacksmith_runner hero_synthesis community_original_channel arena_raw_settlement_slice shared_pc_business_replay shared_pc_remaining_routes shared_pc_daily_combo shared_pc_scenarios",
     "core/telemetry_poc.py": "telemetry_poc daily_tasks desktop_worker desktop_qt_arky",
     "core/consent_state.py": "onboarding telemetry_poc daily_tasks desktop_worker desktop_qt_arky v65_desktop_window core_dependencies",

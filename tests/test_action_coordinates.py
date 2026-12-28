@@ -12,7 +12,7 @@ from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import NOT_STABLE, ConclusionGateBypassed, ModeRunnerBase
 from auto_game_unified.games.epic7.transactional_runner_base import TransactionalRunnerBase
 from auto_game_unified.tests import test_community_original_channel as community_tests
-from auto_game_unified.tests.test_default_raw_cutover_gate import _runtime
+from auto_game_unified.tests.runtime_fixtures import native_runtime
 
 
 channels = community_tests.channels
@@ -20,7 +20,7 @@ channels = community_tests.channels
 
 @pytest.fixture(params=["pc", "emulator"])
 def landscape(monkeypatch, tmp_path, request):
-    runtime, window = _runtime(monkeypatch, tmp_path, request.param, np.zeros((1080, 1920, 3), np.uint8))
+    runtime, window = native_runtime(monkeypatch, tmp_path, request.param, np.zeros((1080, 1920, 3), np.uint8))
     runtime.failure_history = Mock()
     runtime.capture()
     return runtime, window

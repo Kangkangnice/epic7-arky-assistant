@@ -338,17 +338,13 @@ def test_horizontal_entry_point_is_recomputed_after_orientation_round_trip(chann
     assert history.record_operation.call_args.kwargs["point_coordinate_space"] == "game_content_px"
 
 def test_community_portrait_untouched_and_return_uses_plain_landscape(monkeypatch, tmp_path):
+    from auto_game_unified.tests.runtime_fixtures import native_runtime
+
     portrait_pixels = np.zeros((1920, 1080, 3), dtype=np.uint8)
     portrait_pixels[1900, 110] = (175, 8, 30)
     raw = _frame("epic7_sanctuary", "lobby_entry").copy()
     require_original_frame(monkeypatch, allow_portrait=True)
-    window = Mock()
-    window.capture_content.return_value = raw
-    window.capture.side_effect = AssertionError("unexpected alternate capture channel")
-    monkeypatch.setattr(main, "Epic7Window", lambda: window)
-    monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
-    monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: None)
-    runtime = main._build_runtime("sanctuary", dry_run=False, window_backend="emulator")
+    runtime, window = native_runtime(monkeypatch, tmp_path, "emulator", raw)
     portrait = Mock()
     portrait.capture.return_value = portrait_pixels
     portrait.is_portrait.return_value = True

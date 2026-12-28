@@ -366,18 +366,12 @@ def _run_replay(
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_runtime_accepts_original_and_rejects_wrong_dimensions(monkeypatch, tmp_path, backend):
+    from auto_game_unified.tests.runtime_fixtures import native_runtime
+
     original = _frame("epic7_sanctuary", "home").copy()
     require_original_frame(monkeypatch)
 
-    window = Mock()
-    window.capture_content.return_value = original
-    window.capture.side_effect = AssertionError("unexpected alternate capture channel")
-    monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
-    monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
-    monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: None)
-    runtime = main._build_runtime(
-        "sanctuary", dry_run=False, window_backend=backend,
-    )
+    runtime, window = native_runtime(monkeypatch, tmp_path, backend, original)
     seen = []
 
     def remember(_runtime, frame):

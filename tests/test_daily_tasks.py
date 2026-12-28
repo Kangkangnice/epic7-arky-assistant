@@ -2705,6 +2705,12 @@ _LEGACY_RESULT_CASE_GAPS_SHA256 = "6ce752306d2f808972615b41e4b28f110cfec0c01d173
 def _player_result_cases():
     # Same historical facts replayed through the formatter, not a live game run.
     return {
+        "daily_summon": (
+            (DailyOutcome("daily_summon", "每日免费圣约召唤", "completed", cycles=1, target_cycles=1,
+                          note="免费召唤11次"), "免费召唤11次"),
+            (DailyOutcome("daily_summon", "每日免费圣约召唤", "failed",
+                          detail="未核实圣约免费次数与报价"), "未核实圣约免费次数与报价"),
+        ),
         "arena": (
             (DailyOutcome("arena", "竞技场", "completed", cycles=10, target_cycles=10,
                           outcome_summary="玩家对战 · 胜 8 / 负 2"), "8 胜 2 负"),

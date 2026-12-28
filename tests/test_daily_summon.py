@@ -1,0 +1,308 @@
+"""圣约免费单抽和十连分批验收与负例。"""
+
+from pathlib import Path
+
+import pytest
+
+from auto_game_unified.core.matcher import load_template
+from auto_game_unified.core.runtime import (
+    ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed,
+)
+from auto_game_unified.games.epic7.daily_summon import (
+    DailySummonMachine, DailySummonRunner, next_free_batch,
+)
+from auto_game_unified.games.epic7.modes import MODE_SPECS
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def frame(name):
+    return load_template(str(ROOT / "tests/fixtures/epic7_daily_summon" / f"{name}.png")).copy()
+
+
+@pytest.fixture
+def machine():
+    return DailySummonMachine(ROOT / "games/epic7/templates")
+
+
+def test_only_on_stove_pc():
+    from auto_game_unified.games.epic7.modes import PC_ONLY_ROUTES
+
+    spec = MODE_SPECS["daily_summon"]
+    assert spec.stove_zh_only and "daily_summon" in PC_ONLY_ROUTES
+    assert not spec.cycles_editable and not spec.reward_notice_guard
+
+
+def test_different_pool_and_price(machine):
+    entry = frame("entry")
+    assert machine.reader.single_offer(entry) is None
+    assert machine.next_action(entry).name == "choose-covenant"
+    offer = frame("offer")
+    assert machine.next_action(offer).point == (1399, 993)
+    offer[962:1020, 1199:1300] = entry[962:1020, 1199:1300]
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        machine.next_action(offer)
+
+
+@pytest.mark.parametrize("box", [
+    (10, 568, 138, 604), (1186, 890, 1464, 939), (1588, 966, 1665, 1017),
+    (1326, 968, 1470, 1025), (90, 626, 284, 690), (973, 810, 1081, 868),
+])
+def test_missing_field(machine, box):
+    s = frame("offer")
+    x, y, right, bottom = box
+    s[y:bottom, x:right] = 0
+    assert machine.reader.single_offer(s) is None
+
+
+def test_overlay_and_wrong_size(machine):
+    s = frame("offer")
+    for image in (s // 2, s[::2, ::2]):
+        assert not machine.reader.single_offer(image)
+        assert machine.reader.tab(image) is None
+
+
+def test_dry_run(machine):
+    calls = []
+    runtime = Runtime(
+        lambda: frame("offer"), calls.append, dry_run=True,
+        raw_landscape_capture=True, landscape_input_is_content=True,
+    )
+    assert DailySummonRunner(machine, runtime).run(1) == 0
+    assert not calls and not machine.pending
+
+
+def replay(machine, capture, click):
+    ticks = [0.0]
+    runtime = Runtime(
+        capture, click, raw_landscape_capture=True, landscape_input_is_content=True,
+        monotonic=lambda: ticks[0],
+    )
+    runner = DailySummonRunner(
+        machine, runtime, sleep=lambda delay: ticks.__setitem__(0, ticks[0] + delay)
+    )
+    return runner.run(1)
+
+
+def test_single_through_animation_and_paid_return(machine):
+    images = {n: frame(n) for n in ("entry", "offer", "animation", "result", "paid")}
+    calls = []
+    steps = ["entry", "offer", "result", "paid"]
+    delays = []
+
+    def capture():
+        return images[delays.pop(0) if delays else steps[len(calls)]]
+
+    def click(point):
+        calls.append(point)
+        if len(calls) == 2:
+            delays.extend(["offer", "offer", "animation", "animation"])
+        if len(calls) == 3:
+            delays.extend(["result", "result"])
+
+    assert replay(machine, capture, click) == 1
+    assert calls == [(162, 663), (1399, 993), (227, 993)]
+    assert machine.before == ("90", "185", "212")
+    assert "免费单抽1次" in machine.note and not machine.pending
+    assert machine.next_action(images["offer"]) is None
+
+
+def test_paid_reentry(machine):
+    calls = []
+    paid = frame("paid")
+    assert machine.reader.single_offer(paid) is None
+    assert replay(machine, lambda: paid, calls.append) == 1
+    assert not calls and "跳过" in machine.note
+
+
+def test_partial_price_does_not_prove_completion(machine):
+    paid = frame("paid")
+    paid[965:1012, 1195:1290] = 0
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        machine.next_action(paid)
+
+
+def test_wrong_or_missing_receipt(machine):
+    assert machine.reader.result_back(frame("result"))
+    with pytest.raises(RuntimeError):
+        machine.next_action(frame("result"))
+    machine.pending = True
+    for name in ("paid", "offer", "animation", "entry"):
+        with pytest.raises(RuntimeError, match="等待本轮"):
+            machine.next_action(frame(name))
+    assert machine.completed_cycles == 0
+
+
+@pytest.mark.parametrize("exception", [OSError, ManualStop])
+def test_error_after_submission(machine, exception):
+    calls = []
+    offer = frame("offer")
+
+    def capture():
+        if calls:
+            raise exception("停止测试")
+        return offer
+
+    with pytest.raises(ManualStop if exception is ManualStop else PurchaseReceiptUnclear):
+        replay(machine, capture, calls.append)
+    assert calls == [(1399, 993)]
+    assert machine.pending and not machine.completed_cycles
+
+
+def test_balance_changes_require_review(machine):
+    paid = frame("paid")
+    machine.before = ("90", "190", "212")
+    machine.pending = machine.returning = True
+    calls = []
+    with pytest.raises(PurchaseReceiptUnclear, match="余额"):
+        replay(machine, lambda: paid, calls.append)
+    assert not calls and machine.pending
+
+
+def test_field_mismatch_even_with_matching_templates(machine, monkeypatch):
+    from auto_game_unified.games.epic7.evidence import daily_summon
+
+    original = daily_summon.read_field
+    monkeypatch.setattr(
+        daily_summon, "read_field",
+        lambda image: original(image).replace("免费1次", "免费11次"),
+    )
+    assert machine.reader.single_offer(frame("offer")) is None
+
+
+def test_incomplete_template_set(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        DailySummonMachine(tmp_path)
+
+
+def test_dimmed_button_alone_blocks_summon(machine):
+    s = frame("offer")
+    s[944:1045, 1136:1505] //= 2
+    assert machine.reader.single_offer(s) is None
+
+
+@pytest.mark.parametrize(("count", "expected"), [
+    (0, []), (1, [1]), (9, [1] * 9), (10, [10]), (11, [10, 1]), (22, [10, 10, 1, 1]),
+])
+def test_free_batch_policy_offline(count, expected):
+    batches = []
+    while count:
+        size = next_free_batch(count, single_free=True, ten_free=count >= 10)
+        assert 0 < size <= min(count, 10)
+        batches.append(size)
+        count -= size
+    assert batches == expected
+
+
+def test_no_batch_without_a_free_price():
+    assert next_free_batch(11, single_free=True, ten_free=False) == 1
+    assert next_free_batch(11, single_free=False, ten_free=False) == 0
+    assert next_free_batch(1, single_free=False, ten_free=True) == 0
+    assert next_free_batch(0, single_free=True, ten_free=True) == 0
+
+
+@pytest.mark.parametrize("skip", [True, False])
+def test_eleven_in_two_batches(machine, skip):
+    steps = ["entry", "eleven", *(["reveal"] if skip else []), "summary", "offer", "result", "paid"]
+    images = {name: frame(name) for name in steps}
+    # 两日原图的天空石读数不同，回放使用同一次实测中的起始余额。
+    for name in ("offer", "paid"):
+        images[name][:80, 1000:1445] = images["eleven"][:80, 1000:1445]
+    calls = []
+    delayed = []
+
+    def capture():
+        return images[delayed.pop() if delayed else steps[len(calls)]]
+
+    def click(point):
+        delayed.extend([steps[len(calls)]] * 2)
+        calls.append(point)
+
+    assert replay(machine, capture, click) == 1
+    assert calls == [(162, 663), (1783, 995), *([(1829, 56)] if skip else []),
+                     (246, 989), (1399, 993), (227, 993)]
+    assert "11次" in machine.note
+
+
+@pytest.mark.parametrize("box", [
+    (10, 560, 156, 610), (1554, 886, 1867, 938), (1580, 966, 1668, 1015),
+    (1203, 966, 1292, 1015), (1700, 964, 1869, 1026), (1325, 965, 1470, 1025),
+])
+def test_ten_needs_all_fields(machine, box):
+    s = frame("eleven")
+    x, y, right, bottom = box
+    s[y:bottom, x:right] = 0
+    with pytest.raises(SceneEvidenceUnconfirmed):
+        machine.next_action(s)
+
+
+def test_ten_rejects_paid_or_dimmed(machine):
+    for source in (frame("paid"), frame("eleven") // 2):
+        s = frame("eleven")
+        s[945:1046, 1520:1890] = source[945:1046, 1520:1890]
+        with pytest.raises(SceneEvidenceUnconfirmed):
+            machine.next_action(s)
+
+
+def test_ten_requires_verified_summary_and_balance(machine):
+    calls = []
+    images = [frame(n) for n in ("eleven", "summary", "offer")]
+    with pytest.raises(PurchaseReceiptUnclear, match="余额"):
+        replay(machine, lambda: images[len(calls)], calls.append)
+    assert calls == [(1783, 995), (246, 989)]
+
+
+def test_ten_never_reissues_or_claims_unrelated_summary(machine):
+    for name in ("reveal", "summary"):
+        with pytest.raises(RuntimeError):
+            machine.next_action(frame(name))
+    s = frame("eleven")
+    calls = []
+    with pytest.raises(PurchaseReceiptUnclear):
+        replay(machine, lambda: s, calls.append)
+    assert calls == [(1783, 995)]
+
+
+
+@pytest.mark.parametrize("stop_after", [1, 2, 3])
+def test_manual_stop_after_ten_prevents_more_input(machine, stop_after):
+    images = [frame(n) for n in ("eleven", "reveal", "summary")]
+    calls = []
+
+    def capture():
+        if len(calls) == stop_after:
+            raise ManualStop("停止")
+        return images[len(calls)]
+
+    with pytest.raises(ManualStop):
+        replay(machine, capture, calls.append)
+    assert calls == [(1783, 995), (1829, 56), (246, 989)][:stop_after]
+    assert machine.pending and not machine.completed_cycles
+
+
+def test_summary_needs_covenant_and_remainder(machine):
+    for y in (855, 897):
+        s = frame("summary")
+        s[y : y + 35, 1390:1670] = 0
+        assert not machine.reader.summary_back(s)
+    assert not machine.reader.summary_back(frame("summary") // 2)
+    assert not machine.reader.reveal_skip(frame("result"))
+    reveal = frame("reveal")
+    assert not machine.reader.reveal_skip(reveal // 2)
+    reveal[22:92, 1765:1904] //= 2
+    assert not machine.reader.reveal_skip(reveal)
+
+
+def test_ten_must_not_skip_to_paid(machine):
+    images = [frame(n) for n in ("eleven", "summary", "paid")]
+    calls = []
+    with pytest.raises(PurchaseReceiptUnclear):
+        replay(machine, lambda: images[len(calls)], calls.append)
+    assert calls == [(1783, 995), (246, 989)]
+
+
+def test_summon_rejects_emulator_before_window_creation():
+    from auto_game_unified import main
+
+    with pytest.raises(RuntimeError, match="STOVE PC"):
+        main._build_runtime("daily_summon", dry_run=False, window_backend="emulator")

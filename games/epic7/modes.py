@@ -128,6 +128,7 @@ from auto_game_unified.games.epic7.achievement import (
     build_achievement_templates,
     detect_achievement_resume_point,
 )
+from auto_game_unified.games.epic7 import daily_summon
 from auto_game_unified.games.epic7.pet_adoption import (
     PET_HOUSE_PAGE,
     PetAdoptionRunner,
@@ -252,6 +253,7 @@ class ModeSpec:
     emulator_raw_capture_trial_env: str | None = None
     # 横屏网页、竖屏社区共同使用同一模拟器的既有双通道。
     emulator_dual_channel: bool = False
+    stove_zh_only: bool = False
 
     def resolve_state(self, requested: str | None) -> str:
         state = requested or self.default_state
@@ -1583,6 +1585,29 @@ MODE_SPECS = {
             action_evidence="transition_contract",
         ),
     ),
+    "daily_summon": ModeSpec(
+        name="daily_summon", label="每日免费圣约召唤",
+        default_state=daily_summon.SummonState.LIST.value,
+        states=frozenset(s.value for s in daily_summon.SummonState),
+        build_machine=daily_summon.DailySummonMachine,
+        build_content_machine=daily_summon.DailySummonMachine,
+        runner_type=daily_summon.DailySummonRunner,
+        cycles_editable=False, stove_zh_only=True, reward_notice_guard=False,
+        player_result_unit=None, player_result_evidence="核对结果、剩余报价和两种书签及天空石余额。",
+        resume_probe=_resume_probe(daily_summon.detect_resume_point),
+        original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
+        navigation_plan=NavigationPlan(
+            mode="daily_summon",
+            steps=(NavigationStep("lobby", ("summon_list",), "summon_entry", "进入召唤"),),
+            resume_entries=frozenset({"summon_list"}), resume_action="跳过进入召唤",
+            resume_state_done="已在召唤", ready_note="召唤列表已就绪",
+        ),
+        contract=RouteContract(
+            mode="daily_summon", terminal=daily_summon.SummonState.POOL.value,
+            finish_at_home=True, overlays=frozenset(), empty_states=(),
+            action_evidence="transition_contract",
+        ),
+    ),
     # 宠物领养：平台及回执验收状态见 STATUS。
     "pet_adoption": ModeSpec(
         player_result_unit=None,
@@ -1939,6 +1964,7 @@ CONCLUSION_GATE_DECLARATION = {
         "重写 ``run()`` 只把「购买已提交、同行配额未核对到」转成 ``PurchaseReceiptUnclear`` "
         "对账现场，随后转调 ``super().run()`` —— 主循环与结论门槛仍在 ``ModeRunnerBase``。"
     ),
+    "daily_summon": "保留公共两帧门槛，已发起的召唤回执不明时停止输入并保留现场。",
     "pet_adoption": (
         "重写 ``run()`` 只把「购买已提交、同行配额未核对到」转成 ``PurchaseReceiptUnclear`` "
         "对账现场，随后转调 ``super().run()`` —— 主循环与结论门槛仍在 ``ModeRunnerBase``。"
@@ -2097,7 +2123,7 @@ def _assert_route_contract_declared() -> None:
 
 # PC_ONLY_ROUTES 表示模拟器侧缺少该路线资源，供编排和界面选择阶段使用。
 # 当前路线的开放与实际验收另以 catalog、STATUS 和 TODO 为准。
-PC_ONLY_ROUTES: frozenset[str] = frozenset()
+PC_ONLY_ROUTES: frozenset[str] = frozenset({"daily_summon"})
 
 # OFFLINE_ROUTES：暂时停用的路线。任务中心、命令行模式选项与现状页不再展示，也不进入打包模板自检；
 # 实现、回归与维护手册保留；正式退役则从路线注册及专属文件移除。

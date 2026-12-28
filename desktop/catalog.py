@@ -108,6 +108,7 @@ PC_READY_ROUTES: frozenset[str] = frozenset(
         "world_boss",
         "expedition",
         "repeat",
+        "daily_summon",
         "pet_adoption",
         "penguin_purchase",
         "craft_equipment",
@@ -429,6 +430,12 @@ ROUTES = (
         "achievement",
         # 成就路线具有大厅经快捷菜单进入成就页的导航计划。
         "自动领取各分类下已完成的成就奖励，并完成可进行的持续效果升级。",
+        group=GROUP_DAILY,
+    ),
+    RouteInfo(
+        "daily_summon",
+        "仅在圣约召唤中使用免费次数，支持免费单抽和活动11次（十连后单抽）。\n"
+        "· 仅支持 STOVE PC 简体中文，不使用书签或天空石",
         group=GROUP_DAILY,
     ),
     RouteInfo(

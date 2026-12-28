@@ -33,6 +33,7 @@ ACCEPTANCE = {
     "community": ("国服模拟器每日主流程实机通过一轮，含 4 笔兑换及回大厅", "[社区证据](maintenance/community_checkin.md#验收证据)；积分余额、版本与竖屏接力"),
     "moonlight_theater": ("历史摘要记有 PC 首幕实机记录", "多幕连续观览、免费及持有门票耗尽后的收尾"),
     "achievement": ("模拟器已验逐分类巡检，无奖励时回大厅", "有奖励时逐分类领取、效果升级弹窗和 PC 当前闭环"),
+    "daily_summon": ("STOVE PC 简中分步实测免费十连及尾单，余额未变", "整轮连续实机及单抽英雄页待验"),
     "pet_adoption": ("模拟器免费领养、商店用品不可购买及回大厅实机通过", "用品可购买时的确认、回执与安全退出"),
     "penguin_purchase": ("历史摘要记有模拟器连续购买记录", "红叶不足时的明确提示和停止；PC 接入待验"),
     "craft_equipment": ("历史摘要记有模拟器制作、出售和萃取记录", "资源不足、整理与回大厅衔接；最后一轮整理缺陷见 [#146](https://github.com/Kangkangnice/epic7-arky-assistant/issues/146)；PC 实机证据未完整"),

@@ -70,6 +70,7 @@
 | 圣域收菜 | [圣域收菜](maintenance/sanctuary.md) |
 | 社区签到（国服） | [社区签到](maintenance/community_checkin.md) |
 | 成就领取 | [成就领取](maintenance/achievement.md) |
+| 每日免费圣约召唤 | [每日免费圣约召唤](maintenance/daily_summon.md) |
 | 宠物领养 | [宠物领养](maintenance/pet_adoption.md) |
 | 企鹅购买 | [企鹅购买](maintenance/penguin_purchase.md) |
 | 装备制作 | [装备制作](maintenance/craft_equipment.md) |

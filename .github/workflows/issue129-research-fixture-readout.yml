@@ -1,0 +1,30 @@
+name: issue129-research-fixture-readout
+on:
+  push:
+    branches: ["research/129-fixture-readout"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Wait only for existing fixture research jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run watch 52237797108 --interval 15
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          run-id: 52237797108
+          github-token: ${{ github.token }}
+          pattern: issue129-fixture-reuse-*
+          path: fixture-artifacts
+      - name: Report ABBA times, inventory, per-process peak and byte-equality proof
+        if: always()
+        run: python research/issue129/fixture_readout.py

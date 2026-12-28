@@ -1913,8 +1913,8 @@ def test_countdown_interval_uses_current_probe_owner_before_route(monkeypatch, t
     assert "skipped" not in anonymous
     cached = main_module._inspect_countdown_with_interval(window_backend="emulator", stop_file=None)
     assert cached["account"] == ""
-    assert "本次跳过" in cached["skipped"]
-    assert calls == ["side_story", "side_story"]
+    assert "skipped" not in cached
+    assert calls == ["side_story", "side_story", "side_story"]
     assert countdown.load_countdown("账号甲") == before
 
     # 另一个进程只凭存档即可按账号命中普通及到期读数。

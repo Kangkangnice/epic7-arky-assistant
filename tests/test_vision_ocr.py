@@ -183,7 +183,7 @@ def test_default_account_crop_matches_the_archived_pixels_and_keeps_two_line_req
 
     root = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "epic7_navigation"
     screen = read_rgb_fixture(root / "lobby_battle_event_badge_pc_live_20261203.png", crop_to_reference=False)
-    expected = cv2.resize(screen[85:155, 150:620], None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+    expected = cv2.resize(screen[62:155, 150:620], None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
     monkeypatch.setattr(account_profile, "_engine", lambda: object())
     content = []
     results = iter((
@@ -205,7 +205,7 @@ def test_default_account_crop_matches_the_archived_pixels_and_keeps_two_line_req
     }
     with pytest.raises(ValueError, match="raw game RGB"):
         account_profile.read_account_content(screen)
-    assert content == [(210, 1410, 3)] * 3
+    assert content == [(279, 1410, 3)] * 3
 
 
 def test_real_literal_sessions_are_single_threaded(monkeypatch):
@@ -253,3 +253,78 @@ def test_shop_fast_literal_profile_does_not_replace_public_engine(monkeypatch):
     assert vision_ocr.get_ocr_engine(single_threaded=True) is original
     assert vision_ocr.get_ocr_engine(single_threaded=True, shop_fast_literal=True) is fast
     assert len(created) == 2
+
+
+def _mock_account_ocr(monkeypatch, lines):
+    """lines: [(text, (left, top, right, bottom))] in ROI-relative content pixels."""
+    import numpy as np
+
+    monkeypatch.setattr(account_profile, "_engine", lambda: object())
+
+    def infer(_engine, crop):
+        result = [
+            ([[left * account_profile._ZOOM, top * account_profile._ZOOM],
+              [right * account_profile._ZOOM, bottom * account_profile._ZOOM]], text, 0.95)
+            for text, (left, top, right, bottom) in lines
+        ]
+        return result, 0
+
+    monkeypatch.setattr(account_profile, "run_ocr", infer)
+    return np.zeros((1080, 1920, 3), dtype=np.uint8)
+
+
+def test_account_reads_unprefixed_rank_and_ignores_right_button_alias(monkeypatch):
+    render = _mock_account_ocr(monkeypatch, [
+        ("测试账号", (6, 18, 192, 67)),
+        ("数据", (270, 55, 366, 85)),
+        ("Rank.70", (11, 63, 121, 89)),
+    ])
+    assert account_profile.read_account_content(render) == {"name": "测试账号", "rank": "Rank.70"}
+
+
+def test_account_reads_prefixed_rank(monkeypatch):
+    render = _mock_account_ocr(monkeypatch, [
+        ("测试账号", (7, 21, 150, 60)),
+        ("S.Rank.20", (10, 60, 147, 92)),
+    ])
+    assert account_profile.read_account_content(render) == {"name": "测试账号", "rank": "S.Rank.20"}
+
+
+def test_account_rejects_missing_nickname_or_rank(monkeypatch):
+    only_rank = _mock_account_ocr(monkeypatch, [("Rank.70", (11, 63, 121, 89))])
+    assert account_profile.read_account_content(only_rank) is None
+
+    only_name = _mock_account_ocr(monkeypatch, [("测试账号", (6, 18, 192, 67))])
+    assert account_profile.read_account_content(only_name) is None
+
+
+def test_real_lobby_frames_read_both_rank_formats():
+    from pathlib import Path
+    from auto_game_unified.core import frame_geometry
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    root = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
+    cases = [
+        ("epic7_achievement_pc/lobby_pc_live_20261108.png", "Rank.66"),
+        ("epic7_navigation/lobby_bright_illustration_live_20261215.png", "S.Rank.20"),
+        ("epic7_navigation/lobby.png", "Rank.64"),
+    ]
+    for name, expected_rank in cases:
+        screen = read_rgb_fixture(root / name, crop_to_reference=False)
+        render = (
+            frame_geometry.render_view(screen)
+            if screen.shape == (*frame_geometry.REFERENCE_SIZE[::-1], 3)
+            else screen
+        )
+        result = account_profile.read_account_content(render)
+        assert result is not None, name
+        assert result["rank"] == expected_rank
+        assert result["name"]
+
+    masked = read_rgb_fixture(
+        root / "epic7_navigation/lobby_side_story_current_pc_live_20261203.png",
+        crop_to_reference=False,
+    )
+    if masked.shape == (*frame_geometry.REFERENCE_SIZE[::-1], 3):
+        masked = frame_geometry.render_view(masked)
+    assert account_profile.read_account_content(masked) is None

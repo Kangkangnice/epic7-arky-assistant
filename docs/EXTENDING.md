@@ -189,7 +189,7 @@ tests/test_hunt_runner.py
 ### 2.2 要记「这个号做过什么」时怎么落盘（2026-11-23）
 
 账号 = 玩家在大厅左上角的昵称，由 `games/epic7/account_profile.py` 自动读出
-（昵称行 + 账号等级行**两行都在**才采信，等级格式固定为 `X.Rank.NN`）。
+（昵称行 + 账号等级行**两行都在**才采信，等级格式为 `Rank.NN` 或带服务器前缀的 `X.Rank.NN`）。
 
 程序在两个时刻读它，都写进进程环境（`core/account.py` 的 `ACCOUNT_ENV`）：
 

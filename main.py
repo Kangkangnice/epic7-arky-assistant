@@ -1210,7 +1210,8 @@ def inspect_side_story_countdown(
         owner = read_account(entry_frame) or {}
     owner_name = str(owner.get("name", "") or "")
     owner_rank = str(owner.get("rank", "") or "")
-    if respect_interval:
+    # 认不出账号时不复用默认共享缓存的 24 小时跳过，防止换号后沿用别的账号读数。
+    if respect_interval and owner_name:
         recent = recent_reading_note(owner_name)
         if recent is not None:
             return {"account": owner_name, "rank": owner_rank, "skipped": recent}

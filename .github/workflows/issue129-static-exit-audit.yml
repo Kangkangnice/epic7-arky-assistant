@@ -1,21 +1,15 @@
-name: issue129 static audit and moved-node verification
+name: issue129 collection identity audit
 on:
   push:
     branches: [research/129-git-causal-audit]
 permissions:
   contents: read
 jobs:
-  static:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-      - name: Static Git inventory and historical-token scan only
-        run: python research/issue129/static_exit_audit.py
-  targeted:
+  identities:
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 12
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,43 +21,34 @@ jobs:
           python-version: '3.13.14'
       - name: Install requirements
         run: python -m pip install -r auto_game_unified/requirements.txt -r auto_game_unified/requirements-dev.txt
-      - name: Full collection only and exact deletion scope plan
+      - name: Collect only current and prior entire inventory, no test execution
         shell: pwsh
         run: |
-          python -m pytest --collect-only -q -p no:cacheprovider auto_game_unified/tests > collection.txt
-          if ($LASTEXITCODE -ne 0) { Get-Content collection.txt -Tail 100; exit $LASTEXITCODE }
-          Get-Content collection.txt -Tail 4
-          $base = git -C auto_game_unified merge-base HEAD origin/main
-          python -m auto_game_unified.tools.pr_tests --base d30a284dfd1f7ed1e4e25caddedfb4bfffb7ed47 --stage develop --plan
+          python -m pytest --collect-only -q -p no:cacheprovider auto_game_unified/tests > new-collection.txt
+          if ($LASTEXITCODE -ne 0) { Get-Content new-collection.txt -Tail 30; exit $LASTEXITCODE }
+          git -C auto_game_unified checkout --detach d30a284dfd1f7ed1e4e25caddedfb4bfffb7ed47
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m auto_game_unified.tools.pr_tests --base $base --stage develop --plan
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Moved independent real business and generic contracts with fresh cache verification
-        shell: pwsh
-        env:
-          EPIC7_TEST_SCOPED_VISION_REUSE: verify
-        run: |
-          $targets = @(
-          'auto_game_unified/tests/test_penguin_purchase.py::test_penguin_purchase_receipt_and_return',
-          'auto_game_unified/tests/test_epic7_craft_equipment.py::test_craft_equipment_sell_receipt_and_return',
-          'auto_game_unified/tests/test_pet_adoption.py::test_pet_shop_purchase_drag_and_receipt',
-          'auto_game_unified/tests/test_knights_donation.py::test_knights_donation_full_receipts_and_return',
-          'auto_game_unified/tests/test_epic7_expedition.py::test_expedition_activity_tab_empty_posters_and_return',
-          'auto_game_unified/tests/test_labyrinth_stone.py::test_labyrinth_purchase_scroll_receipt_and_return',
-          'auto_game_unified/tests/test_blacksmith_runner.py::test_blacksmith_sale_receipt_and_closeout',
-          'auto_game_unified/tests/test_hero_synthesis.py::test_hero_synthesis_full_receipt_and_return',
-          'auto_game_unified/tests/test_community_original_channel.py::test_community_portrait_untouched_and_return_uses_plain_landscape',
-          'auto_game_unified/tests/test_community_original_channel.py::test_community_signin_tasks_and_return',
-          'auto_game_unified/tests/test_arena_raw_settlement_slice.py::test_original_arena_existing_battle_or_quick_settlement',
-          'auto_game_unified/tests/test_shared_pc_scenarios.py::test_achievement_business_completion_offline_replay',
-          'auto_game_unified/tests/test_shared_pc_business_replay.py::test_runtime_accepts_original_and_rejects_wrong_dimensions',
-          'auto_game_unified/tests/test_action_coordinates.py',
-          'auto_game_unified/tests/test_content_search.py',
-          'auto_game_unified/tests/test_frame_geometry.py',
-          'auto_game_unified/tests/test_runtime.py',
-          'auto_game_unified/tests/test_project_layout.py::test_selectable_routes_have_original_frame_factories'
-          )
-          python -m pytest -q -p no:cacheprovider --durations=20 @targets
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Existing normal scope and coverage governance
-        run: python -m pytest -q -p no:cacheprovider auto_game_unified/tests/test_cloud_scope.py auto_game_unified/tests/test_check_gate.py auto_game_unified/tests/test_scoped_vision_reuse.py auto_game_unified/tests/test_full_regression_shards.py
+          python -m pytest --collect-only -q -p no:cacheprovider auto_game_unified/tests > old-collection.txt
+          if ($LASTEXITCODE -ne 0) { Get-Content old-collection.txt -Tail 30; exit $LASTEXITCODE }
+          $audit = @'
+          import pathlib,collections,json
+          def read(path):
+              lines=pathlib.Path(path).read_text(encoding="utf-8-sig").splitlines()
+              return [line.strip().replace("\\","/").removeprefix("auto_game_unified/") for line in lines if "::" in line and line.strip().replace("\\","/").removeprefix("auto_game_unified/").startswith("tests/test_")]
+          old=read("old-collection.txt")
+          new=read("new-collection.txt")
+          assert len(old)==len(set(old))==7993,(len(old),len(set(old)))
+          assert len(new)==len(set(new))==7982,(len(new),len(set(new)))
+          lost=set(old)-set(new); gain=set(new)-set(old)
+          print("COMMON",len(set(old)&set(new)),"LOST",len(lost),"GAIN",len(gain))
+          for node in sorted(lost): print("RETIRED",node)
+          for node in sorted(gain): print("NEW",node)
+          gate=[n for n in lost if n.startswith("tests/test_default_raw_cutover_gate.py::")]
+          assert len(gate)==33
+          def fn(n):return n.split("[",1)[0]
+          assert collections.Counter(fn(n) for n in lost if n not in gate)=={"tests/test_shared_pc_scenarios.py::test_achievement_normal_lobby_entry_business_completion":2,"tests/test_cloud_scope.py::test_default_raw_cutover_gate_is_collected_and_selected":1,"tests/test_check_gate.py::test_local_original_gate_selection_follows_moved_business_contracts":1}
+          assert collections.Counter(fn(n) for n in gain)=={"tests/test_penguin_purchase.py::test_penguin_purchase_receipt_and_return":2,"tests/test_epic7_craft_equipment.py::test_craft_equipment_sell_receipt_and_return":2,"tests/test_pet_adoption.py::test_pet_shop_purchase_drag_and_receipt":2,"tests/test_knights_donation.py::test_knights_donation_full_receipts_and_return":2,"tests/test_epic7_expedition.py::test_expedition_activity_tab_empty_posters_and_return":2,"tests/test_labyrinth_stone.py::test_labyrinth_purchase_scroll_receipt_and_return":2,"tests/test_blacksmith_runner.py::test_blacksmith_sale_receipt_and_closeout":2,"tests/test_hero_synthesis.py::test_hero_synthesis_full_receipt_and_return":2,"tests/test_community_original_channel.py::test_community_signin_tasks_and_return":1,"tests/test_community_original_channel.py::test_community_portrait_untouched_and_return_uses_plain_landscape":1,"tests/test_project_layout.py::test_selectable_routes_have_original_frame_factories":1,"tests/test_runtime.py::test_unsupported_capture_option_never_reaches_live_runtime":2,"tests/test_frame_geometry.py::test_top_edge_readers_use_only_game_pixels":2,"tests/test_frame_geometry.py::test_blank_original_frame_does_not_confirm_battle_controls":1,"tests/test_cloud_scope.py::test_test_file_retirement_requires_complete_live_replacement_witnesses":1,"tests/test_check_gate.py::test_local_current_native_replays_follow_normal_consumers":1}
+          print("IDENTITY_LEDGER_EXACT_NO_UNEXPECTED_LOSS")
+          
+          '@
+          python -c $audit

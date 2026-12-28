@@ -653,29 +653,15 @@ def _world_boss_battle() -> tuple[Stage, ...]:
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_world_boss_default_two_battle_receipts(monkeypatch, tmp_path, backend):
+def test_world_boss_resume_last_attempt_exhaustion_receipt(monkeypatch, tmp_path, backend):
+    """Real HOME resume, one committed fight, then independently recognize 0/2.
+
+    The other full shared PC/emulator replay still proves two consecutive
+    battles from the lobby and the management-support-team terminal. Here the
+    distinct natural-exhaustion screen and back closeout remain real.
+    """
+    require_original_frame(monkeypatch)
     stages = (
-        Stage(
-            "lobby",
-            _frame("epic7_navigation", "lobby_activity_updated_live_20261105_1909"),
-            (_click("打开快捷菜单", LOBBY_MENU),),
-        ),
-        Stage(
-            "quick_menu",
-            _frame("epic7_navigation", "quick_menu_over_lobby"),
-            (_click("进入骑士团", (1540, 488, 1690, 638)),),
-        ),
-        Stage(
-            "knights_home",
-            _frame("epic7_world_boss", "knights_home"),
-            (_click("进入世界首领战", (370, 568, 530, 718)),),
-        ),
-        Stage(
-            "world_boss_home_two_attempts",
-            _frame("epic7_world_boss", "worldboss_home_2of2_live_20261127"),
-            (_click("open-team-select", (1710, 938, 1840, 1058)),),
-        ),
-    ) + _world_boss_battle() + (
         Stage(
             "world_boss_home_one_attempt",
             _frame("epic7_world_boss", "worldboss_home"),
@@ -690,19 +676,21 @@ def test_world_boss_default_two_battle_receipts(monkeypatch, tmp_path, backend):
         Stage("knights_home", _frame("epic7_world_boss", "knights_home"), (_back(),)),
         Stage("closeout_lobby", _frame("epic7_navigation", "lobby_activity_updated_live_20261105_1909")),
     )
-
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "world_boss", stages, backend=backend
     )
-    assert result.completed_cycles == 2
+    assert result.completed_cycles == 1
     assert result.resource_exhausted is True
     assert result.natural_end is True
-    assert result.note == "完成首领战 2 场"
-    assert [action for _, action in observed].count("confirm-result") == 2
-    assert [action for _, action in observed].count("open-all-chests") == 2
-    assert [action for _, action in observed].count("confirm-level-reward") == 2
+    assert result.note == "完成首领战 1 场"
+    assert result.resource_reason and "0/2" in result.resource_reason
+    assert [action for _, action in observed] == [
+        "open-team-select", "build-team", "auto-configure", "battle-start",
+        "skip-battle", "open-level-reward", "open-all-chests",
+        "confirm-level-reward", "confirm-result",
+        "受控返回大厅", "受控返回大厅",
+    ]
     assert any("停止=今日次数已用完" in line for line in logs)
-
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_tower_default_conquered_terminal(monkeypatch, tmp_path, backend):

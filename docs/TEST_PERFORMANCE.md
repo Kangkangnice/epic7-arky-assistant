@@ -30,6 +30,8 @@
 
 装备制作不整理的显式参数契约与默认真实流程经[双端严格对照](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/52246248064)确认：原 `test_craft_original_runs_from_lobby_through_receipt_and_returns[none-emulator/none-pc]` 两节点分别映射至保留的 `test_craft_equipment_default_ten_item_receipt_and_closeout[emulator/pc]` 完整真实回放，并统一保留独立 `test_craft_explicit_default_options_match_assembly`，核对完整clean选项、实际构造计划与两种公共弹窗偏好。出售、其他配置、异常及真实动作回执保持独立。该映射仅减少重复的全流程执行，不代表新增销售场景或削弱业务覆盖。
 
+世界首领另一种终态（真实 0/2 与原 Back 回厅）通过[双端末战审计](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/52266909050)从完整两战重复前段收敛为生产支持的真实 HOME 剩余一次接力、实际一战及相同资源结束。原 `test_world_boss_default_two_battle_receipts[emulator/pc]` 对应 `test_world_boss_resume_last_attempt_exhaustion_receipt[emulator/pc]`，末战动作、原图、真实0/2及宝箱判据、Back收尾保持；`test_world_boss_default_two_battles_receipt_and_closeout[emulator/pc]` 仍完整覆盖大厅进入、两战连续记账及不同的管理辅助队伍终态。四个独立节点数量不变。
+
 ## 正式四分片的耗时权重
 
 分片清单附带每个测试文件的 setup/call/teardown 实测秒数（不重复计入嵌套子测试）、未采集耗时数和权重覆盖统计；这些诊断字段不参与四组通过清单、候选身份和环境指纹的验收。每次运行显示缺权重的文件及节点数量，缺项仍按既有规则估计，不遗漏测试。更新仓库权重种子时，仅采用同一提交、相同 Windows/Python/依赖环境、四组完整且无重复的实际耗时记录；未采集耗时或混合候选不得作为刷新依据。文件重构或库存显著变化时重新测量，日常不因个别测试波动自动覆盖种子。测量记录、权重更新与新分组全量验收应独立审阅；预计均衡不等于实测收益。

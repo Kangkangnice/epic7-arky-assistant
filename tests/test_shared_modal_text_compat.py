@@ -136,3 +136,78 @@ def test_diagnostics_report_the_same_native_position_as_the_runtime():
             details = result.candidate_details[name]
             assert details[0]["match"]["score"] < atom.threshold
             assert details[1]["mode"] == "smooth+exact_text"
+
+
+@pytest.mark.parametrize("backend,foreign", [("pc", False), ("emulator", True)])
+def test_floor_text_recovery_requires_the_independent_tower_title(monkeypatch, backend, foreign):
+    # Only the fallback result is injected: OCR inspects the original public
+    # full frames, including a real matching control on a different route.
+    from auto_game_unified.core.matcher import Match
+    from auto_game_unified.games.epic7 import tower as tower_module
+
+    with matching_backend(backend), overseas_text_scope():
+        configure_overseas_text(foreign)
+        tower = TowerStateMachine(TEMPLATES / "tower", initial_state=TowerState.FLOOR_LIST)
+        real_locate = tower_module.locate_with_fallback
+
+        def injected(name, *args, **kwargs):
+            if name == "floor_select_team":
+                return Match((1761, 998), .953, 1.01)
+            return real_locate(name, *args, **kwargs)
+
+        monkeypatch.setattr(tower_module, "locate_with_fallback", injected)
+        for relative in ("epic7_tower/floor_list.png", "epic7_tower/floor_list_2.png",
+                         "epic7_tower/floor_list_alt.png"):
+            frame = screen(relative)
+            assert tower.is_in_state(frame, TowerState.FLOOR_LIST)
+            assert tower.next_action(frame).name == "select-team"
+        for relative in ("epic7_labyrinth_stone/labyrinth_list.png",
+                         "epic7_labyrinth_stone/labyrinth_detail.png",
+                         "epic7_tower/home.png",
+                         "epic7_arena/npc_ranked_list_pc_live_20261203.png"):
+            frame = screen(relative)
+            assert tower._locate(frame, "floor_select_team") is None
+
+
+def test_raw_floor_positive_never_requires_ocr(monkeypatch):
+    from auto_game_unified.games.epic7 import tower as tower_module
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("raw floor match must not need OCR")
+
+    with matching_backend("emulator"), overseas_text_scope():
+        configure_overseas_text(False)
+        tower = TowerStateMachine(TEMPLATES / "tower", initial_state=TowerState.FLOOR_LIST)
+        # Before and after, the national-client raw path matches the same point.
+        frame = screen("epic7_tower/floor_list.png")
+        hit = find_best_template(frame, tower.templates.floor_select_team,
+                                 tower._REGIONS["floor_select_team"], (1920, 1080))
+        assert hit.score >= .88
+        monkeypatch.setattr(tower_module, "floor_list_title_visible", unexpected)
+        assert tower._locate(frame, "floor_select_team") == hit
+
+
+def test_floor_diagnostic_records_title_rejection_without_changing_raw_score(monkeypatch):
+    from auto_game_unified.core.matcher import Match
+    from auto_game_unified.games.epic7.evidence import diagnostics
+
+    tower = TowerStateMachine(TEMPLATES / "tower")
+    original = diagnostics.locate_with_fallback
+
+    def injected(name, *args, **kwargs):
+        if name == "floor_select_team":
+            return Match((1761, 998), .953, 1.01)
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(diagnostics, "locate_with_fallback", injected)
+    frame = screen("epic7_labyrinth_stone/labyrinth_list.png")
+    with matching_backend("pc"):
+        report = inspect_profile(frame, tower.templates.evidence, TEMPLATES / "tower")
+    atom = report.atoms["floor_select_team"]
+    raw = find_best_template(frame, tower.templates.floor_select_team,
+                             tower._REGIONS["floor_select_team"], (1920, 1080))
+    assert raw.score < .88 and not atom.observed
+    assert atom.score == raw.score
+    candidate = report.candidate_details["floor_select_team"][-1]
+    assert candidate["status"] == "rejected"
+    assert candidate["reason"] == "tower_floor_title_absent"

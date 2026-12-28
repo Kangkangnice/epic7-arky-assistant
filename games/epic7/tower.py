@@ -60,6 +60,7 @@ from auto_game_unified.games.epic7.evidence.tower import (
     REGIONS as TOWER_REGIONS,
     THRESHOLDS as TOWER_THRESHOLDS,
     build_tower_evidence,
+    floor_list_title_visible,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.route_action import RouteAction
@@ -467,6 +468,10 @@ class TowerStateMachine:
         )
         # 双端共享标题平滑复核及文字确认；上方白描边约束仅用于 PC 渲染。
         if match is not None:
+            # This shared button wording also occurs on the labyrinth detail
+            # page. A non-native-scale match must confirm the tower's own title.
+            if name == "floor_select_team" and match.scale != 1.0 and not floor_list_title_visible(screen):
+                return None
             return match
         if name == "prepare_title":
             # This text is misread by OCR on one PC capture. The bright title

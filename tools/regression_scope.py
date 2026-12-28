@@ -117,6 +117,7 @@ FILES = {
     "tools/test_timing/per_file_seconds.json": "check_gate full_regression_shards",
     "tools/content_click_replay.py": "content_click_replay frame_geometry_check",
     "tools/vision_policy_replay.py": "vision_policy vision_class_transfer",
+    "tools/vision_policy_diagnostic.py": "vision_policy",
     # This deleted test helper remains in the main-to-candidate diff.
     "tests/legacy_frame_archive.py": "default_raw_cutover_gate frame_geometry frame_geometry_check",
     "tests/fixtures/epic7_arena_local/README.md": "arena_local_result_and_vs",

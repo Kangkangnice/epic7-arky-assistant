@@ -197,6 +197,11 @@ class TrialPlugin:
         self.bounded = bounded
         self.reports = {}
         self.outcomes = {}
+        self.collected = []
+        self.failures = {}
+
+    def pytest_collection_finish(self, session):
+        self.collected = [item.nodeid for item in session.items]
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_call(self, item):
@@ -230,6 +235,11 @@ class TrialPlugin:
         self.reports[item.nodeid] = trial.report()
 
     def pytest_runtest_logreport(self, report):
+        if report.failed:
+            crash = getattr(report.longrepr, "reprcrash", None)
+            self.failures.setdefault(report.nodeid, []).append({
+                "phase": report.when, "message": getattr(crash, "message", report.longreprtext),
+            })
         if report.when == "call":
             self.outcomes[report.nodeid] = report.outcome
         elif report.skipped or report.failed:
@@ -280,9 +290,10 @@ def main(argv=None):
         ],
     }
     args.report.write_text(json.dumps({
-        "schema": 2, "scope": "offline experimental action replay, not production approval",
+        "schema": 3, "scope": "offline experimental action replay, not production approval",
         "detail_note": "Distinct computations only, not all calls. Origins require decoded image identity or a verified rectangular view; candidate differences are not ground truth.",
         "summary": aggregate, "outcomes": plugin.outcomes, "tests": plugin.reports,
+        "collected": plugin.collected, "failures": plugin.failures,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(aggregate, ensure_ascii=True))
     # Exercise measured-policy decisions, including deliberate vetoes. Search

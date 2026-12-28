@@ -220,3 +220,173 @@ def test_recorded_altar_overlay_does_not_gain_native_scale_fallback():
     assert broad.candidate is not None and broad.candidate.score >= anchor.threshold
     strict = geometry_candidate(frame, anchor, profile)
     assert strict.candidate is None and strict.reason == "native_scale_supported"
+
+
+def test_actual_pc_confirmation_uses_existing_low_pass_fallback():
+    from auto_game_unified.tools.vision_policy_diagnostic import FIXTURE, FRAME_SHA, TEMPLATE_SHA
+    from auto_game_unified.tools.vision_shadow_replay import _fingerprint
+
+    root = Path(__file__).resolve().parents[1]
+    frame = matcher.load_template(str(root / "tests" / "fixtures" / FIXTURE))
+    template = matcher.load_template(str(root / "games" / "epic7" / "templates" / "confirm.png"))
+    crop = frame[878:1080, 1500:1920]
+    assert _fingerprint(crop) == FRAME_SHA
+    assert _fingerprint(template) == TEMPLATE_SHA
+    with matcher.matching_backend("pc"):
+        raw = matcher.find_best_template(crop, template)
+        smooth = matcher.find_best_template(crop, template, mode=matcher.MATCH_MODE_SMOOTH)
+        actual = matcher.best_match_with_fallback("confirm", crop, template, 0.9)
+    assert raw is not None and raw.score < 0.9
+    assert smooth is not None and smooth.score >= 0.9 and smooth.center == (249, 118)
+    assert actual == smooth
+
+
+def _diagnostic_report(policy, *, rejected=True):
+    from auto_game_unified.tools.vision_policy_diagnostic import (
+        CONFIRM_REJECTIONS, FIXTURE, FRAME_SHA, POLICIES, TEMPLATE_SHA,
+    )
+
+    native = {"score": 0.8711, "center": [248, 118], "scale": 1.0}
+    legacy = {"score": 0.9759, "center": [249, 118], "scale": 1.0}
+    reason = POLICIES[policy]
+    detail = {
+        "anchor": "confirm", "status": "legacy_only", "reason": reason,
+        "backend": "pc", "mode": "raw", "threshold": 0.9, "roi": [0, 0, 420, 202],
+        "reference_size": [420, 202], "frame_shape": [202, 420, 3],
+        "frame_sha256": FRAME_SHA, "patch_sha256": FRAME_SHA, "template_sha256": TEMPLATE_SHA,
+        "fixture_origins": [FIXTURE], "fixture_regions": [
+            {"origin": FIXTURE, "region": [1500, 878, 420, 202], "source_size": [1920, 1080]},
+        ],
+        "profile": None, "candidate": None, "native": native, "legacy": legacy,
+        "attempts": [{"scale": 1.0, "match": native}],
+    }
+    if policy == "bounded_geometry":
+        detail["attempts"] += [
+            {"scale": scale, "match": {"score": 0.88, "center": [249, 118], "scale": scale}}
+            for scale in (0.97, 0.98, 0.99, 1.01, 1.02, 1.03)
+        ]
+    group = {"anchor": "confirm", "status": "legacy_only", "reason": reason, "count": 1}
+    nodes = list(CONFIRM_REJECTIONS)
+    return {
+        "schema": 3, "scope": "offline experimental action replay, not production approval",
+        "collected": nodes, "outcomes": {n: "failed" if rejected else "passed" for n in nodes},
+        "failures": {
+            n: [{"phase": "call", "message": CONFIRM_REJECTIONS[n] + " recorded cause"}]
+            for n in nodes
+        } if rejected else {},
+        "tests": {
+            n: {"counts": {"calls": 1}, "profile_counts": {"measured_native_misses": 1},
+                "difference_details": [detail.copy()] if rejected else [],
+                "differences": [group.copy()] if rejected else [], "detail_budget_skipped": 0}
+            for n in nodes
+        },
+        "summary": {
+            "policy": policy, "pytest_exit_code": int(rejected),
+            "test_outcomes": {"failed" if rejected else "passed": 2},
+            "unattributed_differences": 0, "detail_budget_skipped": 0,
+            "counts": {"calls": 2}, "profile_counts": {"measured_native_misses": 2},
+            "differences": [{**group, "count": 2}] if rejected else [],
+        },
+    }
+
+
+@pytest.mark.parametrize("policy", ["bounded_geometry", "calibrated_geometry"])
+@pytest.mark.parametrize("rejected", [True, False])
+def test_geometry_diagnostic_reports_candidate_result_without_approval(policy, rejected):
+    from auto_game_unified.tools.vision_policy_diagnostic import verify_report
+
+    result = verify_report(_diagnostic_report(policy, rejected=rejected), policy, int(rejected))
+    assert result["experiment_exit_code"] == int(rejected)
+    assert result["experiment_result"] == ("candidate_rejected" if rejected else "candidate_replay_passed")
+    assert result["production_approved"] is False
+    assert result["diagnostic_evidence_valid"] is True
+
+
+@pytest.mark.parametrize("damage", [
+    "execution_error", "missing_collection", "missing_replay", "new_failure", "skip",
+    "unexpected_exception", "teardown_failure", "missing_difference", "wrong_fixture",
+    "wrong_template", "changed_threshold", "production_miss", "geometry_hit",
+    "unattributed", "truncated", "incomplete_attempts", "missing_calibration", "wrong_policy",
+    "summary_mismatch",
+])
+def test_geometry_diagnostic_rejects_unverified_or_new_failure(damage):
+    from auto_game_unified.tools.vision_policy_diagnostic import verify_report
+
+    policy = "calibrated_geometry"
+    report = _diagnostic_report(policy)
+    node = report["collected"][0]
+    detail = report["tests"][node]["difference_details"][0]
+    exit_code = 1
+    if damage == "execution_error":
+        exit_code = 2
+    elif damage == "missing_collection":
+        report["collected"].append(node)
+    elif damage == "missing_replay":
+        del report["tests"][node]
+    elif damage == "new_failure":
+        new_node = "tests/test_other.py::test_other"
+        report["collected"].append(new_node)
+        report["tests"][new_node] = report["tests"][node]
+        report["failures"][new_node] = report["failures"][node]
+        report["outcomes"][new_node] = "failed"
+        report["summary"]["test_outcomes"]["failed"] += 1
+    elif damage == "skip":
+        report["outcomes"][node] = "skipped"
+        report["summary"]["test_outcomes"] = {"failed": 1, "skipped": 1}
+        del report["failures"][node]
+    elif damage == "unexpected_exception":
+        report["failures"][node][0]["message"] = "TypeError: unrelated regression"
+    elif damage == "teardown_failure":
+        report["failures"][node].append({"phase": "teardown", "message": "RuntimeError: cleanup"})
+    elif damage == "missing_difference":
+        report["tests"][node]["difference_details"] = []
+    elif damage == "wrong_fixture":
+        detail["frame_sha256"] = "different"
+    elif damage == "wrong_template":
+        detail["template_sha256"] = "different"
+    elif damage == "changed_threshold":
+        detail["threshold"] = 0.8
+    elif damage == "production_miss":
+        detail["legacy"] = {**detail["legacy"], "score": 0.85}
+    elif damage == "geometry_hit":
+        detail["native"] = {**detail["native"], "score": 0.91}
+    elif damage == "unattributed":
+        detail["fixture_origins"] = []
+    elif damage == "truncated":
+        report["summary"]["detail_budget_skipped"] = 1
+    elif damage == "incomplete_attempts":
+        detail["attempts"] = []
+    elif damage == "missing_calibration":
+        for row in report["tests"].values():
+            row["profile_counts"] = {}
+        report["summary"]["profile_counts"] = {}
+    elif damage == "wrong_policy":
+        report["summary"]["policy"] = "bounded_geometry"
+    elif damage == "summary_mismatch":
+        report["summary"]["counts"]["calls"] = 3
+    with pytest.raises(ValueError):
+        verify_report(report, policy, exit_code)
+
+
+def test_geometry_diagnostic_entry_requires_fresh_actual_report(monkeypatch, tmp_path):
+    import json
+    from types import SimpleNamespace
+    from auto_game_unified.tools import vision_policy_diagnostic as diagnostic
+
+    path = tmp_path / "trial.json"
+    args = ["--policy", "bounded_geometry", "--report", str(path)]
+
+    def run(command, *, check):
+        assert command[1:3] == ["-m", "auto_game_unified.tools.vision_policy_replay"]
+        assert not check
+        path.write_text(json.dumps(_diagnostic_report("bounded_geometry")), encoding="utf-8")
+        return SimpleNamespace(returncode=1)
+
+    monkeypatch.setattr(diagnostic.subprocess, "run", run)
+    assert diagnostic.main(args) == 0
+    assert json.loads(path.read_text(encoding="utf-8"))["summary"]["pytest_exit_code"] == 1
+    with pytest.raises(SystemExit):
+        diagnostic.main(args)
+    path.unlink()
+    monkeypatch.setattr(diagnostic.subprocess, "run", lambda *_a, **_kw: SimpleNamespace(returncode=1))
+    assert diagnostic.main(args) == 1

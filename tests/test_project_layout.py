@@ -507,7 +507,7 @@ class ProjectLayoutTests(unittest.TestCase):
           + 1 张官方帖标题「官」字标（``feed_official_badge``，浏览帖子点标中心）；
           判据型模板**一律不许缺**（``build_page_templates`` 是 fail-closed 的）。
         - ``digits/`` 十张字模，缺一张都会让积分/限购读数安静地失效。
-        - ``strings/`` 是**备用路径**（整串模板，不在生产上）—— 修的时候别把它当判据。
+        - 任务进度、限购和积分均使用归一化数字字模，不保留重复的整串模板。
         """
         templates = ROOT / "games" / "epic7" / "templates" / "community"
         self.assertEqual(
@@ -539,6 +539,7 @@ class ProjectLayoutTests(unittest.TestCase):
             {f"{digit}.png" for digit in range(10)},
             {path.name for path in (templates / "digits").glob("*.png")},
         )
+        self.assertFalse((templates / "strings").exists())
         navigation = ROOT / "games" / "epic7" / "templates" / "navigation"
         for name in (
             "lobby_activity.png",

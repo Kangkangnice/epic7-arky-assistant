@@ -28,6 +28,8 @@
 - `EPIC7_TEST_SCOPED_VISION_REUSE=off` 可做同代码全关对照，`verify` 对每次命中独立重算并要求分数/位置或响应像素逐字节一致；默认 `reuse` 只作用于上述白名单。`EPIC7_MATCH_CACHE=0` 也会关闭。研究插件明确启用时不叠加此白名单方案，避免污染研究基线。
 - 四组同机ABBA与独立fresh依据：[源图扩围](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/52240604545)，[铁匠实际联合](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/52240758166)。各组独立收益不相加为全量节省。迷宫购买失败保留真实商店接力、购买/确认和不变货架安全回执，双端完整正例继续覆盖入场和收尾：[独立审计](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/52244743073)。
 
+装备制作不整理的显式参数契约与默认真实流程经[双端严格对照](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/52246248064)确认：原 `test_craft_original_runs_from_lobby_through_receipt_and_returns[none-emulator/none-pc]` 两节点分别映射至保留的 `test_craft_equipment_default_ten_item_receipt_and_closeout[emulator/pc]` 完整真实回放，并统一保留独立 `test_craft_explicit_default_options_match_assembly`，核对完整clean选项、实际构造计划与两种公共弹窗偏好。出售、其他配置、异常及真实动作回执保持独立。该映射仅减少重复的全流程执行，不代表新增销售场景或削弱业务覆盖。
+
 ## 正式四分片的耗时权重
 
 分片清单附带每个测试文件的 setup/call/teardown 实测秒数（不重复计入嵌套子测试）、未采集耗时数和权重覆盖统计；这些诊断字段不参与四组通过清单、候选身份和环境指纹的验收。每次运行显示缺权重的文件及节点数量，缺项仍按既有规则估计，不遗漏测试。更新仓库权重种子时，仅采用同一提交、相同 Windows/Python/依赖环境、四组完整且无重复的实际耗时记录；未采集耗时或混合候选不得作为刷新依据。文件重构或库存显著变化时重新测量，日常不因个别测试波动自动覆盖种子。测量记录、权重更新与新分组全量验收应独立审阅；预计均衡不等于实测收益。

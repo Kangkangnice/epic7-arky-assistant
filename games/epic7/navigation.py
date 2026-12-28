@@ -643,7 +643,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
             str(navigation / "battle_general_active.png")
         ),
         expedition_entry=load_template(str(navigation / "expedition_entry.png")),
-        expedition_home=load_template(str(navigation / "expedition_home.png")),
+        expedition_home=load_template(str(template_root / "expedition" / "home.png")),
         # 310×60 故事入口模板中心标定(1745,340)，偏移(45,-14)，目标(1790,326)。
         lobby_story_click_offset=(45, -14),
         lobby_side_story=load_template(str(navigation / "lobby_side_story.png")),

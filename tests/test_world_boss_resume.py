@@ -66,7 +66,6 @@ RESUMABLE_FIXTURES: dict[str, tuple[str, WorldBossState]] = {
     "team_select": ("选择辅助队伍", WorldBossState.TEAM_SELECT),
     "team_config": ("配置队伍", WorldBossState.TEAM_CONFIG),
     "team_config_configured": ("配置队伍", WorldBossState.TEAM_CONFIG),
-    "battle": ("战斗中", WorldBossState.BATTLE),
     "battle_live_skip": ("战斗中", WorldBossState.BATTLE),
     "battle_result": ("战斗结算", WorldBossState.RESULT),
     # 2026-12-10 实机 A+ 结算帧：半透明面板底色随战斗画面变，``result_title``
@@ -119,6 +118,7 @@ REFUSED_FIXTURES = (
 )
 
 ALL_FIXTURES = tuple(RESUMABLE_FIXTURES) + KNIGHTS_HOME_FIXTURES + REFUSED_FIXTURES
+SHARED_ARENA_BATTLE = ("epic7_arena", "battle_auto_dead_one_live_20260814")
 
 
 def _screen(group: str, name: str) -> np.ndarray:
@@ -170,15 +170,15 @@ def _runner(
 
 
 @pytest.mark.parametrize(
-    ("name", "expected_page", "expected_state"),
+    ("group", "name", "expected_page", "expected_state"),
     tuple(
-        (name, page, state) for name, (page, state) in RESUMABLE_FIXTURES.items()
-    ),
+        ("epic7_world_boss", name, page, state) for name, (page, state) in RESUMABLE_FIXTURES.items()
+    ) + ((*SHARED_ARENA_BATTLE, "战斗中", WorldBossState.BATTLE),),
 )
 def test_every_business_page_is_a_resume_point(
-    name: str, expected_page: str, expected_state: WorldBossState
+    group: str, name: str, expected_page: str, expected_state: WorldBossState
 ):
-    found = detect_resume_point(_machine_for(name), _wb(name))
+    found = detect_resume_point(_machine_for(name), _screen(group, name))
 
     assert found is not None, f"{name} 认不出是哪一页"
     assert found.page == expected_page
@@ -210,6 +210,9 @@ def test_only_the_navigation_and_home_pages_carry_an_entry():
         assert found is not None
         expected = WORLD_BOSS_ENTRY_PAGE if found.state is WorldBossState.HOME else None
         assert found.entry == expected, f"{name} 的导航落点不对"
+
+    shared_battle = detect_resume_point(_machine(), _screen(*SHARED_ARENA_BATTLE))
+    assert shared_battle is not None and shared_battle.entry is None
 
     for name in KNIGHTS_HOME_FIXTURES:
         found = detect_resume_point(_machine_for(name), _wb(name))
@@ -335,7 +338,7 @@ def test_the_probe_puts_the_point_state_into_the_machine():
 
     machine = _machine()
 
-    get_mode("world_boss").resume_probe(machine, _wb("battle"), None)
+    get_mode("world_boss").resume_probe(machine, _screen(*SHARED_ARENA_BATTLE), None)
 
     assert machine.state is WorldBossState.BATTLE
     assert machine.resumed_from is WorldBossState.BATTLE

@@ -59,10 +59,17 @@ FIXTURES = ROOT / "tests" / "fixtures" / "epic7_world_boss"
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "world_boss"
 
 
-def fixture(name: str) -> np.ndarray:
-    image = cv2.imread(str(FIXTURES / f"{name}.png"), cv2.IMREAD_COLOR)
-    assert image is not None, f"读不到夹具 {name}"
+ARENA_BATTLE = FIXTURES.parent / "epic7_arena" / "battle_auto_dead_one_live_20260814.png"
+
+
+def _read_fixture(path: Path) -> np.ndarray:
+    image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    assert image is not None, f"读不到夹具 {path}"
     return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+
+
+def fixture(name: str) -> np.ndarray:
+    return _read_fixture(FIXTURES / f"{name}.png")
 
 
 def blank() -> np.ndarray:
@@ -342,8 +349,8 @@ class WorldBossWeeklyChestTests(unittest.TestCase):
         machine = WorldBossStateMachine(TEMPLATES)
         hits = {
             path.name
-            for path in sorted(FIXTURES.glob("*.png"))
-            if find_weekly_chest(fixture(path.stem), machine.templates.weekly_chest)
+            for path in (*sorted(FIXTURES.glob("*.png")), ARENA_BATTLE)
+            if find_weekly_chest(_read_fixture(path), machine.templates.weekly_chest)
             is not None
         }
 
@@ -568,6 +575,10 @@ class WorldBossWeeklyChest2Tests(unittest.TestCase):
         }
 
         self.assertEqual({"worldboss_home_chest2_claimable.png"}, hits)
+        self.assertIsNone(find_weekly_chest(
+            _read_fixture(ARENA_BATTLE), WorldBossStateMachine(TEMPLATES).templates.weekly_chest2,
+            region=WEEKLY_CHEST2_REGION, box=WEEKLY_CHEST2_BOX,
+        ))
 
     def test_chest2_box_matches_the_template_size(self):
         """裁框与模板必须同尺寸 —— 模板换了框不跟着改，得分会莫名其妙变低。"""
@@ -1306,7 +1317,7 @@ class WorldBossTeamConfigTwoStageTests(unittest.TestCase):
         frames = [
             fixture("team_config"),  # ① 橙：还没配
             fixture("team_config_configured"),  # ② 蓝：配完了
-            fixture("battle"),  # ③ 战斗画面 = 出口标志
+            _read_fixture(ARENA_BATTLE),  # ③ 战斗画面 = 出口标志
         ]
         with TemporaryDirectory() as directory:
             runner, handoffs, _ = self._run_until_handoff(
@@ -1344,7 +1355,7 @@ class WorldBossTeamConfigTwoStageTests(unittest.TestCase):
         # 落点必须真认得出：拿战斗画面过一遍状态机，得判成 BATTLE。
         self.assertEqual(
             WorldBossState.BATTLE,
-            machine.observe_page(fixture("battle")),
+            machine.observe_page(_read_fixture(ARENA_BATTLE)),
             "战斗画面必须被识别成 BATTLE，否则 target_pages 是空头支票",
         )
 
@@ -1372,7 +1383,7 @@ class WorldBossTeamConfigTwoStageTests(unittest.TestCase):
         )
 
         # 游戏推进到战斗画面：这一帧必须把「战斗中」写成已确认页面。
-        machine.next_action(fixture("battle"))
+        machine.next_action(_read_fixture(ARENA_BATTLE))
         self.assertEqual(
             state_label(WorldBossState.BATTLE),
             machine._confirmed_page,
@@ -1390,7 +1401,7 @@ class WorldBossTeamConfigTwoStageTests(unittest.TestCase):
         clicks: list[tuple[int, int]] = []
         with TemporaryDirectory() as directory:
             runner, handoffs, _ = self._run_until_handoff(
-                [fixture("team_config_configured"), fixture("battle")],
+                [fixture("team_config_configured"), _read_fixture(ARENA_BATTLE)],
                 clicks,
                 diagnostics=directory,
                 hold={0: 4, 1: 2},
@@ -1411,7 +1422,7 @@ class WorldBossTeamConfigTwoStageTests(unittest.TestCase):
         frames = [
             fixture("team_config"),  # 持续为橙 —— 需要反复重试
             fixture("team_config_configured"),  # 终于转蓝
-            fixture("battle"),
+            _read_fixture(ARENA_BATTLE),
         ]
         with TemporaryDirectory() as directory:
             runner, handoffs, clock = self._run_until_handoff(

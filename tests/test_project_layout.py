@@ -246,10 +246,6 @@ class ProjectLayoutTests(unittest.TestCase):
             "knights_weekly_reward_popup.png",
             # 配置队伍完成态；与未配置态成对（蓝/橙按钮）。
             "team_config_configured.png",
-            # 2026-09-22 「战斗开始」的**出口标志**：战斗画面本身没有稳定标题可裁模板，
-            # 靠 battle_controls.battle_scene_visible（右上控制区 + 左侧行动顺序）
-            # 判。这张图是「战斗画面已出现」的正例，用来守住「看到战斗画面才移交监督」。
-            "battle.png",
             # 1920×1080 真实首领战原图。跳过控件正常帧与技能动画隐藏 UI 帧成对。
             "battle_live_skip.png",
             "battle_skill_anim.png",

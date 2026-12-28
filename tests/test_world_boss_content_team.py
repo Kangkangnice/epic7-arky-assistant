@@ -116,16 +116,18 @@ def test_raw_world_boss_archive_keeps_business_and_battle_decisions(backend, mon
 
     monkeypatch.setattr(w, "trace_content_search", verify_window)
     expected = json.loads((FIXTURES / "original_expectations.json").read_text(encoding="utf-8"))
-    files = sorted(FIXTURES.glob("*.png"))
+    files = [(p, p.name) for p in sorted(FIXTURES.glob("*.png"))]
+    arena_battle = FIXTURES.parent / "epic7_arena" / "battle_auto_dead_one_live_20260814.png"
+    files.append((arena_battle, arena_battle.relative_to(FIXTURES.parent).as_posix()))
     assert len(files) == 34
     with matching_backend(backend):
-        for fixture in files:
+        for fixture, key in files:
             bgr = imread(fixture)
             assert bgr is not None
             raw = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             frame_geometry.require_render_frame(raw)
             machine = WorldBossStateMachine(TEMPLATES)
-            case = expected[f"{backend}/{fixture.name}"]
+            case = expected[f"{backend}/{key}"]
             assert _jsonable(machine.observe_page(raw)) == case["page"], fixture.name
             assert machine.at_knights_home(raw) == case["knights"], fixture.name
             assert _jsonable(machine.observe_battle(raw, None)) == case["battle"], fixture.name

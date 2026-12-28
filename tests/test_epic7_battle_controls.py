@@ -64,7 +64,7 @@ class SharedBattleControlsTests(unittest.TestCase):
     def test_each_mode_stable_battle_has_shared_scene_evidence(self):
         for group, name in (
             ("epic7_story", "battle_auto_on_live_20260809"),
-            ("epic7_arena", "battle"),
+            ("epic7_arena", "battle_manual_stuck_live_20260814"),
             ("epic7_expedition", "battle"),
             ("epic7_repeat", "battle"),
         ):
@@ -407,7 +407,7 @@ class RawBattleControlsTests(unittest.TestCase):
             ("epic7_expedition", "battle_auto_already_on_live", BattleControls.AUTO_CONTROLS),
             ("epic7_expedition", "battle_manual_waiting_live", BattleControls.MANUAL_CONTROLS),
             ("epic7_repeat", "battle", BattleControls.AUTO_CONTROLS),
-            ("epic7_arena", "battle", BattleControls.MANUAL_CONTROLS),
+            ("epic7_arena", "battle_manual_stuck_live_20260814", BattleControls.MANUAL_CONTROLS),
             ("epic7_tower", "battle_manual_auto_icon_dead_zone", BattleControls.TRANSITION),
         )
         for group, name, expected in cases:

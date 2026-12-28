@@ -124,18 +124,10 @@ def test_arena_resume_navigation_entry_and_selected_contract(backend):
                 assert detect_resume_point(machine, frame) is None
 
 
-@pytest.mark.parametrize("name", [
-    "list", "selected", "synthetic_invalid_transport", "battle", "arena_vs_confirm_pc_live_20261102",
-    "rank_confirm", "team", "arena_purchase_popup_team_pc_live_20261102", "result",
-])
-def test_non_original_historical_capture_is_rejected(name):
-    """Deliberately feed invalid geometry; these files are never native positive fixtures."""
-    # The explicit synthetic case represents an invalid transport size, not
-    # a game screenshot. Historical scene files remain independently tested.
-    frame = (np.full((1132, 1982, 3), 127, dtype=np.uint8)
-             if name == "synthetic_invalid_transport"
-             else cv2.cvtColor(imread(ARENA / f"{name}.png"), cv2.COLOR_BGR2RGB))
-    assert frame.shape != (1080, 1920, 3)
+@pytest.mark.parametrize("height,width", [(1132, 1982), (1080, 1919), (1080, 1921)])
+def test_non_original_capture_geometry_is_rejected(height, width):
+    """Invalid transport geometry is rejected independently of screenshot contents."""
+    frame = np.full((height, width, 3), 127, dtype=np.uint8)
     machine = ArenaStateMachine(_templates("emulator"))
     with pytest.raises(ValueError):
         machine.next_action(frame)

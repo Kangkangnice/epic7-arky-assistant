@@ -84,7 +84,7 @@ def replay_original_arena(monkeypatch, tmp_path, backend, quick, entry, *, candi
     start_name = "start-quick-battle" if quick else "battle-start"
     if opened:
         stages = (Stage(
-            "team", _frame("epic7_arena", "quick_battle_selected_live_20260826" if quick else "team"),
+            "team", _frame("epic7_arena", "quick_battle_selected_live_20260826" if quick else "normal_battle_ready_live_20260826"),
             (_click(start_name, (1100, 885, 1900, 1080)),),
         ),) + stages
     prefix = []
@@ -141,7 +141,7 @@ def test_original_arena_settlement_never_accepts_purchase_modal(backend, name):
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(("name", "uses_quick"), [
     ("quick_battle_selected_live_20260826", False),
-    ("team", True),
+    ("normal_battle_ready_live_20260826", True),
     ("quick_exhausted_team_live_20261209", True),
     ("ticket_purchase_popup_pc_live_20261101", False),
     ("quick_count_purchase_popup_live_20261209", True),
@@ -176,7 +176,7 @@ def test_arena_team_preserves_business_decisions(backend, name, uses_quick):
             assert (action.name, action.point, action.target_states) == (
                 "purchase-friendship-ticket", (1126, 831), (arena.ArenaState.TEAM,))
         else:
-            # The distinct recorded ordinary-team fixture still needs a native source.
+            # Authentic ordinary-team frame: optional quick-battle policy must remain safe.
             assert action.name in ("start-quick-battle", "switch-to-quick-battle", "battle-start")
             assert arena.ArenaState.BATTLE in action.target_states or arena.ArenaState.TEAM in action.target_states
 
@@ -325,7 +325,7 @@ def test_original_arena_flag_offer_uses_confirmed_purchase_action(backend, fixtu
     from auto_game_unified.tests.test_shared_pc_business_replay import TEMPLATES
 
     raw = _frame("epic7_arena", fixture)
-    clean_team = _frame("epic7_arena", "team")
+    clean_team = _frame("epic7_arena", "normal_battle_ready_live_20260826")
     with matching_backend(backend):
         current = _arena_machine(arena.build_templates(resolve_template_dir(TEMPLATES, backend)),
                                  initial_state=arena.ArenaState.TEAM)

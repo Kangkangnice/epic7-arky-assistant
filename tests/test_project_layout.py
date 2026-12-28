@@ -87,8 +87,6 @@ class ProjectLayoutTests(unittest.TestCase):
             # 每周排名奖励选择与领取的正例。
             "weekly_rank_select_popup.png",
             "selected.png",
-            "team.png",
-            "battle.png",
             "battle_auto_dead_one_live_20260814.png",
             "battle_auto_dead_three_live_20260814.png",
             "battle_manual_stuck_live_20260814.png",
@@ -97,7 +95,6 @@ class ProjectLayoutTests(unittest.TestCase):
             "result.png",
             # 竞技场负场结算正例。
             "result_defeat_live_20260925.png",
-            "rank_confirm.png",
             "rank_promotion_master.png",
             "friendship_ticket_offer_live_20260826.png",
             "failed_first_opponent.png",

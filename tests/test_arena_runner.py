@@ -148,7 +148,7 @@ class ArenaRunnerTests(unittest.TestCase):
             initial_state=ArenaState.SELECTED,
         )
         action = machine.next_action(fixture("selected"))
-        selected, team = fixture("selected"), fixture("team")
+        selected, team = fixture("selected"), fixture("normal_battle_ready_live_20260826")
         clock = [0.0]
         clicks: list[tuple[int, int]] = []
         times = []
@@ -178,7 +178,7 @@ class ArenaRunnerTests(unittest.TestCase):
         machine = ArenaStateMachine(
             build_templates(TEMPLATES), initial_state=ArenaState.SELECTED,
         )
-        selected, team = fixture("selected"), fixture("team")
+        selected, team = fixture("selected"), fixture("normal_battle_ready_live_20260826")
         current = machine.next_action(selected)
         old = replace(current, point=(10, 10))
         clock = [0.0]
@@ -203,7 +203,7 @@ class ArenaRunnerTests(unittest.TestCase):
             initial_state=ArenaState.SELECTED,
         )
         action = machine.next_action(fixture("selected"))
-        screens = iter([fixture("selected"), fixture("selected"), fixture("team"), fixture("team")])
+        screens = iter([fixture("selected"), fixture("selected"), fixture("normal_battle_ready_live_20260826"), fixture("normal_battle_ready_live_20260826")])
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
             machine,
@@ -227,7 +227,7 @@ class ArenaRunnerTests(unittest.TestCase):
         )
         action = machine.next_action(fixture("selected"))
         loading = np.zeros_like(fixture("selected"))
-        screens = iter([fixture("selected"), loading, loading, fixture("team"), fixture("team")])
+        screens = iter([fixture("selected"), loading, loading, fixture("normal_battle_ready_live_20260826"), fixture("normal_battle_ready_live_20260826")])
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
             machine,
@@ -249,7 +249,7 @@ class ArenaRunnerTests(unittest.TestCase):
         action = machine.next_action(fixture("selected"))
         loading = np.zeros_like(fixture("selected"))
         screens = iter(
-            [fixture("selected"), fixture("team"), loading, fixture("team"), fixture("team")]
+            [fixture("selected"), fixture("normal_battle_ready_live_20260826"), loading, fixture("normal_battle_ready_live_20260826"), fixture("normal_battle_ready_live_20260826")]
         )
         runner = ArenaRunner(
             machine,
@@ -293,7 +293,7 @@ class ArenaRunnerTests(unittest.TestCase):
             build_templates(TEMPLATES),
             initial_state=ArenaState.BATTLE,
         )
-        popup, team = fixture("friendship_ticket_offer_live_20260826"), fixture("team")
+        popup, team = fixture("friendship_ticket_offer_live_20260826"), fixture("normal_battle_ready_live_20260826")
         current = machine.next_action(popup)
         action = replace(current, point=(10, 10))
         clock = [0.0]
@@ -400,7 +400,7 @@ class ArenaRunnerTests(unittest.TestCase):
         machine.quick_battle_enabled = True
         action = machine.next_action(quick)
         screens = iter(
-            [quick, quick, quick, fixture("battle"), fixture("battle")]
+            [quick, quick, quick, fixture("battle_manual_stuck_live_20260814"), fixture("battle_manual_stuck_live_20260814")]
         )
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
@@ -457,9 +457,9 @@ class ArenaRunnerTests(unittest.TestCase):
             clicks.append(point)
             visual_state = {
                 (750, 354): "selected",
-                (960, 993): "team",
-                (1257, 988): "battle",
-                (1692, 38): "result",
+                (960, 993): "normal_battle_ready_live_20260826",
+                (1258, 991): "battle_manual_stuck_live_20260814",
+                (1693, 41): "result",
                 (1747, 993): "list",
             }.get(point, visual_state)
 
@@ -470,7 +470,7 @@ class ArenaRunnerTests(unittest.TestCase):
 
         self.assertEqual(1, completed)
         self.assertEqual(
-            [(750, 354), (960, 993), (1257, 988), (1692, 38), (1747, 993)],
+            [(750, 354), (960, 993), (1258, 991), (1693, 41), (1747, 993)],
             clicks,
         )
 
@@ -1349,7 +1349,7 @@ class NpcTabTests(unittest.TestCase):
                 machine.opponent_source = source
                 machine.state = ArenaState.TEAM
 
-                action = machine.next_action(fixture("team"))
+                action = machine.next_action(fixture("normal_battle_ready_live_20260826"))
 
                 self.assertNotEqual("switch-to-npc-tab", action.name)
                 self.assertNotEqual("switch-to-challenge-tab", action.name)

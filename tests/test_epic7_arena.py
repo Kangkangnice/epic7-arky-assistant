@@ -310,8 +310,8 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             initial_state=ArenaState.TEAM,
         )
 
-        team = machine.observe_battle(load_fixture("team"), None)
-        manual = machine.observe_battle(load_fixture("battle"), None)
+        team = machine.observe_battle(load_fixture("normal_battle_ready_live_20260826"), None)
+        manual = machine.observe_battle(load_fixture("battle_manual_stuck_live_20260814"), None)
         result = machine.observe_battle(load_fixture("result"), None)
 
         self.assertTrue(team.pre_battle_visible)
@@ -408,8 +408,8 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         for fixture_name, target in (
             ("list", ArenaState.SELECTED),
             ("selected", ArenaState.TEAM),
-            ("team", ArenaState.BATTLE),
-            ("battle", ArenaState.RESULT),
+            ("normal_battle_ready_live_20260826", ArenaState.BATTLE),
+            ("battle_manual_stuck_live_20260814", ArenaState.RESULT),
             ("result", ArenaState.CONFIRMING),
             ("result", ArenaState.CONFIRMING),
         ):
@@ -446,14 +446,14 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
     def test_can_resume_from_a_confirmed_team_screen(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.TEAM)
 
-        action = machine.next_action(load_fixture("team"))
+        action = machine.next_action(load_fixture("normal_battle_ready_live_20260826"))
 
         self.assertEqual("battle-start", action.name)
 
     def test_rank_change_confirmation_is_acknowledged_before_returning_to_list(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.CONFIRMING)
 
-        action = machine.next_action(load_fixture("rank_confirm"))
+        action = machine.next_action(load_fixture("rank_promotion_master"))
         follow_up = machine.next_action(load_fixture("list"))
 
         self.assertEqual("confirm-rank", action.name)

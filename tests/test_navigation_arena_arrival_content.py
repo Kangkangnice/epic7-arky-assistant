@@ -21,7 +21,7 @@ CASES = (
     ("epic7_navigation/arena_mode_regular_20261005.png", "arena_mode"),
     ("epic7_navigation/arena_mode_regular_rank_20261005.png", "arena_mode"),
     ("epic7_navigation/battle_menu_third_tab_20261012.png", "battle_other_menu"),
-    ("epic7_arena/battle.png", "unknown"),
+    ("epic7_arena/battle_manual_stuck_live_20260814.png", "unknown"),
 )
 
 

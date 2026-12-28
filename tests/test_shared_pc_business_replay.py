@@ -1106,7 +1106,7 @@ def test_arena_default_battle_to_result_receipt(monkeypatch, tmp_path, backend):
     stages = (
         Stage(
             "arena_team",
-            _frame("epic7_arena", "team"),
+            _frame("epic7_arena", "normal_battle_ready_live_20260826"),
             (_click("battle-start", (1200, 928, 1330, 1048)),),
         ),
         Stage(

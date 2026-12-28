@@ -1,0 +1,50 @@
+name: issue129-arena-audit-readout
+on:
+  push:
+    branches: ["research/129-arena-audit-readout"]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52272223419
+          name: issue129-arena-factory-audit
+          path: arena-audit
+      - name: Diagnose actual audit field differences
+        run: |
+          python - <<'PY'
+          import collections,json
+          from pathlib import Path
+          paths={p.parent.name:p for p in Path("arena-audit").rglob("replay-audit.json")}
+          A,B=[json.loads(paths[k].read_text())["records"] for k in ("01-A","02-B")]
+          def key(node):
+              params=set(node.split("[",1)[1].rstrip("]").split("-"))
+              return (next(x for x in ("pc","emulator") if x in params),
+                      next(x for x in ("True","False") if x in params),
+                      next((x for x in ("receipt","team","list") if x in params),"list"))
+          bk={key(r["node"]):r for r in B}
+          for a in A:
+              b=bk[key(a["node"])]
+              fields=[k for k in a if k!="node" and a[k]!=b[k]]
+              print("ARENA_DIFF",a["node"],b["node"],fields)
+              if "templates" in fields:
+                  ca,cb=collections.Counter(a["templates"]),collections.Counter(b["templates"])
+                  extra=list((ca-cb).items());missing=list((cb-ca).items())
+                  print("TEMPLATE_COUNTS",len(a["templates"]),len(b["templates"]),len(extra),len(missing),
+                      "A_only",extra[:5],"B_only",missing[:5])
+              for k in fields:
+                  if k!="templates":
+                      print("FIELD",k,"lengths",len(a[k]) if isinstance(a[k],list) else None,
+                            len(b[k]) if isinstance(b[k],list) else None)
+                      if isinstance(a[k],list) and isinstance(b[k],list):
+                          for i,(x,y) in enumerate(zip(a[k],b[k])):
+                              if x!=y:
+                                  print("FIRST_DIFFERENCE",i,str(x)[:600],str(y)[:600]);break
+          PY

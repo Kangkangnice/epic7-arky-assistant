@@ -1,0 +1,31 @@
+name: issue129-research-deep-readout
+on:
+  push:
+    branches: ["research/129-deep-readout"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Wait only for already-running attribution workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run watch 52237567020 --interval 15
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          run-id: 52237567020
+          github-token: ${{ github.token }}
+          pattern: issue129-deep-hotspots-*
+          path: profile-artifacts
+      - name: Summarize measured profile artifacts, never recompute tests
+        if: always()
+        run: python research/issue129/deep_readout.py

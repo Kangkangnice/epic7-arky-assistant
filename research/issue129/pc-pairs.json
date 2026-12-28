@@ -1,0 +1,42 @@
+[
+  {
+    "gate": "tests/test_default_raw_cutover_gate.py::test_archived_route_completes_receipts_and_return_in_original_pixels[pc-sanctuary]",
+    "shared": "tests/test_shared_pc_business_replay.py::test_sanctuary_default_claim_receipts_and_closeout[pc]"
+  },
+  {
+    "gate": "tests/test_default_raw_cutover_gate.py::test_archived_route_completes_receipts_and_return_in_original_pixels[pc-worldboss]",
+    "shared": "tests/test_shared_pc_business_replay.py::test_world_boss_default_two_battles_receipt_and_closeout[pc]"
+  },
+  {
+    "gate": "tests/test_default_raw_cutover_gate.py::test_default_expedition_receipts_and_return_in_original_pixels[pc]",
+    "shared": "tests/test_shared_pc_business_replay.py::test_expedition_battle_to_result_receipt[pc]"
+  },
+  {
+    "gate": "tests/test_default_raw_cutover_gate.py::test_default_repeat_battle_receipt_in_original_pixels[pc]",
+    "shared": "tests/test_shared_pc_business_replay.py::test_repeat_battle_to_replay_receipt[pc]"
+  },
+  {
+    "gate": "tests/test_default_raw_cutover_gate.py::test_default_story_battle_receipt_in_original_pixels[pc]",
+    "shared": "tests/test_shared_pc_business_replay.py::test_story_battle_to_reward_and_next_stage[pc]"
+  },
+  {
+    "gate": "tests/test_default_raw_cutover_gate.py::test_default_tower_card_receipt_in_original_pixels[pc]",
+    "shared": "tests/test_shared_pc_business_replay.py::test_tower_resume_selected_card_to_floor_receipt_and_closeout[pc]"
+  },
+  {
+    "gate": "tests/test_default_raw_cutover_gate.py::test_default_shop_drag_and_return_in_original_pixels[pc]",
+    "shared": "tests/test_shared_pc_business_replay.py::test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns[lobby-pc]"
+  },
+  {
+    "gate": "tests/test_default_raw_cutover_gate.py::test_default_daily_combo_in_original_pixels[pc]",
+    "shared": "tests/test_shared_pc_daily_combo.py::test_real_daily_combo_waits_for_lobby_before_next_route[reminder-on-pc]"
+  },
+  {
+    "gate": "tests/test_default_raw_cutover_gate.py::test_default_moonlight_theater_owned_receipt_in_original_pixels[pc]",
+    "shared": "tests/test_shared_pc_remaining_routes.py::test_moonlight_theater_default_free_ticket_watch_and_reward_receipt[pc]"
+  },
+  {
+    "gate": "tests/test_default_raw_cutover_gate.py::test_default_achievement_claim_and_exit_in_original_pixels[pc]",
+    "shared": "tests/test_shared_pc_scenarios.py::test_achievement_business_completion_offline_replay[lobby-pc]"
+  }
+]

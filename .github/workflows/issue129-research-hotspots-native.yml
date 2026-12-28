@@ -1,0 +1,73 @@
+name: issue129-research-hotspots-native
+on:
+  push:
+    branches: ["research/129-hotspots-native"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  focused:
+    name: "${{ matrix.kind }} / ${{ matrix.backend }}"
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [audit, timing]
+        backend: [emulator, pc]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      BASE_REV: 9ef2070faf3da03a68377e5025ae734ec1cbdeb1
+      CANDIDATE_REV: 826c957c0879f1ea9da4abf15b34b4f3cd33b667
+      BACKEND: ${{ matrix.backend }}
+      KIND: ${{ matrix.kind }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13.14"
+      - name: Install exact dependencies
+        run: |
+          python -m pip install --upgrade pip==26.3.1
+          python -m pip install -r auto_game_unified/requirements-dev.txt -c auto_game_unified/research/issue129/windows-lock.txt
+          python -m pip check
+      - name: Run same-runner independent replay comparison
+        run: |
+          $folder = "$env:RUNNER_TEMP/arky129-hotspots"
+          $work = "$env:RUNNER_TEMP/arky129-hotspots-work"
+          $research = "auto_game_unified/research/issue129"
+          if ($env:KIND -eq "audit") {
+            python "$research/bench129.py" --repo auto_game_unified --a $env:BASE_REV --b $env:CANDIDATE_REV --rounds AB --targets-json "$research/$env:BACKEND-targets.json" --replay-audit --output $folder --work $work
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python "$research/compare.py" "$research/$env:BACKEND-pairs.json" "$folder/01-A/replay-audit.json" "$folder/02-B/replay-audit.json" 2>&1 | Tee-Object -FilePath "$folder/comparison.txt"
+            exit $LASTEXITCODE
+          } else {
+            python "$research/bench129.py" --repo auto_game_unified --a $env:BASE_REV --b $env:CANDIDATE_REV --rounds ABBA --targets-json "$research/$env:BACKEND-targets.json" --output $folder --work $work
+            exit $LASTEXITCODE
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue129-hotspots-${{ matrix.kind }}-${{ matrix.backend }}
+          path: |
+            ${{ runner.temp }}/arky129-hotspots/environment.json
+            ${{ runner.temp }}/arky129-hotspots/dependencies.txt
+            ${{ runner.temp }}/arky129-hotspots/summary.json
+            ${{ runner.temp }}/arky129-hotspots/comparison.txt
+            ${{ runner.temp }}/arky129-hotspots/*/collected.json
+            ${{ runner.temp }}/arky129-hotspots/*/protocol.json
+            ${{ runner.temp }}/arky129-hotspots/*/reports.jsonl
+            ${{ runner.temp }}/arky129-hotspots/*/session.json
+            ${{ runner.temp }}/arky129-hotspots/*/summary.json
+            ${{ runner.temp }}/arky129-hotspots/*/process.json
+            ${{ runner.temp }}/arky129-hotspots/*/stdout.txt
+            ${{ runner.temp }}/arky129-hotspots/*/junit.xml
+            ${{ runner.temp }}/arky129-hotspots/*/command.json
+            ${{ runner.temp }}/arky129-hotspots/*/replay-audit.json
+          if-no-files-found: error
+          retention-days: 14

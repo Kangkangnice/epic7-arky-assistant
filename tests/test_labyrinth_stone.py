@@ -1892,6 +1892,39 @@ def test_original_maze_merchant_reads_match_reference(name, backend):
             assert read_shop_row_name(screen, y, labyrinth_stone.MERCHANT_ROW) == item
 
 
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_buy_button_right_occlusion_preserves_original_physical_centers(backend):
+    """Controlled right-side overlay on a real shop frame, not an additional live capture."""
+    from auto_game_unified.core.matcher import matching_backend, scan_repeated_with_fallback
+
+    screen = frame("shop")
+    with matching_backend(backend):
+        machine = build_machine()
+        template = machine.templates.buy_button
+        height, width = template.shape[:2]
+        expected = {(1792, y) for y in labyrinth_stone.SHOP_TOP_BUY_ROWS}
+        target = (1792, 247)
+        left, top = target[0] - width // 2, target[1] - height // 2
+        assert width > 60
+        blocked = screen.copy()
+        # Only the right portion of one button is covered with unrelated actual frame pixels.
+        blocked[top:top + height, left + 60:left + width] = screen[:height, :width - 60]
+        atom = machine.templates.evidence.atom("buy_button")
+        with machine._search_window(blocked, atom.region) as (pixels, region, size):
+            full_width = scan_repeated_with_fallback(
+                "buy_button", pixels, template, atom.threshold,
+                region=region, reference_size=size, text=atom.text_fallback,
+            )
+        assert full_width.rejection is None
+        full_centers = {
+            found.center for match in full_width.matches
+            if (found := machine._screen_match(match, atom.region)) is not None
+        }
+        assert full_centers == expected - {target}
+        assert {m.center for m in machine._locate_all(screen, "buy_button")} == expected
+        assert {m.center for m in machine._locate_all(blocked, "buy_button")} == expected
+
+
 def test_shop_signature_keeps_bottom_row(monkeypatch):
     from auto_game_unified.core.matcher import Match
 

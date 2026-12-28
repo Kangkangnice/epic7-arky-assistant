@@ -1,0 +1,9 @@
+{
+  "A": [
+    "tests/test_arena_raw_settlement_slice.py",
+    "tests/test_knights_donation.py",
+    "tests/test_scoped_vision_reuse.py",
+    "tests/test_shared_pc_business_replay.py::test_world_boss_default_two_battles_receipt_and_closeout",
+    "tests/test_shared_pc_remaining_routes.py"
+  ]
+}

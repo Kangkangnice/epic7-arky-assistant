@@ -244,6 +244,7 @@ RESUME_WITNESSES = {
         ('forest_with_altar.png', None, '精灵之森'),
         ('sanctuary_home.png', None, '圣域主页'),
     ),
+    'daily_shop': (('shelf.png', None, '商店'), ('intro.png', None, '商店')),
     'pet_adoption': (
         ('adopt_popup_free.png', None, '领养宠物'),
         ('adopt_result.png', None, '领养结果'),
@@ -308,6 +309,12 @@ RESUME_WITNESSES = {
 
 def _reference_frames(mode: str, names: tuple[str, ...]) -> Iterator[np.ndarray]:
     """Load only the nominated real frames, cropping to the existing reference canvas."""
+    if mode == "daily_shop":
+        from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+        for name in names:
+            yield read_rgb_fixture(FIXTURES / f"epic7_{mode}" / name, crop_to_reference=False)
+        return
     suffix = "_pc" if mode in PC_ONLY_ROUTES else ""
     group = FIXTURES / f"epic7_{mode}{suffix}"
     for name in names:

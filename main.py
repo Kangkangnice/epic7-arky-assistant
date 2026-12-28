@@ -218,8 +218,14 @@ def _build_runtime(
     if raw_landscape_capture is not True:
         raise ValueError("实时运行只支持游戏原图；旧画布仅用于离线回放")
     calibration = None
+    route_spec = MODE_SPECS.get(mode)
+    stove_only = route_spec is not None and route_spec.stove_zh_only
+    if stove_only and window_backend != "pc":
+        raise RuntimeError("本任务仅支持 STOVE PC 简体中文客户端")
     if window_backend == "pc":
         game_window = Epic7PcWindow()
+        if stove_only:
+            game_window.require_stove_zh()
         # PC 默认后台点击；显式 foreground 模式使用前台输入。
         game_window.set_input_mode(
             os.environ.get(PC_INPUT_ENV, PC_INPUT_BACKGROUND)

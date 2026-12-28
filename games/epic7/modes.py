@@ -128,6 +128,7 @@ from auto_game_unified.games.epic7.achievement import (
     build_achievement_templates,
     detect_achievement_resume_point,
 )
+from auto_game_unified.games.epic7 import daily_shop
 from auto_game_unified.games.epic7.pet_adoption import (
     PET_HOUSE_PAGE,
     PetAdoptionRunner,
@@ -252,6 +253,7 @@ class ModeSpec:
     emulator_raw_capture_trial_env: str | None = None
     # 横屏网页、竖屏社区共同使用同一模拟器的既有双通道。
     emulator_dual_channel: bool = False
+    stove_zh_only: bool = False
 
     def resolve_state(self, requested: str | None) -> str:
         state = requested or self.default_state
@@ -649,6 +651,12 @@ def _shop_refresh_runner_options(
         "friendship_enabled": values["friendship_enabled"] == "yes",
         "friendship_limit": values["friendship_limit"],
     }
+
+
+def _daily_shop_options(root: Path, dry_run: bool, params: Mapping[str, Any]) -> dict[str, Any]:
+    from auto_game_unified.games.epic7.route_options import clean
+
+    return {"buy_energy": clean("daily_shop", params)["buy_energy"] == "yes"}
 
 
 def _pet_adoption_runner_options(
@@ -1583,6 +1591,29 @@ MODE_SPECS = {
             action_evidence="transition_contract",
         ),
     ),
+    "daily_shop": ModeSpec(
+        name="daily_shop", label=daily_shop.LABEL,
+        default_state=daily_shop.ShopState.MENU.value,
+        states=frozenset(s.value for s in daily_shop.ShopState),
+        build_machine=daily_shop.DailyShopMachine,
+        build_content_machine=daily_shop.DailyShopMachine,
+        runner_type=daily_shop.DailyShopRunner, runner_options=_daily_shop_options,
+        cycles_editable=False, stove_zh_only=True, reward_notice_guard=False,
+        player_result_unit=None, player_result_evidence="逐项报告已确认的限购状态。",
+        resume_probe=_resume_probe(daily_shop.detect_resume_point),
+        original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
+        navigation_plan=NavigationPlan(
+            mode="daily_shop",
+            steps=(NavigationStep("lobby", ("daily_store",), "daily_store_entry", "进入每日商店"),),
+            resume_entries=frozenset({"daily_store"}), resume_action="跳过进入商店",
+            resume_state_done="已在商店", ready_note="商店已就绪",
+        ),
+        contract=RouteContract(
+            mode="daily_shop", terminal=daily_shop.ShopState.SHELF.value,
+            finish_at_home=True, overlays=frozenset(), empty_states=(),
+            action_evidence="transition_contract",
+        ),
+    ),
     # 宠物领养：平台及回执验收状态见 STATUS。
     "pet_adoption": ModeSpec(
         player_result_unit=None,
@@ -1939,6 +1970,7 @@ CONCLUSION_GATE_DECLARATION = {
         "重写 ``run()`` 只把「购买已提交、同行配额未核对到」转成 ``PurchaseReceiptUnclear`` "
         "对账现场，随后转调 ``super().run()`` —— 主循环与结论门槛仍在 ``ModeRunnerBase``。"
     ),
+    "daily_shop": "转调 super().run() 保留公共两帧门槛，未取得交易结果时转待确认。",
     "pet_adoption": (
         "重写 ``run()`` 只把「购买已提交、同行配额未核对到」转成 ``PurchaseReceiptUnclear`` "
         "对账现场，随后转调 ``super().run()`` —— 主循环与结论门槛仍在 ``ModeRunnerBase``。"
@@ -2097,7 +2129,7 @@ def _assert_route_contract_declared() -> None:
 
 # PC_ONLY_ROUTES 表示模拟器侧缺少该路线资源，供编排和界面选择阶段使用。
 # 当前路线的开放与实际验收另以 catalog、STATUS 和 TODO 为准。
-PC_ONLY_ROUTES: frozenset[str] = frozenset()
+PC_ONLY_ROUTES: frozenset[str] = frozenset({"daily_shop"})
 
 # OFFLINE_ROUTES：暂时停用的路线。任务中心、命令行模式选项与现状页不再展示，也不进入打包模板自检；
 # 实现、回归与维护手册保留；正式退役则从路线注册及专属文件移除。

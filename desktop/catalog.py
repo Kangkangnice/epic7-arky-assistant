@@ -108,6 +108,7 @@ PC_READY_ROUTES: frozenset[str] = frozenset(
         "world_boss",
         "expedition",
         "repeat",
+        "daily_shop",
         "pet_adoption",
         "penguin_purchase",
         "craft_equipment",
@@ -429,6 +430,12 @@ ROUTES = (
         "achievement",
         # 成就路线具有大厅经快捷菜单进入成就页的导航计划。
         "自动领取各分类下已完成的成就奖励，并完成可进行的持续效果升级。",
+        group=GROUP_DAILY,
+    ),
+    RouteInfo(
+        "daily_shop",
+        "自动领取普琳每日免费商品，可选花100友情点购买40点行动力。\n"
+        "· 仅支持 STOVE PC 简体中文，行动力已满仍可购买",
         group=GROUP_DAILY,
     ),
     RouteInfo(

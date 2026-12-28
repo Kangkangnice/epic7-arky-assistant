@@ -2705,6 +2705,12 @@ _LEGACY_RESULT_CASE_GAPS_SHA256 = "6ce752306d2f808972615b41e4b28f110cfec0c01d173
 def _player_result_cases():
     # Same historical facts replayed through the formatter, not a live game run.
     return {
+        "daily_shop": (
+            (DailyOutcome("daily_shop", "每日商店购买", "completed", cycles=1, target_cycles=1,
+                          note="普琳每日免费商品已购"), "普琳每日免费商品已购"),
+            (DailyOutcome("daily_shop", "每日商店购买", "failed",
+                          detail="未确认友情点余额"), "未确认友情点余额"),
+        ),
         "arena": (
             (DailyOutcome("arena", "竞技场", "completed", cycles=10, target_cycles=10,
                           outcome_summary="玩家对战 · 胜 8 / 负 2"), "8 胜 2 负"),

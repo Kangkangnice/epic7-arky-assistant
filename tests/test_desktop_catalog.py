@@ -50,6 +50,7 @@ def test_catalog_lists_every_route_in_menu_order():
         "community",
         "moonlight_theater",
         "achievement",
+            "daily_shop",
             "pet_adoption",
             "penguin_purchase",
             "craft_equipment",
@@ -299,6 +300,7 @@ def test_group_membership_is_what_the_user_asked_for():
             "sanctuary",
             "community",
             "achievement",
+            "daily_shop",
             "pet_adoption",
         ],
         catalog.GROUP_ONDEMAND: [

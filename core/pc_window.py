@@ -316,6 +316,15 @@ class Epic7PcWindow:
         owner.EnumWindows(enum_cb, 0)
         return results
 
+    def require_stove_zh(self) -> None:
+        """限定已核验的独立版简中窗口，绑定同一个游戏进程。"""
+        self.discover_target()
+        hwnd = self._find_window()
+        if self._binding(hwnd).client != "stove" or not any(
+            handle == hwnd and title == "第七史诗" for handle, title, _ in self._all_windows()
+        ):
+            raise RuntimeError("本任务仅支持 STOVE PC 简体中文客户端")
+
     def discover_target(self) -> None:
         """Find and pin one eligible PC window without restoring, resizing or capturing it."""
         hwnd = self._find_window()

@@ -38,6 +38,7 @@ ROUTES = {
     "sanctuary": "sanctuary",
     "labyrinth_stone": "labyrinth_stone",
     "blacksmith": "epic7_blacksmith blacksmith_runner vision_numbers global_popups",
+    "daily_shop": "daily_shop",
     "pet_adoption": "pet_adoption",
     "penguin_purchase": "penguin_purchase epic7_penguin_purchase",
     "achievement": "achievement",
@@ -363,6 +364,8 @@ def _module(result, path, symbols):
         result.add("ticket_exhaustion route_options")
     elif path == "games/epic7/navigation.py":
         result.add("navigation navigation_plans")
+        if symbols & {"daily_store_entry", "_observe_page", "_locate"}:
+            _routes(result, "daily_shop")
         if symbols & {"_LEFT_ICON_OFFSETS", "LEFT_MENU_REGION", "lobby_sanctuary", "lobby_activity", "lobby_shop_entry"}:
             _routes(result, LOBBY)
         if symbols & {"expedition_season_tab", "expedition_season_active", "battle_general_active"}:

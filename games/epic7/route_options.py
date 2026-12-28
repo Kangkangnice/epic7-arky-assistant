@@ -244,6 +244,14 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
         ),
     ),
     "tower": _STAMINA_OPTIONS,
+    "daily_shop": (
+        RouteOption(
+            key="buy_energy", label="花100友情点购买40点行动力",
+            kind="choice", default="no",
+            note="每日最多购买一次，行动力已满也会购买。",
+            choices=(("yes", "购买"), ("no", "不购买")),
+        ),
+    ),
     "pet_adoption": (
         RouteOption(
             key="buy_food",

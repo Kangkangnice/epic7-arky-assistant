@@ -667,3 +667,16 @@ class ConsoleEncodingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_local_original_gate_selection_follows_moved_business_contracts():
+    from auto_game_unified.tools import regression_scope
+
+    suite = sorted(p.name for p in (check_module.PACKAGE_DIR / "tests").glob("test_*.py"))
+    expected = {"test_" + node.split("::", 1)[0] + ".py"
+                for node in regression_scope.DEFAULT_NATIVE_REPLAYS}
+    for path in ("tests/test_default_raw_cutover_gate.py", "tests/fixture_images.py"):
+        picked, _, warnings = check_module.plan_tests([path], suite)
+        assert expected <= set(picked)
+        assert "test_default_raw_cutover_gate.py" in picked
+        assert not warnings

@@ -194,7 +194,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "core/evidence_diagnostics.py": ("evidence_diagnostics", "unicode_paths"),
     "games/epic7/moonlight_theater.py": ("moonlight_theater", "unicode_paths"),
     # 测试共用的夹具读图与缓存（不是 ``test_*.py``，按 prefixes 规则映射不到）。
-    "tests/fixture_images.py": ("fixture_images", "unicode_paths"),
+    "tests/fixture_images.py": ("fixture_images", "unicode_paths", "default_raw_cutover_gate"),
     "tests/fixtures/epic7_arena/original_expectations.json": ("arena",),
     "tests/fixtures/epic7_world_boss/original_expectations.json": ("world_boss",),
     "tests/fixtures/epic7_navigation/original_expectations.json": ("navigation",),
@@ -784,6 +784,13 @@ def plan_tests(
             "以下关键词没匹配到测试（已跳过，不自动跑全量）："
             + "、".join(sorted(keywords))
         )
+    # Local file-level selection must follow the full business tests moved out
+    # of the original-frame gate, just as the cloud node-level planner does.
+    if "test_default_raw_cutover_gate.py" in picked:
+        from auto_game_unified.tools.regression_scope import DEFAULT_NATIVE_REPLAYS
+
+        moved = {"test_" + node.split("::", 1)[0] + ".py" for node in DEFAULT_NATIVE_REPLAYS}
+        picked.update(moved.intersection(all_tests))
     if unmapped:
         warnings.append(
             "以下文件没有定向测试（已跳过，不自动跑全量）："

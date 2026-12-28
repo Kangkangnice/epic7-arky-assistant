@@ -7,7 +7,7 @@ import pytest
 
 from auto_game_unified import main
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
+from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
 from auto_game_unified.desktop.catalog import ROUTES
 from auto_game_unified.games.epic7 import battle_controls
 from auto_game_unified.games.epic7.modes import MODE_SPECS

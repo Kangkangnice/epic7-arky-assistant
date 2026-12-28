@@ -1,0 +1,10 @@
+{
+  "A": [
+    "tests/test_labyrinth_stone.py",
+    "tests/test_vision_backend_parity.py"
+  ],
+  "B": [
+    "tests/test_labyrinth_stone.py",
+    "tests/test_vision_backend_parity.py"
+  ]
+}

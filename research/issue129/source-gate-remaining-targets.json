@@ -1,0 +1,10 @@
+{
+  "A": [
+    "tests/test_default_raw_cutover_gate.py",
+    "tests/test_shared_pc_remaining_routes.py"
+  ],
+  "B": [
+    "tests/test_default_raw_cutover_gate.py",
+    "tests/test_shared_pc_remaining_routes.py"
+  ]
+}

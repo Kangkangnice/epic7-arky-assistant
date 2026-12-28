@@ -70,7 +70,7 @@ def replay_original_arena(monkeypatch, tmp_path, backend, quick, entry, *, candi
                 wait_captures=4,
             ),
             Stage(
-                "result", _frame("epic7_arena", "result"),
+                "result", _frame("epic7_arena", "result_victory_pc_live_20261101" if backend == "pc" else "result_defeat_live_20260925"),
                 (_click("confirm-result", (1550, 900, 1820, 1080)),),
             ),
         )
@@ -106,13 +106,13 @@ def replay_original_arena(monkeypatch, tmp_path, backend, quick, entry, *, candi
             Stage("selected", selected, (_click("challenge", (cx, cy, cx + 1, cy + 1)),)),
         ) + stages
         prefix = ["select-opponent", "challenge"]
-    stages += _closeout(Stage("list", _frame("epic7_arena", "list")))
+    stages += _closeout(Stage("list", _frame("epic7_arena", "weekly_reward_claimed_live_20261117")))
     result, _, observed, _ = _run_replay(
         monkeypatch, tmp_path, "arena", stages, backend=backend,
         params={"quick_battle": "yes"} if opened and quick else None,
     )
     assert result.completed_cycles == 1
-    assert result.outcome_summary and "胜 1" in result.outcome_summary
+    assert result.outcome_summary and ("胜 1" if quick or backend == "pc" else "负 1") in result.outcome_summary
     assert [action for _, action in observed] == prefix + ([start_name] if opened else []) + [
         "quick-confirm-result" if quick else "confirm-result", "open-quick-menu", "go-tavern",
     ]
@@ -396,7 +396,7 @@ def test_original_arena_refresh_requires_new_roster_before_counting(backend, fre
         image = _frame("epic7_arena", name)
         return image
 
-    start, new = raw("list"), raw("failed_first_opponent")
+    start, new = raw("weekly_reward_claimed_live_20261117"), raw("failed_first_opponent")
     gold = scenario in ("paid", "paid_limit")
     modal = raw(paid_name if gold or scenario == "paid_denied" else free_name)
     replay = iter(chain(repeat(modal, 8), repeat(start, 5), repeat(start if scenario == "unchanged" else new, 100)))
@@ -438,8 +438,8 @@ def test_original_arena_refresh_requires_new_roster_before_counting(backend, fre
 
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(("fixture", "active", "wanted"), (
-    ("list", "player", "npc"), ("npc_list", "npc", "player"),
-    ("list", "player", "player"), ("npc_list", "npc", "npc"),
+    ("weekly_reward_claimed_live_20261117", "player", "npc"), ("npc_list", "npc", "player"),
+    ("weekly_reward_claimed_live_20261117", "player", "player"), ("npc_list", "npc", "npc"),
 ))
 def test_candidate_tab_switch_uses_positive_active_tab_and_one_reference_point(backend, fixture, active, wanted):
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir

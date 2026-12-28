@@ -132,3 +132,16 @@ def test_non_original_capture_geometry_is_rejected(height, width):
     with pytest.raises(ValueError):
         machine.next_action(frame)
     assert machine._confirmed_opponent_tab(frame) is None
+
+def test_authentic_emulator_victory_receipt_requires_a_native_source():
+    """The PC victory frame proves outcome, but not the emulator confirmation control."""
+    with matching_backend("emulator"):
+        frame = _read(ARENA / "result.png")
+        machine = ArenaStateMachine(_templates("emulator"), initial_state=ArenaState.RESULT)
+        point = detect_resume_point(machine, frame)
+        assert point is not None and point.state is ArenaState.RESULT
+        assert machine.observe_outcome(frame).value == "win"
+        action = machine.next_action(frame)
+        assert action.name == "confirm-result"
+        assert action.frame_size == (1920, 1080)
+        assert frame_geometry.is_content_point(action.point)

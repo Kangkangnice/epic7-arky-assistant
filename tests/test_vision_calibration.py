@@ -41,7 +41,7 @@ def test_real_lobby_independent_anchors_support_one_geometry(detector, relative)
     "epic7_navigation/arena_mode.png",
     "epic7_navigation/quick_menu_over_lobby.png",
     "epic7_achievement_pc/quick_menu_pc_live_20261108.png",
-    "epic7_arena/list.png",
+    "epic7_arena/weekly_reward_claimed_live_20261117.png",
     "epic7_hero/reward_popup.png",
 ))
 def test_historical_non_lobby_cannot_calibrate_even_if_caller_claims_lobby(detector, relative):

@@ -27,7 +27,7 @@ CASES = (
     ("epic7_navigation/arena_mode.png", False),
     ("epic7_navigation/quick_menu_over_lobby.png", False),
     ("epic7_achievement_pc/quick_menu_pc_live_20261108.png", False),
-    ("epic7_arena/list.png", False),
+    ("epic7_arena/weekly_reward_claimed_live_20261117.png", False),
     ("epic7_hero/reward_popup.png", False),
 )
 

@@ -372,7 +372,7 @@ class NavigationTests(unittest.TestCase):
         判据验收。两来源落点必须不同，钉住「不能固定回交战对手」这条口径。
         """
         wrong_tab = arena_fixture("arena_other_tab_live_20261124")
-        listed = arena_fixture("list")
+        listed = arena_fixture("weekly_reward_claimed_live_20261117")
 
         for source, expected in (("player", (1661, 176)), ("npc", (1661, 326))):
             with self.subTest(source=source):

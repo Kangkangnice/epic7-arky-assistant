@@ -24,7 +24,7 @@ CASES = (
 )
 NEGATIVES = (
     "epic7_hero/reward_popup.png",
-    "epic7_arena/list.png",
+    "epic7_arena/weekly_reward_claimed_live_20261117.png",
     "epic7_world_boss/gift_support_popup.png",
     "epic7_world_boss/level_reward.png",
     "epic7_world_boss/worldboss_support_reward_live_20261019.png",

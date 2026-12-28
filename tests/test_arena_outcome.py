@@ -4,8 +4,8 @@
 
 ⚠️ **两个判据现在都有实测正例，测试里不能含糊**：
 
-- 「胜」← ``result_victory``（屏幕上的「VICTORY」大字）：``epic7_arena/result.png`` 上
-  1.0000，其余 438 张图最高只有 0.2724。``test_the_victory_anchor_actually_fires_on_a_win``
+- 「胜」← ``result_victory``（屏幕上的「VICTORY」大字）：真实原图 ``epic7_arena/result_victory_pc_live_20261101.png`` 上
+  两端胜利锚点分数 0.8795677；旧积分兜底样本仍需重新采集。``test_the_victory_anchor_actually_fires_on_a_win``
   守它 —— 这条以前是缺的：既有测试只断言「``rating`` **或** ``victory`` 命中其一」，
   所以 VICTORY 模板坏掉也没人知道。
 - 「负」← ``result_defeat``（屏幕上的「DEFEAT」大字）：2026-09-25 补上，正例就是那天
@@ -48,6 +48,7 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates"
 
 # 「负」的第一个真帧正例：2026-09-25 实跑时被记成「未知」的那两张输局之一。
 DEFEAT_FIXTURE = "result_defeat_live_20260925"
+VICTORY_FIXTURE = "result_victory_pc_live_20261101"
 
 # 擦掉 VICTORY 横幅用的随机种子：固定住，失败时能原样复现。
 _ERASE_SEED = 20260925
@@ -133,10 +134,9 @@ class OutcomeDetectionTests(unittest.TestCase):
     def test_the_victory_anchor_actually_fires_on_a_win(self):
         """补上既有测试的缺口：结算页判据是「rating **或** victory」，所以单靠它
         分不出 victory 是好是坏 —— 战绩功能必须单独守住这个锚点。"""
-        screen = arena_fixture("result")
+        screen = arena_fixture(VICTORY_FIXTURE)
 
         self.assertTrue(self.machine._visible(screen, "result_victory"))
-        self.assertTrue(self.machine._visible(screen, "result_rating"))
         self.assertIs(ArenaOutcome.WIN, self.machine.observe_outcome(screen))
 
     def test_a_real_defeat_frame_reads_as_a_loss(self):
@@ -153,10 +153,9 @@ class OutcomeDetectionTests(unittest.TestCase):
     def test_the_two_banners_never_cross_fire(self):
         """胜负横幅**占同一块区域**，所以必须互不误命中，否则战绩会整体反向。
 
-        实测间隔（``runtime_logs/_arena_defeat_probe.txt``）：赢帧上 defeat=0.1090~0.1129、
-        输帧上 victory=0.1090~0.1164，离 0.80 阈值都很远。
+        实际原图分别验证胜负，不混用不同渲染来源的历史分数。
         """
-        win = arena_fixture("result")
+        win = arena_fixture(VICTORY_FIXTURE)
         lose = arena_fixture(DEFEAT_FIXTURE)
 
         self.assertTrue(self.machine._visible(win, "result_victory"))
@@ -173,7 +172,7 @@ class OutcomeDetectionTests(unittest.TestCase):
         它现在守的是 ``result_rating`` 那条**兜底**路径（横幅还在淡入的那几帧），
         「判负」的主依据已经换成 ``result_defeat``。
         """
-        screen = erase_victory_banner(arena_fixture("result"))
+        screen = erase_victory_banner(arena_fixture("result"))  # 独立积分兜底证据缺真实原图，必须继续要求。
 
         self.assertFalse(self.machine._visible(screen, "result_victory"))
         self.assertFalse(self.machine._visible(screen, "result_defeat"))
@@ -199,7 +198,7 @@ class OutcomeDetectionTests(unittest.TestCase):
     def test_detection_does_not_move_the_state_machine(self):
         """``observe_outcome`` 是纯读：接力确认过的落点不能被它改掉。"""
         self.machine.state = ArenaState.RESULT
-        self.machine.observe_outcome(arena_fixture("result"))
+        self.machine.observe_outcome(arena_fixture(VICTORY_FIXTURE))
 
         self.assertIs(ArenaState.RESULT, self.machine.state)
 
@@ -209,7 +208,7 @@ class OutcomeRecordingTests(unittest.TestCase):
 
     def test_each_battle_records_exactly_one_outcome(self):
         """一局记一次：两次 ``_run_committed_battle`` 就是两局。"""
-        win = arena_fixture("result")
+        win = arena_fixture(VICTORY_FIXTURE)
         runner, _runtime, _machine = make_runner([win, win])
 
         runner._run_committed_battle(cycle=1)
@@ -258,7 +257,7 @@ class UnknownOutcomeEvidenceTests(unittest.TestCase):
     def test_a_fading_banner_is_read_again_before_calling_it_unknown(self):
         """第一帧两个横幅都没画完、第二帧 VICTORY 出现 ⇒ 记成胜，不是未知。"""
         blank = np.zeros((1080, 1920, 3), np.uint8)
-        runner, runtime, _machine = make_runner([blank, blank, arena_fixture("result")])
+        runner, runtime, _machine = make_runner([blank, blank, arena_fixture(VICTORY_FIXTURE)])
 
         runner._record_outcome(cycle=5)
 

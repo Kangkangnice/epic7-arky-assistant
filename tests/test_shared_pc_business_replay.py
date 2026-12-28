@@ -1116,16 +1116,16 @@ def test_arena_default_battle_to_result_receipt(monkeypatch, tmp_path, backend):
         ),
         Stage(
             "arena_result",
-            _frame("epic7_arena", "result"),
+            _frame("epic7_arena", "result_victory_pc_live_20261101" if backend == "pc" else "result_defeat_live_20260925"),
             (_click("confirm-result", (1550, 848, 1820, 1028)),),
         ),
-    ) + _closeout(Stage("arena_list", _frame("epic7_arena", "list")))
+    ) + _closeout(Stage("arena_list", _frame("epic7_arena", "weekly_reward_claimed_live_20261117")))
 
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "arena", stages, backend=backend,
     )
     assert result.completed_cycles == 1
-    assert result.outcome_summary and "胜" in result.outcome_summary
+    assert result.outcome_summary and ("胜 1" if backend == "pc" else "负 1") in result.outcome_summary
     assert [action for _, action in observed] == [
         "battle-start", "confirm-result", "open-quick-menu", "go-tavern",
     ]

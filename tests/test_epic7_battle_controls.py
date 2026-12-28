@@ -79,7 +79,7 @@ class SharedBattleControlsTests(unittest.TestCase):
         for group, name in (
             ("epic7_arena", "normal_battle_ready_live_20260826"),
             ("epic7_arena", "quick_battle_selected_live_20260826"),
-            ("epic7_arena", "result"),
+            ("epic7_arena", "result_defeat_live_20260925"),
             ("epic7_story", "team_live_20260809"),
             ("epic7_repeat", "team"),
             ("epic7_expedition", "team"),
@@ -311,7 +311,7 @@ def test_battle_crops_keep_existing_states_and_visible_dimensions(monkeypatch):
             load_fixture("epic7_story", "battle_auto_on_live_20260809"),
             load_fixture("epic7_arena", "battle_manual_stuck_live_20260814"),
             load_fixture("epic7_arena", "battle_skill_animation_live_20260825"),
-            load_fixture("epic7_arena", "result"),
+            load_fixture("epic7_arena", "result_defeat_live_20260925"),
         ]
         assert [observe_battle_controls(frame) for frame in frames[:3]] == [
             BattleControls.AUTO_CONTROLS, BattleControls.MANUAL_CONTROLS, BattleControls.TRANSITION,

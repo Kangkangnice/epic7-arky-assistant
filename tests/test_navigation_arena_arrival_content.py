@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
 CASES = (
-    ("epic7_arena/list.png", "arena_ready"),
+    ("epic7_arena/weekly_reward_claimed_live_20261117.png", "arena_ready"),
     ("epic7_navigation/arena_list.png", "arena_ready"),
     ("epic7_arena/npc_list.png", "arena_ready"),
     ("epic7_arena/npc_ranked_list_pc_live_20261203.png", "arena_ready"),

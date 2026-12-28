@@ -137,14 +137,14 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         failed = machine.opponent_availability(
             load_fixture("failed_first_opponent")
         )
-        normal = machine.opponent_availability(load_fixture("list"))
+        normal = machine.opponent_availability(load_fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertEqual((False, True, True), failed)
         self.assertEqual((True, True, True), normal)
 
     def test_ambiguous_row_is_not_exposed_as_a_safe_opponent(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
-        screen = load_fixture("list").copy()
+        screen = load_fixture("weekly_reward_claimed_live_20261117").copy()
         x, y, width, height = machine._OPPONENT_STATUS_REGIONS[1]
         failed_screen = load_fixture("failed_first_opponent")
         failed_x, failed_y, failed_width, failed_height = machine._OPPONENT_STATUS_REGIONS[0]
@@ -206,7 +206,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             choose_opponent=lambda safe: self.fail("不应重新随机选择对手"),
         )
         machine._selected_opponent = 1
-        screen = load_fixture("list")
+        screen = load_fixture("weekly_reward_claimed_live_20261117")
 
         action = machine.next_action(screen)
 
@@ -221,7 +221,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             initial_state=ArenaState.RESULT,
         )
 
-        result_action = machine.next_action(load_fixture("result"))
+        result_action = machine.next_action(load_fixture("result_defeat_live_20260925"))
 
         self.assertEqual(ArenaState.RESULT, machine.state)
         self.assertEqual(
@@ -268,7 +268,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             build_templates(TEMPLATES),
             choose_opponent=lambda safe: safe[1],
         )
-        screen = load_fixture("list")
+        screen = load_fixture("weekly_reward_claimed_live_20261117")
         first = machine.next_action(screen)
 
         retry = machine.next_action(screen)
@@ -282,13 +282,13 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             build_templates(TEMPLATES),
             choose_opponent=lambda safe: next(choices),
         )
-        first = machine.next_action(load_fixture("list"))
+        first = machine.next_action(load_fixture("weekly_reward_claimed_live_20261117"))
         machine.commit(first, ArenaState.SELECTED)
         challenge = machine.next_action(load_fixture("selected"))
         machine.commit(challenge, ArenaState.TEAM)
         machine.state = ArenaState.LIST
 
-        second = machine.next_action(load_fixture("list"))
+        second = machine.next_action(load_fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertNotEqual(first.point, second.point)
 
@@ -312,7 +312,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
 
         team = machine.observe_battle(load_fixture("normal_battle_ready_live_20260826"), None)
         manual = machine.observe_battle(load_fixture("battle_manual_stuck_live_20260814"), None)
-        result = machine.observe_battle(load_fixture("result"), None)
+        result = machine.observe_battle(load_fixture("result_defeat_live_20260925"), None)
 
         self.assertTrue(team.pre_battle_visible)
         self.assertEqual(AutoBattleState.MANUAL, manual.auto_state)
@@ -406,17 +406,17 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
 
         observed = []
         for fixture_name, target in (
-            ("list", ArenaState.SELECTED),
+            ("weekly_reward_claimed_live_20261117", ArenaState.SELECTED),
             ("selected", ArenaState.TEAM),
             ("normal_battle_ready_live_20260826", ArenaState.BATTLE),
             ("battle_manual_stuck_live_20260814", ArenaState.RESULT),
-            ("result", ArenaState.CONFIRMING),
-            ("result", ArenaState.CONFIRMING),
+            ("result_defeat_live_20260925", ArenaState.CONFIRMING),
+            ("result_defeat_live_20260925", ArenaState.CONFIRMING),
         ):
             action = machine.next_action(load_fixture(fixture_name))
             observed.append(action)
             machine.commit(action, target)
-        observed.append(machine.next_action(load_fixture("list")))
+        observed.append(machine.next_action(load_fixture("weekly_reward_claimed_live_20261117")))
 
         self.assertEqual(
             [
@@ -430,8 +430,8 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             ],
             [action.name for action in observed],
         )
-        self.assertEqual((750, 354), observed[0].point)
-        self.assertEqual((1747, 993), observed[-2].point)
+        self.assertEqual((751, 357), observed[0].point)
+        self.assertEqual((1748, 996), observed[-2].point)
         self.assertEqual(1, machine.completed_cycles)
 
     def test_unknown_image_is_rejected_before_any_click(self):
@@ -454,7 +454,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.CONFIRMING)
 
         action = machine.next_action(load_fixture("rank_promotion_master"))
-        follow_up = machine.next_action(load_fixture("list"))
+        follow_up = machine.next_action(load_fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertEqual("confirm-rank", action.name)
         self.assertEqual("select-opponent", follow_up.name)
@@ -463,7 +463,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
     def test_committed_selected_state_returns_to_list_on_regressed_list(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.SELECTED)
 
-        action = machine.next_action(load_fixture("list"))
+        action = machine.next_action(load_fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertEqual(ArenaState.LIST, machine.state)
         self.assertEqual("select-opponent", action.name)

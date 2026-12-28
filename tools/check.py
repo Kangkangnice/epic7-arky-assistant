@@ -518,6 +518,23 @@ HERO_PROVENANCE_FIXTURES = frozenset(
 
 # Explicit consumers of independent cross-route original frames.
 CROSS_ROUTE_ORIGINAL_FIXTURE_TESTS = {
+    "tests/fixtures/epic7_arena/normal_battle_ready_live_20260826.png": (
+        "shared_pc_business_replay",
+    ),
+    "tests/fixtures/epic7_arena/battle_manual_stuck_live_20260814.png": (
+        "epic7_battle_controls", "navigation_arena_arrival_content",
+    ),
+    "tests/fixtures/epic7_arena/weekly_reward_claimed_live_20261117.png": (
+        "navigation", "navigation_arena_arrival_content", "vision_calibration",
+        "shared_pc_business_replay", "shared_pc_remaining_routes",
+    ),
+    "tests/fixtures/epic7_arena/result_defeat_live_20260925.png": (
+        "epic7_battle_controls", "battle_safety_invariants",
+        "shared_pc_business_replay", "shared_pc_remaining_routes",
+    ),
+    "tests/fixtures/epic7_arena/result_victory_pc_live_20261101.png": (
+        "shared_pc_business_replay", "shared_pc_remaining_routes",
+    ),
     "tests/fixtures/epic7_navigation/story_playing_live_20260813.png": (
         "epic7_story", "story_resume", "story_runner", "battle_supervisor",
     ),

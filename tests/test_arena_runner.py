@@ -267,8 +267,8 @@ class ArenaRunnerTests(unittest.TestCase):
             build_templates(TEMPLATES),
             initial_state=ArenaState.RESULT,
         )
-        action = machine.next_action(fixture("result"))
-        result, lobby = fixture("result"), fixture("list")
+        action = machine.next_action(fixture("result_defeat_live_20260925"))
+        result, lobby = fixture("result_defeat_live_20260925"), fixture("weekly_reward_claimed_live_20261117")
         clock = [0.0]
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
@@ -336,7 +336,7 @@ class ArenaRunnerTests(unittest.TestCase):
                 (width, height),
             )
         action = machine.next_action(failed)
-        screens = iter([failed, *_settled(fixture("free_refresh_confirm_live_20260814"), fixture("list"))])
+        screens = iter([failed, *_settled(fixture("free_refresh_confirm_live_20260814"), fixture("weekly_reward_claimed_live_20261117"))])
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
             machine,
@@ -425,7 +425,7 @@ class ArenaRunnerTests(unittest.TestCase):
         machine.quick_battle_enabled = True
         action = machine.next_action(quick)
         screens = iter(
-            [quick, quick, fixture("result"), fixture("result")]
+            [quick, quick, fixture("result_defeat_live_20260925"), fixture("result_defeat_live_20260925")]
         )
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
@@ -446,7 +446,7 @@ class ArenaRunnerTests(unittest.TestCase):
             build_templates(TEMPLATES),
             choose_opponent=lambda safe: safe[0],
         )
-        visual_state = "list"
+        visual_state = "weekly_reward_claimed_live_20261117"
         clicks: list[tuple[int, int]] = []
 
         def capture():
@@ -456,11 +456,11 @@ class ArenaRunnerTests(unittest.TestCase):
             nonlocal visual_state
             clicks.append(point)
             visual_state = {
-                (750, 354): "selected",
+                (751, 357): "selected",
                 (960, 993): "normal_battle_ready_live_20260826",
                 (1258, 991): "battle_manual_stuck_live_20260814",
-                (1693, 41): "result",
-                (1747, 993): "list",
+                (1693, 41): "result_defeat_live_20260925",
+                (1748, 996): "weekly_reward_claimed_live_20261117",
             }.get(point, visual_state)
 
         runtime = Runtime(capture, click)
@@ -470,7 +470,7 @@ class ArenaRunnerTests(unittest.TestCase):
 
         self.assertEqual(1, completed)
         self.assertEqual(
-            [(750, 354), (960, 993), (1258, 991), (1693, 41), (1747, 993)],
+            [(751, 357), (960, 993), (1258, 991), (1693, 41), (1748, 996)],
             clicks,
         )
 
@@ -542,7 +542,7 @@ class ArenaRunnerTests(unittest.TestCase):
     def test_safe_list_waiter_confirms_free_refresh_then_accepts_new_list(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         confirmation = fixture("free_refresh_confirm_live_20260814")
-        screens = iter(_settled(confirmation, fixture("list")))
+        screens = iter(_settled(confirmation, fixture("weekly_reward_claimed_live_20261117")))
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
             machine,
@@ -554,7 +554,7 @@ class ArenaRunnerTests(unittest.TestCase):
             sleep=lambda seconds: None,
         )
 
-        source = fixture("list")
+        source = fixture("failed_first_opponent")
         action = Action("refresh-opponents", machine._refresh_point(source))
         self.assertTrue(runner._wait_until_safe_list(action, source_list=source))
         self.assertEqual(1, len(clicks))
@@ -565,7 +565,7 @@ class ArenaRunnerTests(unittest.TestCase):
     def test_safe_list_waiter_spends_gold_only_up_to_limit(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         confirmation = fixture("gold_refresh_confirm_live_20261207")
-        screens = iter(_settled(confirmation, fixture("list")))
+        screens = iter(_settled(confirmation, fixture("weekly_reward_claimed_live_20261117")))
         clicks: list[tuple[int, int]] = []
         runner = ArenaRunner(
             machine,
@@ -579,7 +579,7 @@ class ArenaRunnerTests(unittest.TestCase):
             max_gold_refreshes=1,
         )
 
-        source = fixture("list")
+        source = fixture("failed_first_opponent")
         action = Action("refresh-opponents", machine._refresh_point(source))
         self.assertTrue(runner._wait_until_safe_list(action, source_list=source))
         self.assertEqual(1, len(clicks))
@@ -648,7 +648,7 @@ class ArenaRunnerTests(unittest.TestCase):
             max_gold_refreshes=0,
         )
 
-        source = fixture("list")
+        source = fixture("weekly_reward_claimed_live_20261117")
         action = Action("refresh-opponents", machine._refresh_point(source))
         with self.assertRaises(NoEligibleOpponent):
             runner._wait_until_safe_list(action, source_list=source)
@@ -1267,7 +1267,7 @@ class NpcTabTests(unittest.TestCase):
 
     def test_a_normal_list_never_triggers_the_tab_switch(self):
         machine = _npc_machine()
-        action = machine.next_action(fixture("list"))
+        action = machine.next_action(fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertEqual("select-opponent", action.name)
 
@@ -1287,7 +1287,7 @@ class NpcTabTests(unittest.TestCase):
         npc_machine.next_action(fixture("npc_list"))          # 切不过去 ⇒ 按 NPC 页选行
 
         normal_machine = _npc_machine()
-        normal_machine.next_action(fixture("list"))
+        normal_machine.next_action(fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertEqual({"npc"}, npc_machine.battle_kinds)
         self.assertEqual({"player"}, normal_machine.battle_kinds)
@@ -1306,7 +1306,7 @@ class NpcTabTests(unittest.TestCase):
 
     def test_preview_does_not_pollute_the_battle_kinds(self):
         machine = _npc_machine()
-        machine.preview(fixture("list"))
+        machine.preview(fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertEqual(set(), machine.battle_kinds)
 
@@ -1314,7 +1314,7 @@ class NpcTabTests(unittest.TestCase):
         """设置里选「NPC 对战」后，停在交战对手页要先点「NPC对战」页签。"""
         machine = _npc_machine()
         machine.opponent_source = "npc"
-        action = machine.next_action(fixture("list"))
+        action = machine.next_action(fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertEqual("switch-to-npc-tab", action.name)
         # npc_list.png 标定 NPC 页签落点 (1661,326)。
@@ -1332,8 +1332,8 @@ class NpcTabTests(unittest.TestCase):
         """点一次切不过去就按当前页签打，不许每帧都点。"""
         machine = _npc_machine()
         machine.opponent_source = "npc"
-        machine.next_action(fixture("list"))
-        action = machine.next_action(fixture("list"))
+        machine.next_action(fixture("weekly_reward_claimed_live_20261117"))
+        action = machine.next_action(fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertEqual("select-opponent", action.name)
 
@@ -1367,7 +1367,7 @@ class NpcTabTests(unittest.TestCase):
 
     def test_switching_tabs_disables_player_preferences_for_the_round(self):
         """显式切到 NPC、或试图从 NPC 切回玩家页，都不再用玩家偏好选人。"""
-        for source, frame in (("npc", "list"), ("player", "npc_list")):
+        for source, frame in (("npc", "weekly_reward_claimed_live_20261117"), ("player", "npc_list")):
             with self.subTest(source=source):
                 machine = _npc_machine()
                 machine.opponent_source = source

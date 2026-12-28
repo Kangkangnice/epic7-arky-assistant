@@ -12,7 +12,7 @@ from auto_game_unified.games.epic7.modes import get_mode
 ROOT = Path(__file__).resolve().parents[1]
 RESULT_FIXTURES = {
     "story": "tests/fixtures/epic7_side_story/results.png",
-    "arena": "tests/fixtures/epic7_arena/result.png",
+    "arena": "tests/fixtures/epic7_arena/result_defeat_live_20260925.png",
     "expedition": "tests/fixtures/epic7_expedition/result.png",
     "repeat": "tests/fixtures/epic7_repeat/results.png",
 }

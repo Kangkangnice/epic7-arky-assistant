@@ -127,7 +127,7 @@ class ArenaResumeDetectionTests(unittest.TestCase):
         self.assertEqual(ArenaState.SELECTED, self.detect("selected")[0])
 
     def test_detects_the_opponent_list_page(self):
-        self.assertEqual((ArenaState.LIST, "对手列表"), self.detect("list"))
+        self.assertEqual((ArenaState.LIST, "对手列表"), self.detect("weekly_reward_claimed_live_20261117"))
 
     def test_detects_the_team_page(self):
         for name in (
@@ -166,7 +166,7 @@ class ArenaResumeDetectionTests(unittest.TestCase):
 
     def test_detects_the_battle_result_page(self):
         """结算页本身靠「确认」按钮 + 一个竞技场专有内容锚点共同认定。"""
-        self.assertEqual((ArenaState.RESULT, "战斗结果"), self.detect("result"))
+        self.assertEqual((ArenaState.RESULT, "战斗结果"), self.detect("result_defeat_live_20260925"))
 
     def test_detects_the_rank_promotion_popup_as_confirming(self):
         for name, backend in RANK_PROMOTION_FIXTURES:
@@ -210,7 +210,7 @@ class ArenaResumeDetectionTests(unittest.TestCase):
                 self.assertFalse(machine._visible(screen, "result_rating"))
                 self.assertFalse(machine._visible(screen, "result_victory"))
 
-        result = arena_fixture("result")
+        result = arena_fixture("result_defeat_live_20260925")
         self.assertIsNone(
             find_rank_promotion_confirm(
                 result,
@@ -262,7 +262,7 @@ class ArenaResumePointTests(unittest.TestCase):
         self.assertIsNone(point.entry)
 
     def test_opponent_list_page_needs_no_navigation(self):
-        point = self.detect(ARENA_FIXTURES, "list")
+        point = self.detect(ARENA_FIXTURES, "weekly_reward_claimed_live_20261117")
 
         self.assertIs(ArenaState.LIST, point.state)
         self.assertIsNone(point.entry)
@@ -288,7 +288,7 @@ class ArenaResumePointTests(unittest.TestCase):
         （此前这里断言的是 ``assertIsNone`` —— 当时 ``confirm`` 是唯一判据，
         而它和远征结算页共用，所以只能拒绝接力。）
         """
-        point = self.detect(ARENA_FIXTURES, "result")
+        point = self.detect(ARENA_FIXTURES, "result_defeat_live_20260925")
 
         self.assertEqual("战斗结果", point.page)
         self.assertIs(ArenaState.RESULT, point.state)
@@ -368,7 +368,7 @@ class ArenaResumeProbeTests(unittest.TestCase):
     def test_resumed_cycle_is_not_counted_before_it_actually_finishes(self):
         machine = new_machine()
 
-        self.probe(machine, ARENA_FIXTURES, "list")
+        self.probe(machine, ARENA_FIXTURES, "weekly_reward_claimed_live_20261117")
 
         self.assertEqual(0, machine.completed_cycles)
 
@@ -376,7 +376,7 @@ class ArenaResumeProbeTests(unittest.TestCase):
         """落在结算页：确认还没点，这一轮由本进程走完，不能提前记成已完成。"""
         machine = new_machine()
 
-        point = self.probe(machine, ARENA_FIXTURES, "result")
+        point = self.probe(machine, ARENA_FIXTURES, "result_defeat_live_20260925")
 
         self.assertEqual("战斗结果", point.page)
         self.assertIs(ArenaState.RESULT, machine.state)
@@ -399,7 +399,7 @@ class ArenaResumeProbeTests(unittest.TestCase):
         machine = new_machine()
         machine.resume_from(ArenaState.CONFIRMING)
 
-        machine.next_action(arena_fixture("list"))
+        machine.next_action(arena_fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertEqual(1, machine.completed_cycles)
         self.assertFalse(machine._cycle_pending)
@@ -410,13 +410,13 @@ class ArenaResumeProbeTests(unittest.TestCase):
         machine = new_machine()
         machine.resume_from(ArenaState.RESULT)
 
-        action = machine.next_action(arena_fixture("result"))
+        action = machine.next_action(arena_fixture("result_defeat_live_20260925"))
         self.assertEqual("confirm-result", action.name)
         self.assertEqual(0, machine.completed_cycles)
 
         machine.commit(action, ArenaState.CONFIRMING)
         self.assertTrue(machine._cycle_pending)
-        machine.next_action(arena_fixture("list"))
+        machine.next_action(arena_fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertEqual(1, machine.completed_cycles)
         self.assertFalse(machine._cycle_pending)

@@ -14,13 +14,12 @@ jobs:
       - name: Static Git inventory and historical-token scan only
         run: python research/issue129/static_exit_audit.py
   targeted:
-    if: ${{ false }} # Already running independently for the prior research SHA.
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 07a4cda576a9deb8a673c8bfab3432bcc3d9ff03
+          ref: 9304171944f09311d3a8c16ca58998361f81270f
           path: auto_game_unified
           fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -58,6 +57,8 @@ jobs:
           'auto_game_unified/tests/test_arena_raw_settlement_slice.py::test_original_arena_existing_battle_or_quick_settlement',
           'auto_game_unified/tests/test_shared_pc_scenarios.py::test_achievement_business_completion_offline_replay',
           'auto_game_unified/tests/test_shared_pc_business_replay.py::test_runtime_accepts_original_and_rejects_wrong_dimensions',
+          'auto_game_unified/tests/test_action_coordinates.py',
+          'auto_game_unified/tests/test_content_search.py',
           'auto_game_unified/tests/test_frame_geometry.py',
           'auto_game_unified/tests/test_runtime.py',
           'auto_game_unified/tests/test_project_layout.py::test_selectable_routes_have_original_frame_factories'

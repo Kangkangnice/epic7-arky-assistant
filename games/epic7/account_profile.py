@@ -11,12 +11,14 @@ import numpy as np
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 
-# 昵称与等级所在区域：左上角头像右边。宽度留到 470，够长昵称用；
-# 再往右是「图表」按钮，不属于这一段。
-_ACCOUNT_CONTENT_REGION = frame_geometry.ContentSearchRegion((150, 33, 470, 70))
+# 昵称与等级在左上角头像右边；上缘为 y=10，完整保留昵称。
+# 长昵称和右侧按钮可能同处裁剪区，按两行左对齐及相邻距离排除按钮。
+_ACCOUNT_CONTENT_REGION = frame_geometry.ContentSearchRegion((150, 10, 470, 93))
 _ZOOM = 3
-# 实测值形如 ``S.Rank.20``；放宽到 1~3 个大写字母 + 1~3 位数字。
-_RANK_PATTERN = re.compile(r"^[A-Z]{1,3}\.Rank\.\d{1,3}$", re.IGNORECASE)
+# 等级形如 Rank.70（PC / 部分模拟器）或 S.Rank.20（带服务器前缀）。
+_RANK_PATTERN = re.compile(r"^(?:[A-Z]{1,3}\.)?Rank\.\d{1,3}$", re.IGNORECASE)
+_NAME_ALIGN_TOLERANCE = 24
+_NAME_VERTICAL_GAP = 45
 _ENGINE: Any = None
 
 
@@ -52,41 +54,54 @@ def _read_account_crop(crop: np.ndarray) -> dict[str, str] | None:
     if not items:
         return None
 
-    # 情况一：两行分开（实测形态）。
-    for index, (text, _top) in enumerate(items):
+    # 只接受两个独立且有相邻几何证据的 OCR 结果。
+    for index, (text, box) in enumerate(items):
         if not _RANK_PATTERN.match(text):
             continue
-        name = items[index - 1][0] if index > 0 else ""
+        name = _neighbor_name(items[:index], box)
         if _plausible_name(name):
             return {"name": name, "rank": text}
-
-    # 情况二：OCR 把两行并成一条（不同字号/缩放下会这样）。只认「名字 + 空格 +
-    # 等级」这一种切法，切出来的名字仍要过同一道校验。
-    for text, _top in items:
-        match = _RANK_PATTERN.search(text)
-        if match is None:
-            continue
-        name = text[: match.start()].strip()
-        if _plausible_name(name):
-            return {"name": name, "rank": match.group(0)}
     return None
 
 
-def _ordered(result: Any) -> list[tuple[str, float]]:
-    """把 OCR 结果整理成「按纵向位置排序的（文本, 顶边 y）」，滤掉空串。"""
+def _neighbor_name(
+    above: list[tuple[str, tuple[float, float, float, float]]],
+    rank_box: tuple[float, float, float, float],
+) -> str:
+    """找到等级上方最近、左边缘对齐的昵称行，找不到则留空。"""
 
-    items: list[tuple[str, float]] = []
-    for item in result or []:
-        text = str(item[1]).strip()
-        if not text:
+    rank_left, rank_top, _, _ = rank_box
+    best: tuple[float, str] | None = None
+    for text, (left, top, _right, _bottom) in above:
+        if not _plausible_name(text):
             continue
-        box = item[0]
+        if top >= rank_top or rank_top - top > _NAME_VERTICAL_GAP:
+            continue
+        if abs(left - rank_left) > _NAME_ALIGN_TOLERANCE:
+            continue
+        if best is None or top > best[0]:
+            best = (top, text)
+    return "" if best is None else best[1]
+
+
+def _ordered(result: Any) -> list[tuple[str, tuple[float, float, float, float]]]:
+    """输出按纵向排序的 OCR 文本和原图 ROI 内的有效坐标框。"""
+
+    items: list[tuple[str, tuple[float, float, float, float]]] = []
+    for item in result or []:
         try:
-            top = float(box[0][1])
+            text = str(item[1]).strip()
+            box = item[0]
+            xs = [float(point[0]) / _ZOOM for point in box]
+            ys = [float(point[1]) / _ZOOM for point in box]
+            rect = (min(xs), min(ys), max(xs), max(ys))
         except (IndexError, TypeError, ValueError):
-            top = 0.0
-        items.append((text, top))
-    items.sort(key=lambda entry: entry[1])
+            continue
+        # 缺少有效坐标不能作为身份几何证据。
+        if not text or not rect[0] < rect[2] or not rect[1] < rect[3]:
+            continue
+        items.append((text, rect))
+    items.sort(key=lambda entry: entry[1][1])
     return items
 
 

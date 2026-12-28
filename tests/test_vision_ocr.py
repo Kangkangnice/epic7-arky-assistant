@@ -183,13 +183,11 @@ def test_default_account_crop_matches_original_pixels_and_keeps_two_line_require
     root = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "epic7_navigation"
     screen = np.asarray(Image.open(root / "lobby_battle_event_badge_pc_live_20261203.png").convert("RGB"))
     assert screen.shape == (1080, 1920, 3)
-    expected = cv2.resize(screen[33:103, 150:620], None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+    expected = cv2.resize(screen[10:103, 150:620], None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
     content = []
-    results = iter((
-        [([[1, 3]], "测试账号", 0.99), ([[1, 10]], "S.Rank.20", 0.99)],
-        [([[1, 3]], "测试账号", 0.99)],
-        [([[1, 3]], "测试账号", 0.99), ([[1, 10]], "S.Rank.20", 0.99)],
-    ))
+    name = ([[18, 54], [576, 201]], "测试账号", 0.99)
+    rank = ([[33, 189], [363, 267]], "S.Rank.20", 0.99)
+    results = iter(([name, rank], [name], [name, rank]))
 
     def infer(_engine, crop):
         np.testing.assert_array_equal(crop, expected)
@@ -207,7 +205,7 @@ def test_default_account_crop_matches_original_pixels_and_keeps_two_line_require
     assert account_profile.read_account(screen) == {"name": "测试账号", "rank": "S.Rank.20"}
     assert account_profile.read_account(screen) is None
     assert account_profile.read_account(screen) == {"name": "测试账号", "rank": "S.Rank.20"}
-    assert content == [(210, 1410, 3)] * 3
+    assert content == [(279, 1410, 3)] * 3
 
 
 def test_real_literal_sessions_are_single_threaded(monkeypatch):
@@ -255,3 +253,76 @@ def test_shop_fast_literal_profile_does_not_replace_public_engine(monkeypatch):
     assert vision_ocr.get_ocr_engine(single_threaded=True) is original
     assert vision_ocr.get_ocr_engine(single_threaded=True, shop_fast_literal=True) is fast
     assert len(created) == 2
+
+
+
+def _mock_account_ocr(monkeypatch, lines):
+    """lines: [(text, (left, top, right, bottom))] in ROI-relative content pixels."""
+    monkeypatch.setattr(account_profile, "_engine", lambda: object())
+
+    def infer(_engine, crop):
+        return [
+            ([[left * account_profile._ZOOM, top * account_profile._ZOOM],
+              [right * account_profile._ZOOM, bottom * account_profile._ZOOM]], text, 0.95)
+            for text, (left, top, right, bottom) in lines
+        ], 0
+
+    monkeypatch.setattr(account_profile, "run_ocr", infer)
+    return np.zeros((1080, 1920, 3), dtype=np.uint8)
+
+
+@pytest.mark.parametrize("rank", ["Rank.70", "S.Rank.20"])
+def test_account_reads_rank_and_ignores_right_button_alias(monkeypatch, rank):
+    render = _mock_account_ocr(monkeypatch, [
+        ("测试账号", (6, 18, 192, 67)),
+        ("数据", (270, 55, 366, 85)),
+        (rank, (11, 63, 121, 89)),
+    ])
+    assert account_profile.read_account(render) == {"name": "测试账号", "rank": rank}
+
+
+@pytest.mark.parametrize("lines", [
+    [("Rank.70", (11, 63, 121, 89))],
+    [("测试账号", (6, 18, 192, 67))],
+    [("数据", (270, 55, 366, 85)), ("Rank.70", (11, 63, 121, 89))],
+    [("不相邻", (6, 3, 160, 16)), ("Rank.70", (11, 63, 121, 89))],
+    [("缺少坐标", (0, 20, 0, 20)), ("Rank.70", (11, 63, 121, 89))],
+    [("测试账号 Rank.70", (6, 18, 192, 67))],
+])
+def test_account_rejects_missing_or_unrelated_nickname_and_rank(monkeypatch, lines):
+    assert account_profile.read_account(_mock_account_ocr(monkeypatch, lines)) is None
+
+
+@pytest.mark.parametrize(("name", "expected_rank"), [
+    ("epic7_achievement_pc/lobby_pc_live_20261108.png", "Rank.66"),
+    ("epic7_navigation/lobby_bright_illustration_live_20261215.png", "S.Rank.20"),
+    ("epic7_navigation/lobby.png", "Rank.64"),
+])
+def test_real_lobby_frames_read_both_rank_formats(name, expected_rank):
+    from pathlib import Path
+
+    from PIL import Image
+
+    root = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
+    screen = np.asarray(Image.open(root / name).convert("RGB"))
+    assert screen.shape == (1080, 1920, 3)
+    result = account_profile.read_account(screen)
+    assert result is not None, name
+    assert result["rank"] == expected_rank
+    assert result["name"]
+
+
+@pytest.mark.parametrize("name", [
+    "epic7_navigation/lobby_side_story_current_pc_live_20261203.png",
+    "epic7_navigation/lobby_battle_event_badge_pc_live_20261203.png",
+    "epic7_navigation/lobby_sanctuary_pc_live_20261203_noon.png",
+])
+def test_real_lobby_frames_reject_incomplete_account_evidence(name):
+    from pathlib import Path
+
+    from PIL import Image
+
+    root = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
+    screen = np.asarray(Image.open(root / name).convert("RGB"))
+    assert screen.shape == (1080, 1920, 3)
+    assert account_profile.read_account(screen) is None

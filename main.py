@@ -1016,7 +1016,8 @@ def inspect_side_story_countdown(
     owner = (read_account(entry_frame) or {}) if navigator.observe(entry_frame).name == "lobby" else {}
     owner_name = str(owner.get("name", "") or "")
     owner_rank = str(owner.get("rank", "") or "")
-    if respect_interval:
+    # 未识别账号的共用读数不能证明当前账号已巡检。
+    if respect_interval and owner_name:
         recent = recent_reading_note(owner_name)
         if recent is not None:
             return {"account": owner_name, "rank": owner_rank, "skipped": recent}

@@ -18,7 +18,7 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates"
 
 
 @pytest.mark.parametrize("backend", ("pc", "emulator"))
-def test_actual_native_popup_decisions_and_permission_contract(backend):
+def test_actual_native_popup_decisions_and_permission_contract(backend, monkeypatch):
     cases = json.loads((FIXTURES / "epic7_global" / "original_expectations.json").read_text(encoding="utf-8"))
     cases = {k.split("/", 1)[1]: v for k, v in cases.items() if k.startswith(backend + "/")}
     assert len(cases) == 40
@@ -31,14 +31,33 @@ def test_actual_native_popup_decisions_and_permission_contract(backend):
             pixels = np.asarray(Image.open(FIXTURES / name).convert("RGB"))
             frame_geometry.require_render_frame(pixels)
             assert asdict(guard.inspect_original(pixels)) == expected["inspect"], name
-            assert guard.navigation_is_blocked(pixels) == expected["blocked"], name
+            # The read-only navigation veto invokes the same full, permitted
+            # recognizer. Observe that real call rather than repeating the
+            # equivalent image computation solely to inspect its output.
+            observed = []
+            real_find = guard._find_popup
+
+            def observe_native_popup(screen, *, allow_battle_start=True, light=False):
+                result = real_find(screen, allow_battle_start=allow_battle_start, light=light)
+                observed.append((screen, allow_battle_start, light, result))
+                return result
+
+            with monkeypatch.context() as patch:
+                patch.setattr(guard, "_find_popup", observe_native_popup)
+                assert guard.navigation_is_blocked(pixels) == expected["blocked"], name
+            assert len(observed) == 1, name
+            screen, allowed, light, actual_full = observed[0]
+            assert screen is pixels and allowed is True and light is False, name
             # The production full and light guards and their permission windows
             # retain separate outcomes even for the same actual screenshot.
             for allow in (True, False):
                 for light in (True, False):
                     key = f"{allow}/{light}"
                     wanted = expected["scan"][key]
-                    match, *meta = guard._find_popup(pixels, allow_battle_start=allow, light=light)
+                    if allow and not light:
+                        match, *meta = actual_full
+                    else:
+                        match, *meta = guard._find_popup(pixels, allow_battle_start=allow, light=light)
                     assert meta == wanted["meta"], (name, key)
                     assert (match is None) == (wanted["match"] is None), (name, key)
                     if match is not None:

@@ -684,7 +684,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             build_story_templates(TEMPLATES),
             initial_state=StoryState.WAIT_SKIP_CONFIRM,
             pc_rules=True,
-        ).next_action(load_fixture("skip_confirm"))
+        ).next_action(load_fixture("skip_confirm_persisted_live_20260813"))
         self.assertEqual("skip_confirm", skip_confirm.name)
         self.assertIn(action.source_page, skip_confirm.target_pages)
 
@@ -698,7 +698,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertIn(action.source_page, action.target_pages)
         skip = StoryStateMachine(
             build_story_templates(TEMPLATES), initial_state=StoryState.WAIT_SKIP_CONFIRM
-        ).next_action(load_fixture("skip_confirm"))
+        ).next_action(load_fixture("skip_confirm_persisted_live_20260813"))
         self.assertIn(action.source_page, skip.target_pages)
 
     def test_simulator_rejects_stray_auto_off_icon(self):

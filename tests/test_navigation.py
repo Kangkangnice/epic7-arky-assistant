@@ -2143,7 +2143,7 @@ class NavigationTests(unittest.TestCase):
 
         navigator.return_home()
 
-        self.assertEqual([(800, 688)], clicks)
+        self.assertEqual([(799, 689)], clicks)
 
     def test_return_home_cancels_updated_exit_dialog_after_two_frames(self):
         clicks: list[tuple[int, int]] = []

@@ -61,7 +61,7 @@ class ArenaEvidenceGuardTests(unittest.TestCase):
         offenders: list[str] = []
         invalid_history = {
             "list", "selected", "battle", "arena_vs_confirm_pc_live_20261102",
-            "rank_confirm", "team", "npc_ranked_list_pc_live_20261203",
+            "rank_confirm", "team",
             "arena_purchase_popup_team_pc_live_20261102", "result",
         }
         valid_paths = []
@@ -82,7 +82,7 @@ class ArenaEvidenceGuardTests(unittest.TestCase):
             if not has_banner:
                 offenders.append(path.name)
 
-        self.assertEqual(35, len(valid_paths))
+        self.assertEqual(36, len(valid_paths))
         self.assertEqual([], offenders)
         # Explicit malformed transport negative, not a game fixture. Preserve
         # invalid original-size rejection independently of retired evidence.

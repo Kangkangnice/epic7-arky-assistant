@@ -353,7 +353,6 @@ def test_pc_shared_mapping_has_no_quick_page_false_positives():
             if path.name in {
                 "arena_vs_confirm_pc_live_20261102.png",
                 "arena_purchase_popup_team_pc_live_20261102.png",
-                "npc_ranked_list_pc_live_20261203.png",
             }:
                 with pytest.raises(ValueError):
                     machine.next_action(screen)

@@ -3323,8 +3323,7 @@ def test_shared_notice_white_mask_is_shop_opt_in_only(monkeypatch):
 
 @pytest.mark.parametrize("relative", (
     "epic7_arena/battle.png", "epic7_arena/result.png", "epic7_arena/list.png", "epic7_arena/team.png",
-    "epic7_story/stage.png", "epic7_story/team.png", "epic7_story/stamina_popup_live_20260809.png",
-    "epic7_story/battle_auto_on_live_20260809.png", "epic7_navigation/lobby.png",
+    "epic7_story/stage.png", "epic7_story/team.png",
 ))
 def test_historical_non_original_global_popup_frames_are_rejected(relative):
     frame = np.asarray(Image.open(FIXTURES.parent / relative).convert("RGB"))

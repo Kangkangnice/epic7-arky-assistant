@@ -126,7 +126,7 @@ def test_arena_resume_navigation_entry_and_selected_contract(backend):
 
 @pytest.mark.parametrize("name", [
     "list", "selected", "synthetic_invalid_transport", "battle", "arena_vs_confirm_pc_live_20261102",
-    "rank_confirm", "team", "npc_ranked_list_pc_live_20261203", "arena_purchase_popup_team_pc_live_20261102", "result",
+    "rank_confirm", "team", "arena_purchase_popup_team_pc_live_20261102", "result",
 ])
 def test_non_original_historical_capture_is_rejected(name):
     """Deliberately feed invalid geometry; these files are never native positive fixtures."""

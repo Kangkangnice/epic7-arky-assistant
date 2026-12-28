@@ -132,11 +132,9 @@ def test_navigation_original_real_anchor_and_page_contract(backend):
                     assert actual.score == pytest.approx(want["score"], abs=1e-5)
 
 
-@pytest.mark.parametrize("name", ("arena_list", "arena_mode", "arena_mode_regular_20261005",
-                                  "exit_dialog", "lobby", "story_stage"))
-def test_non_original_navigation_history_is_retained_as_invalid_geometry(name):
-    pixels = np.asarray(Image.open(FIXTURES / "epic7_navigation" / f"{name}.png").convert("RGB"))
-    assert pixels.shape != (1080, 1920, 3)
+@pytest.mark.parametrize("shape", [(1132, 1982, 3), (1080, 1919, 3)])
+def test_invalid_navigation_geometry_is_rejected(shape):
+    pixels = np.zeros(shape, dtype=np.uint8)
     navigator = Epic7Navigator(build_navigation_templates(TEMPLATES),
                                Runtime(lambda: pixels, lambda _: pytest.fail("invalid geometry")))
     with pytest.raises(ValueError):

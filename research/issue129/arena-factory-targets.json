@@ -1,0 +1,9 @@
+{
+  "A": [
+    "tests/test_arena_raw_settlement_slice.py::test_original_arena_existing_battle_or_quick_settlement",
+    "tests/test_default_raw_cutover_gate.py::test_default_arena_battle_and_receipt_in_original_pixels"
+  ],
+  "B": [
+    "tests/test_arena_raw_settlement_slice.py::test_original_arena_existing_battle_or_quick_settlement"
+  ]
+}

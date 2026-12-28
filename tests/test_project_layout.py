@@ -122,8 +122,6 @@ class ProjectLayoutTests(unittest.TestCase):
             "result_victory_pc_live_20261101.png",
             # PC 段位 VS 确认页。
             "arena_vs_confirm_pc_live_20261102.png",
-            # 队伍选择页上的旗帜购买弹窗渲染变体。
-            "arena_purchase_popup_team_pc_live_20261102.png",
             # PC 段位提升弹窗正例。
             "rank_promotion_pc_live_20261103.png",
             # 刷新确认覆盖层；半透明遮罩会影响底页红色状态，禁止当作安全对手列表。
@@ -448,7 +446,6 @@ class ProjectLayoutTests(unittest.TestCase):
             "share_sheet_live_20261006.png",
             "tasks_one_browse_done_live_20261006.png",
             "tasks_all_done_live_20261006.png",
-            "tasks_fresh_live_20261006.png",
             "exchange_center_live_20261006.png",
             "exchange_after_redeem_live_20261006.png",
             "item_detail_live_20261006.png",

@@ -432,7 +432,7 @@ def test_hudless_and_non_battle_artwork_cannot_confirm_battle():
         ("epic7_community", "post_detail_live_20261006"),
         ("epic7_community", "post_detail_shifted_live_20261126"),
         ("epic7_community", "stranger_account_page_live_20261018"),
-        ("epic7_community", "tasks_fresh_live_20261006"),
+        ("epic7_community", "tasks_one_browse_done_live_20261006"),
         ("epic7_navigation", "activity_web_promo_blue_selected_live_20261123"),
         ("epic7_navigation", "arena_entry_spring_label_20261221"),
         ("epic7_navigation", "lobby_spectator_live_20261122"),

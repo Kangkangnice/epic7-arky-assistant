@@ -185,6 +185,7 @@ def test_explicit_original_evidence_manifests_select_actual_consumers(path, cons
      {"epic7_story", "story_resume", "story_runner", "battle_supervisor"}),
     ("tests/fixtures/epic7_side_story/story_skip.png",
      {"epic7_story", "story_resume", "battle_supervisor"}),
+    ("tests/fixtures/epic7_community_numbers/task_progress_window_roi_20261006.png", {"community_numbers"}),
     ("tests/fixtures/epic7_arena/weekly_reward_claimed_live_20261117.png",
      {"navigation", "navigation_arena_arrival_content", "vision_calibration",
       "shared_pc_business_replay", "shared_pc_remaining_routes"}),

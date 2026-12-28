@@ -1376,7 +1376,7 @@ class CommunityStateMachineTests(unittest.TestCase):
         cases = [
             ("exchange_after_redeem_live_20261006", cm.CommunityState.EXCHANGE),
             ("order_confirm_live_20261006", cm.CommunityState.ITEM_DETAIL),
-            ("tasks_fresh_live_20261006", cm.CommunityState.FEED),
+            ("tasks_one_browse_done_live_20261006", cm.CommunityState.FEED),
             ("stranger_account_page_live_20261018", cm.CommunityState.FEED),
         ]
         for frame_name, state in cases:
@@ -1405,7 +1405,7 @@ class CommunityStateMachineTests(unittest.TestCase):
         cases = [
             ("exchange_after_redeem_live_20261006", cm.CommunityState.EXCHANGE),
             ("order_confirm_live_20261006", cm.CommunityState.ITEM_DETAIL),
-            ("tasks_fresh_live_20261006", cm.CommunityState.FEED),
+            ("tasks_one_browse_done_live_20261006", cm.CommunityState.FEED),
         ]
         for frame_name, state in cases:
             with self.subTest(frame=frame_name):

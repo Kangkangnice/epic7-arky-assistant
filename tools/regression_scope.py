@@ -462,6 +462,9 @@ def _asset(result, path):
     folder = parts[2].removeprefix("epic7_") if path.startswith("tests/") else parts[3]
     stem = PurePosixPath(path).stem
     result.add("project_layout template_paths")
+    if path == "tests/fixtures/epic7_community_numbers/task_progress_window_roi_20261006.png":
+        result.add("community_numbers")
+        return
     if path == "tests/fixtures/_probe_wb_chest/wb_chest_live_probe.png":
         result.add(ROUTES["world_boss"])
         return

@@ -585,6 +585,8 @@ def asset_test_keywords(path: str) -> set[str]:
 
 
 def _base_asset_test_keywords(path: str) -> set[str]:
+    if path == "tests/fixtures/epic7_community_numbers/task_progress_window_roi_20261006.png":
+        return {"community_numbers"}
     if path in GLOBAL_POPUP_CONTRACT_FIXTURES:
         folder = path.removeprefix("tests/fixtures/epic7_").partition("/")[0]
         normal = set(SHARED_TEMPLATE_TESTS) if folder == "navigation" else route_consumer_tests(folder)

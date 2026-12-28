@@ -26,7 +26,7 @@ ROUTES = {
     "expedition": "epic7_expedition expedition_runner expedition_resume expedition_evidence",
     "tower": "epic7_tower tower_resume tower_evidence epic7_tower_raw_battle",
     "repeat": "epic7_repeat repeat_runner",
-    "story": "epic7_story main_story story_runner story_evidence story_team_configure story_resume story_cutscene",
+    "story": "epic7_story main_story story_runner story_evidence story_team_configure story_resume story_cutscene complete_story_popup",
     "side_story": "epic7_side_story epic7_side_story_boss epic7_side_story_boss_ladder "
                   "epic7_side_story_chain epic7_side_story_countdown epic7_side_story_outpost "
                   "epic7_side_story_resume epic7_side_story_submap side_activity_story_original",
@@ -223,7 +223,7 @@ GLOBAL = {
     "core/supervisor.py": ("F3", "can_retry record_retry admit update observe", "supervisor conclusion_gate"),
     "games/epic7/navigation.py": ("F3", "_observe_page observe navigate _transition _wait_for_page", "navigation"),
     "games/epic7/daily_tasks.py": ("F3", "ensure_at_lobby run_daily_tasks", "daily_tasks shared_pc_daily_combo"),
-    "games/epic7/home_return.py": ("F3", "return_home_v2 _at_lobby", "finish_at_home home_return_failure home_return_original_contracts"),
+    "games/epic7/home_return.py": ("F3", "return_home_v2 _at_lobby", "finish_at_home home_return_failure home_return_original_contracts complete_story_popup"),
     "main.py": ("F3", "_run_daily_scoped _build_runtime",
                 "daily_tasks main_story manual_stop_propagation shared_pc_business_replay pc_window_background window_capture community default_input_guards global_popup_original_contracts"),
 }
@@ -447,7 +447,7 @@ def _module(result, path, symbols):
     elif path in {"games/epic7/global_popups.py", "games/epic7/global_popups_pc.py"}:
         result.add("global_popups global_popup_original_contracts navigation shared_pc_safety_gates")
     elif path == "games/epic7/home_return.py":
-        result.add("home_return_failure finish_at_home navigation home_return_original_contracts")
+        result.add("home_return_failure finish_at_home navigation home_return_original_contracts complete_story_popup")
     elif path == "core/visual_evidence.py":
         result.add(" ".join(check.VISUAL_EVIDENCE_TESTS))
     elif path == "core/supervisor.py":

@@ -4,8 +4,8 @@
 不吃 ESC。收尾连按 2 次 ESC 页面没动 ⇒「回首页失败」。
 
 两处都必须点那一行字：
-1. 主线状态机把这一页认成「通关提示」（complete 0.9883），动作落点要改成
-   弹窗底部的「点击关闭」（964,774），而不是 complete 模板中心的奖励图标；
+1. 主线状态机把这一页认成「通关提示」时，动作落点必须是
+   弹窗底部的「点击关闭」（原图964,722），而不是 complete 模板中心的奖励图标；
 2. 回首页流程在「认不出任何页面」时也要能把这一页关掉，否则只能按 ESC 空耗。
 """
 
@@ -13,13 +13,13 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-import cv2
-
+from auto_game_unified.core.frame_geometry import require_render_frame
 from auto_game_unified.games.epic7 import home_return as home_return_module
 from auto_game_unified.games.epic7.story import (
     StoryStateMachine,
     build_story_templates,
 )
+from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,8 +29,8 @@ NAVIGATION_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_navigation"
 
 
 def _frame(path: Path):
-    image = cv2.imread(str(path))
-    assert image is not None, path
+    image = read_rgb_fixture(path)
+    require_render_frame(image)
     return image
 
 
@@ -61,8 +61,8 @@ class CompleteStoryPopupTest(unittest.TestCase):
         point = machine._action_point(self.screen, "complete", match)
 
         self.assertEqual(point, close.center)
-        self.assertLess(abs(point[0] - 964), 24, f"落点跑偏：{point}")
-        self.assertLess(abs(point[1] - 774), 24, f"落点跑偏：{point}")
+        self.assertEqual(point, (964, 722))
+        self.assertNotEqual(point, match.center, "不许点击弹窗主体")
 
     def test_home_return_closes_the_notice_on_unknown_screen(self):
         templates = home_return_module.build_home_return_templates(
@@ -72,7 +72,7 @@ class CompleteStoryPopupTest(unittest.TestCase):
         match = home_return_module._notice_close_point(self.screen, templates)
 
         self.assertIsNotNone(match)
-        self.assertEqual(match.center, (964, 774))
+        self.assertEqual(match.center, (964, 722))
 
     def test_home_return_does_not_click_on_a_normal_lobby(self):
         templates = home_return_module.build_home_return_templates(

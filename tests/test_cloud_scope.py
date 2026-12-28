@@ -181,6 +181,8 @@ def test_explicit_original_evidence_manifests_select_actual_consumers(path, cons
 
 
 @pytest.mark.parametrize(("path", "consumers"), [
+    ("tests/fixtures/epic7_story/complete_story_live_20261122.png",
+     {"complete_story_popup", "home_return_original_contracts"}),
     ("tests/fixtures/epic7_navigation/story_playing_live_20260813.png",
      {"epic7_story", "story_resume", "story_runner", "battle_supervisor"}),
     ("tests/fixtures/epic7_side_story/story_skip.png",
@@ -487,6 +489,15 @@ def test_matcher_original_geometry_rejection_is_shared_fail_closed_behavior():
     assert not outcome.unknown
     assert ci.decision(outcome, "develop") == "targeted"
     assert ci.decision(outcome, "submit") == "full"
+
+
+def test_story_complete_close_selects_both_real_business_consumers():
+    for path in ("games/epic7/story.py", "games/epic7/home_return.py"):
+        old = "def close_notice(): return None"
+        new = "def close_notice(): return (964, 722)"
+        outcome = source(path, old, new)
+        assert "complete_story_popup" in outcome.tests
+        assert not outcome.unknown
 
 
 def test_unregistered_production_module_and_changed_test_contract():

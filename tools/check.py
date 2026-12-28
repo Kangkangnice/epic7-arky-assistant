@@ -194,7 +194,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "core/evidence_diagnostics.py": ("evidence_diagnostics", "unicode_paths"),
     "games/epic7/moonlight_theater.py": ("moonlight_theater", "unicode_paths"),
     # 测试共用的夹具读图与缓存（不是 ``test_*.py``，按 prefixes 规则映射不到）。
-    "tests/fixture_images.py": ("fixture_images", "unicode_paths", "shared_pc_business_replay", "community_original_channel"),
+    "tests/fixture_images.py": ("fixture_images", "unicode_paths", "penguin_purchase", "epic7_craft_equipment", "pet_adoption", "knights_donation", "epic7_expedition", "labyrinth_stone", "blacksmith_runner", "hero_synthesis", "community_original_channel", "arena_raw_settlement_slice", "shared_pc_business_replay", "shared_pc_remaining_routes", "shared_pc_daily_combo", "shared_pc_scenarios"),
     "tests/fixtures/epic7_arena/original_expectations.json": ("arena",),
     "tests/fixtures/epic7_world_boss/original_expectations.json": ("world_boss",),
     "tests/fixtures/epic7_navigation/original_expectations.json": ("navigation",),

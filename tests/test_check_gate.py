@@ -669,14 +669,24 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_local_original_gate_selection_follows_moved_business_contracts():
-    from auto_game_unified.tools import regression_scope
-
+def test_local_current_native_replays_follow_normal_consumers():
     suite = sorted(p.name for p in (check_module.PACKAGE_DIR / "tests").glob("test_*.py"))
-    expected = {"test_" + node.split("::", 1)[0] + ".py"
-                for node in regression_scope.DEFAULT_NATIVE_REPLAYS}
-    for path in ("tests/test_default_raw_cutover_gate.py", "tests/fixture_images.py"):
-        picked, _, warnings = check_module.plan_tests([path], suite)
-        assert expected <= set(picked)
-        assert "test_default_raw_cutover_gate.py" in picked
+    expected = {
+        "test_penguin_purchase.py", "test_epic7_craft_equipment.py", "test_pet_adoption.py",
+        "test_knights_donation.py", "test_epic7_expedition.py", "test_labyrinth_stone.py",
+        "test_blacksmith_runner.py", "test_hero_synthesis.py", "test_community_original_channel.py",
+        "test_arena_raw_settlement_slice.py", "test_shared_pc_business_replay.py",
+        "test_shared_pc_remaining_routes.py", "test_shared_pc_daily_combo.py", "test_shared_pc_scenarios.py",
+    }
+    picked, _, warnings = check_module.plan_tests(["tests/fixture_images.py"], suite)
+    assert expected <= set(picked)
+    assert not warnings
+    for route, owned in (
+        ("penguin_purchase", "test_penguin_purchase.py"),
+        ("craft_equipment", "test_epic7_craft_equipment.py"),
+        ("labyrinth_stone", "test_labyrinth_stone.py"),
+        ("hero_synthesis", "test_hero_synthesis.py"),
+    ):
+        picked, _, warnings = check_module.plan_tests([f"games/epic7/{route}.py"], suite)
+        assert owned in picked
         assert not warnings

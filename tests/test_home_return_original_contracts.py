@@ -22,7 +22,7 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates"
 def test_home_return_original_anchors_and_foreground_replay(backend):
     data = json.loads((FIXTURES / "epic7_navigation" / "home_return_original_expectations.json").read_text(encoding="utf-8"))
     cases = {key.split("/", 1)[1]: value for key, value in data.items() if key.startswith(backend + "/")}
-    assert len(cases) == 53
+    assert len(cases) == 55
     with matching_backend(backend):
         root = resolve_template_dir(TEMPLATES, backend)
         templates = home.build_home_return_templates(root, build_navigation_templates(root))

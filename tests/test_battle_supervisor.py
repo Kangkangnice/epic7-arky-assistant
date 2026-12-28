@@ -1080,14 +1080,12 @@ def test_original_validity_matches_independent_real_pixel_sample():
         "epic7_navigation/lobby_battle_event_badge_pc_live_20261203.png",
         "epic7_story/battle_auto_skill_cooldown_live_20260818.png",
         "epic7_tower/battle_failed.png",
+        "epic7_navigation/lobby.png",
+        "epic7_story/battle_auto_on_live_20260809.png",
     ):
         recorded = read_rgb_fixture(root / path)
         expected = bool(np.mean(recorded[5:]) >= 3.0 and np.std(recorded[5:]) >= 5.0)
         assert valid_game_frame(recorded) is expected
-    for path in ("epic7_navigation/lobby.png", "epic7_story/battle_auto_on_live_20260809.png"):
-        recorded = read_rgb_fixture(root / path)
-        with pytest.raises(ValueError):
-            valid_game_frame(recorded)
     wrong_size = np.full((1132,1982,3),3,np.uint8)
     wrong_size[:,1920:] = 255
     with pytest.raises(ValueError):

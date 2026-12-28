@@ -58,31 +58,29 @@ def test_hud_transfer_measures_the_third_control_only_after_calibration():
         "battle_after_skip", "battle_scaled_ui", "battle_dark_effect", "non_battle",
     }
     rows = {row["case"]: row for row in results}
-    # Keep this exact independent historical source experiment as a hard
-    # acceptance gate. The separate native-source experiment below is not
-    # permission to substitute an unrelated source or claim this one passed.
-    assert all(row["rejection"] != "invalid_original_source" for row in rows.values()), (
-        "待补可信的原始战斗HUD标定源（battle_auto_off_live_20260809.png）；"
-        "这组真实标定及第三控件验证尚未完成"
-    )
+    # Source is a real, exact original frame. The held-out pause icon is
+    # not used to calibrate either reference glyph. The raw match has priority
+    # even when calibration finds a different common scale.
+    expected = {
+        "battle_after_skip": (1.0, (1863, 49), .97235698),
+        "battle_scaled_ui": (.99, (1841, 61), .94073713),
+        "battle_dark_effect": (.99, (1841, 61), .94157952),
+    }
+    for case, (scale, center, score) in expected.items():
+        row = rows[case]
+        assert row["profile"]["anchor_count"] == 2
+        assert row["profile"]["scale"] == scale
+        assert tuple(row["candidate"]["center"]) == center
+        assert row["candidate"]["score"] == pytest.approx(score, abs=1e-5)
+        assert row["candidate"]["scale"] == 1.0
+        assert row["attempts"][0]["match"]["score"] >= row["attempts"][0]["threshold"]
+        assert len(row["attempts"]) == 1
+        assert row["rejection"] is None
+        if scale != 1.0:
+            assert 1.0 not in row["profile"]["common_scales"]
     assert rows["non_battle"]["profile"] is None
     assert rows["non_battle"]["candidate"] is None
-    # The pause icon is not one of the two scale references. This tolerance
-    # checks its visible location on the original recorded client frames.
-    for case, center in (("battle_after_skip", (1862, 49)),
-                         ("battle_scaled_ui", (1840, 61)), ("battle_dark_effect", (1840, 61))):
-        row = rows[case]
-        assert row["profile"] is not None
-        candidate = row["candidate"]
-        assert candidate is not None, case
-        assert max(abs(a - b) for a, b in zip(candidate["center"], center, strict=True)) <= 5
 
-        if case == "battle_after_skip":
-            assert candidate["scale"] == 1.0
-        else:
-            assert row["attempts"][0]["match"]["score"] < row["attempts"][0]["threshold"]
-            assert 1.0 not in row["profile"]["common_scales"]
-            assert candidate["scale"] in row["profile"]["common_scales"]
 
 def test_pc_battle_hud_original_provenance():
     import hashlib

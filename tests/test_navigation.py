@@ -398,7 +398,7 @@ class NavigationTests(unittest.TestCase):
                     transition_frames=20,
                     arena_opponent_source=source,
                 )
-                navigator.navigate("arena", lobby_screen=fixture("lobby"))
+                navigator.navigate("arena", lobby_screen=capture_replayed_source(navigator, fixture("lobby")))
 
                 self.assertIn(expected, clicks, logs)
                 self.assertTrue(
@@ -432,7 +432,7 @@ class NavigationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "非对战页签.*两次"):
             navigator._transition(
                 "arena_mode", ("arena_ready",), "novice_arena", "进入竞技场",
-                source_screen=mode,
+                source_screen=capture_replayed_source(navigator, mode),
             )
         self.assertLessEqual(
             len([point for point in clicks if point in ((1661, 176), (1661, 326))]),
@@ -2282,7 +2282,7 @@ class NavigationTests(unittest.TestCase):
             transition_frames=48,
         )
 
-        navigator.navigate("arena", lobby_screen=lobby)
+        navigator.navigate("arena", lobby_screen=capture_replayed_source(navigator, lobby))
 
         self.assertEqual(3, len(clicks))
         self.assertTrue(any("点击验收=无效" in log for log in logs))
@@ -2495,7 +2495,7 @@ class NavigationTests(unittest.TestCase):
         original_match = navigator._locate(recorded, "lobby_story")
         self.assertIsNotNone(original_match)
         self.assertGreaterEqual(original_match.score, 0.99)
-        self.assertEqual((1745, 288), original_match.center)
+        self.assertEqual((1744, 289), original_match.center)
 
         # 观赏模式整屏无 UI，不该被这个锚点认出来（那一步由观赏模式唤醒器处理）。
         spectator = fixture("lobby_spectator_live_20261122")
@@ -2558,7 +2558,7 @@ class NavigationTests(unittest.TestCase):
 
         navigator.navigate("arena")
 
-        self.assertEqual([(1795, 583), (710, 995)], clicks)
+        self.assertEqual([(1794, 584), (706, 1006)], clicks)
 
     def test_community_navigation_goes_through_the_more_activities_row(self):
         """社区导航从大厅进入未选中活动页，选中更多精彩活动后再点击前往活动页，须按三步执行。"""

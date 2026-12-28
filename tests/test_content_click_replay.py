@@ -66,7 +66,7 @@ def test_real_expedition_first_hop_records_content_point_on_lobby(lobby, backend
 
 
 @pytest.mark.parametrize(("name", "reason"), [("quick_menu_over_lobby", "预期页面"),
-    ("arena_mode_regular_rank_20261005", "预期页面"), ("arena_mode", "尺寸或类型")])
+    ("arena_mode_regular_rank_20261005", "预期页面"), ("arena_mode", "预期页面")])
 def test_real_first_hop_does_not_survive_a_new_page(lobby, name, reason):
     wrong_page = _fixture(name)
     with pytest.raises(SceneEvidenceUnconfirmed, match=reason):

@@ -835,8 +835,7 @@ def test_home_return_original_readers_keep_frozen_evidence(backend, path):
 
     fixture_root = ROOT / "tests" / "fixtures"
     capture = np.asarray(Image.open(fixture_root / path).convert("RGB"))
-    # Distinct true lobby and exit-dialog scenes need original sources before
-    # they can rejoin the production replay. Reject, never crop or substitute.
+    # Both uniquely recorded foregrounds now have genuine original-content fixtures.
     frame_geometry.require_render_frame(capture)
     frozen = json.loads((fixture_root / "epic7_navigation" /
                          "home_return_original_expectations.json").read_text(encoding="utf-8"))

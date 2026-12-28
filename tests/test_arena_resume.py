@@ -629,7 +629,7 @@ class ArenaResumeNavigationGuardTests(unittest.TestCase):
     def test_arena_accepts_its_own_entry_page(self):
         """从模式选择页接力时，直接点「新手竞技场」，跳过大厅那一步。"""
         clicks: list[tuple[int, int]] = []
-        screens = iter([navigation_fixture("arena_list")] * 12)
+        screens = iter([navigation_fixture("arena_mode")] + [navigation_fixture("arena_list")] * 12)
         navigator = Epic7Navigator(
             build_navigation_templates(TEMPLATES),
             Runtime(lambda: next(screens), clicks.append),
@@ -639,7 +639,7 @@ class ArenaResumeNavigationGuardTests(unittest.TestCase):
 
         navigator.navigate(
             "arena",
-            lobby_screen=navigation_fixture("arena_mode"),
+            lobby_screen=navigator.runtime.capture_unguarded(),
             already_at=ARENA_ENTRY_PAGE,
         )
 

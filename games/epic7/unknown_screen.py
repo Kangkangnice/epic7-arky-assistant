@@ -5,23 +5,15 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.battle_supervisor import valid_game_frame, valid_game_frame_content
+from auto_game_unified.core.battle_supervisor import valid_game_frame
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.failure_history import operation_basis
-from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
-from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
+from auto_game_unified.core.runtime import Runtime
+from auto_game_unified.core.supervisor import meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
-    battle_scene_visible,
-    battle_scene_visible_content,
     observe_battle_controls,
-    observe_battle_controls_content,
 )
-
-
-_CANVAS_SIZE = frame_geometry.REFERENCE_SIZE[::-1]
-_RENDER_TOP = frame_geometry.LEGACY_TOP
-_RENDER_RIGHT = frame_geometry.RENDER_SIZE[0]
 
 
 # 大厅观赏模式没有固定英雄背景；恢复条件为有效帧、相邻帧变化、无恢复否决。
@@ -35,24 +27,16 @@ def _artwork_wake_veto(screen: np.ndarray) -> bool:
     Bright edge artwork can occur on many pages. This veto limits recovery
     input only; it is neither a battle identity nor a skill-animation signal.
     """
-    content = screen.shape == (frame_geometry.RENDER_SIZE[1], frame_geometry.RENDER_SIZE[0], 3)
-    if not content and screen.shape[:2] != frame_geometry.REFERENCE_SIZE[::-1]:
-        screen = cv2.resize(screen, frame_geometry.REFERENCE_SIZE, interpolation=cv2.INTER_AREA)
+    frame_geometry.require_render_frame(screen)
 
     def bright_ratio(region: tuple[int, int, int, int]) -> float:
-        if content:
-            roi = frame_geometry.render_roi_for_legacy_region(screen, region)
-            if roi is None:
-                raise ValueError("wake veto region has no game content")
-            patch = roi.pixels
-        else:
-            patch = frame_geometry.crop_at_legacy_region(screen, region)
+        patch = frame_geometry.read_content_roi(screen, frame_geometry.ContentSearchRegion(region)).pixels
         hsv = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
         bright = (hsv[:, :, 1] <= 60) & (hsv[:, :, 2] >= 160)
         return float(np.mean(bright))
 
-    upper = bright_ratio((1780, 45, 140, 120))
-    left = bright_ratio((0, 120, 140, 780))
+    upper = bright_ratio((1780, 0, 140, 113))
+    left = bright_ratio((0, 68, 140, 780))
     return left >= 0.12 and 0.08 <= upper <= 0.85
 
 
@@ -64,20 +48,12 @@ def is_lobby_spectator(
     ``previous`` 是相邻上一帧，用来确认立绘确实在动；首次调用传 None 时返回 False，
     等下一帧有了对比再说（宁可晚一帧，不在单帧上下结论）。
     """
-    if not valid_game_frame(screen):
+    if not _valid_content_shape(screen) or not valid_game_frame(screen):
         return False
-    if battle_scene_visible(screen) or _artwork_wake_veto(screen):
+    if (observe_battle_controls(screen, dark_manual_corroboration=lambda: True)
+            is not BattleControls.TRANSITION or _artwork_wake_veto(screen)):
         return False
-    return meaningful_change(previous, screen)
-
-
-def _valid_render_canvas(screen: np.ndarray) -> bool:
-    if screen.shape[:2] != _CANVAS_SIZE:
-        return False
-    return (
-        float(np.mean(screen[:_RENDER_TOP])) <= 2.0
-        and float(np.mean(screen[:, _RENDER_RIGHT:])) <= 2.0
-    )
+    return meaningful_change_content(previous, screen)
 
 
 def _valid_content_shape(render: np.ndarray) -> bool:
@@ -166,10 +142,7 @@ class UnknownPopupObserver:
             now=lambda: runtime.now(),
             find_close=lambda screen: runtime.find_unknown_popup(screen),
             retain=lambda context, screen: runtime.retain_unknown_popup(context, screen),
-            click=lambda point, action: runtime.click(
-                point, action,
-                **({"content_pixels": True} if runtime.raw_landscape_capture else {}),
-            ),
+            click=runtime.click,
         )
 
     def reset(self) -> None:
@@ -181,14 +154,10 @@ class UnknownPopupObserver:
                 or (self.recovery_gate is not None and self.recovery_gate.locked)):
             self.reset()
             return False
-        if runtime.raw_landscape_capture:
-            eligible = (_valid_content_shape(screen) and valid_game_frame_content(screen)
-                        and observe_battle_controls_content(
-                            screen, dark_manual_corroboration=lambda: True,
-                        ) is BattleControls.TRANSITION)
-        else:
-            eligible = (_valid_render_canvas(screen) and valid_game_frame(screen)
-                        and observe_battle_controls(screen) is BattleControls.TRANSITION)
+        eligible = (_valid_content_shape(screen) and valid_game_frame(screen)
+                    and observe_battle_controls(
+                        screen, dark_manual_corroboration=lambda: True,
+                    ) is BattleControls.TRANSITION)
         with operation_basis(runtime, screen):
             return self.recovery.handle(screen, context=context, eligible=eligible)
 
@@ -215,7 +184,7 @@ class LobbySpectatorWake:
     """
 
     # 安全区：1920×1080 原图内容坐标下落在角色立绘中央、没有任何按钮；
-    # 与远征唤醒的实际落点一致，旧归档只在发送前转换。
+    # 与远征唤醒的实际落点一致，直接发送原图点。
     CENTER = (1000, 548)
     MAX_ATTEMPTS = 2  # 与远征 wake-campfire-ui 一致
 
@@ -244,34 +213,23 @@ class LobbySpectatorWake:
             self.reset()
             self._context = context
 
-        content = getattr(self.runtime, "raw_landscape_capture", False) is True
-        eligible = _valid_content_shape if content else _valid_render_canvas
         if (
             self.runtime.dry_run
             or (self.recovery_gate is not None and self.recovery_gate.locked)
-            or not eligible(screen)
+            or not _valid_content_shape(screen)
         ):
             return SpectatorWakeResult.SKIPPED
 
         if self._attempts >= self.max_attempts:
             return SpectatorWakeResult.EXHAUSTED
 
-        if content:
-            # A dark manual layout is a veto for recovery, not proof of a battle
-            # state and never a reason to interact with a battle control.
-            if (
-                not valid_game_frame_content(screen)
-                or observe_battle_controls_content(
-                    screen, dark_manual_corroboration=lambda: True,
-                ) is not BattleControls.TRANSITION
-                or battle_scene_visible_content(screen)
-                or _artwork_wake_veto(screen)
-            ):
-                self._previous = None
-                return SpectatorWakeResult.SKIPPED
-            is_spectator = meaningful_change_content(self._previous, screen)
-        else:
-            is_spectator = is_lobby_spectator(screen, self._previous)
+        # Dark manual layout vetoes recovery even without a confirmed battle.
+        if (not valid_game_frame(screen)
+                or observe_battle_controls(screen, dark_manual_corroboration=lambda: True)
+                is not BattleControls.TRANSITION or _artwork_wake_veto(screen)):
+            self._previous = None
+            return SpectatorWakeResult.SKIPPED
+        is_spectator = meaningful_change_content(self._previous, screen)
         self._previous = screen.copy()
         if not is_spectator:
             return SpectatorWakeResult.WAITING
@@ -282,10 +240,8 @@ class LobbySpectatorWake:
             self.runtime.save_diagnostic(
                 f"lobby_spectator_before_click_{self._attempts}", screen
             )
-        point = self.CENTER if content else frame_geometry.to_legacy_point(self.CENTER)
-        if point is None:
-            raise SceneEvidenceUnconfirmed("观赏模式唤醒点超出游戏内容")
-        self.runtime.click(point, "唤醒大厅观赏模式", **({"content_pixels": True} if content else {}))
+        point = self.CENTER
+        self.runtime.click(point, "唤醒大厅观赏模式")
         self.runtime.log(
             f"页面=大厅观赏模式 状态=点击中心安全区退出展示 "
             f"次数={self._attempts}/{self.max_attempts} 坐标={point} "
@@ -316,45 +272,22 @@ class UnknownScreenWake:
 
     def reset(self) -> None:
         self._context: str | None = None
-        self._content = False
         self._previous: np.ndarray | None = None
         self._waiting_frames = 0
         self._exhausted_reported = False
 
     def handle(self, screen: np.ndarray, *, context: str) -> UnknownWakeResult:
-        """Use the explicit Runtime capture contract, never infer it from frame size."""
-        if getattr(self.runtime, "raw_landscape_capture", False) is True:
-            return self.handle_content(screen, context=context)
-        return self._handle(
-            screen, context=context, content=False, eligible=_valid_render_canvas,
-            valid=valid_game_frame, controls=observe_battle_controls, change=meaningful_change,
-        )
-
-    def handle_content(self, render: np.ndarray, *, context: str) -> UnknownWakeResult:
-        """Observe an original RGB capture; never grant recovery input permission."""
-        return self._handle(
-            render, context=context, content=True, eligible=_valid_content_shape,
-            valid=valid_game_frame_content, controls=observe_battle_controls_content,
-            change=meaningful_change_content,
-        )
-
-    def _handle(
-        self, screen: np.ndarray, *, context: str, content: bool,
-        eligible: Callable[[np.ndarray], bool], valid: Callable[[np.ndarray], bool],
-        controls: Callable[[np.ndarray], BattleControls],
-        change: Callable[[np.ndarray | None, np.ndarray], bool],
-    ) -> UnknownWakeResult:
-        if context != self._context or content != self._content:
+        """Observe original game pixels; never grant generic recovery input permission."""
+        if context != self._context:
             self.reset()
             self._context = context
-            self._content = content
 
         if (
             self.runtime.dry_run
             or (self.recovery_gate is not None and self.recovery_gate.locked)
-            or not eligible(screen)
-            or not valid(screen)
-            or controls(screen) is not BattleControls.TRANSITION
+            or not _valid_content_shape(screen)
+            or not valid_game_frame(screen)
+            or observe_battle_controls(screen) is not BattleControls.TRANSITION
         ):
             self._previous = None
             self._waiting_frames = 0
@@ -364,7 +297,7 @@ class UnknownScreenWake:
             self._previous = screen.copy()
             return self._waiting(screen)
 
-        if self._previous.shape != screen.shape or change(self._previous, screen):
+        if self._previous.shape != screen.shape or meaningful_change_content(self._previous, screen):
             self._previous = screen.copy()
             return self._waiting(screen)
 

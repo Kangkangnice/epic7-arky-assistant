@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import Runtime
@@ -18,7 +17,6 @@ CASES = (
     ("epic7_expedition/home.png", "expedition_home"),
     ("epic7_expedition/home_changed_badge.png", "expedition_home"),
     ("epic7_expedition/home_pc_live_20261204.png", "expedition_home"),
-    ("epic7_navigation/expedition_home.png", "expedition_home"),
     ("epic7_navigation/expedition_season_menu.png", "season_menu"),
     ("epic7_navigation/expedition_season_menu_live_20260917.png", "season_menu"),
     ("epic7_expedition/difficulty_pc_live_20261205_phase1.png", "unknown"),
@@ -29,7 +27,7 @@ CASES = (
 
 
 def _forbidden(*_args, **_kwargs):
-    pytest.fail("read-only expedition landing must not capture, click or pad the frame")
+    pytest.fail("read-only expedition landing must not capture, click or issue input")
 
 
 @pytest.fixture(params=["pc", "emulator"])
@@ -42,47 +40,52 @@ def navigator(request):
 
 
 @pytest.mark.parametrize(("name", "label"), CASES)
-def test_expedition_home_strict_original_archive(navigator, name, label, monkeypatch):
+def test_expedition_home_strict_original_archive(navigator, name, label):
     n, profile = navigator
-    legacy = read_rgb_fixture(FIXTURES / name, crop_to_reference=False)
-    raw = frame_geometry.render_view(legacy).copy()
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
-    before = n.observe(legacy)
-    after = n._observe_page(legacy, content_render=raw)
-    assert after.name == before.name
-    # The narrower search ROI may change the last bits of OpenCV normalization.
-    assert after.confidence == pytest.approx(before.confidence, rel=0, abs=1e-6)
+    raw = read_rgb_fixture(FIXTURES / name)
+    frame_geometry.require_render_frame(raw)
+    actual = n.observe(raw)
     pc_capture = name.endswith("home_pc_live_20261204.png")
     if profile == "emulator" and pc_capture:
         label = "unknown"
-    assert after.name == label
-    reference = n._locate(legacy, "expedition_home")
-    candidate = n._locate(raw, "expedition_home", content_render=raw)
+    assert actual.name == label
+    candidate = n._locate(raw, "expedition_home")
     if label == "expedition_home":
-        assert candidate is not None and reference is not None
-        assert candidate.center == reference.center
-        assert candidate.scale == reference.scale
-        assert candidate.score == pytest.approx(reference.score, rel=0, abs=1e-6)
-        assert frame_geometry.to_render_point(candidate.center) is not None
+        assert candidate is not None
+        assert frame_geometry.is_content_point(candidate.center)
+        assert actual.confidence == pytest.approx(candidate.score, abs=1e-6)
         if pc_capture:
             assert candidate.scale == 1.01
+        else:
+            assert candidate.scale == 1.0
     else:
-        assert candidate is reference is None
+        assert candidate is None
 
 
-def test_expedition_home_only_reconstructs_bounded_search_window(navigator, monkeypatch):
+def test_expedition_home_reads_bounded_original_search_window(navigator, monkeypatch):
+    from contextlib import contextmanager
+    import numpy as np
+    from auto_game_unified.games.epic7 import navigation
+
     n, _ = navigator
-    legacy = read_rgb_fixture(FIXTURES / CASES[0][0], crop_to_reference=False)
-    render = frame_geometry.render_view(legacy).copy()
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
-    expected = n._REGIONS["expedition_home"]
-    read = frame_geometry.render_roi_for_legacy_region
+    raw = read_rgb_fixture(FIXTURES / CASES[0][0])
+    frame_geometry.require_render_frame(raw)
+    region = (1400, 828, 520, 252)
+    assert n._REGIONS["expedition_home"] == region
+    read = navigation.trace_content_search
+    observed = []
 
-    def bounded(frame, region, **kwargs):
-        assert frame is render and region == expected
-        return read(frame, region, **kwargs)
+    @contextmanager
+    def bounded(frame, box):
+        with read(frame, box) as pixels:
+            assert frame is raw and box.rect == region
+            assert np.shares_memory(pixels, raw)
+            np.testing.assert_array_equal(pixels, raw[828:1080, 1400:1920])
+            observed.append(pixels.shape)
+            yield pixels
 
-    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", bounded)
-    assert n._locate(legacy * 0, "expedition_home", content_render=render) is not None
-    render[828:1080, 1400:1920] = 0
-    assert n._locate(legacy, "expedition_home", content_render=render) is None
+    monkeypatch.setattr(navigation, "trace_content_search", bounded)
+    assert n._locate(raw, "expedition_home") is not None
+    assert observed and set(observed) == {(252, 520, 3)}
+    raw[828:1080, 1400:1920] = 0
+    assert n._locate(raw, "expedition_home") is None

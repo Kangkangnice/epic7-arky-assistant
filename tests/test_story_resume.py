@@ -15,7 +15,7 @@
 | 跳过确认 | `skip_confirm` | `wait_skip_confirm` |
 | 剧情播放 | `skip` | `active` |
 | 战斗中 | `battle_scene_visible` | `wait_battle`，交战斗监督等结算（**不按 Back**） |
-| 奖励结算 / 通关结算 | `reward` / `clear` | `wait_results` |
+| 通关结算 | `clear` | `wait_results` |
 | 结算确认 | `results_confirm` | `wait_results` |
 | 通关提示 | `complete` | `wait_complete` |
 | 额外奖励 | `bonus_reward` | `wait_next_stage` |
@@ -51,47 +51,38 @@ from auto_game_unified.games.epic7.story import (
     build_story_templates,
     detect_resume_point,
 )
+from auto_game_unified.tests.fixture_images import story_fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
-STORY_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_story"
 NAVIGATION_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_navigation"
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
 STORY_TEMPLATES = TEMPLATES / "story"
 
 # 夹具 -> 期望落点（页面名, 状态）。None 表示期望认不出来。
 EXPECTED_RESUME_POINTS: dict[str, tuple[str, StoryState] | None] = {
-    "assistant.png": ("助手选择", StoryState.TEAM),
     "assistant_live_20260809.png": ("助手选择", StoryState.TEAM),
-    "battle.png": ("战斗中", StoryState.WAIT_BATTLE),
     "battle_auto_off_live_20260809.png": ("战斗中", StoryState.WAIT_BATTLE),
     "battle_auto_on_live_20260809.png": ("战斗中", StoryState.WAIT_BATTLE),
     "battle_auto_skill_cooldown_live_20260818.png": ("战斗中", StoryState.WAIT_BATTLE),
     "battle_guide_warning_live_20260815.png": None,
     "battle_manual_skill_variant_live_20260815.png": ("战斗中", StoryState.WAIT_BATTLE),
-    "battle_variant.png": None,
-    "bonus_reward.png": ("额外奖励", StoryState.WAIT_NEXT_STAGE),
     "clear.png": ("通关结算", StoryState.WAIT_RESULTS),
-    "complete.png": ("通关提示", StoryState.WAIT_COMPLETE),
+    "complete_story_live_20261122.png": ("通关提示", StoryState.WAIT_COMPLETE),
     "friend_request.png": None,
     "friendship_points_popup.png": None,
-    "next_stage.png": ("关卡入口", StoryState.STAGE),
     "results.png": ("结算确认", StoryState.WAIT_RESULTS),
-    "reward.png": ("奖励结算", StoryState.WAIT_RESULTS),
     "skill_animation_live_20260813.png": None,
-    "skip_confirm.png": ("跳过确认", StoryState.WAIT_SKIP_CONFIRM),
     "skip_confirm_persisted_live_20260813.png": ("跳过确认", StoryState.WAIT_SKIP_CONFIRM),
-    "stage.png": ("关卡入口", StoryState.STAGE),
     "stage_battle_ready_updated.png": ("关卡入口", StoryState.STAGE),
     "stage_prepare_battle_ep5.png": ("关卡入口", StoryState.STAGE),
-    "stage_variant.png": ("关卡入口", StoryState.STAGE),
+    "stage_pc_live_20261101.png": ("关卡入口", StoryState.STAGE),
     "stamina_popup_after_start_live_20260815.png": None,
     "stamina_popup_live_20260809.png": None,
-    "story.png": ("剧情播放", StoryState.ACTIVE),
-    "story_variant.png": ("剧情播放", StoryState.ACTIVE),
+    "epic7_navigation/story_playing_live_20260813.png": ("剧情播放", StoryState.ACTIVE),
+    "epic7_side_story/story_skip.png": ("剧情播放", StoryState.ACTIVE),
     "story_watch_next_ep4.png": ("剧情关卡入口", StoryState.STAGE),
     "story_watch_ready_live_20260810.png": ("剧情关卡入口", StoryState.STAGE),
-    "team.png": ("队伍准备", StoryState.TEAM),
     "team_live_20260809.png": ("队伍准备", StoryState.TEAM),
     # 换皮后的队伍准备页（绿「战斗开始」）同样要能接力，别只顾着运行期。
     "team_live_20260917.png": ("队伍准备", StoryState.TEAM),
@@ -100,15 +91,14 @@ EXPECTED_RESUME_POINTS: dict[str, tuple[str, StoryState] | None] = {
 # 接力后第一帧必须有动作的页面（局内走战斗监督，不走 next_action）。
 EXPECTED_FIRST_ACTION = {
     "assistant_live_20260809.png": "select_team",
-    "bonus_reward.png": "bonus_reward",
     "clear.png": "clear",
-    "complete.png": "complete",
-    "next_stage.png": "prepare_battle",
+    "complete_story_live_20261122.png": "complete",
+    "stage_prepare_battle_ep5.png": "prepare_battle",
     "results.png": "results_confirm",
-    "reward.png": "reward",
-    "skip_confirm.png": "skip_confirm",
-    "stage.png": "prepare_battle",
-    "story.png": "skip",
+    "skip_confirm_persisted_live_20260813.png": "skip_confirm",
+    "stage_battle_ready_updated.png": "prepare_battle",
+    "epic7_navigation/story_playing_live_20260813.png": "skip",
+    "epic7_side_story/story_skip.png": "skip",
     "story_watch_ready_live_20260810.png": "watch_story",
     "team_live_20260809.png": "start_mission",
     "team_live_20260917.png": "start_mission",
@@ -116,15 +106,11 @@ EXPECTED_FIRST_ACTION = {
 
 
 def _load(directory: Path, name: str) -> np.ndarray:
-    # 兼容带不带 .png 后缀的两种写法；旧基准 3200x2000 的夹具裁左上角当基准帧。
+    # 保留真实截图的完整尺寸，错误尺寸不得修剪或隐式缩放。
     image = np.asarray(
         Image.open(directory / f"{Path(name).stem}.png").convert("RGB")
     )
-    return image[:1132, :1982]
-
-
-def story_fixture(name: str) -> np.ndarray:
-    return _load(STORY_FIXTURES, name)
+    return image
 
 
 def navigation_fixture(name: str) -> np.ndarray:
@@ -141,7 +127,7 @@ def real_navigator() -> Epic7Navigator:
     """只用来跑 observe() 的真导航器（capture 不会被调用）。"""
     return Epic7Navigator(
         build_navigation_templates(TEMPLATES),
-        Runtime(lambda: np.zeros((1132, 1982, 3), np.uint8), lambda _point: None),
+        Runtime(lambda: np.zeros((1080, 1920, 3), np.uint8), lambda _point: None),
     )
 
 
@@ -173,7 +159,7 @@ class StoryResumeDetectionTests(unittest.TestCase):
     def test_entry_page_is_resumed_from_the_story_ready_page(self):
         """关卡入口和剧情关卡入口是同一张图上的两个按钮，都落在 STORY_ENTRY_PAGE。"""
         for name, label in (
-            ("stage", "关卡入口"),
+            ("stage_prepare_battle_ep5", "关卡入口"),
             ("stage_battle_ready_updated", "关卡入口"),
             ("story_watch_ready_live_20260810", "剧情关卡入口"),
             ("story_watch_next_ep4", "剧情关卡入口"),
@@ -185,7 +171,7 @@ class StoryResumeDetectionTests(unittest.TestCase):
                 self.assertEqual(STORY_ENTRY_PAGE, point.entry)
 
     def test_steps_past_the_entry_page_need_no_navigation(self):
-        for name in ("team_live_20260809", "results", "reward", "complete"):
+        for name in ("team_live_20260809", "results", "complete_story_live_20261122"):
             with self.subTest(fixture=name):
                 point = detect_resume_point(self.machine(), story_fixture(name))
 
@@ -203,7 +189,7 @@ class StoryResumePriorityTests(unittest.TestCase):
         下碰到 `prepare_battle` 只记轮次不点击。
         """
         machine = new_machine()
-        screen = story_fixture("stage")
+        screen = story_fixture("stage_prepare_battle_ep5")
 
         self.assertIsNotNone(machine._locate(screen, "next_stage"))
         self.assertIsNotNone(machine._locate(screen, "prepare_battle"))
@@ -214,16 +200,56 @@ class StoryResumePriorityTests(unittest.TestCase):
         self.assertIs(StoryState.STAGE, point.state)
 
     def test_complete_wins_over_next_stage(self):
-        """通关提示页上两者同时可见（完整实测 1.0000 / 0.9780）。"""
+        """同一实景的两个局部锚点，分别验证真实匹配与决策优先级。"""
+        from hashlib import sha256
+
+        from auto_game_unified.core.matcher import Match, locate_with_fallback
+
         machine = new_machine()
-        screen = story_fixture("complete")
+        local_root = ROOT / "tests/fixtures/epic7_story_evidence"
+        # 两块未经缩放的连续原始像素来自同一实景。右缘只保留实际存在的469列，
+        # 不补像素；绿色按钮完整。局部仅进入匹配器，不充当合法游戏整帧。
+        regions = (
+            ("complete", (650, 98, 700, 700), (1000, 336), .999,
+             "9d298f0313c8ee431f6b2f17650a91e3df6e32ab28fbe2d63ec61889479e3219"),
+            ("next_stage", (1450, 878, 469, 202), (1700, 996), .978,
+             "d1df67cc50f4376099765d47479e2e58f9fbeeeadd1a04c56932458c7bc26f5c"),
+        )
+        evidence = {}
+        for name, (x, y, w, h), center, score, digest in regions:
+            pixels = np.asarray(Image.open(local_root / f"{name}_overlap_roi.png").convert("RGB"))
+            self.assertEqual((h, w, 3), pixels.shape)
+            self.assertEqual(digest, sha256(pixels.tobytes()).hexdigest())
+            match = locate_with_fallback(
+                name, pixels, getattr(machine.templates, name), machine._THRESHOLDS.get(name, .80),
+                region=(0, 0, w, h), reference_size=(w, h),
+            )
+            self.assertIsNotNone(match, name)
+            self.assertGreaterEqual(match.score, score - .001)
+            actual = Match((x + match.center[0], y + match.center[1]), match.score)
+            self.assertEqual(center, actual.center)
+            evidence[name] = actual
 
-        self.assertIsNotNone(machine._locate(screen, "next_stage"))
+        # 当前合法实景验证通关主体和关闭目标；仅控制两项同时出现的识别输出，
+        # 真实状态机仍决定接力、完成动作与轮次，不构造或拼接屏幕。
+        screen = story_fixture("complete_story_live_20261122")
+        real_locate = machine._locate
 
-        point = detect_resume_point(machine, screen)
+        def locate(screen, name):
+            return evidence[name] if name in evidence else real_locate(screen, name)
 
-        self.assertEqual("通关提示", point.page)
-        self.assertIs(StoryState.WAIT_COMPLETE, point.state)
+        with mock.patch.object(machine, "_locate", side_effect=locate):
+            point = detect_resume_point(machine, screen)
+            self.assertIsNotNone(point)
+            self.assertEqual(("通关提示", StoryState.WAIT_COMPLETE), (point.page, point.state))
+            machine.state = point.state
+            action = machine.next_action(screen)
+            self.assertIsNotNone(action)
+            self.assertEqual(("complete", "通关提示"), (action.name, action.source_page))
+            self.assertEqual((964, 722), action.point)
+            self.assertIn("下一关入口", action.target_pages)
+            self.assertFalse(action.starts_battle)
+            self.assertEqual(0, machine.completed_cycles)
 
     def test_battle_frame_wins_over_the_auto_off_icon(self):
         """局内 `auto_off` 能到 0.9857（`battle_variant`），必须先判局内。"""
@@ -261,7 +287,7 @@ class StoryResumeProbeTests(unittest.TestCase):
         machine = new_machine()
 
         point = get_mode("story").resume_probe(
-            machine, story_fixture("stage"), self.navigator
+            machine, story_fixture("stage_battle_ready_updated"), self.navigator
         )
 
         self.assertEqual(STORY_ENTRY_PAGE, point.entry)
@@ -283,9 +309,9 @@ class StoryResumeProbeTests(unittest.TestCase):
         """导航器缺席时不该崩：锚点那部分自己就能认。"""
         machine = new_machine()
 
-        point = get_mode("story").resume_probe(machine, story_fixture("reward"), None)
+        point = get_mode("story").resume_probe(machine, story_fixture("clear"), None)
 
-        self.assertEqual("奖励结算", point.page)
+        self.assertEqual("通关结算", point.page)
 
     def test_resumed_cycle_is_not_counted_before_it_actually_finishes(self):
         machine = new_machine()
@@ -449,7 +475,6 @@ class StoryResumeEntryTests(unittest.TestCase):
             navigator_type.return_value.return_home.side_effect = fake_return_home
             navigator_type.return_value.observe.side_effect = observer.observe
             result = main_module.run_mode(
-                raw_landscape_capture=False,  # Historical padded recording, injected Runtime.
                 spec=get_mode("story"),
                 dry_run=False,
                 max_cycles=1,
@@ -507,7 +532,7 @@ class StoryResumeEntryTests(unittest.TestCase):
         _result, navigator, machine, _runtime = self.run_story(
             [
                 navigation_fixture("arena_list"),
-                story_fixture("stage"),
+                story_fixture("stage_battle_ready_updated"),
             ]
         )
 
@@ -534,7 +559,6 @@ class StoryResumeEntryTests(unittest.TestCase):
         ):
             navigator_type.return_value.return_home.return_value = lobby
             main_module.run_mode(
-                raw_landscape_capture=False,  # Historical padded recording, injected Runtime.
                 spec=spec,
                 dry_run=False,
                 max_cycles=1,

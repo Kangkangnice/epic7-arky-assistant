@@ -16,7 +16,6 @@ from auto_game_unified.games.epic7.evidence.shop_refresh import (
     SHOP_LIST_CONTENT_REGION,
     build_shop_refresh_observer,
     raw_list_fingerprint,
-    raw_shop_scroll_difference,
 )
 from auto_game_unified.games.epic7.shop_refresh import (
     COVENANT_PRICE,
@@ -52,7 +51,8 @@ def _row(kind: ShopItemKind, row_key: str = "row-a", y: int = 300) -> ShopRowObs
 
 
 def _frame(value: int) -> np.ndarray:
-    return np.full((120, 200, 3), value, dtype=np.uint8)
+    # Synthetic, constant RGB frames model receipt timing without faking a live screenshot.
+    return np.full((1080, 1920, 3), value, dtype=np.uint8)
 
 
 class _Clock:
@@ -80,6 +80,27 @@ class _Observer:
         return self.observations[int(screen[0, 0, 0])]
 
 
+class _NativeRuntime(Runtime):
+    """Feed an explicit source through the actual capture contract before direct transaction tests."""
+
+    def __init__(self, capture, click, **kwargs):
+        self.source_frame = None
+
+        def next_frame():
+            if self.source_frame is not None:
+                frame = self.source_frame
+                self.source_frame = None
+                return frame
+            return capture()
+
+        super().__init__(next_frame, click, **kwargs)
+
+    def prime(self, frame):
+        self.source_frame = frame
+        assert self.capture() is frame
+        return frame
+
+
 def _runtime(
     screens: list[np.ndarray],
     *,
@@ -87,18 +108,14 @@ def _runtime(
     clicks: list[tuple[tuple[int, int], str]],
     swipes: list[tuple[tuple[int, int], tuple[int, int], int]],
     logs: list[str],
-    raw_landscape_capture: bool = False,
-    landscape_input_is_content: bool = False,
 ) -> Runtime:
     frames = iter(screens)
-    runtime = Runtime(
+    runtime = _NativeRuntime(
         lambda: next(frames),
         lambda point: clicks.append((point, "backend")),
         swipe=lambda start, end, duration: swipes.append((start, end, duration)),
         emit=logs.append,
         monotonic=clock.now,
-        raw_landscape_capture=raw_landscape_capture,
-        landscape_input_is_content=landscape_input_is_content,
     )
     original_click = runtime.click
 
@@ -354,7 +371,7 @@ def test_scroll_low_motion_does_not_accept_hash_or_skip_terminal_review(terminal
         transaction_timeout=.2,
     )
     with pytest.raises(RuntimeError, match="滚动到底部结果不明确"):
-        runner._scroll_to_bottom(_frame(10), top)
+        runner._scroll_to_bottom(runner.runtime.prime(_frame(10)), top)
     # 旧行为在首轮未动后自动补拖第二次；没有新证据的重拖已禁止。
     assert len(swipes) == 1
     assert seen == [11]
@@ -410,6 +427,7 @@ def test_purchase_transaction_retries_only_if_needed_and_commits_once(dropped_in
         open_retry_seconds=0.1,
     )
 
+    runner.runtime.prime(_frame(10))
     runner._purchase_transaction(row, source)
 
     actions = [action for _point, action in clicks]
@@ -443,6 +461,7 @@ def test_current_mystic_purchase_fixtures_complete_one_real_transaction():
         poll_seconds=0.1,
     )
 
+    runner.runtime.prime(source_screen)
     runner._purchase_transaction(row, source, source_screen=source_screen)
 
     actions = [action for _point, action in clicks]
@@ -479,6 +498,7 @@ def test_current_pc_friendship_popup_completes_one_purchase():
         poll_seconds=0.1,
     )
 
+    runner.runtime.prime(source_screen)
     runner._purchase_transaction(row, source, source_screen=source_screen)
 
     actions = [action for _point, action in clicks]
@@ -511,6 +531,7 @@ def test_current_covenant_purchase_fixtures_complete_one_real_transaction():
         poll_seconds=0.1,
     )
 
+    runner.runtime.prime(source_screen)
     runner._purchase_transaction(row, source, source_screen=source_screen)
 
     actions = [action for _point, action in clicks]
@@ -568,6 +589,7 @@ def test_purchase_confirmation_retries_only_valid_source_with_bound(scenario, ex
     )
 
     with pytest.raises(RuntimeError, match="购买结果待确认"):
+        runner.runtime.prime(_frame(10))
         runner._purchase_transaction(row, source)
 
     actions = [action for _point, action in clicks]
@@ -603,6 +625,7 @@ def test_open_purchase_retries_when_the_same_source_row_remains():
         open_retry_seconds=0.1,
     )
 
+    runner.runtime.prime(_frame(10))
     runner._purchase_transaction(row, source)
 
     actions = [action for _point, action in clicks]
@@ -631,7 +654,7 @@ def test_scroll_requires_motion_and_complete_bottom_slots():
         poll_seconds=0.1,
     )
 
-    runner._scroll_to_bottom(_frame(10), top)
+    runner._scroll_to_bottom(runner.runtime.prime(_frame(10)), top)
 
     assert len(swipes) == 1
     assert machine.phase is ShopPhase.SCAN_BOTTOM
@@ -640,11 +663,10 @@ def test_scroll_requires_motion_and_complete_bottom_slots():
 @pytest.mark.parametrize("sample", ["a", "b", "c"])
 @pytest.mark.parametrize("path", ["ordered", "unchanged", "bounced"])
 def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
-    legacy = [_fixture(f"shop_scroll_{stage}_live_20260914_{sample}")
+    raw = [_fixture(f"shop_scroll_{stage}_live_20260914_{sample}")
               for stage in ("top", "peak", "bottom")]
-    raw = [frame_geometry.render_view(image) for image in legacy]
     observer = build_shop_refresh_observer(TEMPLATES)
-    measured = [observer.observe(image) for image in legacy]
+    measured = [observer.observe(image) for image in raw]
     sequence = {"ordered": (0, 1, 2, 2), "unchanged": (0,) * 12,
                 "bounced": (1,) + (0,) * 11}[path]
     # Peak screenshots already contain all five buttons; the actual recorded
@@ -652,7 +674,7 @@ def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
     if path == "bounced":
         measured[1] = replace(measured[1], complete_layout=None)
 
-    def replay(frames, readings, *, native):
+    def replay(frames, readings):
         machine = ShopRefreshStateMachine(1)
         machine.complete_top_scan()
         clock, clicks, swipes = _Clock(), [], []
@@ -668,6 +690,7 @@ def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
 
         runtime = _runtime([frames[i] for i in sequence], clock=clock, clicks=clicks,
                            swipes=swipes, logs=[])
+        runtime.prime(frames[0])
         capture = runtime.capture
 
         def counted_capture():
@@ -680,8 +703,6 @@ def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
             machine, runtime,
             observer=RecordedObservation(), sleep=clock.sleep, poll_seconds=.1, transaction_timeout=.4,
         )
-        if native:
-            runner._visual_difference = raw_shop_scroll_difference
         if path == "ordered":
             runner._scroll_to_bottom(frames[0], readings[0])
         else:
@@ -698,11 +719,7 @@ def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
         else:
             assert 2 < len(observations) <= capture_count
             assert observations[-1] == id(frames[0])
-        # This fixture uses the reference input adapter for both sets of pixels.
-        return machine.phase, [
-            (frame_geometry.to_render_point(a), frame_geometry.to_render_point(b), ms)
-            for a, b, ms in swipes
-        ]
+        return machine.phase, swipes
 
     original = [replace(result, list_fingerprint=raw_list_fingerprint(image, SHOP_LIST_CONTENT_REGION))
                 for result, image in zip(measured, raw, strict=True)]
@@ -710,7 +727,7 @@ def test_original_shop_scroll_replay_preserves_runner_decisions(sample, path):
     # SCAN_BOTTOM is the runner's next phase, not proof of the physical bottom.
     # 每次滚动只允许一个手势：未动/回弹超时后不再自动补拖。
     planned = [((1380, 798), (1380, 168), 500)]
-    assert replay(raw, original, native=True) == replay(legacy, measured, native=False) == (expected, planned)
+    assert replay(raw, original) == replay(raw, measured) == (expected, planned)
 
 
 @pytest.mark.parametrize("dropped_input", [False, True])
@@ -759,7 +776,7 @@ def test_refresh_transaction_retries_only_if_needed_and_commits_once(dropped_inp
         open_retry_seconds=0.1,
     )
 
-    runner._refresh_transaction(_frame(10), source)
+    runner._refresh_transaction(runner.runtime.prime(_frame(10)), source)
 
     actions = [action for _point, action in clicks]
     assert actions.count("open_refresh_confirm") == 1
@@ -828,7 +845,7 @@ def test_refresh_without_motion_or_fingerprint_change_stops_without_commit():
     )
 
     with pytest.raises(RuntimeError, match="刷新结果不明确"):
-        runner._refresh_transaction(_frame(10), source)
+        runner._refresh_transaction(runner.runtime.prime(_frame(10)), source)
 
     assert observations == [1, 1, 10, 10, 10, 10, 10]
     actions = [action for _point, action in clicks]
@@ -877,7 +894,7 @@ def test_refresh_popup_itself_is_not_counted_as_list_motion():
     )
 
     with pytest.raises(RuntimeError, match="刷新结果不明确"):
-        runner._refresh_transaction(_frame(10), source)
+        runner._refresh_transaction(runner.runtime.prime(_frame(10)), source)
 
     assert machine.stats.completed_refreshes == 0
     assert [action for _point, action in clicks].count("confirm_refresh") == 1
@@ -922,7 +939,7 @@ def test_open_refresh_retries_when_the_shop_source_remains():
         open_retry_seconds=0.1,
     )
 
-    runner._refresh_transaction(_frame(10), source)
+    runner._refresh_transaction(runner.runtime.prime(_frame(10)), source)
 
     actions = [action for _point, action in clicks]
     assert actions.count("open_refresh_confirm") == 2
@@ -1014,12 +1031,12 @@ def test_runner_hands_off_stable_transaction_frames_to_next_scan(
     frames = {value: np.full((1080, 1920, 3), value, dtype=np.uint8) for value in observations}
 
     class CountingObserver(_Observer):
-        def observe(self, screen, *, content_pixels=False):
-            assert content_pixels
+        def observe(self, screen):
+            frame_geometry.require_render_frame(screen)
             return super().observe(screen)
 
-        def frame_readable(self, screen, *, content_pixels=False):
-            assert content_pixels
+        def frame_readable(self, screen):
+            frame_geometry.require_render_frame(screen)
             return not unreadable_bottom or int(screen[0, 0, 0]) != 30
 
     clock = _Clock()
@@ -1051,8 +1068,6 @@ def test_runner_hands_off_stable_transaction_frames_to_next_scan(
         swipe=swipe,
         emit=logs.append,
         monotonic=clock.now,
-        raw_landscape_capture=True,
-        landscape_input_is_content=True,
         stop_requested=lambda: stop_after_scroll and any(
             "目标=商店底部" in line for line in logs
         ),
@@ -1076,8 +1091,8 @@ def test_runner_hands_off_stable_transaction_frames_to_next_scan(
         assert runner.run(max_cycles=1) == 1
         assert machine.phase is ShopPhase.COMPLETE
         assert sent_clicks == [
-            frame_geometry.to_render_point((330, 1045)),
-            frame_geometry.to_render_point((1120, 742)),
+            (330, 993),
+            (1120, 690),
         ]
         assert len(swipes) == 2
         assert sum("批次底部=扫描完成" in line for line in logs) == 2
@@ -1162,7 +1177,7 @@ def test_scroll_only_credits_work_after_eligible_fresh_candidate(invalid_page, w
         swipes.append(args)
         clock.sleep(.5)
 
-    runtime = Runtime(grab, lambda _: pytest.fail("scroll must not click"),
+    runtime = _NativeRuntime(grab, lambda _: pytest.fail("scroll must not click"),
                       swipe=swipe, monotonic=clock.now)
     machine = ShopRefreshStateMachine(1)
     machine.complete_top_scan()
@@ -1170,11 +1185,11 @@ def test_scroll_only_credits_work_after_eligible_fresh_candidate(invalid_page, w
         machine, runtime, observer=TimedObserver({20: ShopObservation(page=invalid_page), 30: bottom}),
         sleep=clock.sleep, poll_seconds=.5,
     )
-    frame, result = runner._scroll_to_bottom(_frame(10), top)
+    frame, result = runner._scroll_to_bottom(runtime.prime(_frame(10)), top)
     assert result is bottom
     assert frame is frames[1]
     assert machine.phase is ShopPhase.SCAN_BOTTOM
-    assert swipes == [((1380, 850), (1380, 220), 500)]
+    assert swipes == [((1380, 798), (1380, 168), 500)]
     assert capture_starts[1] - capture_returns[0] == pytest.approx(work_seconds)
     assert len(capture_starts) == 2
 
@@ -1259,7 +1274,7 @@ def test_steady_shop_round_credits_capture_time_against_poll_waits(
         if "性能阶段=" in message:
             timings.append(message)
 
-    runtime = Runtime(grab, click, swipe=swipe, monotonic=clock.now, emit=record)
+    runtime = _NativeRuntime(grab, click, swipe=swipe, monotonic=clock.now, emit=record)
 
     def guard(_runtime, screen):
         clock.sleep(guard_seconds)
@@ -1277,7 +1292,7 @@ def test_steady_shop_round_credits_capture_time_against_poll_waits(
     round_waits = 1 if stage_wait > 0 else 0
     assert (after[1] - before[1], after[2] - before[2]) == (4, round_waits)
     assert after[0] - before[0] == pytest.approx(expected - 2 * (capture_seconds + guard_seconds + observation_seconds + stage_wait))
-    assert actions[3:6] == [((1380, 850), (1380, 220), 500), (330, 1045), (1120, 742)]
+    assert actions[3:6] == [((1380, 798), (1380, 168), 500), (330, 1045), (1120, 742)]
     if timing_enabled:
         parsed = analyze(log_lines)
         assert parsed["rounds"] == 1
@@ -1525,7 +1540,7 @@ def test_scroll_does_not_accept_motion_that_returns_to_the_same_top_list():
     )
 
     with pytest.raises(RuntimeError, match="滚动到底部结果不明确"):
-        runner._scroll_to_bottom(_frame(10), top)
+        runner._scroll_to_bottom(runner.runtime.prime(_frame(10)), top)
 
     assert machine.phase is ShopPhase.STOPPED
     assert "来源指纹=top" in machine.stats.stop_reason
@@ -1761,7 +1776,7 @@ def test_scroll_strict_evidence_stops_on_rebound_or_unreadable_frame(backend, ca
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
     raw = [
-        frame_geometry.render_view(_fixture(f"shop_scroll_{name}_live_20260914_c")).copy()
+        _fixture(f"shop_scroll_{name}_live_20260914_c").copy()
         for name in ("top", "peak", "bottom")
     ]
     top, peak, bottom = raw
@@ -1784,11 +1799,10 @@ def test_scroll_strict_evidence_stops_on_rebound_or_unreadable_frame(backend, ca
     clock, clicks, swipes, logs = _Clock(), [], [], []
     runtime = _runtime(
         [source, *frames], clock=clock, clicks=clicks, swipes=swipes, logs=logs,
-        raw_landscape_capture=True, landscape_input_is_content=True,
     )
     assert runtime.capture() is source  # 绑定当前原图帧，滑动前需已有同空间画面
     observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
-    source_observation = observer.observe(source, content_pixels=True)
+    source_observation = observer.observe(source)
     assert source_observation.page is ShopPage.SHOP
     machine = ShopRefreshStateMachine(1)
     machine.complete_top_scan()
@@ -1814,7 +1828,7 @@ def test_candidate_poll_credits_frame_work_and_prior_pause(
         clock.sleep(capture)
         return _frame(1)
 
-    runtime = Runtime(grab, lambda point: None, monotonic=clock.now)
+    runtime = _NativeRuntime(grab, lambda point: None, monotonic=clock.now)
     runner = ShopRefreshRunner(ShopRefreshStateMachine(1), runtime, observer=_Observer({}),
                                sleep=clock.sleep, poll_seconds=interval)
 
@@ -1865,7 +1879,7 @@ def test_refresh_samples_after_observed_transition_only(slow_open, slow_confirm,
         return _frame(value)
 
     logs = []
-    runtime = Runtime(grab, lambda point: clicks.append((point, clock.now())), monotonic=clock.now,
+    runtime = _NativeRuntime(grab, lambda point: clicks.append((point, clock.now())), monotonic=clock.now,
                       emit=logs.append)
     monkeypatch.setattr(shop_refresh_module, "perf_counter_ns", lambda: round(clock.now() * 1e9))
     runner = ShopRefreshRunner(machine, runtime, observer=_Observer(views), sleep=clock.sleep)
@@ -1875,7 +1889,7 @@ def test_refresh_samples_after_observed_transition_only(slow_open, slow_confirm,
         machine.complete_bottom_scan()
         samples.clear()
         logs.clear()
-        runner._refresh_transaction(_frame(10), source)
+        runner._refresh_transaction(runtime.prime(_frame(10)), source)
         assert machine.stats.skystone_spent == 3 * (cycle + 1)
         assert [p for p, _ in clicks] == [(330, 1045), (1120, 742)] * (cycle + 1)
         details = [line for line in logs if "取图明细阶段=" in line]
@@ -1893,7 +1907,7 @@ def test_refresh_samples_after_observed_transition_only(slow_open, slow_confirm,
 def test_stop_during_initial_sample_delay_prevents_next_capture():
     clock = _Clock()
     clicks = []
-    runtime = Runtime(lambda: pytest.fail("capture after stop"), clicks.append,
+    runtime = _NativeRuntime(lambda: pytest.fail("capture after stop"), clicks.append,
                       stop_requested=lambda: clock.now() >= .5, monotonic=clock.now)
     machine = ShopRefreshStateMachine(1)
     machine.complete_top_scan()
@@ -1902,7 +1916,7 @@ def test_stop_during_initial_sample_delay_prevents_next_capture():
     runner = ShopRefreshRunner(machine, runtime, observer=_Observer({}), sleep=clock.sleep)
     runner._delay_open_sample = True
     with pytest.raises(ManualStop):
-        runner._refresh_transaction(_frame(1), ShopObservation(
+        runner._refresh_transaction(runtime.prime(_frame(1)), ShopObservation(
             page=ShopPage.SHOP, layout="top", complete_layout="top", refresh_point=(330, 1045), refresh_price=3, list_fingerprint="old",
         ))
     assert clicks == [(330, 1045)]
@@ -1984,7 +1998,7 @@ def test_refresh_requires_complete_slots_not_only_target_signature():
     )
     observer = runner.observer
 
-    runner._refresh_transaction(_frame(10), source)
+    runner._refresh_transaction(runner.runtime.prime(_frame(10)), source)
 
     assert observer.seen == [1, 1, 30, 80, 90]
     assert machine.stats.completed_refreshes == 1
@@ -2023,7 +2037,7 @@ def test_refresh_rejects_dark_transition_frames_until_complete_bright_shelf():
     )
     observer = runner.observer
 
-    runner._refresh_transaction(_frame(100), source)
+    runner._refresh_transaction(runner.runtime.prime(_frame(100)), source)
 
     assert observer.seen == [1, 1, 50, 50, 120]
     assert machine.stats.completed_refreshes == 1
@@ -2061,7 +2075,7 @@ def test_refresh_rejects_bottom_layout_until_new_top_shelf():
     )
     observer = runner.observer
 
-    runner._refresh_transaction(_frame(10), source)
+    runner._refresh_transaction(runner.runtime.prime(_frame(10)), source)
 
     assert observer.seen == [1, 1, 30, 30, 80]
     assert machine.stats.completed_refreshes == 1
@@ -2087,7 +2101,7 @@ def test_scroll_to_bottom_requires_bottom_layout():
         transaction_timeout=1.0,
     )
 
-    runner._scroll_to_bottom(_frame(10), top)
+    runner._scroll_to_bottom(runner.runtime.prime(_frame(10)), top)
 
     assert len(swipes) == 1
     assert machine.phase is ShopPhase.SCAN_BOTTOM
@@ -2198,11 +2212,11 @@ def test_real_normal_shelf_position_and_scroll_admission(
 
     with matching_backend(backend):
         observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
-        screen = frame_geometry.render_view(_fixture(name)).copy()
-        observation = observer.observe(screen, content_pixels=True)
+        screen = _fixture(name).copy()
+        observation = observer.observe(screen)
         assert observation.page is ShopPage.SHOP
         assert observation.layout == expected_layout
-        machine = ShopRefreshStateMachine(0, observer=observer, content_pixels=True)
+        machine = ShopRefreshStateMachine(0, observer=observer)
         resume = detect_resume_point(machine, screen)
         assert resume is not None
         assert resume.state is (
@@ -2211,10 +2225,9 @@ def test_real_normal_shelf_position_and_scroll_admission(
         if not allows_scroll:
             return
         clock, clicks, swipes, logs = _Clock(), [], [], []
-        end = frame_geometry.render_view(_fixture("shop_scroll_bottom_live_20260914_a")).copy()
+        end = _fixture("shop_scroll_bottom_live_20260914_a").copy()
         runtime = _runtime(
             [screen, end, end], clock=clock, clicks=clicks, swipes=swipes, logs=logs,
-            raw_landscape_capture=True, landscape_input_is_content=True,
         )
         assert runtime.capture() is screen
         machine.complete_top_scan()
@@ -2237,18 +2250,18 @@ def test_bottom_resume_without_target_rows_completes_scan(backend):
 
     with matching_backend(backend):
         observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
-        screen = frame_geometry.render_view(_fixture("shop_scroll_bottom_live_20260914_a")).copy()
-        base = observer.observe(screen, content_pixels=True)
+        screen = _fixture("shop_scroll_bottom_live_20260914_a").copy()
+        base = observer.observe(screen)
         assert base.layout == "bottom"
         empty = replace(base, rows=())
 
         class EmptyRowsObserver:
             live_transactions_verified = True
 
-            def observe(self, _screen, *, content_pixels=False):
+            def observe(self, _screen):
                 return empty
 
-        machine = ShopRefreshStateMachine(0, observer=observer, content_pixels=True)
+        machine = ShopRefreshStateMachine(0, observer=observer)
         resume = detect_resume_point(machine, screen)
         assert resume.state is ShopPhase.SCAN_BOTTOM
         machine.resume_from(ShopPhase.SCAN_BOTTOM)
@@ -2257,7 +2270,6 @@ def test_bottom_resume_without_target_rows_completes_scan(backend):
             machine,
             _runtime(
                 [screen, screen, screen], clock=clock, clicks=clicks, swipes=swipes, logs=logs,
-                raw_landscape_capture=True, landscape_input_is_content=True,
             ),
             observer=EmptyRowsObserver(), sleep=clock.sleep, poll_seconds=.1,
         )

@@ -55,7 +55,7 @@ DEFAULTED_FIELDS = {
     # 这一下就是开战（2026-11-30）：开战确认的授权窗口从点击前开始算。
     # 用户是远征与月塔的「battle-start」。
     "starts_battle": False,
-    "content_pixels": False,
+    "frame_size": (1920, 1080),
 }
 
 
@@ -90,14 +90,14 @@ def test_every_route_action_accepts_the_contract_by_keyword():
             target_pages=("目标",),
             in_page_evidence="页内证据",
             reason="理由",
-            content_pixels=True,
+            frame_size=(1080, 1920),
         )
         assert action.source_page == "来源"
         assert action.target_pages == ("目标",)
         assert action.in_page_evidence == "页内证据"
         assert action.reason == "理由"
-        assert action.content_pixels is True
-        assert next(f for f in fields(action_type) if f.name == "content_pixels").kw_only
+        assert action.frame_size == (1080, 1920)
+        assert next(f for f in fields(action_type) if f.name == "frame_size").kw_only
 
 
 def test_no_action_call_passes_more_than_two_positional_arguments():
@@ -128,7 +128,10 @@ def test_arena_actions_declare_their_coordinate_space():
     missing = [
         node.lineno for node in ast.walk(tree)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-        and node.func.id == "Action" and not any(kw.arg == "content_pixels" for kw in node.keywords)
+        and node.func.id == "Action" and any(
+            kw.arg == "frame_size" and ast.literal_eval(kw.value) != (1920, 1080)
+            for kw in node.keywords
+        )
     ]
     assert not missing
 

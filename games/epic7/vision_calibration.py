@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from auto_game_unified.core import matcher
+from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.vision_session import Anchor, ViewportProfile, calibrate
 from .navigation import Epic7Navigator, NavigationTemplates, REFERENCE_SIZE
 
@@ -74,10 +74,11 @@ class LobbyCalibration:
     ) -> ViewportProfile | None:
         if not foreground_is_lobby:
             return None
-        if screen.ndim != 3 or screen.shape[2] != 3 or screen.size == 0:
+        try:
+            frame_geometry.require_render_frame(screen)
+        except ValueError:
             return None
-        if abs(screen.shape[1] / REFERENCE_SIZE[0] - screen.shape[0] / REFERENCE_SIZE[1]) > 0.02:
-            return None
+        menu = self.menu
         # A known foreground does not establish native-scale visibility.
         # Measure every independent anchor set at the existing bounded steps;
         # a failed native attempt must not preclude measuring local UI scale.
@@ -85,7 +86,7 @@ class LobbyCalibration:
             profile
             for story in (self.story, self.story_white)
             for secondary in (self.arena, self.battle)
-            if (profile := calibrate(screen, (story, secondary, self.menu))) is not None
+            if (profile := calibrate(screen, (story, secondary, menu))) is not None
         ]
         if not profiles or max(p.scale for p in profiles) - min(p.scale for p in profiles) > 0.0100001:
             return None

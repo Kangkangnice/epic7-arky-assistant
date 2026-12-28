@@ -25,17 +25,15 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from auto_game_unified.core.matcher import Match, load_template
-from auto_game_unified.core.recognition_trace import require_reference_window_source
 from auto_game_unified.games.epic7.global_popups import _MAX_POPUP_CLICKS, _PopupRegionReader
 
 if TYPE_CHECKING:
     from auto_game_unified.games.epic7.global_popups import Epic7GlobalPopupGuard
 
 
-# 从 1982x1132 的 PC 诊断帧上量：标题四字 bbox (862,310) 205x55；
-# OK 按钮 bbox (805,775) 305x100。两块区域都留了一圈余量。
-_TITLE_REGION = (800, 270, 420, 130)
-_OK_REGION = (760, 730, 480, 180)
+# 原图标题与 OK 控件的独立搜索区。
+_TITLE_REGION = (800, 218, 420, 130)
+_OK_REGION = (760, 678, 480, 180)
 # 与 ``global_popups._GAME_NOTICE_TITLE_THRESHOLD`` / ``_CLOSE_THRESHOLD`` 同档，
 # 不另立口径：负例余量 0.3439 / 0.4376，无需调阈值。
 _TITLE_THRESHOLD = 0.82
@@ -65,13 +63,11 @@ def load_relationship_unlock_templates(template_dir) -> RelationshipUnlockTempla
 def find_relationship_unlock_ok(
     screen: np.ndarray,
     templates: RelationshipUnlockTemplates,
-    *,
-    content_render: np.ndarray | None = None,
 ) -> Match | None:
     """认出「解锁缘分」⇒ 返回 OK 的点击点；任一锚点不成立 ⇒ None（不动手）。"""
     if templates.title is None or templates.ok is None:
         return None
-    reader = _PopupRegionReader(screen, content_render)
+    reader = _PopupRegionReader(screen)
     title = reader.template(templates.title, _TITLE_THRESHOLD, _TITLE_REGION)
     if title is None:
         title = reader.confirm(
@@ -109,10 +105,7 @@ def install_pc_only_popups(
     original_find_popup = guard._find_popup
 
     def _find_popup_with_pc_only(screen: np.ndarray, **kwargs):
-        content_render = kwargs.get("content_render")
-        if content_render is not None:
-            require_reference_window_source(screen, content_render)
-        match = find_relationship_unlock_ok(screen, templates, content_render=content_render)
+        match = find_relationship_unlock_ok(screen, templates)
         if match is not None:
             return (
                 match,

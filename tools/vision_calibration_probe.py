@@ -9,7 +9,7 @@ from time import perf_counter
 import json
 from pathlib import Path
 
-from auto_game_unified.core import matcher
+from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.vision_session import Anchor, VisionSession, VisualKind, calibrate
 from auto_game_unified.games.epic7.vision_calibration import LobbyCalibration
 
@@ -27,37 +27,55 @@ CASES = (
     ("epic7_navigation/arena_mode.png", False),
     ("epic7_navigation/quick_menu_over_lobby.png", False),
     ("epic7_achievement_pc/quick_menu_pc_live_20261108.png", False),
-    ("epic7_arena/list.png", False),
+    ("epic7_arena/weekly_reward_claimed_live_20261117.png", False),
     ("epic7_hero/reward_popup.png", False),
 )
 
 
-def hud_transfer() -> list[dict]:
+HUD_SOURCE = "epic7_story/battle_auto_off_live_20260809.png"
+INDEPENDENT_HUD_SOURCE = "epic7_story/battle_manual_skill_variant_live_20260815.png"
+
+
+def hud_transfer(source: str = HUD_SOURCE) -> list[dict]:
     """Calibrate on speed and chat, then locate pause on historical PC frames.
 
     All patches come from one emulator frame. The third patch and its search
     region never participate in calibration. No image is written to disk.
     """
-    source = "epic7_story/battle_auto_off_live_20260809.png"
     reference = matcher.load_template(str(FIXTURES / source))
-    size = (1982, 1132)
+    size = frame_geometry.RENDER_SIZE
 
-    def glyph(crop, region):
-        x, y, w, h = crop
-        return Anchor(reference[y:y + h, x:x + w], region, 0.90, size, matcher.MATCH_MODE_WHITE_MASK)
-
-    speed = glyph((1576, 75, 55, 55), (1540, 55, 105, 100))
-    chat = glyph((1753, 72, 58, 57), (1715, 55, 104, 100))
-    pause = glyph((1841, 72, 45, 58), (1819, 55, 90, 100))
     cases = {
         "battle_after_skip": "epic7_battle_hud_pc/battle_after_skip.png",
         "battle_scaled_ui": "epic7_battle_hud_pc/battle_scaled_ui.png",
         "battle_dark_effect": "epic7_battle_hud_pc/battle_dark_effect.png",
         "non_battle": "epic7_achievement_pc/lobby_pc_live_20261108.png",
     }
+
+    def unresolved(case, path, reason):
+        return {"case": case, "source": source, "target": path,
+                "profile": None, "candidate": None, "rejection": reason, "attempts": []}
+
+    try:
+        frame_geometry.require_render_frame(reference)
+    except ValueError:
+        return [unresolved(case, path, "invalid_original_source") for case, path in cases.items()]
+
+    def glyph(crop, region):
+        x, y, w, h = crop
+        return Anchor(reference[y:y + h, x:x + w], region, 0.90, size, matcher.MATCH_MODE_WHITE_MASK)
+
+    speed = glyph((1576, 23, 55, 55), (1540, 3, 105, 100))
+    chat = glyph((1753, 20, 58, 57), (1715, 3, 104, 100))
+    pause = glyph((1841, 20, 45, 58), (1819, 3, 90, 100))
     rows = []
     for case, path in cases.items():
         frame = matcher.load_template(str(FIXTURES / path))
+        try:
+            frame_geometry.require_render_frame(frame)
+        except ValueError:
+            rows.append(unresolved(case, path, "invalid_original_target"))
+            continue
         profile = calibrate(frame, (speed, chat))
         row = {"case": case, "source": source, "target": path,
                "profile": None if profile is None else asdict(profile), "candidate": None,
@@ -77,9 +95,20 @@ def main(argv=None):
     parser.add_argument("--report", type=Path)
     args = parser.parse_args(argv)
     reports = []
+    incomplete = False
     detector = LobbyCalibration.load(ROOT / "games" / "epic7" / "templates")
     for relative, expected in CASES:
-        screen = matcher.load_template(str(FIXTURES / relative))[:1132, :1982]
+        screen = matcher.load_template(str(FIXTURES / relative))
+        try:
+            frame_geometry.require_render_frame(screen)
+        except ValueError:
+            incomplete = True
+            row = {"calibration_frame": relative, "is_lobby": expected,
+                   "gated_profile": None, "visual_only_profile": None,
+                   "rejection": "invalid_original_frame"}
+            reports.append(row)
+            print(json.dumps(row, ensure_ascii=True))
+            continue
         # True here is independent fixture page annotation. On negatives also
         # probe the visual gate alone to expose any unsafe calibration.
         start = perf_counter()
@@ -129,11 +158,14 @@ def main(argv=None):
         reports.append(row)
         print(json.dumps(row, ensure_ascii=True))
     hud_rows = hud_transfer()
-    print(json.dumps({"hud_transfer": hud_rows}, ensure_ascii=True))
+    independent_hud = hud_transfer(INDEPENDENT_HUD_SOURCE)
+    incomplete |= any(row["rejection"] in {"invalid_original_source", "invalid_original_target"}
+                      for row in (*hud_rows, *independent_hud))
+    print(json.dumps({"hud_transfer": hud_rows, "independent_hud_transfer": independent_hud}, ensure_ascii=True))
     if args.report is not None:
         args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps({"schema": 1, "scope": "historical frame experiments; no production approval", "frames": reports, "hud_transfer": hud_rows}, indent=2), encoding="utf-8")
-    return 0
+        args.report.write_text(json.dumps({"schema": 1, "scope": "historical frame experiments; no production approval", "frames": reports, "hud_transfer": hud_rows, "independent_hud_transfer": independent_hud}, indent=2), encoding="utf-8")
+    return 2 if incomplete else 0
 
 
 if __name__ == "__main__":

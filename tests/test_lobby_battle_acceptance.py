@@ -27,7 +27,8 @@ def test_explicit_cli_first_hop(backend, outcome, pc, adb, actual_lobby_render, 
         label = "pc_live_20261106" if backend == "pc" else "emulator_live_20261122"
         image = imread(Path(__file__).parent / "fixtures" / "epic7_global" / f"tutorial_skip_{label}.png")
         assert image is not None
-        overlay = frame_geometry.render_view(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+        overlay = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        frame_geometry.require_render_frame(overlay)
         if outcome == "blocked source":
             initial_second = overlay
         else:

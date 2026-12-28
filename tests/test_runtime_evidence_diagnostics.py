@@ -5,7 +5,6 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.games.epic7.evidence.diagnostics import (
     save_runtime_evidence_diagnostic,
 )
@@ -51,7 +50,7 @@ def _profile(tmp_path: Path) -> tuple[EvidenceProfile, np.ndarray]:
         tmp_path / "anchor.png",
         cv2.cvtColor(template_rgb, cv2.COLOR_RGB2BGR),
     )
-    screen = np.zeros((40, 40, 3), dtype=np.uint8)
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
     screen[10:20, 10:20] = template_rgb
     profile = EvidenceProfile(
         atoms={
@@ -60,7 +59,7 @@ def _profile(tmp_path: Path) -> tuple[EvidenceProfile, np.ndarray]:
                 "anchor.png",
                 (10, 10, 20, 20),
                 0.90,
-                reference_size=(40, 40),
+                reference_size=(1920, 1080),
             )
         },
         pages=(PageEvidence("sample.page", required=("anchor",)),),
@@ -79,7 +78,7 @@ def test_runtime_evidence_diagnostic_writes_self_contained_profile_report(tmp_pa
         runtime,
         screen,
         profile,
-        legacy_path=legacy,
+        diagnostic_path=legacy,
         mode="主线",
         action="start_mission",
         source="story.ready",
@@ -109,7 +108,7 @@ def test_runtime_evidence_diagnostic_resolves_relative_legacy_path_under_runtime
         runtime,
         screen,
         profile,
-        legacy_path=Path("relative.png"),
+        diagnostic_path=Path("relative.png"),
         mode="竞技场",
         action="refresh-opponents",
         source="arena.list",
@@ -137,7 +136,7 @@ def test_runtime_prunes_evidence_directory_with_legacy_png(tmp_path):
             runtime,
             screen,
             profile,
-            legacy_path=legacy,
+            diagnostic_path=legacy,
             mode="主线",
             action="observe",
             source="story.page",
@@ -174,7 +173,7 @@ def test_runtime_evidence_diagnostic_never_raises_when_failure_log_also_fails(
         runtime,
         screen,
         missing_profile,
-        legacy_path=legacy,
+        diagnostic_path=legacy,
         mode="远征",
         action="observe",
         source="expedition.page",
@@ -272,7 +271,7 @@ def test_missing_optional_template_is_exported_as_unknown(tmp_path):
             **profile.atoms,
             "missing": AtomEvidence(
                 "missing", "missing.png", (0, 0, 20, 20), 0.90,
-                required=False, reference_size=(40, 40),
+                required=False, reference_size=(1920, 1080),
             ),
         },
         pages=profile.pages,
@@ -282,7 +281,7 @@ def test_missing_optional_template_is_exported_as_unknown(tmp_path):
     runtime = FakeRuntime(tmp_path / "diagnostics")
     legacy = runtime.save_diagnostic("missing", screen)
     output = save_runtime_evidence_diagnostic(
-        runtime, screen, profile, legacy_path=legacy, mode="主线",
+        runtime, screen, profile, diagnostic_path=legacy, mode="主线",
         action="observe", source="story.page", targets=(), attempt=1,
         conclusion="页面验收未通过",
     )
@@ -303,7 +302,7 @@ def test_diagnostic_remeasurement_does_not_enter_runtime_recognition_trace(tmp_p
         record_observation("runtime_anchor", "raw", "hit", frame=screen, details={})
         before = recognition_snapshot()
         output = save_runtime_evidence_diagnostic(
-            runtime, screen, profile, legacy_path=legacy, mode="主线",
+            runtime, screen, profile, diagnostic_path=legacy, mode="主线",
             action="observe", source="story.page", targets=(), attempt=1,
             conclusion="页面验收未通过",
         )
@@ -311,7 +310,7 @@ def test_diagnostic_remeasurement_does_not_enter_runtime_recognition_trace(tmp_p
         assert recognition_snapshot() == before
 
 
-def test_original_landscape_evidence_matches_archived_sanctuary_and_exports_space(tmp_path, monkeypatch):
+def test_original_landscape_evidence_exports_content_space(tmp_path, monkeypatch):
     from auto_game_unified.core import frame_geometry
     from auto_game_unified.core.image_io import imread
     from auto_game_unified.core.matcher import matching_backend
@@ -321,42 +320,24 @@ def test_original_landscape_evidence_matches_archived_sanctuary_and_exports_spac
     from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
     root = Path(__file__).resolve().parents[1]
-    source = read_rgb_fixture(root / "tests/fixtures/epic7_sanctuary/home.png", crop_to_reference=False)
-    raw = frame_geometry.render_view(source).copy()
-    original = legacy_frame_archive.embed_render_frame(raw)
+    raw = read_rgb_fixture(
+        root / "tests/fixtures/epic7_sanctuary/home.png"
+    ).copy()
     profile = build_sanctuary_evidence(root / "games/epic7/templates/sanctuary")
 
-    def forbid_canvas(*_a, **_kw):
-        raise AssertionError("diagnostic measurement must not rebuild the whole canvas")
-
-    scan = frame_geometry.render_roi_for_legacy_region
-
-    def bounded(frame, roi, **kw):
-        assert roi[2] * roi[3] < 1982 * 1132
-        return scan(frame, roi, **kw)
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_canvas)
-    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", bounded)
     for backend in ("pc", "emulator"):
         with matching_backend(backend):
-            before = inspect_profile(original, profile, profile.template_root)
-            after = inspect_profile(raw, profile, profile.template_root, content_pixels=True)
-            assert before.pages == after.pages
-            assert before.atom_truths == after.atom_truths
-            assert before.strict_pages == after.strict_pages
-            for key, old in before.atoms.items():
-                measured = after.atoms[key]
-                assert measured.score == old.score and measured.scale == old.scale
-                assert measured.reference_size == frame_geometry.RENDER_SIZE
-                assert measured.region == frame_geometry.clip_legacy_region_to_render(old.region)
-                if old.center is not None:
-                    assert measured.center == frame_geometry.to_render_point(old.center)
-            assert after.atoms["forest_row"].score >= .99
-            assert after.pages["sanctuary.home"].value == "SAFE"
+            measured = inspect_profile(raw, profile, profile.template_root)
+            assert measured.pages["sanctuary.home"].value == "SAFE"
+            assert all(
+                atom.reference_size == frame_geometry.RENDER_SIZE
+                for atom in measured.atoms.values()
+            )
+            assert measured.atoms["forest_row"].score >= .99
             runtime = FakeRuntime(tmp_path / backend)
-            existing = runtime.save_diagnostic("actual", original)
+            existing = runtime.save_diagnostic("actual", raw)
             output = save_runtime_evidence_diagnostic(
-                runtime, original, profile, legacy_path=existing, mode="sanctuary",
+                runtime, raw, profile, diagnostic_path=existing, mode="sanctuary",
                 action="open-sanctuary", source="lobby", targets=("sanctuary.home",),
                 attempt=1, conclusion="archive",
             )
@@ -373,34 +354,34 @@ def test_original_landscape_evidence_matches_archived_sanctuary_and_exports_spac
         assert all(row["coordinate_space"] == "game_content_px" for row in _top_scores(payload))
 
 
-def test_raw_diagnostics_rejects_full_or_padding_only_windows_without_allocating(tmp_path, monkeypatch):
-    from auto_game_unified.core import frame_geometry
+def test_original_diagnostics_rejects_wrong_direction_or_outside_regions(tmp_path, monkeypatch):
     from auto_game_unified.core.visual_evidence import EvidenceTruth
     from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
 
     def forbidden(*_a, **_kw):
-        raise AssertionError("unsupported domains must not enter the crop helper")
+        raise AssertionError("unsupported domains must not enter matching")
 
-    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", forbidden)
+    monkeypatch.setattr("auto_game_unified.games.epic7.evidence.diagnostics.load_template", forbidden)
     profile = EvidenceProfile(
         atoms={
-            key: AtomEvidence(key, "does-not-need-a-template.png", region, .8)
-            for key, region in (
-                ("full", (0, 0, 3000, 3000)), ("top", (0, 0, 20, 52)),
-                ("right", (1920, 52, 20, 10)),
+            key: AtomEvidence(key, "does-not-need-a-template.png", region, .8, reference_size=size)
+            for key, region, size in (
+                ("full", (0, 0, 3000, 3000), (1920,1080)), ("top", (0, -1, 20, 52), (1920,1080)),
+                ("right", (1920, 52, 20, 10), (1920,1080)),
+                ("portrait", (0,0,20,20), (1080,1920)),
             )
         },
         pages=(PageEvidence("cant-confirm", required=("full",), forbidden=("top",)),),
         config_path="test",
     )
     raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    observation = inspect_profile(raw, profile, tmp_path, content_pixels=True)
+    observation = inspect_profile(raw, profile, tmp_path)
     assert set(observation.atom_truths.values()) == {EvidenceTruth.UNKNOWN}
     assert observation.pages["cant-confirm"].value == "UNKNOWN"
     assert all(row.score is None and row.center is None for row in observation.atoms.values())
 
 
-def test_raw_diagnostics_does_not_read_unsupported_blocker_as_absent(tmp_path):
+def test_original_diagnostics_does_not_read_wrong_direction_blocker_as_absent(tmp_path):
     from auto_game_unified.core.visual_evidence import EvidenceTruth
     from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
 
@@ -410,39 +391,38 @@ def test_raw_diagnostics_does_not_read_unsupported_blocker_as_absent(tmp_path):
     raw[20:32, 10:22] = image
     profile = EvidenceProfile(
         atoms={
-            "ready": AtomEvidence("ready", "positive.png", (10, 72, 12, 12), .8),
-            "blocking": AtomEvidence("blocking", "unused.png", (0, 0, 1982, 1132), .8),
+            "ready": AtomEvidence("ready", "positive.png", (10, 20, 12, 12), .8),
+            "blocking": AtomEvidence("blocking", "unused.png", (0, 0, 1080, 1920), .8, reference_size=(1080,1920)),
         },
         pages=(PageEvidence("ready", required=("ready",), forbidden=("blocking",)),),
     )
-    result = inspect_profile(raw, profile, tmp_path, content_pixels=True)
+    result = inspect_profile(raw, profile, tmp_path)
     assert result.atom_truths["ready"] is EvidenceTruth.PRESENT
     assert result.atom_truths["blocking"] is EvidenceTruth.UNKNOWN
     assert result.pages["ready"].value == "UNKNOWN"
 
 
-def test_buffered_report_separates_original_evidence_from_legacy_operation_frame(tmp_path, monkeypatch):
+def test_buffered_report_keeps_content_space_evidence_with_operation_frame(tmp_path, monkeypatch):
     from zipfile import ZipFile
 
-    from auto_game_unified.core import frame_geometry
     from auto_game_unified.desktop.report import export_failure_report
     from auto_game_unified.games.epic7.evidence.sanctuary import build_sanctuary_evidence
     from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
     repo = Path(__file__).resolve().parents[1]
-    archive = read_rgb_fixture(repo / "tests/fixtures/epic7_sanctuary/home.png", crop_to_reference=False)
-    raw = frame_geometry.render_view(archive)
-    padded = legacy_frame_archive.embed_render_frame(raw)
+    raw = read_rgb_fixture(
+        repo / "tests/fixtures/epic7_sanctuary/home.png"
+    ).copy()
     incident = tmp_path / "first-failure.zip"
     monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
-    runtime = Runtime(lambda: padded, lambda _point: None, emit=lambda _msg: None,
+    runtime = Runtime(lambda: raw, lambda _point: None, emit=lambda _msg: None,
                       diagnostic_dir=tmp_path / "runtime_diagnostics/epic7_sanctuary")
     screen = runtime.capture()
-    runtime.click((1786, 312), "fixture-operation")
+    runtime.click((1786, 260), "fixture-operation")
     legacy_path = runtime.save_diagnostic("fixture-failure", screen)
     assert save_runtime_evidence_diagnostic(
         runtime, screen, build_sanctuary_evidence(repo / "games/epic7/templates/sanctuary"),
-        legacy_path=legacy_path, mode="sanctuary", action="fixture-operation",
+        diagnostic_path=legacy_path, mode="sanctuary", action="fixture-operation",
         source="sanctuary.home", targets=(), attempt=1, conclusion="test",
     ) is not None
     runtime.record_failure(RuntimeError("fixture-failure"))
@@ -458,7 +438,7 @@ def test_buffered_report_separates_original_evidence_from_legacy_operation_frame
         operation_image = cv2.imdecode(np.frombuffer(bundle.read(f"{output.stem}/" + operation["image"]), np.uint8), 1)
         evidence_path = f'frames/{payload["failure"]["evidence_dir"]}/screen.png'
         evidence_image = cv2.imdecode(np.frombuffer(bundle.read(f"{output.stem}/{evidence_path}"), np.uint8), 1)
-        assert operation_image.shape == padded.shape
+        assert operation_image.shape == raw.shape
         np.testing.assert_array_equal(cv2.cvtColor(evidence_image, cv2.COLOR_BGR2RGB), raw)
 
 
@@ -475,8 +455,7 @@ def test_original_runtime_annotates_only_observed_input_images(tmp_path, monkeyp
     monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
     inputs = iter((game, portrait))
     runtime = Runtime(lambda: next(inputs), lambda _point: None, emit=lambda _: None,
-                      diagnostic_dir=tmp_path / "runtime_diagnostics/epic7_sanctuary",
-                      raw_landscape_capture=True)
+                      diagnostic_dir=tmp_path / "runtime_diagnostics/epic7_sanctuary")
     assert runtime.capture() is game
     with operation_basis(runtime, game):
         runtime.click((1786, 312), "confirmed")
@@ -491,5 +470,5 @@ def test_original_runtime_annotates_only_observed_input_images(tmp_path, monkeyp
     with ZipFile(incident) as archive:
         operations = json.loads(archive.read("incident.json"))["operations"]
     assert [op.get("image_coordinate_space") for op in operations] == ["game_content_px", None, "game_content_px"]
-    assert all(op["point_coordinate_space"] == "legacy_canvas_px" for op in operations)
+    assert all(op["point_coordinate_space"] == "game_content_px" for op in operations)
     assert [op["frame_relation"] for op in operations] == ["decision_frame", "decision_frame", "last_capture_only"]

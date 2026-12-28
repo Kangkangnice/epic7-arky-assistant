@@ -1,13 +1,15 @@
 from pathlib import Path
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import cv2
 import numpy as np
 from PIL import Image
 
 from auto_game_unified.core.battle_supervisor import AutoBattleState
-from auto_game_unified.core.matcher import white_mask
+from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.matcher import Match, matching_backend, white_mask
 from auto_game_unified.games.epic7 import story as story_module
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.games.epic7.story import (
@@ -15,17 +17,12 @@ from auto_game_unified.games.epic7.story import (
     StoryStateMachine,
     build_story_templates,
 )
+from auto_game_unified.tests.fixture_images import story_fixture as load_fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURES = ROOT / "tests" / "fixtures" / "epic7_story"
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "story"
 GLOBAL_TEMPLATES = ROOT / "games" / "epic7" / "templates" / "global"
-
-
-def load_fixture(name: str) -> np.ndarray:
-    image = np.asarray(Image.open(FIXTURES / f"{name}.png").convert("RGB"))
-    return image[:1132, :1982]
 
 
 class Epic7StoryStateMachineTests(unittest.TestCase):
@@ -33,7 +30,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         # Independent simulator tower fixture: identical shared FAILED glyph
         # and layout, not a generated crop or a fabricated success frame.
         image = Image.open(ROOT / "tests/fixtures/epic7_tower/battle_failed.png").convert("RGB")
-        frame = np.asarray(image)[:1132, :1982]
+        frame = np.asarray(image)
         for backend in ("emulator", "pc"):
             with self.subTest(backend=backend):
                 root = resolve_template_dir(TEMPLATES.parent, backend)
@@ -50,8 +47,8 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                 with self.assertRaises(story_module.StageTooHard):
                     machine.next_action(frame)
                 self.assertEqual(machine.completed_cycles, before)
-                for name in ("stage", "team_live_20260809", "battle_auto_on_live_20260809",
-                             "results", "reward", "complete", "stamina_popup_live_20260809"):
+                for name in ("stage_battle_ready_updated", "team_live_20260809", "battle_auto_on_live_20260809",
+                             "results", "complete_story_live_20261122", "stamina_popup_live_20260809"):
                     self.assertIsNone(machine._battle_failed(load_fixture(name)), name)
 
     def test_battle_guide_warning_requires_title_and_dont_show_button(self):
@@ -67,13 +64,13 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             popup, title, dont_show
         )
         without_title = popup.copy()
-        without_title[250:430, 780:1200] = 0
+        without_title[198:378, 780:1200] = 0
         without_button = popup.copy()
-        without_button[760:950, 1080:1500] = 0
+        without_button[708:898, 1080:1500] = 0
 
         self.assertIsNotNone(match)
         self.assertTrue(1240 <= match.center[0] <= 1300)
-        self.assertTrue(830 <= match.center[1] <= 880)
+        self.assertTrue(778 <= match.center[1] <= 828)
         self.assertIsNone(
             story_module.find_battle_guide_dont_show(
                 without_title, title, dont_show
@@ -84,7 +81,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                 without_button, title, dont_show
             )
         )
-        for fixture in ("team", "battle_auto_on_live_20260809", "results"):
+        for fixture in ("team_live_20260809", "battle_auto_on_live_20260809", "results"):
             with self.subTest(fixture=fixture):
                 self.assertIsNone(
                     story_module.find_battle_guide_dont_show(
@@ -154,7 +151,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             "dismiss-battle-guide-warning", observation.allowed_action[0]
         )
         self.assertTrue(1240 <= observation.allowed_action[1][0] <= 1300)
-        self.assertTrue(830 <= observation.allowed_action[1][1] <= 880)
+        self.assertTrue(778 <= observation.allowed_action[1][1] <= 828)
         self.assertFalse(observation.battle_visible)
         self.assertFalse(observation.result_visible)
 
@@ -217,20 +214,11 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
     def test_battle_adapter_whitelists_post_start_story_actions(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
-        story = machine.observe_battle(load_fixture("story"), None)
-        skip_confirm = machine.observe_battle(load_fixture("skip_confirm"), None)
+        story = machine.observe_battle(load_fixture("epic7_navigation/story_playing_live_20260813"), None)
+        skip_confirm = machine.observe_battle(load_fixture("skip_confirm_persisted_live_20260813"), None)
 
         self.assertEqual("skip", story.allowed_action[0])
         self.assertEqual("skip_confirm", skip_confirm.allowed_action[0])
-
-    def test_battle_adapter_recognizes_persisted_live_skip_confirmation(self):
-        machine = StoryStateMachine(build_story_templates(TEMPLATES))
-
-        observation = machine.observe_battle(
-            load_fixture("skip_confirm_persisted_live_20260813"), None
-        )
-
-        self.assertEqual("skip_confirm", observation.allowed_action[0])
 
     def test_friendship_points_popup_requires_title_and_close_anchor(self):
         popup = load_fixture("friendship_points_popup")
@@ -241,9 +229,9 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             Image.open(GLOBAL_TEMPLATES / "friendship_points_close.png").convert("RGB")
         )
         without_title = popup.copy()
-        without_title[150:330, 600:1400] = 0
+        without_title[98:278, 600:1400] = 0
         without_close = popup.copy()
-        without_close[840:1030, 750:1200] = 0
+        without_close[788:978, 750:1200] = 0
 
         self.assertIsNotNone(
             story_module.find_friendship_points_popup_close(popup, title, close)
@@ -277,7 +265,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertEqual(
             story_module.BattleControls.TRANSITION,
             machine.observe_battle_controls(
-                np.zeros((1132, 1982, 3), dtype=np.uint8)
+                np.zeros((1080, 1920, 3), dtype=np.uint8)
             ),
         )
 
@@ -296,6 +284,8 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
         auto = load_fixture("battle_auto_on_live_20260809")
         manual = load_fixture("battle_auto_off_live_20260809")
+        frame_geometry.require_render_frame(auto)
+        frame_geometry.require_render_frame(manual)
         gradient = np.zeros_like(auto)
         gradient[:, :, 0] = np.linspace(10, 170, auto.shape[1], dtype=np.uint8)
         gradient[:, :, 1] = np.linspace(160, 20, auto.shape[0], dtype=np.uint8)[:, None]
@@ -305,19 +295,19 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         auto_composite = gradient.copy()
         auto_mask = np.zeros(auto.shape[:2], dtype=bool)
         for center_x in (1505, 1623, 1740, 1858):
-            auto_mask |= (xx - center_x) ** 2 + (yy - 1025) ** 2 <= 68 ** 2
+            auto_mask |= (xx - center_x) ** 2 + (yy - 973) ** 2 <= 68 ** 2
             auto_mask |= (
                 (xx >= center_x - 55)
                 & (xx <= center_x + 55)
-                & (yy >= 1025)
-                & (yy < 1132)
+                & (yy >= 973)
+                & (yy < 1080)
             )
         auto_composite[auto_mask] = auto[auto_mask]
 
         manual_composite = gradient.copy()
         manual_mask = np.zeros(manual.shape[:2], dtype=bool)
         for center_x in (1534, 1683, 1834):
-            manual_mask |= (xx - center_x) ** 2 + (yy - 1040) ** 2 <= 82 ** 2
+            manual_mask |= (xx - center_x) ** 2 + (yy - 988) ** 2 <= 82 ** 2
         manual_composite[manual_mask] = manual[manual_mask]
 
         self.assertEqual(
@@ -332,7 +322,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
     def test_auto_controls_tolerate_one_portrait_obscured_by_battle_effect(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
         screen = load_fixture("battle_auto_on_live_20260809").copy()
-        screen[950:1058, 1440:1568] = [245, 245, 245]
+        screen[898:1006, 1440:1568] = [245, 245, 245]
 
         controls = machine.observe_battle_controls(screen)
 
@@ -341,14 +331,14 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
     def test_next_stage_variant_still_recognizes_prepare_battle(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
-        action = machine.next_action(load_fixture("stage_variant"))
+        action = machine.next_action(load_fixture("stage_pc_live_20261101"))
 
         self.assertEqual("prepare_battle", action.name)
 
     def test_prepare_battle_does_not_advance_until_target_is_committed(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
-        action = machine.next_action(load_fixture("stage"))
+        action = machine.next_action(load_fixture("stage_battle_ready_updated"))
 
         self.assertEqual("prepare_battle", action.name)
         self.assertEqual(StoryState.STAGE, machine.state)
@@ -369,7 +359,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
     def test_prepare_battle_glyph_does_not_match_other_bottom_right_actions(self):
         templates = build_story_templates(TEMPLATES)
 
-        for name in ("story_watch_next_ep4", "assistant", "team", "results"):
+        for name in ("story_watch_next_ep4", "assistant_live_20260809", "team_live_20260809", "results"):
             with self.subTest(name=name):
                 match = story_module.find_prepare_battle_button(
                     load_fixture(name),
@@ -389,24 +379,15 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
 
     def test_optional_assistant_screen_selects_team_before_team_configuration(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
-        machine.next_action(load_fixture("stage_variant"))
+        machine.next_action(load_fixture("stage_pc_live_20261101"))
 
-        select_team = machine.next_action(load_fixture("assistant"))
-        start_mission = machine.next_action(load_fixture("team"))
+        select_team = machine.next_action(load_fixture("assistant_live_20260809"))
+        start_mission = machine.next_action(load_fixture("team_live_20260809"))
 
         self.assertEqual("select_team", select_team.name)
         self.assertEqual("start_mission", start_mission.name)
 
     def test_can_resume_directly_from_assistant_screen(self):
-        machine = StoryStateMachine(build_story_templates(TEMPLATES))
-
-        select_team = machine.next_action(load_fixture("assistant"))
-        start_mission = machine.next_action(load_fixture("team"))
-
-        self.assertEqual("select_team", select_team.name)
-        self.assertEqual("start_mission", start_mission.name)
-
-    def test_current_live_assistant_and_team_pages_are_distinguished(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
         select_team = machine.next_action(load_fixture("assistant_live_20260809"))
@@ -437,7 +418,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
     def test_start_button_does_not_match_other_bottom_right_actions(self):
         templates = build_story_templates(TEMPLATES)
 
-        for name in ("assistant_live_20260809", "stage_variant", "results"):
+        for name in ("assistant_live_20260809", "stage_pc_live_20261101", "results"):
             with self.subTest(name=name):
                 match = story_module.find_start_mission_button(
                     load_fixture(name),
@@ -471,7 +452,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         """抹掉按钮文字后整条开战判据必须落空：判的是字，不是绿底形状。"""
         templates = build_story_templates(TEMPLATES)
         frame = load_fixture("team_green_start_live_20261211").copy()
-        x, y, width, height = 1581, 991, 200, 110
+        x, y, width, height = 1581, 939, 200, 110
         button = frame[y:y + height, x:x + width]
         glyphs = white_mask(button) > 0
         button[glyphs] = np.median(button[~glyphs], axis=0).astype(np.uint8)
@@ -515,7 +496,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         popup = load_fixture("stamina_popup_live_20260809")
         machine.action_clicked(machine.next_action(popup))
         without_leaf = popup.copy()
-        without_leaf[480:730, 500:960] = 0
+        without_leaf[428:678, 500:960] = 0
 
         with self.assertRaises(RuntimeError):
             machine.next_action(without_leaf)
@@ -530,17 +511,17 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
 
         self.assertEqual(0, machine.stamina_replenished)
         for _ in range(2):
-            machine.preview(load_fixture("team"))
+            machine.preview(load_fixture("team_live_20260809"))
         self.assertEqual(0, machine.stamina_budget.used)
         self.assertEqual(0, machine.stamina_replenished)
-        machine.next_action(load_fixture("team"))
+        machine.next_action(load_fixture("team_live_20260809"))
         self.assertEqual(1, machine.stamina_replenished)
         self.assertEqual(1, machine.stamina_budget.used)
 
     def test_story_background_variant_still_recognizes_skip(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
-        action = machine.next_action(load_fixture("story_variant"))
+        action = machine.next_action(load_fixture("epic7_side_story/story_skip"))
 
         self.assertEqual("skip", action.name)
 
@@ -602,16 +583,16 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
 
         for name in [
             "stage_battle_ready_updated",
-            "stage",
-            "next_stage",
-            "team",
+            "stage_pc_live_20261101",
+            "stage_prepare_battle_ep5",
+            "team_live_20260809",
             "results",
         ]:
             with self.subTest(name=name):
                 self.assertIsNone(machine._locate(load_fixture(name), "watch_story"))
         self.assertIsNone(
             machine._locate(
-                np.zeros((1132, 1982, 3), dtype=np.uint8), "watch_story"
+                np.zeros((1080, 1920, 3), dtype=np.uint8), "watch_story"
             )
         )
 
@@ -619,8 +600,8 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         machine = StoryStateMachine(
             build_story_templates(TEMPLATES), initial_state=StoryState.ACTIVE
         )
-        story = load_fixture("story").copy()
-        x, y, width, height = machine._scaled_region(story, "skip")
+        story = load_fixture("epic7_navigation/story_playing_live_20260813").copy()
+        x, y, width, height = story_module.STORY_REGIONS["skip"]
         area = story[y : y + height, x : x + width]
         hsv = cv2.cvtColor(area, cv2.COLOR_RGB2HSV)
         glyph = (hsv[:, :, 1] <= 70) & (hsv[:, :, 2] >= 120)
@@ -635,9 +616,14 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             build_story_templates(TEMPLATES), initial_state=StoryState.ACTIVE
         )
 
-        controls = machine.observe_battle_controls(load_fixture("battle_variant"))
-
-        self.assertEqual(story_module.BattleControls.TRANSITION, controls)
+        # Malformed content geometry, independent of historical screenshot pixels.
+        frame = np.zeros((1080, 1919, 3), dtype=np.uint8)
+        with self.assertRaises(ValueError):
+            machine.observe_battle_controls(frame)
+        with self.assertRaises(ValueError):
+            machine.next_action(frame)
+        with self.assertRaises(ValueError):
+            story_module.detect_resume_point(machine, frame)
 
     def test_skill_animation_is_valid_but_battle_ui_unconfirmed(self):
         machine = StoryStateMachine(
@@ -682,7 +668,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             build_story_templates(TEMPLATES),
             initial_state=StoryState.WAIT_SKIP_CONFIRM,
             pc_rules=True,
-        ).next_action(load_fixture("skip_confirm"))
+        ).next_action(load_fixture("skip_confirm_persisted_live_20260813"))
         self.assertEqual("skip_confirm", skip_confirm.name)
         self.assertIn(action.source_page, skip_confirm.target_pages)
 
@@ -696,7 +682,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertIn(action.source_page, action.target_pages)
         skip = StoryStateMachine(
             build_story_templates(TEMPLATES), initial_state=StoryState.WAIT_SKIP_CONFIRM
-        ).next_action(load_fixture("skip_confirm"))
+        ).next_action(load_fixture("skip_confirm_persisted_live_20260813"))
         self.assertIn(action.source_page, skip.target_pages)
 
     def test_simulator_rejects_stray_auto_off_icon(self):
@@ -739,33 +725,20 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertEqual("enable_auto", first.name)
         self.assertEqual("enable_auto", second.name)
 
-    def test_optional_bonus_reward_is_closed_before_next_stage_is_counted(self):
-        machine = StoryStateMachine(
-            build_story_templates(TEMPLATES), initial_state=StoryState.WAIT_NEXT_STAGE
-        )
-
-        close_reward = machine.next_action(load_fixture("bonus_reward"))
-        machine.next_action(load_fixture("next_stage"))
-
-        self.assertEqual("bonus_reward", close_reward.name)
-        self.assertEqual((950, 887), close_reward.point)
-        self.assertEqual(1, machine.completed_cycles)
-
     def test_recorded_stage_completes_with_one_auto_enable(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
         actions = [
-            machine.next_action(load_fixture("stage")),
-            machine.next_action(load_fixture("team")),
-            machine.next_action(load_fixture("story")),
-            machine.next_action(load_fixture("skip_confirm")),
+            machine.next_action(load_fixture("stage_battle_ready_updated")),
+            machine.next_action(load_fixture("team_live_20260809")),
+            machine.next_action(load_fixture("epic7_navigation/story_playing_live_20260813")),
+            machine.next_action(load_fixture("skip_confirm_persisted_live_20260813")),
             machine.next_action(load_fixture("battle_auto_off_live_20260809")),
             machine.next_action(load_fixture("battle_auto_on_live_20260809")),
-            machine.next_action(load_fixture("reward")),
             machine.next_action(load_fixture("clear")),
             machine.next_action(load_fixture("results")),
-            machine.next_action(load_fixture("complete")),
-            machine.next_action(load_fixture("next_stage")),
+            machine.next_action(load_fixture("complete_story_live_20261122")),
+            machine.next_action(load_fixture("stage_prepare_battle_ep5")),
         ]
 
         self.assertEqual(
@@ -775,7 +748,6 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                 "skip",
                 "skip_confirm",
                 "enable_auto",
-                "reward",
                 "clear",
                 "results_confirm",
                 "complete",
@@ -788,12 +760,12 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
         for name in [
-            "stage", "team", "story", "skip_confirm",
+            "stage_battle_ready_updated", "team_live_20260809", "epic7_navigation/story_playing_live_20260813", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
         ]:
             machine.next_action(load_fixture(name))
-        skip = machine.next_action(load_fixture("story"))
-        confirm = machine.next_action(load_fixture("skip_confirm"))
+        skip = machine.next_action(load_fixture("epic7_navigation/story_playing_live_20260813"))
+        confirm = machine.next_action(load_fixture("skip_confirm_persisted_live_20260813"))
         resumed_battle = machine.next_action(load_fixture("battle_auto_on_live_20260809"))
 
         self.assertEqual("skip", skip.name)
@@ -806,38 +778,38 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             initial_state=StoryState.WAIT_SKIP_CONFIRM,
         )
 
-        action = machine.next_action(load_fixture("skip_confirm"))
+        action = machine.next_action(load_fixture("skip_confirm_persisted_live_20260813"))
 
         self.assertEqual("skip_confirm", action.name)
         self.assertIn("剧情播放", action.target_pages)
 
     def test_skip_confirmation_may_end_the_story_on_the_clear_prompt(self):
-        """通关提示是 skip_confirm 的合法目标页；样本 complete=0.996、next_stage=0.954，其余模板未命中。"""
+        """真实通关提示是 skip_confirm 的合法目标页。"""
         machine = StoryStateMachine(
             build_story_templates(TEMPLATES),
             initial_state=StoryState.WAIT_SKIP_CONFIRM,
         )
 
-        action = machine.next_action(load_fixture("skip_confirm"))
+        action = machine.next_action(load_fixture("skip_confirm_persisted_live_20260813"))
 
         self.assertEqual("skip_confirm", action.name)
         self.assertIn("通关提示", action.target_pages)
         self.assertIn(StoryState.WAIT_COMPLETE, action.target_states)
 
-        endpoint = machine.next_action(load_fixture("complete"))
+        endpoint = machine.next_action(load_fixture("complete_story_live_20261122"))
 
         self.assertEqual("complete", endpoint.name)
         self.assertEqual("通关提示", machine._confirmed_page)
         self.assertEqual(StoryState.WAIT_COMPLETE, machine.state)
 
     def test_skip_confirmation_may_end_the_story_on_the_results_page(self):
-        """跳过战后剧情可直接到结算确认，无需经过战斗中；results_confirm=0.8600，其他锚点未过阈。转场验收须接受该目标页。"""
+        """跳过战后剧情可直接到结算确认，无需经过战斗中；其他锚点未过阈。转场验收须接受该目标页。"""
         machine = StoryStateMachine(
             build_story_templates(TEMPLATES),
             initial_state=StoryState.WAIT_SKIP_CONFIRM,
         )
 
-        action = machine.next_action(load_fixture("skip_confirm"))
+        action = machine.next_action(load_fixture("skip_confirm_persisted_live_20260813"))
 
         self.assertEqual("skip_confirm", action.name)
         self.assertIn("结算确认", action.target_pages)
@@ -848,10 +820,149 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertEqual("results_confirm", on_results.name)
 
 
+    def test_bonus_reward_independent_business_contract(self):
+        # These are explicitly constructed recognition results, not real captures.
+        # The star bonus must close before recording the cycle.
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        machine = StoryStateMachine(build_story_templates(TEMPLATES), StoryState.WAIT_NEXT_STAGE)
+        evidence = {"bonus_reward": Match((950, 523), .99)}
+        with (
+            patch.object(machine, "_locate", side_effect=lambda _, name: evidence.get(name)),
+            patch.object(machine, "_battle_failed", return_value=None),
+            patch.object(machine, "_battle_visible", return_value=False),
+        ):
+            point = story_module.detect_resume_point(machine, frame)
+            self.assertEqual(("额外奖励", StoryState.WAIT_NEXT_STAGE), (point.page, point.state))
+            bonus = machine.next_action(frame)
+            self.assertEqual(("bonus_reward", (950, 835), "额外奖励"),
+                             (bonus.name, bonus.point, bonus.source_page))
+            self.assertEqual(("下一关入口", "关卡入口", "剧情关卡入口"), bonus.target_pages)
+            self.assertEqual((1920, 1080), bonus.frame_size)
+            self.assertFalse(bonus.starts_battle)
+            self.assertEqual(0, machine.completed_cycles)
+            machine.action_clicked(bonus)
+            self.assertEqual(0, machine.completed_cycles)
+            evidence.clear()
+            evidence["next_stage"] = Match((1650, 970), .99)
+            self.assertIsNone(machine.next_action(frame))
+            self.assertEqual(1, machine.completed_cycles)
+            self.assertIs(StoryState.STAGE, machine.state)
+
+    def test_independent_live_star_bonus_retains_route_owned_receipt(self):
+        # Genuine star-bonus foreground from 2026-11-22, with its own close receipt.
+        source = ROOT / "tests/fixtures/epic7_global/unregistered_click_close_with_arrow_second_live_20261122.png"
+        frame = np.asarray(Image.open(source).convert("RGB"))
+        frame_geometry.require_render_frame(frame)
+        for backend in ("emulator", "pc"):
+            with self.subTest(backend=backend), matching_backend(backend):
+                root = resolve_template_dir(TEMPLATES.parent, backend)
+                machine = StoryStateMachine(
+                    build_story_templates(root / "story"), StoryState.WAIT_NEXT_STAGE,
+                    pc_rules=(backend == "pc"),
+                )
+                match = machine._locate(frame, "bonus_reward")
+                self.assertIsNotNone(match)
+                self.assertEqual((951, 526), match.center)
+                self.assertGreaterEqual(match.score, .80)
+                point = story_module.detect_resume_point(machine, frame)
+                self.assertIsNotNone(point)
+                self.assertEqual(("额外奖励", StoryState.WAIT_NEXT_STAGE), (point.page, point.state))
+                action = machine.next_action(frame)
+                self.assertIsNotNone(action)
+                self.assertEqual(("bonus_reward", (951, 838), "额外奖励"),
+                                 (action.name, action.point, action.source_page))
+                self.assertEqual(("下一关入口", "关卡入口", "剧情关卡入口"), action.target_pages)
+                self.assertEqual((1920, 1080), action.frame_size)
+                self.assertTrue(frame_geometry.is_content_point(action.point))
+                self.assertFalse(action.starts_battle)
+                self.assertEqual(0, machine.completed_cycles)
+
+    def test_independent_pc_and_emulator_completion_closes_on_real_original_control(self):
+        """Distinct actual renderer samples, including the near-threshold PC title."""
+        sources = (
+            ("emulator", "epic7_story/complete_story_live_20261122.png", (964, 722)),
+            ("pc", "epic7_story_pc/complete_popup_live_20261104.png", (965, 718)),
+        )
+        for backend, relative, close_point in sources:
+            with self.subTest(backend=backend), matching_backend(backend):
+                pixels = np.asarray(Image.open(ROOT / "tests/fixtures" / relative).convert("RGB"))
+                frame_geometry.require_render_frame(pixels)
+                root = resolve_template_dir(TEMPLATES.parent, backend)
+                machine = StoryStateMachine(
+                    build_story_templates(root / "story"), StoryState.WAIT_COMPLETE,
+                    pc_rules=(backend == "pc"),
+                )
+                point = story_module.detect_resume_point(machine, pixels)
+                self.assertIsNotNone(point)
+                self.assertEqual(("通关提示", StoryState.WAIT_COMPLETE), (point.page, point.state))
+                action = machine.next_action(pixels)
+                self.assertIsNotNone(action)
+                self.assertEqual(("complete", close_point), (action.name, action.point))
+                self.assertFalse(action.starts_battle)
+                self.assertEqual(0, machine.completed_cycles)
+
+    def test_actual_loading_and_mid_battle_currency_frames_never_authorize_story_reward(self):
+        """Generic loading and a currency notice during an active battle are not a story result."""
+        from auto_game_unified.main import build_route_popup_guard
+        from auto_game_unified.core.runtime import Runtime
+        from auto_game_unified.games.epic7.modes import get_mode
+        from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
+        from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
+
+        sources = (
+            ("epic7_pet_adoption/house_loading_pc_live_20261203.png", False),
+            ("epic7_shop_refresh/shop_frame_blackout_pc_live_20261126.png", False),
+            # Authentic mid-battle 2/5 frame: "获得的货币" appears during attack
+            # animation, with no actionable reward confirmation or completion.
+            ("epic7_repeat/battle.png", True),
+        )
+        spec = get_mode("story")
+        for backend in ("pc", "emulator"):
+            with matching_backend(backend):
+                root = resolve_template_dir(TEMPLATES.parent, backend)
+                for name, active_battle in sources:
+                    with self.subTest(backend=backend, source=name):
+                        source = np.asarray(Image.open(ROOT / "tests/fixtures" / name).convert("RGB"))
+                        frame_geometry.require_render_frame(source)
+                        runtime = Runtime(lambda source=source: source,
+                                          lambda point: self.fail(f"loading frame dispatched {point}"),
+                                          emit=lambda _line: None)
+                        guard = build_route_popup_guard(spec, {}, root, allow_battle_start_confirm=True)
+                        runtime.set_capture_guard(guard)
+                        runtime.set_unknown_popup_finder(guard.find_unknown_close)
+                        frame = runtime.capture()
+                        navigator = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)
+                        resume_machine = spec.build_machine(root, spec.default_state)
+                        point = spec.resume_probe(resume_machine, frame, navigator)
+                        entry = StoryState.WAIT_BATTLE if active_battle else StoryState.WAIT_RESULTS
+                        result_machine = spec.build_machine(root, entry.value)
+                        observation = result_machine.observe_battle(frame, None)
+                        try:
+                            action = result_machine.next_action(frame)
+                        except (UnknownPage, UnrecognizedScreen):
+                            action = None
+                        # Evaluate the capture guard, registered resume probe, battle
+                        # observation and actual state-machine decision together.
+                        details = (point, observation.result_visible,
+                                   observation.allowed_action, action, result_machine.state)
+                        self.assertFalse(observation.result_visible, details)
+                        self.assertIsNone(observation.allowed_action, details)
+                        if active_battle:
+                            self.assertIsNotNone(point, details)
+                            self.assertEqual(("战斗中", StoryState.WAIT_BATTLE.value), (point.page, point.state), details)
+                            self.assertTrue(observation.battle_visible, details)
+                            self.assertTrue(action is None or action.name == "enable_auto", details)
+                        else:
+                            self.assertIsNone(point, details)
+                            self.assertFalse(observation.battle_visible, details)
+                            self.assertIsNone(observation.auto_point, details)
+                            self.assertIsNone(action, details)
+                            self.assertIs(result_machine.state, StoryState.WAIT_RESULTS, details)
+                        self.assertEqual(0, result_machine.completed_cycles)
+
     def test_results_actions_allow_a_post_battle_cutscene(self):
-        """战果链上的三次点击均可能进入战后剧情播放，目标页契约必须包含该合法出口。"""
+        """通关和结算确认点击均可能进入战后剧情播放，目标页契约必须包含该合法出口。"""
         for fixture, name in (
-            ("reward", "reward"),
             ("clear", "clear"),
             ("results", "results_confirm"),
         ):
@@ -871,10 +982,9 @@ if __name__ == "__main__":
 
 
 class TeamPageParityTests(unittest.TestCase):
-    """真实满员队伍页双端须给出相同动作和落点。四张整屏样本的黄圈比例为 0.139%~0.507%，均无紫加号；空位补人目前只有 test_story_team_configure.py 的合成帧覆盖。缺少带紫加号的真实 PC 队伍页，不能据此宣称空位分支实机一致。"""
+    """真实满员队伍页双端须给出相同动作和落点。三张真实整屏样本均无紫加号；空位补人目前只有 test_story_team_configure.py 的合成帧覆盖。缺少带紫加号的真实 PC 队伍页，不能据此宣称空位分支实机一致。"""
 
     FRAMES = (
-        "team",
         "team_live_20260809",
         "team_live_20260917",
         "team_quick_battle_live_20260918",
@@ -901,6 +1011,9 @@ class TeamPageParityTests(unittest.TestCase):
                 self.assertIsNotNone(action, (name, backend))
             self.assertEqual(actions["emulator"].name, actions["pc"].name, name)
             self.assertEqual(actions["emulator"].point, actions["pc"].point, name)
+            self.assertEqual(actions["emulator"].frame_size, (1920, 1080), name)
+            self.assertEqual(actions["pc"].frame_size, (1920, 1080), name)
+            self.assertTrue(frame_geometry.is_content_point(actions["pc"].point), name)
 
     def test_no_recorded_team_frame_has_an_empty_slot(self):
         """把「素材里没有空位帧」写成断言：哪天补了空位帧，这里会红，逼着补两端比对。"""

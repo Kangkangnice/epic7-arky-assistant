@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import Match, matching_backend
 from auto_game_unified.core.runtime import Runtime
@@ -19,7 +18,7 @@ FIXTURES = ROOT / "tests" / "fixtures"
 
 
 def _forbidden(*args, **kwargs):
-    pytest.fail("原图判页不得抓帧、输入或补边")
+    pytest.fail("原图判页只读取现有画面，不得重新抓帧、发输入或改动像素")
 
 
 @pytest.fixture(scope="module", params=["pc", "emulator"])
@@ -35,14 +34,12 @@ def navigator(request):
     FIXTURES / "epic7_penguin_purchase" / "sanctuary_home.png",
     *sorted((FIXTURES / "epic7_penguin_purchase").glob("forest_pc_live_2026120*.png")),
 ], ids=lambda path: path.stem)
-def test_archived_arrival(navigator, path, monkeypatch):
-    full = read_rgb_fixture(path, crop_to_reference=False)[:1132, :1982]
-    raw = frame_geometry.render_view(full).copy()
-    page = navigator.observe(full)
+def test_archived_arrival(navigator, path):
+    raw = read_rgb_fixture(path)
+    frame_geometry.require_render_frame(raw)
+    page = navigator.observe(raw)
     home = path.stem in {"home", "home_before_leaving", "home_from_forest", "sanctuary_home"}
     assert (page.name == "sanctuary_home") is home
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
-    monkeypatch.setattr(frame_geometry, "render_roi_for_legacy_region", _forbidden)
     score = sanctuary_home_score_content(raw, navigator.templates.sanctuary_forest_row)
     if home:
         assert score == pytest.approx(page.confidence, abs=1e-6)
@@ -52,8 +49,8 @@ def test_archived_arrival(navigator, path, monkeypatch):
 
 @pytest.mark.parametrize("offset", [0, 120, None])
 def test_literal_requires_visual_agreement(navigator, monkeypatch, offset):
-    full = read_rgb_fixture(FIXTURES / "epic7_sanctuary/home.png", crop_to_reference=False)
-    raw = frame_geometry.render_view(full).copy()
+    full = read_rgb_fixture(FIXTURES / "epic7_sanctuary/home.png")
+    raw = full.copy()
     template = navigator.templates.sanctuary_forest_row
     read = shared_text.read_profile_atom
 
@@ -75,38 +72,31 @@ def test_literal_requires_visual_agreement(navigator, monkeypatch, offset):
 
 
 def test_synthetic_straddling_row_is_not_fully_visible(navigator):
-    """模拟旧窗口右侧十列含模板像素；默认原图不得接纳屏幕外证据。"""
-    full = read_rgb_fixture(FIXTURES / "epic7_sanctuary/lobby_entry.png", crop_to_reference=False).copy()
+    """构造十列不完整的边缘控件；原图判据不得把屏幕外不可见部分当作证据。"""
+    full = read_rgb_fixture(FIXTURES / "epic7_sanctuary/lobby_entry.png").copy()
     template = navigator.templates.sanctuary_forest_row
     height, width = template.shape[:2]
-    full[300:300 + height, 1930 - width:1930] = template
+    full[248:248 + height, 1930 - width:] = template[:, :-10]
     assert navigator.observe(full).name != "sanctuary_home"
-    assert sanctuary_home_score_content(frame_geometry.render_view(full).copy(), template) is None
+    assert sanctuary_home_score_content(full, template) is None
 
 
-def test_default_sanctuary_arrival_retains_archive_decision_and_trace(navigator, monkeypatch):
+def test_default_sanctuary_arrival_retains_original_decision_and_trace(navigator):
     from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
 
-    archived = read_rgb_fixture(FIXTURES / "epic7_sanctuary/home.png", crop_to_reference=False)
-    render = frame_geometry.render_view(archived).copy()
-    canvas = legacy_frame_archive.embed_render_frame(render)
-
-    def observe():
-        with recognition_scope() as trace:
-            note_frame(canvas)
-            page = navigator.observe(canvas)
-        forest = [event for event in trace.events if event["name"] == "forest_row"]
-        assert page.name == "sanctuary_home"
-        assert len(forest) == 1
-        assert forest[0]["details"]["candidate"] == forest[0]["center"]
-        assert forest[0]["frame"] == 1
-        return page, forest
-
-    with monkeypatch.context() as legacy:
-        legacy.setattr(frame_geometry, "canonical_render_view", lambda _: None)
-        expected = observe()
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
-    assert observe() == expected
+    original = read_rgb_fixture(FIXTURES / "epic7_sanctuary/home.png")
+    frame_geometry.require_render_frame(original)
+    with recognition_scope() as trace:
+        note_frame(original)
+        page = navigator.observe(original)
+    forest = [event for event in trace.events if event["name"] == "forest_row"]
+    assert page.name == "sanctuary_home"
+    assert len(forest) == 1
+    assert forest[0]["details"]["candidate"] == forest[0]["center"]
+    assert forest[0]["frame"] == 1
+    assert forest[0]["coordinate_space"] == "game_content_px"
+    assert forest[0]["frame_size"] == frame_geometry.RENDER_SIZE
+    assert sanctuary_home_score_content(original, navigator.templates.sanctuary_forest_row) == pytest.approx(page.confidence)
 
 
 @pytest.mark.parametrize(("fixture", "expected"), [
@@ -115,12 +105,13 @@ def test_default_sanctuary_arrival_retains_archive_decision_and_trace(navigator,
     ("worldboss_support_reward_live_20261019.png", "worldboss_support_reward_popup"),
     ("worldboss_home_manage_support_team.png", "worldboss_home"),
 ])
-def test_default_worldboss_arrival_preserves_priority(navigator, monkeypatch, fixture, expected):
-    archived = read_rgb_fixture(FIXTURES / "epic7_world_boss" / fixture, crop_to_reference=False)
-    canvas = legacy_frame_archive.embed_render_frame(frame_geometry.render_view(archived))
-    with monkeypatch.context() as legacy:
-        legacy.setattr(frame_geometry, "canonical_render_view", lambda _: None)
-        baseline = navigator.observe(canvas)
-    assert baseline.name == expected
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", _forbidden)
-    assert navigator.observe(canvas) == baseline
+def test_default_worldboss_arrival_preserves_priority(navigator, fixture, expected):
+    original = read_rgb_fixture(FIXTURES / "epic7_world_boss" / fixture)
+    frame_geometry.require_render_frame(original)
+    assert navigator.observe(original).name == expected
+    if expected == "worldboss_support_reward_popup":
+        from auto_game_unified.games.epic7.navigation import find_worldboss_support_reward_close
+        assert find_worldboss_support_reward_close(
+            original, navigator.templates.worldboss_support_reward_title,
+            navigator.templates.worldboss_support_reward_close,
+        ) is not None

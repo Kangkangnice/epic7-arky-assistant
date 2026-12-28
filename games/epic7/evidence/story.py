@@ -4,26 +4,27 @@ from pathlib import Path
 
 from auto_game_unified.core.matcher import MATCH_MODE_WHITE_MASK
 from auto_game_unified.core.visual_evidence import VisualKind
+from auto_game_unified.games.epic7.stamina import STAMINA_REGIONS
 
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 
-REFERENCE_SIZE = (1982, 1132)
-WATCH_STORY_REGION = (1450, 930, 470, 202)
-STORY_SKIP_REGION = (1700, 0, 240, 200)
-STORY_SKIP_CONFIRM_REGION = (850, 600, 600, 300)
-BATTLE_GUIDE_TITLE_REGION = (780, 250, 420, 180)
-BATTLE_GUIDE_DONT_SHOW_REGION = (1080, 760, 420, 190)
+REFERENCE_SIZE = (1920, 1080)
+WATCH_STORY_REGION = (1450, 878, 470, 202)
+STORY_SKIP_REGION = (1700, 0, 220, 148)
+STORY_SKIP_CONFIRM_REGION = (850, 548, 600, 300)
+BATTLE_GUIDE_TITLE_REGION = (780, 198, 420, 180)
+BATTLE_GUIDE_DONT_SHOW_REGION = (1080, 708, 420, 190)
 # 队伍准备页的配队三锚点：
 #   team_manage      左下角「管理队伍」，进编队的入口
 #   team_list_plus   右侧英雄列表**最顶端**的蓝底黄十字，点它才进入「可放置」状态
 #   team_slot_plus   空位上的紫底黄十字，点它把当前选中的英雄放上去
 # 三个都是**判据型**：缺图必须当场报错，不许静默退化成「这一页认不出」。
-TEAM_MANAGE_REGION = (0, 960, 260, 120)
-TEAM_LIST_PLUS_REGION = (1300, 350, 400, 260)
-TEAM_SLOT_PLUS_REGION = (150, 150, 800, 800)
+TEAM_MANAGE_REGION = (0, 908, 260, 120)
+TEAM_LIST_PLUS_REGION = (1300, 298, 400, 260)
+TEAM_SLOT_PLUS_REGION = (150, 98, 800, 800)
 # 黄圈判据的统计区：只看阵型区，避开按钮与列表。
-TEAM_RING_REGION = (150, 150, 800, 800)
+TEAM_RING_REGION = (150, 98, 800, 800)
 # 黄色高亮像素占比阈值（实测：3 空位 3.35% / 2 空位 2.66% / 1 空位 1.37% /
 # 满员全蓝圈 0.18%）。0.8% 卡在满员与最稀疏空位之间，两侧余量都超过 50%。
 TEAM_RING_MIN_RATIO = 0.008
@@ -33,26 +34,21 @@ REGIONS = {
     "watch_story": WATCH_STORY_REGION,
     "prepare_battle": WATCH_STORY_REGION,
     "prepare_battle_updated": WATCH_STORY_REGION,
-    "select_team": (1400, 930, 520, 202),
-    "start_mission": (1400, 930, 520, 202),
-    "start_mission_updated": (1400, 930, 520, 202),
+    "select_team": (1400, 878, 520, 202),
+    "start_mission": (1400, 878, 520, 202),
+    "start_mission_updated": (1400, 878, 520, 202),
     "skip": STORY_SKIP_REGION,
     "skip_confirm": STORY_SKIP_CONFIRM_REGION,
-    "auto_off": (1550, 0, 300, 200),
-    "auto_on": (1550, 0, 300, 200),
-    "reward": (700, 400, 650, 400),
-    "clear": (500, 150, 900, 700),
-    "results_confirm": (1500, 930, 420, 202),
-    "complete": (650, 150, 700, 700),
-    "bonus_reward": (350, 150, 1200, 850),
-    "next_stage": (1450, 930, 470, 202),
+    "auto_off": (1550, 0, 300, 148),
+    "auto_on": (1550, 0, 300, 148),
+    "clear": (500, 98, 900, 700),
+    "results_confirm": (1500, 878, 420, 202),
+    "complete": (650, 98, 700, 700),
+    "bonus_reward": (350, 98, 1200, 850),
+    "next_stage": (1450, 878, 470, 202),
     "battle_guide_title": BATTLE_GUIDE_TITLE_REGION,
     "battle_guide_dont_show": BATTLE_GUIDE_DONT_SHOW_REGION,
-    "stamina_popup": (400, 200, 1200, 700),
-    "stamina_material": (400, 200, 700, 700),
-    # 与 `games/epic7/stamina.py` 的 STAMINA_REGIONS 必须一致：三按钮改版后
-    # 购买按钮落到 x=807~1105，旧框 (850,...) 摆不下模板（见那里的注释）。
-    "stamina_confirm": (760, 750, 740, 250),
+    **STAMINA_REGIONS,
     "team_manage": TEAM_MANAGE_REGION,
     "team_list_plus": TEAM_LIST_PLUS_REGION,
     "team_slot_plus": TEAM_SLOT_PLUS_REGION,
@@ -90,7 +86,6 @@ _TEMPLATE_NAMES = (
     "skip_confirm",
     "auto_off",
     "auto_on",
-    "reward",
     "clear",
     "results_confirm",
     "complete",
@@ -108,7 +103,7 @@ _OPTIONAL_TEMPLATES = {"stamina_popup", "stamina_material", "stamina_confirm"}
 
 
 def battle_auto_glyph(key: str, template_path: str) -> AtomEvidence:
-    """Shared white HUD control on the normalized battle canvas."""
+    """Shared white HUD control on the original game frame."""
     return AtomEvidence(
         key=key, template_path=template_path, region=REGIONS[key],
         threshold=THRESHOLDS[key], reference_size=REFERENCE_SIZE,
@@ -150,7 +145,6 @@ _VISUAL_KINDS = {
     "start_mission_updated": VisualKind.TEXT,
     "skip": VisualKind.COMPOSITE,
     "skip_confirm": VisualKind.TEXT,
-    "reward": VisualKind.COMPOSITE,
     "clear": VisualKind.COMPOSITE,
     "results_confirm": VisualKind.COMPOSITE,
     "complete": VisualKind.TEXT,

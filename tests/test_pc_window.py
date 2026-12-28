@@ -640,7 +640,7 @@ class _FakeImage:
 
 
 class PcSharedNavigationContractTests(unittest.TestCase):
-    """双端共享运行模板及基准画布；本组为不依赖图片素材的框架级断言。"""
+    """双端共享运行模板和规范原图；本组为不依赖图片素材的框架级断言。"""
 
     def test_navigation_builder_has_no_legacy_pc_directory_switch(self):
         self.assertNotIn(

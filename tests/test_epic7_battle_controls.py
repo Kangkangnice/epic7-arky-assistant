@@ -6,13 +6,11 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
-    battle_scene_visible_content,
+    battle_scene_visible,
     observe_battle_controls,
-    observe_battle_controls_content,
     resolve_auto_state,
 )
 from auto_game_unified.games.epic7 import battle_controls as battle_controls_module
@@ -23,7 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def load_fixture(group: str, name: str) -> np.ndarray:
     path = ROOT / "tests" / "fixtures" / group / f"{name}.png"
-    return np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+    frame = np.asarray(Image.open(path).convert("RGB"))
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 class SharedBattleControlsTests(unittest.TestCase):
@@ -44,8 +44,8 @@ class SharedBattleControlsTests(unittest.TestCase):
         screen = load_fixture("epic7_story", "battle_auto_on_live_20260809").copy()
         # 2026-08-27 实机诊断中，左侧行动顺序栏只有约 7% 的白色像素，
         # 但右上战斗控件仍清晰可见。构造同一视觉条件，避免依赖运行时诊断文件。
-        screen[120:900, :140] = 0
-        screen[120:175, :140] = 255
+        screen[68:848, :140] = 0
+        screen[68:123, :140] = 255
 
         self.assertEqual(BattleControls.AUTO_CONTROLS, observe_battle_controls(screen))
         self.assertTrue(battle_controls_module.battle_scene_visible(screen))
@@ -64,7 +64,7 @@ class SharedBattleControlsTests(unittest.TestCase):
     def test_each_mode_stable_battle_has_shared_scene_evidence(self):
         for group, name in (
             ("epic7_story", "battle_auto_on_live_20260809"),
-            ("epic7_arena", "battle"),
+            ("epic7_arena", "battle_manual_stuck_live_20260814"),
             ("epic7_expedition", "battle"),
             ("epic7_repeat", "battle"),
         ):
@@ -79,8 +79,8 @@ class SharedBattleControlsTests(unittest.TestCase):
         for group, name in (
             ("epic7_arena", "normal_battle_ready_live_20260826"),
             ("epic7_arena", "quick_battle_selected_live_20260826"),
-            ("epic7_arena", "result"),
-            ("epic7_story", "team"),
+            ("epic7_arena", "result_defeat_live_20260925"),
+            ("epic7_story", "team_live_20260809"),
             ("epic7_repeat", "team"),
             ("epic7_expedition", "team"),
         ):
@@ -119,7 +119,7 @@ class SharedBattleControlsTests(unittest.TestCase):
         # 把 3 个阵亡底座刷成中性灰 = 模拟它们暗到认不出来、颜色证据失效。
         for index in (0, 1, 3):
             center_x = battle_controls_module._AUTO_CONTROL_CENTERS[index]
-            screen[1060:1132, center_x - 50 : center_x + 50] = 60
+            screen[1008:1080, center_x - 50 : center_x + 50] = 60
 
         self.assertEqual(
             BattleControls.AUTO_CONTROLS,
@@ -135,12 +135,12 @@ class SharedBattleControlsTests(unittest.TestCase):
         这曾经是判不出自动战斗的隐患：只要红色识别不到，「亮」就塌成 1 格。
         """
         screen = load_fixture("epic7_arena", "battle_auto_dead_three_live_20260814")
-        frame = battle_controls_module._reference_frame(screen)
+        frame = screen
         hsv = cv2.cvtColor(frame, cv2.COLOR_RGB2HSV)
 
         alive = dead = 0
         for center_x in battle_controls_module._AUTO_CONTROL_CENTERS:
-            slot = hsv[1060:1132, center_x - 50 : center_x + 50]
+            slot = hsv[1008:1080, center_x - 50 : center_x + 50]
             blue = (
                 (slot[:, :, 0] >= 85)
                 & (slot[:, :, 0] <= 135)
@@ -212,7 +212,7 @@ class SharedBattleControlsTests(unittest.TestCase):
             with self.subTest(group=group, name=name):
                 self.assertEqual(
                     BattleControls.MANUAL_CONTROLS,
-                    observe_battle_controls(load_fixture(group, name)),
+                    observe_battle_controls(load_fixture(group, name), dark_manual_corroboration=lambda: True),
                 )
 
 
@@ -280,7 +280,8 @@ class ResolveAutoStateTests(unittest.TestCase):
         有界等待存在的理由。
         """
         screen = load_fixture("epic7_tower", "battle_manual_auto_icon_dead_zone")
-        controls = observe_battle_controls(screen)
+        self.assertEqual(BattleControls.TRANSITION, observe_battle_controls(screen))
+        controls = observe_battle_controls(screen, dark_manual_corroboration=lambda: True)
         self.assertEqual(BattleControls.MANUAL_CONTROLS, controls)
         self.assertEqual(
             BattleControls.MANUAL_CONTROLS, resolve_auto_state(controls, False)
@@ -310,7 +311,7 @@ def test_battle_crops_keep_existing_states_and_visible_dimensions(monkeypatch):
             load_fixture("epic7_story", "battle_auto_on_live_20260809"),
             load_fixture("epic7_arena", "battle_manual_stuck_live_20260814"),
             load_fixture("epic7_arena", "battle_skill_animation_live_20260825"),
-            load_fixture("epic7_arena", "result"),
+            load_fixture("epic7_arena", "result_defeat_live_20260925"),
         ]
         assert [observe_battle_controls(frame) for frame in frames[:3]] == [
             BattleControls.AUTO_CONTROLS, BattleControls.MANUAL_CONTROLS, BattleControls.TRANSITION,
@@ -329,52 +330,38 @@ class RawBattleControlsTests(unittest.TestCase):
             ("epic7_arena", "battle_auto_dead_three_live_20260814"),
         ):
             with self.subTest(group=group, fixture=name):
-                legacy = load_fixture(group, name)
-                render = frame_geometry.render_view(legacy)
-                self.assertEqual(BattleControls.AUTO_CONTROLS, observe_battle_controls(legacy))
-                with (
-                    patch.object(cv2, "resize", side_effect=AssertionError("no raw frame stretch")),
-                    patch.object(legacy_frame_archive, "embed_render_frame",
-                                 side_effect=AssertionError("no padded canvas allocation")),
-                ):
+                render = load_fixture(group, name)
+                with patch.object(cv2, "resize", side_effect=AssertionError("no raw frame stretch")):
                     self.assertEqual(
-                        BattleControls.AUTO_CONTROLS, observe_battle_controls_content(render),
+                        BattleControls.AUTO_CONTROLS, observe_battle_controls(render),
                     )
-                    self.assertTrue(battle_scene_visible_content(render))
+                    self.assertTrue(battle_scene_visible(render))
 
-    def test_raw_strong_manual_borders_hold_without_a_legacy_padding_waiver(self):
+    def test_strong_manual_borders_require_no_additional_corroboration(self):
         for group, name in (
             ("epic7_arena", "battle_manual_stuck_live_20260814"),
             ("epic7_expedition", "battle_manual_waiting_live"),
         ):
             with self.subTest(group=group, fixture=name):
-                legacy = load_fixture(group, name)
-                self.assertFalse(legacy[:52].any() or legacy[:, 1920:].any())
-                self.assertEqual(
-                    BattleControls.MANUAL_CONTROLS,
-                    observe_battle_controls_content(frame_geometry.render_view(legacy)),
-                )
+                render = load_fixture(group, name)
+                self.assertEqual(BattleControls.MANUAL_CONTROLS, observe_battle_controls(render))
 
-    def test_raw_dark_manual_borders_do_not_inherit_the_legacy_waiver(self):
+    def test_dark_manual_borders_require_independent_corroboration(self):
         for group, name in (
             ("epic7_story", "battle_manual_skill_variant_live_20260815"),
             ("epic7_tower", "battle_manual_auto_icon_dead_zone"),
         ):
             with self.subTest(group=group, fixture=name):
-                legacy = load_fixture(group, name)
-                render = frame_geometry.render_view(legacy)
-                self.assertFalse(legacy[:52].any() or legacy[:, 1920:].any())
-                self.assertEqual(BattleControls.MANUAL_CONTROLS, observe_battle_controls(legacy))
-                self.assertTrue(battle_controls_module.battle_scene_visible(legacy))
+                render = load_fixture(group, name)
+                self.assertEqual(BattleControls.MANUAL_CONTROLS, observe_battle_controls(render, dark_manual_corroboration=lambda: True))
+                self.assertEqual(BattleControls.TRANSITION, observe_battle_controls(render, dark_manual_corroboration=lambda: False))
                 self.assertEqual(
-                    BattleControls.TRANSITION, observe_battle_controls_content(render),
+                    BattleControls.TRANSITION, observe_battle_controls(render),
                 )
-                self.assertFalse(battle_scene_visible_content(render))
+                self.assertFalse(battle_scene_visible(render))
 
     def test_raw_control_probe_reads_only_control_roi(self):
-        def inspect_fixture(legacy, visible):
-            render = frame_geometry.render_view(legacy)
-            self.assertFalse(legacy[:52].any() or legacy[:, 1920:].any())
+        def inspect_fixture(render, visible):
             sizes = []
             real_read = frame_geometry.read_content_roi
 
@@ -390,11 +377,9 @@ class RawBattleControlsTests(unittest.TestCase):
 
             with (
                 patch.object(cv2, "resize", side_effect=AssertionError("no raw frame stretch")),
-                patch.object(legacy_frame_archive, "embed_render_frame",
-                             side_effect=AssertionError("no padded canvas allocation")),
                 patch.object(frame_geometry, "read_content_roi", check_patch),
             ):
-                self.assertEqual(visible, battle_scene_visible_content(render))
+                self.assertEqual(visible, battle_scene_visible(render))
 
             self.assertEqual([(192, 520)], sizes)
 
@@ -413,25 +398,22 @@ class RawBattleControlsTests(unittest.TestCase):
         ):
             with self.subTest(shape=invalid.shape, dtype=invalid.dtype):
                 with self.assertRaisesRegex(ValueError, "raw game RGB frame"):
-                    observe_battle_controls_content(invalid)
+                    observe_battle_controls(invalid)
                 with self.assertRaisesRegex(ValueError, "raw game RGB frame"):
-                    battle_scene_visible_content(invalid)
+                    battle_scene_visible(invalid)
 
     def test_route_representative_frames_keep_auto_on_without_manual_reversal(self):
         cases = (
             ("epic7_expedition", "battle_auto_already_on_live", BattleControls.AUTO_CONTROLS),
             ("epic7_expedition", "battle_manual_waiting_live", BattleControls.MANUAL_CONTROLS),
             ("epic7_repeat", "battle", BattleControls.AUTO_CONTROLS),
-            ("epic7_arena", "battle", BattleControls.MANUAL_CONTROLS),
+            ("epic7_arena", "battle_manual_stuck_live_20260814", BattleControls.MANUAL_CONTROLS),
             ("epic7_tower", "battle_manual_auto_icon_dead_zone", BattleControls.TRANSITION),
         )
         for group, name, expected in cases:
             with self.subTest(group=group, fixture=name):
-                legacy = load_fixture(group, name)
-                render = frame_geometry.render_view(legacy).copy()
-                self.assertEqual(expected, observe_battle_controls_content(render))
-                if expected is BattleControls.AUTO_CONTROLS:
-                    self.assertEqual(BattleControls.AUTO_CONTROLS, observe_battle_controls(legacy))
+                render = load_fixture(group, name).copy()
+                self.assertEqual(expected, observe_battle_controls(render))
 
 
 def test_hudless_and_non_battle_artwork_cannot_confirm_battle():
@@ -450,7 +432,7 @@ def test_hudless_and_non_battle_artwork_cannot_confirm_battle():
         ("epic7_community", "post_detail_live_20261006"),
         ("epic7_community", "post_detail_shifted_live_20261126"),
         ("epic7_community", "stranger_account_page_live_20261018"),
-        ("epic7_community", "tasks_fresh_live_20261006"),
+        ("epic7_community", "tasks_one_browse_done_live_20261006"),
         ("epic7_navigation", "activity_web_promo_blue_selected_live_20261123"),
         ("epic7_navigation", "arena_entry_spring_label_20261221"),
         ("epic7_navigation", "lobby_spectator_live_20261122"),
@@ -463,9 +445,13 @@ def test_hudless_and_non_battle_artwork_cannot_confirm_battle():
         ("epic7_side_story", "scene_without_arrow"),
     )
     for group, name in cases:
-        legacy = load_fixture(group, name)
-        assert not battle_controls_module.battle_scene_visible(legacy), (group, name)
-        if legacy.shape == (1132, 1982, 3):
-            assert not battle_scene_visible_content(frame_geometry.render_view(legacy)), (group, name)
-        elif legacy.shape == (1080, 1920, 3):
-            assert not battle_scene_visible_content(legacy), (group, name)
+        path = ROOT / "tests" / "fixtures" / group / f"{name}.png"
+        frame = np.asarray(Image.open(path).convert("RGB"))
+        if group == "epic7_community" or name in {
+            "arena_entry_spring_label_20261221", "emu_reward_one_14", "pc_reward_two_20261214",
+        }:
+            with np.testing.assert_raises(ValueError):
+                battle_scene_visible(frame)
+        else:
+            frame_geometry.require_render_frame(frame)
+            assert not battle_scene_visible(frame), (group, name)

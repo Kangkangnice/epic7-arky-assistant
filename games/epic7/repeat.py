@@ -23,7 +23,6 @@ from auto_game_unified.core.battle_supervisor import (
     BattleOutcome,
     BattleSupervisor,
     valid_game_frame,
-    valid_game_frame_content,
 )
 from auto_game_unified.core.matcher import (
     Match,
@@ -31,17 +30,15 @@ from auto_game_unified.core.matcher import (
     load_template,
     locate_with_fallback,
 )
-from auto_game_unified.core.recognition_trace import trace_reference_window
+from auto_game_unified.core.recognition_trace import trace_content_search
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime, StaminaExhausted
-from auto_game_unified.core.supervisor import meaningful_change, meaningful_change_content
+from auto_game_unified.core.supervisor import meaningful_change_content
 from auto_game_unified.games.epic7.battle_controls import (
     probe_partial_battle_ui,
     BattleControls,
     battle_scene_visible,
-    battle_scene_visible_content,
     observe_battle_controls,
-    observe_battle_controls_content,
 )
 from auto_game_unified.games.epic7.pre_battle import (
     PreBattleMode,
@@ -133,29 +130,26 @@ def build_repeat_templates(template_dir: Path) -> RepeatTemplates:
 class RepeatStateMachine:
     """纯视觉决策：这一帧停在哪一页，就该点哪一颗。"""
 
-    _REFERENCE_SIZE = (1982, 1132)
     _REGIONS = {
-        "select_team": (1380, 990, 520, 120),
-        "battle_start": (1380, 990, 520, 120),
-        "clear": (770, 420, 390, 130),
+        "select_team": (1380, 938, 520, 120),
+        "battle_start": (1380, 938, 520, 120),
+        "clear": (770, 368, 390, 130),
         # 主线 CLEAR 的搜索区来自 `evidence/story.py`，与主线自己的一字不差。
-        "clear_story": (500, 150, 900, 700),
-        "results_confirm": (1610, 990, 280, 120),
+        "clear_story": (500, 98, 900, 700),
+        "results_confirm": (1610, 938, 280, 120),
         # 与 `side_story` 的 replay 搜索区一致（两张模板都是从这一带取的）。
-        "replay": (1600, 960, 382, 172),
+        "replay": (1600, 908, 320, 172),
         **STAMINA_REGIONS,
     }
-    _AUTO_CLICK_POINT = (1690, 96)
+    _AUTO_CLICK_POINT = (1690, 44)
+    _REPLAY_POINT = (1791, 994)
 
     def __init__(
         self,
         templates: RepeatTemplates,
         initial_state: RepeatState = RepeatState.TEAM,
-        *,
-        content_pixels: bool = False,
     ) -> None:
         self.templates = templates
-        self._content_pixels = content_pixels
         self.state = initial_state
         self.completed_cycles = 0
         self._replay_counted = False
@@ -164,37 +158,29 @@ class RepeatStateMachine:
         self.stamina_budget = StaminaBudget()
         self._stamina_material_clicked = False
 
-    def _capture_point(self, point: tuple[int, int]) -> tuple[int, int]:
-        """把参考坐标动作点收口到当前坐标域；原图模式越界即拒绝下发。"""
-        if not self._content_pixels:
-            return point
-        physical = frame_geometry.to_render_point(point)
-        if physical is None:
+    @staticmethod
+    def _capture_point(point: tuple[int, int]) -> tuple[int, int]:
+        if not frame_geometry.is_content_point(point):
             raise ValueError("重复刷图动作点落在游戏内容之外")
-        return physical
+        return point
 
     def _action(self, name: str, point: tuple[int, int], **kwargs) -> RepeatAction:
-        return RepeatAction(
-            name,
-            self._capture_point(point),
-            content_pixels=self._content_pixels,
-            **kwargs,
-        )
+        return RepeatAction(name, self._capture_point(point), **kwargs)
 
     @staticmethod
-    def _reference_match(match: Match | None, box: tuple[int, int, int, int]) -> Match | None:
+    def _original_match(match: Match | None, box: tuple[int, int, int, int]) -> Match | None:
         if match is None:
             return None
         point = match.center[0] + box[0], match.center[1] + box[1]
-        if frame_geometry.to_render_point(point) is None:
+        if not frame_geometry.is_content_point(point):
             return None
         return Match(point, match.score, match.scale)
 
-    def _locate_content(self, screen: np.ndarray, name: str, threshold: float | None) -> Match | None:
+    def _locate(self, screen: np.ndarray, name: str, threshold: float | None = None) -> Match | None:
         box = self._REGIONS[name]
         minimum = threshold or self.templates.threshold
         template = getattr(self.templates, name)
-        with trace_reference_window(screen, screen, box) as pixels:
+        with trace_content_search(screen, frame_geometry.ContentSearchRegion(box)) as pixels:
             size = (pixels.shape[1], pixels.shape[0])
             region = (0, 0, *size)
             if name in {"select_team", "battle_start"}:
@@ -206,23 +192,23 @@ class RepeatStateMachine:
                     threshold or 0.70, reference_size=size,
                 )
                 if match is not None:
-                    return self._reference_match(match, box)
+                    return self._original_match(match, box)
                 if name == "select_team":
-                    label, title, title_box = "选择队伍", "选择辅助英雄", (322, 159, 345, 89)
+                    label, title, title_box = "选择队伍", "选择辅助英雄", (322, 107, 345, 89)
                 else:
-                    label, title, title_box = "战斗开始", "准备战斗", (95, 62, 210, 80)
+                    label, title, title_box = "战斗开始", "准备战斗", (95, 10, 210, 80)
                 candidate = confirm_text_template(
                     pixels, template, region, label, size, threshold=minimum, white_text=True,
                 )
                 if candidate is None:
                     return None
-                with trace_reference_window(screen, screen, title_box) as title_pixels:
+                with trace_content_search(screen, frame_geometry.ContentSearchRegion(title_box)) as title_pixels:
                     title_size = (title_pixels.shape[1], title_pixels.shape[0])
                     if find_exact_text(
                         title_pixels, (0, 0, *title_size), title, title_size, white_text=True,
                     ) is None:
                         return None
-                return self._reference_match(candidate, box)
+                return self._original_match(candidate, box)
             if name == "replay":
                 match = locate_with_fallback(
                     name, pixels, template, minimum, region=region, reference_size=size, text=True,
@@ -233,85 +219,7 @@ class RepeatStateMachine:
                     match = confirm_text_template(
                         pixels, template, region, "行动力不足", size, threshold=minimum,
                     )
-        return self._reference_match(match, box)
-
-    def _locate(self, screen: np.ndarray, name: str, threshold: float | None = None):
-        if self._content_pixels:
-            return self._locate_content(screen, name, threshold)
-        if name in {"select_team", "battle_start"}:
-            ref_x, ref_y, ref_width, ref_height = self._REGIONS[name]
-            scale_x = screen.shape[1] / self._REFERENCE_SIZE[0]
-            scale_y = screen.shape[0] / self._REFERENCE_SIZE[1]
-            x, y, width, height = (
-                round(ref_x * scale_x),
-                round(ref_y * scale_y),
-                round(ref_width * scale_x),
-                round(ref_height * scale_y),
-            )
-            search_hsv = cv2.cvtColor(
-                screen[y : y + height, x : x + width], cv2.COLOR_RGB2HSV
-            )
-            template_hsv = cv2.cvtColor(
-                getattr(self.templates, name), cv2.COLOR_RGB2HSV
-            )
-            lower = np.array([0, 0, 150])
-            upper = np.array([179, 90, 255])
-            match = find_template(
-                cv2.inRange(search_hsv, lower, upper),
-                cv2.inRange(template_hsv, lower, upper),
-                threshold or 0.70,
-                reference_size=(ref_width, ref_height),
-            )
-            if match is not None:
-                return Match((x + match.center[0], y + match.center[1]), match.score)
-            if name == "select_team":
-                label, title, title_region = "选择队伍", "选择辅助英雄", (322, 159, 345, 89)
-            else:
-                label, title, title_region = "战斗开始", "准备战斗", (95, 62, 210, 80)
-            candidate = confirm_text_template(
-                screen, getattr(self.templates, name), self._REGIONS[name], label,
-                self._REFERENCE_SIZE, threshold=threshold or self.templates.threshold,
-                white_text=True,
-            )
-            if candidate is not None and find_exact_text(
-                screen, title_region, title, self._REFERENCE_SIZE, white_text=True,
-            ) is not None:
-                return candidate
-            return None
-        # 重开按钮是文字控件，PC 客户端的栅格化差异走类别级文字兜底（原样优先）。
-        if name == "replay":
-            return locate_with_fallback(
-                "replay",
-                screen,
-                self.templates.replay,
-                threshold or self.templates.threshold,
-                region=self._REGIONS[name],
-                reference_size=self._REFERENCE_SIZE,
-                text=True,
-            )
-        match = find_template(
-            screen,
-            getattr(self.templates, name),
-            threshold or self.templates.threshold,
-            region=self._REGIONS[name],
-            reference_size=self._REFERENCE_SIZE,
-        )
-        if match is None and name == "stamina_popup" and self.templates.stamina_popup is not None:
-            return confirm_text_template(
-                screen, self.templates.stamina_popup, self._REGIONS[name], "行动力不足",
-                self._REFERENCE_SIZE, threshold=threshold or self.templates.threshold,
-            )
-        return match
-
-    def _scaled_point(
-        self, screen: np.ndarray, point: tuple[int, int]
-    ) -> tuple[int, int]:
-        if self._content_pixels:
-            return point
-        return (
-            round(point[0] * screen.shape[1] / self._REFERENCE_SIZE[0]),
-            round(point[1] * screen.shape[0] / self._REFERENCE_SIZE[1]),
-        )
+        return self._original_match(match, box)
 
     def _handle_stamina(self, screen: np.ndarray) -> Optional[RepeatAction]:
         decision = next_stamina_decision(
@@ -333,25 +241,17 @@ class RepeatStateMachine:
         return self._action("stamina_confirm", decision.point)
 
     def _battle_visible(self, screen: np.ndarray) -> bool:
-        if self._content_pixels:
-            return battle_scene_visible_content(screen)
         return battle_scene_visible(screen)
 
     def _pre_battle(self, screen: np.ndarray, battle_start: Match | None):
-        detector = self.templates.quick_battle
-        if self._content_pixels and detector is not None:
-            return detector.observe(screen, normal_start=battle_start, content_pixels=True)
-        return observe_pre_battle(detector, screen, normal_start=battle_start)
+        return observe_pre_battle(self.templates.quick_battle, screen, normal_start=battle_start)
 
     def observe_battle(
         self,
         screen: np.ndarray,
         previous_screen: np.ndarray | None,
     ) -> BattleObservation:
-        controls = (
-            observe_battle_controls_content(screen)
-            if self._content_pixels else observe_battle_controls(screen)
-        )
+        controls = observe_battle_controls(screen)
         battle_start = self._locate(screen, "battle_start")
         pre_battle = self._pre_battle(screen, battle_start)
         stamina_popup = self._locate(screen, "stamina_popup")
@@ -374,18 +274,17 @@ class RepeatStateMachine:
             pre_battle_visible=pre_battle.mode is not PreBattleMode.UNKNOWN,
             battle_visible=self._battle_visible(screen),
             result_visible=result_visible,
-            frame_valid=(valid_game_frame_content if self._content_pixels else valid_game_frame)(screen),
+            frame_valid=valid_game_frame(screen),
             auto_state=auto_state,
             auto_evidence=f"布局={controls.value} 自动关图标=未使用(重复刷图不看图标)",
-            content_pixels=self._content_pixels,
             auto_point=(
-                self._capture_point(self._scaled_point(screen, self._AUTO_CLICK_POINT))
+                self._capture_point(self._AUTO_CLICK_POINT)
                 if auto_state is AutoBattleState.MANUAL
                 else None
             ),
             business_progress=(
                 auto_state is AutoBattleState.AUTO
-                and (meaningful_change_content if self._content_pixels else meaningful_change)(previous_screen, screen)
+                and meaningful_change_content(previous_screen, screen)
             ),
             allowed_action=allowed_action,
             pre_battle_business_visible=stamina_popup is not None,
@@ -403,14 +302,8 @@ class RepeatStateMachine:
                 self.completed_cycles += 1
                 self._replay_counted = True
             self.state = RepeatState.TEAM
-            # 模板只含四个字，命中中心随版式漂移；统一点搜索区中心，
-            # 各版式都落在按钮正中，不吃边界运气。
-            region = self._REGIONS["replay"]
-            point = self._scaled_point(
-                screen,
-                (region[0] + region[2] // 2, region[1] + region[3] // 2),
-            )
-            return self._action("replay", point)
+            # 重开按钮使用实机验证过的固定物理落点，避免字形中心随版式移动。
+            return self._action("replay", self._REPLAY_POINT)
 
         results = self._locate(screen, "results_confirm")
         if results is not None:

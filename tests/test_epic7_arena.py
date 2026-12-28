@@ -5,7 +5,10 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from auto_game_unified.tests.arena_selected_observation import controlled_selected_screen
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import AutoBattleState
+from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7.battle_controls import (
     BattleControls,
     observe_battle_controls,
@@ -32,21 +35,19 @@ GLOBAL_TEMPLATES = TEMPLATES / "global"
 
 def load_fixture(name: str) -> np.ndarray:
     image = np.asarray(Image.open(FIXTURES / f"{name}.png").convert("RGB"))
-    return image[:1132, :1982]
+    frame_geometry.require_render_frame(image)
+    return image
 
 
 def make_all_failed_screen(machine: ArenaStateMachine) -> np.ndarray:
     screen = load_fixture("failed_first_opponent").copy()
-    first_x, first_y, first_width, first_height = machine._scaled_region(
-        screen,
-        machine._OPPONENT_STATUS_REGIONS[0],
-    )
+    first_x, first_y, first_width, first_height = machine._OPPONENT_STATUS_REGIONS[0]
     failed = screen[
         first_y : first_y + first_height,
         first_x : first_x + first_width,
     ].copy()
     for region in machine._OPPONENT_STATUS_REGIONS[1:]:
-        x, y, width, height = machine._scaled_region(screen, region)
+        x, y, width, height = region
         screen[y : y + height, x : x + width] = cv2.resize(
             failed,
             (width, height),
@@ -67,21 +68,21 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
 
     def test_free_refresh_confirmation_requires_title_free_offer_and_button(self):
         screen = load_fixture("free_refresh_confirm_live_20260814")
-        title = screen[335:415, 800:1140].copy()
-        free_offer = screen[770:830, 970:1090].copy()
-        confirm = screen[770:830, 1160:1300].copy()
+        title = screen[283:363, 800:1140].copy()
+        free_offer = screen[718:778, 970:1090].copy()
+        confirm = screen[718:778, 1160:1300].copy()
         match = arena_module.find_free_refresh_confirm(
             screen, title, free_offer, confirm
         )
 
         self.assertIsNotNone(match)
         self.assertTrue(1160 <= match.center[0] <= 1300)
-        self.assertTrue(770 <= match.center[1] <= 830)
+        self.assertTrue(718 <= match.center[1] <= 778)
 
         for region in (
-            (800, 335, 340, 80),
-            (970, 770, 120, 60),
-            (1160, 770, 140, 60),
+            (800, 283, 340, 80),
+            (970, 718, 120, 60),
+            (1160, 718, 140, 60),
         ):
             without_anchor = screen.copy()
             x, y, width, height = region
@@ -105,19 +106,19 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         screen = load_fixture("gold_refresh_confirm_live_20261207").copy()
         # 报价数字会随等级和次数变化；抹掉整块数字后仍必须认出金币刷新。
-        screen[720:775, 980:1090] = 0
+        screen[668:723, 980:1090] = 0
 
         match = machine.paid_refresh_confirm(screen)
 
         self.assertIsNotNone(match)
         self.assertTrue(1160 <= match.center[0] <= 1300)
-        self.assertTrue(700 <= match.center[1] <= 830)
+        self.assertTrue(648 <= match.center[1] <= 778)
 
     def test_gold_refresh_rejects_free_offer_and_missing_confirm(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         gold_screen = load_fixture("gold_refresh_confirm_live_20261207").copy()
         without_confirm = gold_screen.copy()
-        without_confirm[700:830, 1200:1280] = 0
+        without_confirm[648:778, 1200:1280] = 0
 
         self.assertIsNone(machine.paid_refresh_confirm(without_confirm))
         self.assertIsNone(
@@ -137,23 +138,17 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         failed = machine.opponent_availability(
             load_fixture("failed_first_opponent")
         )
-        normal = machine.opponent_availability(load_fixture("list"))
+        normal = machine.opponent_availability(load_fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertEqual((False, True, True), failed)
         self.assertEqual((True, True, True), normal)
 
     def test_ambiguous_row_is_not_exposed_as_a_safe_opponent(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
-        screen = load_fixture("list").copy()
-        x, y, width, height = machine._scaled_region(
-            screen,
-            machine._OPPONENT_STATUS_REGIONS[1],
-        )
+        screen = load_fixture("weekly_reward_claimed_live_20261117").copy()
+        x, y, width, height = machine._OPPONENT_STATUS_REGIONS[1]
         failed_screen = load_fixture("failed_first_opponent")
-        failed_x, failed_y, failed_width, failed_height = machine._scaled_region(
-            failed_screen,
-            machine._OPPONENT_STATUS_REGIONS[0],
-        )
+        failed_x, failed_y, failed_width, failed_height = machine._OPPONENT_STATUS_REGIONS[0]
         failed = failed_screen[
             failed_y : failed_y + failed_height,
             failed_x : failed_x + failed_width,
@@ -194,7 +189,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             initial_state=ArenaState.SELECTED,
         )
 
-        action = machine.next_action(load_fixture("selected"))
+        action = machine.next_action(controlled_selected_screen(self))
 
         self.assertEqual("challenge", action.name)
         self.assertEqual(ArenaState.SELECTED, machine.state)
@@ -212,7 +207,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             choose_opponent=lambda safe: self.fail("不应重新随机选择对手"),
         )
         machine._selected_opponent = 1
-        screen = load_fixture("list")
+        screen = load_fixture("weekly_reward_claimed_live_20261117")
 
         action = machine.next_action(screen)
 
@@ -227,7 +222,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             initial_state=ArenaState.RESULT,
         )
 
-        result_action = machine.next_action(load_fixture("result"))
+        result_action = machine.next_action(load_fixture("result_defeat_live_20260925"))
 
         self.assertEqual(ArenaState.RESULT, machine.state)
         self.assertEqual(
@@ -274,7 +269,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             build_templates(TEMPLATES),
             choose_opponent=lambda safe: safe[1],
         )
-        screen = load_fixture("list")
+        screen = load_fixture("weekly_reward_claimed_live_20261117")
         first = machine.next_action(screen)
 
         retry = machine.next_action(screen)
@@ -288,13 +283,13 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             build_templates(TEMPLATES),
             choose_opponent=lambda safe: next(choices),
         )
-        first = machine.next_action(load_fixture("list"))
+        first = machine.next_action(load_fixture("weekly_reward_claimed_live_20261117"))
         machine.commit(first, ArenaState.SELECTED)
-        challenge = machine.next_action(load_fixture("selected"))
+        challenge = machine.next_action(controlled_selected_screen(self))
         machine.commit(challenge, ArenaState.TEAM)
         machine.state = ArenaState.LIST
 
-        second = machine.next_action(load_fixture("list"))
+        second = machine.next_action(load_fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertNotEqual(first.point, second.point)
 
@@ -316,9 +311,9 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             initial_state=ArenaState.TEAM,
         )
 
-        team = machine.observe_battle(load_fixture("team"), None)
-        manual = machine.observe_battle(load_fixture("battle"), None)
-        result = machine.observe_battle(load_fixture("result"), None)
+        team = machine.observe_battle(load_fixture("normal_battle_ready_live_20260826"), None)
+        manual = machine.observe_battle(load_fixture("battle_manual_stuck_live_20260814"), None)
+        result = machine.observe_battle(load_fixture("result_defeat_live_20260925"), None)
 
         self.assertTrue(team.pre_battle_visible)
         self.assertEqual(AutoBattleState.MANUAL, manual.auto_state)
@@ -329,11 +324,27 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
         screen = load_fixture("battle_manual_stuck_live_20260814")
 
+        # Independent frozen original-frame match (both endpoints), not a missing glyph.
+        match = machine._locate(screen, "auto_off")
+        self.assertIsNotNone(match)
+        self.assertEqual((1693, 41), match.center)
+        self.assertAlmostEqual(0.9999256134033203, match.score, places=6)
         observation = machine.observe_battle(screen, None)
-
-        self.assertIsNone(machine._locate(screen, "auto_off"))
+        self.assertTrue(observation.battle_visible)
         self.assertEqual(AutoBattleState.MANUAL, observation.auto_state)
-        self.assertEqual(machine._AUTO_CLICK_POINT, observation.auto_point)
+        self.assertEqual(match.center, observation.auto_point)
+
+        # Explicitly controlled missing-glyph case; the real source above remains untouched.
+        masked = screen.copy()
+        x, y, w, h = machine._REGIONS["auto_off"]
+        masked[y:y+h, x:x+w] = 0
+        np.testing.assert_array_equal(screen[888:1080, 1400:1920], masked[888:1080, 1400:1920])
+        self.assertIsNone(machine._locate(masked, "auto_off"))
+        self.assertIs(BattleControls.MANUAL_CONTROLS, observe_battle_controls(masked))
+        fallback = machine.observe_battle(masked, None)
+        self.assertTrue(fallback.battle_visible)
+        self.assertEqual(AutoBattleState.MANUAL, fallback.auto_state)
+        self.assertEqual((1690, 44), fallback.auto_point)
 
     def test_enemy_turn_auto_off_icon_alone_does_not_authorize_auto_toggle(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
@@ -346,18 +357,6 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         self.assertEqual(AutoBattleState.UNKNOWN, observation.auto_state)
         self.assertIsNone(observation.auto_point)
 
-    def test_ticket_popup_is_returned_as_pre_battle_business(self):
-        machine = ArenaStateMachine(
-            build_templates(TEMPLATES),
-            initial_state=ArenaState.BATTLE,
-        )
-
-        observation = machine.observe_battle(load_fixture("no_ticket"), None)
-
-        self.assertTrue(observation.pre_battle_business_visible)
-        self.assertEqual(AutoBattleState.UNKNOWN, observation.auto_state)
-        self.assertIsNone(observation.auto_point)
-
     def test_rank_promotion_requires_arrow_and_confirm_anchor(self):
         screen = load_fixture("rank_promotion_master")
         arrow = np.asarray(
@@ -367,9 +366,9 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
         )
         confirm = np.asarray(Image.open(TEMPLATES / "rank_confirm.png").convert("RGB"))
         without_arrow = screen.copy()
-        without_arrow[760:930, 850:1130] = 0
+        without_arrow[708:878, 850:1130] = 0
         without_confirm = screen.copy()
-        without_confirm[930:1132, 700:1220] = 0
+        without_confirm[878:1080, 700:1220] = 0
 
         self.assertIsNotNone(
             arena_module.find_rank_promotion_confirm(screen, arrow, confirm)
@@ -395,30 +394,32 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             build_templates(TEMPLATES), initial_state=ArenaState.CONFIRMING
         )
         screen = load_fixture("rank_promotion_master").copy()
-        screen[760:930, 850:1130] = 0
+        screen[708:878, 850:1130] = 0
 
         with self.assertRaisesRegex(RuntimeError, "结果确认后应回到对手列表"):
             machine.next_action(screen)
 
-    def test_current_recorded_flow_has_only_expected_actions(self):
+    def test_current_flow_with_controlled_selected_observation_has_only_expected_actions(self):
         machine = ArenaStateMachine(
             build_templates(TEMPLATES),
             choose_opponent=lambda safe: safe[0],
         )
 
+        selected = controlled_selected_screen(self)
         observed = []
         for fixture_name, target in (
-            ("list", ArenaState.SELECTED),
-            ("selected", ArenaState.TEAM),
-            ("team", ArenaState.BATTLE),
-            ("battle", ArenaState.RESULT),
-            ("result", ArenaState.CONFIRMING),
-            ("result", ArenaState.CONFIRMING),
+            ("weekly_reward_claimed_live_20261117", ArenaState.SELECTED),
+            ("controlled-selected", ArenaState.TEAM),
+            ("normal_battle_ready_live_20260826", ArenaState.BATTLE),
+            ("battle_manual_stuck_live_20260814", ArenaState.RESULT),
+            ("result_defeat_live_20260925", ArenaState.CONFIRMING),
+            ("result_defeat_live_20260925", ArenaState.CONFIRMING),
         ):
-            action = machine.next_action(load_fixture(fixture_name))
+            frame = selected if fixture_name == "controlled-selected" else load_fixture(fixture_name)
+            action = machine.next_action(frame)
             observed.append(action)
             machine.commit(action, target)
-        observed.append(machine.next_action(load_fixture("list")))
+        observed.append(machine.next_action(load_fixture("weekly_reward_claimed_live_20261117")))
 
         self.assertEqual(
             [
@@ -432,28 +433,31 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
             ],
             [action.name for action in observed],
         )
-        self.assertEqual((750, 406), observed[0].point)
-        self.assertEqual((1747, 1045), observed[-2].point)
+        self.assertEqual((751, 357), observed[0].point)
+        self.assertEqual((1748, 996), observed[-2].point)
         self.assertEqual(1, machine.completed_cycles)
 
     def test_unknown_image_is_rejected_before_any_click(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES))
 
-        with self.assertRaisesRegex(RuntimeError, r"竞技场画面\[对手列表\]未识别"):
-            machine.next_action(np.zeros((1132, 1982, 3), dtype=np.uint8))
+        with self.assertRaisesRegex(SceneEvidenceUnconfirmed, "原图竞技场未确认玩家对手列表，未发送输入"):
+            machine.next_action(np.zeros((1080, 1920, 3), dtype=np.uint8))
+        self.assertIs(ArenaState.LIST, machine.state)
+        self.assertIsNone(machine._selected_opponent)
+        self.assertEqual(0, machine.completed_cycles)
 
     def test_can_resume_from_a_confirmed_team_screen(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.TEAM)
 
-        action = machine.next_action(load_fixture("team"))
+        action = machine.next_action(load_fixture("normal_battle_ready_live_20260826"))
 
         self.assertEqual("battle-start", action.name)
 
     def test_rank_change_confirmation_is_acknowledged_before_returning_to_list(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.CONFIRMING)
 
-        action = machine.next_action(load_fixture("rank_confirm"))
-        follow_up = machine.next_action(load_fixture("list"))
+        action = machine.next_action(load_fixture("rank_promotion_master"))
+        follow_up = machine.next_action(load_fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertEqual("confirm-rank", action.name)
         self.assertEqual("select-opponent", follow_up.name)
@@ -462,7 +466,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
     def test_committed_selected_state_returns_to_list_on_regressed_list(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.SELECTED)
 
-        action = machine.next_action(load_fixture("list"))
+        action = machine.next_action(load_fixture("weekly_reward_claimed_live_20261117"))
 
         self.assertEqual(ArenaState.LIST, machine.state)
         self.assertEqual("select-opponent", action.name)
@@ -494,22 +498,37 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
     def test_ticket_purchase_does_not_depend_on_dynamic_friendship_balance(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.BATTLE)
         screen = load_fixture("friendship_ticket_offer_live_20260826").copy()
-        screen[660:715, 620:920] = 0
+        screen[608:663, 620:920] = 0
 
         action = machine.next_action(screen)
 
         self.assertEqual("purchase-friendship-ticket", action.name)
 
-    def test_ticket_purchase_rejects_selected_sky_stone_offer(self):
-        machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.BATTLE)
+    def test_independent_original_no_friendship_offer_is_prebattle_and_rejects_purchase(self):
+        from auto_game_unified.core.matcher import matching_backend
+        from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
-        with self.assertRaisesRegex(TicketExhausted, "旗帜已用尽：未识别到可购买的友情点报价"):
-            machine.next_action(load_fixture("no_ticket"))
+        # Real original screenshot: friendship is on cooldown and the 30
+        # sky-stone offer is selected. This consolidates the two equivalent
+        # pre-battle and rejection contracts, verified on both backends.
+        frame = load_fixture("ticket_exhausted_popup")
+        for backend in ("emulator", "pc"):
+            with self.subTest(backend=backend), matching_backend(backend):
+                machine = ArenaStateMachine(
+                    build_templates(resolve_template_dir(TEMPLATES, backend)),
+                    initial_state=ArenaState.BATTLE,
+                )
+                observation = machine.observe_battle(frame, None)
+                self.assertTrue(observation.pre_battle_business_visible)
+                self.assertEqual(AutoBattleState.UNKNOWN, observation.auto_state)
+                self.assertIsNone(observation.auto_point)
+                with self.assertRaisesRegex(TicketExhausted, "旗帜已用尽：未识别到可购买的友情点报价"):
+                    machine.next_action(frame)
 
     def test_ticket_purchase_rejects_missing_fixed_friendship_offer_evidence(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.BATTLE)
         screen = load_fixture("friendship_ticket_offer_live_20260826").copy()
-        screen[508:660, 568:920] = 0
+        screen[456:608, 568:920] = 0
 
         with self.assertRaisesRegex(TicketExhausted, "未识别到可购买的友情点报价"):
             machine.next_action(screen)
@@ -517,7 +536,7 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
     def test_ticket_purchase_rejects_missing_purchase_button_evidence(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.BATTLE)
         screen = load_fixture("friendship_ticket_offer_live_20260826").copy()
-        screen[760:1020, 900:1400] = 0
+        screen[708:968, 900:1400] = 0
 
         with self.assertRaisesRegex(TicketExhausted, "已确认友情点报价，未识别到购买按钮"):
             machine.next_action(screen)
@@ -525,8 +544,8 @@ class Epic7ArenaStateMachineTests(unittest.TestCase):
     def test_ticket_purchase_rejects_both_offer_and_button_evidence(self):
         machine = ArenaStateMachine(build_templates(TEMPLATES), initial_state=ArenaState.BATTLE)
         screen = load_fixture("friendship_ticket_offer_live_20260826").copy()
-        screen[508:660, 568:920] = 0
-        screen[760:1020, 900:1400] = 0
+        screen[456:608, 568:920] = 0
+        screen[708:968, 900:1400] = 0
 
         with self.assertRaisesRegex(TicketExhausted, "未确认友情点报价，未识别到购买按钮"):
             machine.next_action(screen)
@@ -550,17 +569,17 @@ class Epic7ArenaWeeklyRewardTests(unittest.TestCase):
         self.assertGreaterEqual(weekly_reward_dot_pixels(claimable), 240)
 
     def test_claim_point_lands_on_the_gem_not_on_the_counter_text(self):
-        """每周奖励点击落点必须位于青蓝宝石图案内，不能落到次数文字或背景。反例落点 (245,696) 距宝石 74px；宝石蓝通道较红通道高 100 以上。"""
+        """每周奖励点击落点必须位于青蓝宝石图案内，不能落到次数文字或背景。反例落点 (245,644) 距宝石 74px；宝石蓝通道较红通道高 100 以上。"""
         screen = load_fixture("weekly_reward_claimable_live_20261117")
         x, y = self.machine.next_action(screen).point
-        self.assertEqual((319, 709), (x, y))
+        self.assertEqual((319, 657), (x, y))
 
         def blue_minus_red(point: tuple[int, int]) -> float:
             patch = screen[point[1] - 6 : point[1] + 6, point[0] - 6 : point[0] + 6]
             return float(patch[..., 2].mean() - patch[..., 0].mean())
 
         self.assertGreater(blue_minus_red((x, y)), 30)
-        self.assertLess(blue_minus_red((245, 696)), 30)  # 旧失败点
+        self.assertLess(blue_minus_red((245, 644)), 30)  # 旧失败点
 
     def test_claim_precedes_opponent_selection(self):
         action = self.machine.next_action(
@@ -569,7 +588,7 @@ class Epic7ArenaWeeklyRewardTests(unittest.TestCase):
 
         self.assertEqual("claim-weekly-reward", action.name)
         self.assertTrue(300 <= action.point[0] <= 340)
-        self.assertTrue(680 <= action.point[1] <= 730)
+        self.assertTrue(628 <= action.point[1] <= 678)
         self.assertEqual(ArenaState.LIST, action.source_state)
         self.assertEqual((ArenaState.LIST,), action.target_states)
         self.assertFalse(self.machine.weekly_reward_checked)

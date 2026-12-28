@@ -4,6 +4,7 @@ import unittest
 import cv2
 import numpy as np
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import AutoBattleState
 from auto_game_unified.core.runtime import StaminaExhausted
 from auto_game_unified.games.epic7.repeat import (
@@ -22,7 +23,9 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates" / "repeat"
 
 
 def _read(path: Path):
-    return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    frame = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 def fixture(name: str):
@@ -53,7 +56,7 @@ class RepeatStateMachineTests(unittest.TestCase):
     def test_assistant_page_recovers_when_the_white_mask_misses_the_button(self):
         machine = self.machine()
         screen = fixture("assistant")
-        button = screen[990:1110, 1380:1900]
+        button = screen[938:1058, 1380:1900]
         button[:] = cv2.GaussianBlur(button, (0, 0), 3.3)
 
         action = machine.next_action(screen)
@@ -61,7 +64,7 @@ class RepeatStateMachineTests(unittest.TestCase):
         self.assertFalse(action.starts_battle)
         self.assertEqual(0, machine.completed_cycles)
 
-        screen[159:248, 322:667] = 0
+        screen[107:196, 322:667] = 0
         with self.assertRaises(UnrecognizedScreen):
             machine.next_action(screen)
 
@@ -76,7 +79,7 @@ class RepeatStateMachineTests(unittest.TestCase):
     def test_team_page_recovers_when_the_white_mask_misses_the_start_button(self):
         machine = self.machine()
         screen = fixture("team")
-        button = screen[990:1110, 1380:1900]
+        button = screen[938:1058, 1380:1900]
         button[:] = cv2.GaussianBlur(button, (0, 0), 3.3)
 
         action = machine.next_action(screen)
@@ -119,7 +122,7 @@ class RepeatStateMachineTests(unittest.TestCase):
 
     def test_stamina_receipt_preview_does_not_spend_budget(self):
         machine = self.machine()
-        popup = story_fixture("stamina_popup_live_20260809")
+        popup = story_fixture("stamina_popup_after_start_live_20260815")
         machine.next_action(popup)
         machine.next_action(popup)
         for _ in range(2):
@@ -160,8 +163,8 @@ class RepeatStateMachineTests(unittest.TestCase):
         self.assertEqual("replay", action.name)
         self.assertEqual(RepeatState.TEAM, machine.state)
         self.assertEqual(1, machine.completed_cycles)
-        # 点搜索区中心（1791, 1046），不点模板命中中心（1830，贴右边界）。
-        self.assertEqual((1791, 1046), action.point)
+        # 点固定原图落点（1791, 1046），不点模板命中中心（1830，贴右边界）。
+        self.assertEqual((1791, 994), action.point)
 
     def test_next_difficulty_replay_page_is_recognised(self):
         """带「下一个难度」的重开页：PC 客户端把同一段文字栅格化在别的亚像素位置。
@@ -261,7 +264,7 @@ class RepeatStateMachineTests(unittest.TestCase):
 
         team = machine.observe_battle(fixture("team"), None)
         stamina = machine.observe_battle(
-            story_fixture("stamina_popup_live_20260809"), None
+            story_fixture("stamina_popup_after_start_live_20260815"), None
         )
 
         self.assertTrue(team.pre_battle_visible)
@@ -277,7 +280,7 @@ class RepeatStateMachineTests(unittest.TestCase):
 
     def test_stamina_popup_only_selects_leaf_then_confirms(self):
         machine = self.machine()
-        popup = story_fixture("stamina_popup_live_20260809")
+        popup = story_fixture("stamina_popup_after_start_live_20260815")
 
         first = machine.next_action(popup)
         second = machine.next_action(popup)
@@ -296,8 +299,8 @@ class RepeatStateMachineTests(unittest.TestCase):
 
     def test_missing_leaf_offer_is_resource_exhaustion_not_a_sky_stone_click(self):
         machine = self.machine()
-        popup = story_fixture("stamina_popup_live_20260809").copy()
-        popup[480:720, 450:950] = 0
+        popup = story_fixture("stamina_popup_after_start_live_20260815").copy()
+        popup[428:668, 450:950] = 0
 
         with self.assertRaises(StaminaExhausted):
             machine.next_action(popup)
@@ -329,7 +332,7 @@ class RepeatStateMachineTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             machine.next_action(black)
         with self.assertRaises(RuntimeError):
-            machine.next_action(story_fixture("stage"))
+            machine.next_action(story_fixture("stage_battle_ready_updated"))
 
 
 if __name__ == "__main__":

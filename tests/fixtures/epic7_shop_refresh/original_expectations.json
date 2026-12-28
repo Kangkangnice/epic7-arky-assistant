@@ -1,0 +1,510 @@
+{
+  "emulator/shop_top_live": {
+    "sha256_pixels": "a1e6d6f0c7159bcf9fe04c3ca3428e7f66b559c62b7c92fb527a241b31ddf2bb",
+    "observation": {
+      "page": "shop",
+      "rows": [
+        {
+          "kind": "friendship",
+          "item_center": [
+            926,
+            866
+          ],
+          "buy_point": [
+            1729,
+            899
+          ],
+          "item_score": 0.9966129660606384,
+          "alternate_score": 0.2170034795999527,
+          "row_key": "23520fd11d76",
+          "sold_out": false
+        }
+      ],
+      "refresh_point": [
+        326,
+        993
+      ],
+      "confirm_point": null,
+      "cancel_point": null,
+      "purchase_kind": "unknown",
+      "purchase_price": null,
+      "refresh_price": 3,
+      "list_fingerprint": "fd3088ced89fdddd8ea7f180d283b91012af118fe550f710fd5af1108f774803",
+      "row_fingerprints": [
+        "f784247f9968650f9d0cb979677f9948254e295adb5a64129b4a25d6da400ef6",
+        "f687f706e78027f027f07ee0f907cb8f838f07ff1c703c7018f007f827c4f200",
+        "f9043ce4247103f819f8661f277703fee00789fb9bf6740126fc999b99e06626",
+        "fe0107fef0010c0c2373dc04e633ff71ec00fe31ff00fa0ffc00ff33dd8c7821",
+        "fb04d90019f899efe10f26ff2670640307ff01f11cf106df644f245324ff6663",
+        "f90616f8107fc3872678d980e00526709bb3107f7fc0fcc8998e664bd9bff720",
+        "f806e703d804ea33fc6814ff2660267ae603f200f4093c70afff267fc70fe607"
+      ],
+      "scores": {
+        "refresh_cancel": 0.4197241961956024,
+        "refresh_prompt": 0.27574431896209717,
+        "purchase_cancel": 0.42176318168640137,
+        "purchase_title": 0.3188949227333069,
+        "shop_title": 1.0,
+        "refresh_button_3": 1.0,
+        "buy_button": 1.0
+      },
+      "shelf_readability_verified": true,
+      "layout": "top",
+      "complete_layout": "top"
+    }
+  },
+  "emulator/shop_bottom_live": {
+    "sha256_pixels": "c458f395b7ec0a8f55ebf90846b0292245c9d508d78706974c991ab3dad47a94",
+    "observation": {
+      "page": "shop",
+      "rows": [
+        {
+          "kind": "friendship",
+          "item_center": [
+            926,
+            541
+          ],
+          "buy_point": [
+            1729,
+            574
+          ],
+          "item_score": 0.9989009499549866,
+          "alternate_score": 0.20982086658477783,
+          "row_key": "7776db83bef4",
+          "sold_out": false
+        }
+      ],
+      "refresh_point": [
+        326,
+        993
+      ],
+      "confirm_point": null,
+      "cancel_point": null,
+      "purchase_kind": "unknown",
+      "purchase_price": null,
+      "refresh_price": 3,
+      "list_fingerprint": "ed708b8fdd47d9ddc800998881731f06a17afe7012af1bc750bf1b0730bc03f3",
+      "row_fingerprints": [
+        "f605e9040dff0df83c79201f267f2643227303fe0bfe8b52d9d7d910d800ff84",
+        "fb0024ff267a99f46673d980d90c665311777e309bf1661efb03899c26cfd900",
+        "f805fb0ff804c31fed8c03ff04dc03f136703c703c71fc0033731cd803ff05fd",
+        "fb07f98606f876403478d980999cc98fe00f087ffe0626f9664136f9db8fd980",
+        "fb0424fbdb2c6487986027ffd988dc0c26139b7c64d3db0c21f37c3083eeec83",
+        "fb07e386c38413e099f0d904d99c99fc19f89870d97d9b7f983ff8303831007b",
+        "f80024e32c319bf89bfb673707feda0cd8c30cf07427073e9b9d7c04663498d9"
+      ],
+      "scores": {
+        "refresh_cancel": 0.37445068359375,
+        "refresh_prompt": 0.3937661945819855,
+        "purchase_cancel": 0.3729442059993744,
+        "purchase_title": 0.2246100753545761,
+        "shop_title": 0.9914587140083313,
+        "refresh_button_3": 0.9977655410766602,
+        "buy_button": 0.998822808265686
+      },
+      "shelf_readability_verified": true,
+      "layout": "bottom",
+      "complete_layout": "bottom"
+    }
+  },
+  "emulator/covenant_row_live_20260831": {
+    "sha256_pixels": "6469bc5a91e48036654aab0353248de64951972bc8c269748907ac5ed7274bf5",
+    "observation": {
+      "page": "shop",
+      "rows": [
+        {
+          "kind": "covenant",
+          "item_center": [
+            901,
+            643
+          ],
+          "buy_point": [
+            1729,
+            693
+          ],
+          "item_score": 0.9814883470535278,
+          "alternate_score": 0.48536622524261475,
+          "row_key": "7e81edf8c55f",
+          "sold_out": false
+        }
+      ],
+      "refresh_point": [
+        326,
+        993
+      ],
+      "confirm_point": null,
+      "cancel_point": null,
+      "purchase_kind": "unknown",
+      "purchase_price": null,
+      "refresh_price": 3,
+      "list_fingerprint": "fd70daf8d2ffd0fec007db809087fe08128f098fed50fe00e578e238e1e2426b",
+      "row_fingerprints": [
+        "f38e3471cb9ce68798f826fbdb870c3c10f3d78c6403996c67d3990007ffd840",
+        "ff0cef0ccb981bf099f1d987c98f81fd1c703c20d80fc38f6007600324fb26ff",
+        "f90724e1067919fc193f661f19fed8071cf83ce0760889fcd90066c1e7cf9936",
+        "fd000333fc008a31f801d800f337dc082333dcdfff1a00ff0ffe08ff27f28cdd",
+        "f907f9061ff8e6006679267de6001ff83ff0ff0003f3c187c986998ed9849dd0",
+        "f980267f99f0e30fe6049990267799b8e7cc300fdb831cfc660399f466cfd910",
+        "f906ef00c30c677026f03670fe00fc0cc30fc38ec39f0cecf83118fb19f307ff"
+      ],
+      "scores": {
+        "refresh_cancel": 0.3142281174659729,
+        "refresh_prompt": 0.2747451663017273,
+        "purchase_cancel": 0.4079448878765106,
+        "purchase_title": 0.4220353066921234,
+        "shop_title": 0.9632188081741333,
+        "refresh_button_3": 0.9999436140060425,
+        "buy_button": 0.9958251714706421
+      },
+      "shelf_readability_verified": true,
+      "layout": "top",
+      "complete_layout": "top"
+    }
+  },
+  "emulator/covenant_purchase_confirm_live_20260831": {
+    "sha256_pixels": "82e12b7db284e2515020e4fcb001fbdd22d0d37c3437c8e248c19695d29c523d",
+    "observation": {
+      "page": "purchase_confirm",
+      "rows": [],
+      "refresh_point": null,
+      "confirm_point": [
+        1245,
+        764
+      ],
+      "cancel_point": [
+        722,
+        764
+      ],
+      "purchase_kind": "covenant",
+      "purchase_price": 184000,
+      "refresh_price": null,
+      "list_fingerprint": "",
+      "row_fingerprints": [],
+      "scores": {
+        "refresh_cancel": 0.9746525287628174,
+        "refresh_confirm": 0.6638098955154419,
+        "refresh_prompt": 0.3085968792438507,
+        "purchase_cancel": 0.9999915957450867,
+        "purchase_action": 0.9999995231628418,
+        "purchase_title": 0.9997325539588928,
+        "covenant_price_current": 0.9999999403953552
+      },
+      "shelf_readability_verified": false,
+      "layout": null,
+      "complete_layout": null
+    }
+  },
+  "emulator/covenant_purchased_row_live_20260831": {
+    "sha256_pixels": "31d84a38cae1495e5c3390cd1da59a79f5189552a6aae0bf56ec614e7a2ac4b3",
+    "observation": {
+      "page": "shop",
+      "rows": [
+        {
+          "kind": "covenant",
+          "item_center": [
+            901,
+            643
+          ],
+          "buy_point": null,
+          "item_score": 0.953636884689331,
+          "alternate_score": 0.4838825762271881,
+          "row_key": "241bd03f7b65",
+          "sold_out": true
+        }
+      ],
+      "refresh_point": [
+        326,
+        993
+      ],
+      "confirm_point": null,
+      "cancel_point": null,
+      "purchase_kind": "unknown",
+      "purchase_price": null,
+      "refresh_price": 3,
+      "list_fingerprint": "ff70f3fee017c29fc00ff300d2875a0f128f198fe550fb00ed70c23ca1c6427b",
+      "row_fingerprints": [
+        "ed8ca4718b0c66c799b866f7d9830c7c00f3df8c6413997c67db990007ffd8c0",
+        "ff0cc70ccbb81bf099e1d987c98f89fd18783c30d80fe38f6207600324f326fb",
+        "f90724e1267919fc993f661f19f6d8071cf83ce0760889fcd90066c167cf9936",
+        "ff00e631fc00dc11f800d800ff13d808d113d89f99bf00ff0dff0cff27ff041d",
+        "fb07d98609f8fe012679267ff6001df00ff8ff0001d3d983c98e99ced9009df8",
+        "f980267f99f0e30fe6049990267799b8e7cc300fdb871cfc660399f4664fd910",
+        "f906ef07c304662026f03670fe20fc0ee307c39fc38e08fef83118f309f907ff"
+      ],
+      "scores": {
+        "refresh_cancel": 0.29922258853912354,
+        "refresh_prompt": 0.27694180607795715,
+        "purchase_cancel": 0.39258989691734314,
+        "purchase_title": 0.4348883032798767,
+        "shop_title": 0.9630695581436157,
+        "refresh_button_3": 0.9986967444419861,
+        "buy_button": 0.9957560896873474
+      },
+      "shelf_readability_verified": true,
+      "layout": "top",
+      "complete_layout": "top"
+    }
+  },
+  "emulator/mystic_purchase_confirm_live_20260831": {
+    "sha256_pixels": "3460fb601da90944a86566d93bf74ffb19efe59fd0142170b543a37813facfcd",
+    "observation": {
+      "page": "purchase_confirm",
+      "rows": [],
+      "refresh_point": null,
+      "confirm_point": [
+        1245,
+        764
+      ],
+      "cancel_point": [
+        722,
+        764
+      ],
+      "purchase_kind": "mystic",
+      "purchase_price": 280000,
+      "refresh_price": null,
+      "list_fingerprint": "",
+      "row_fingerprints": [],
+      "scores": {
+        "refresh_cancel": 0.9747055172920227,
+        "refresh_confirm": 0.6638063192367554,
+        "refresh_prompt": 0.31197455525398254,
+        "purchase_cancel": 0.9999934434890747,
+        "purchase_action": 1.0,
+        "purchase_title": 0.999943196773529,
+        "mystic_price_current": 1.0
+      },
+      "shelf_readability_verified": false,
+      "layout": null,
+      "complete_layout": null
+    }
+  },
+  "emulator/purchase_confirm_other_live": {
+    "sha256_pixels": "b174bad5529d04aefd21871bd0a40f0f59597d77a92525a3f386c075c097f803",
+    "observation": {
+      "page": "purchase_confirm",
+      "rows": [],
+      "refresh_point": null,
+      "confirm_point": [
+        1245,
+        764
+      ],
+      "cancel_point": [
+        722,
+        764
+      ],
+      "purchase_kind": "other",
+      "purchase_price": null,
+      "refresh_price": null,
+      "list_fingerprint": "",
+      "row_fingerprints": [],
+      "scores": {
+        "refresh_cancel": 0.974689781665802,
+        "refresh_confirm": 0.6763931512832642,
+        "refresh_prompt": 0.34162482619285583,
+        "purchase_cancel": 1.0,
+        "purchase_action": 1.0,
+        "purchase_title": 1.0
+      },
+      "shelf_readability_verified": false,
+      "layout": null,
+      "complete_layout": null
+    }
+  },
+  "emulator/refresh_confirm_live": {
+    "sha256_pixels": "e1a4878c75c7b5ae9f96558a0e003f2f22000d6feb1b33386beb85214ff0ae0f",
+    "observation": {
+      "page": "refresh_confirm",
+      "rows": [],
+      "refresh_point": null,
+      "confirm_point": [
+        1122,
+        691
+      ],
+      "cancel_point": [
+        800,
+        691
+      ],
+      "purchase_kind": "unknown",
+      "purchase_price": null,
+      "refresh_price": null,
+      "list_fingerprint": "",
+      "row_fingerprints": [],
+      "scores": {
+        "refresh_cancel": 0.9999998807907104,
+        "refresh_confirm": 0.9999999403953552,
+        "refresh_prompt": 1.0
+      },
+      "shelf_readability_verified": false,
+      "layout": null,
+      "complete_layout": null
+    }
+  },
+  "emulator/refresh_source_20261106": {
+    "sha256_pixels": "c56ba247f336e67fc73a3f178a57e324a9bc73ca94796f7e138fa684eabb0133",
+    "observation": {
+      "page": "shop",
+      "rows": [],
+      "refresh_point": [
+        326,
+        993
+      ],
+      "confirm_point": null,
+      "cancel_point": null,
+      "purchase_kind": "unknown",
+      "purchase_price": null,
+      "refresh_price": 3,
+      "list_fingerprint": "ec7088ced01fd1fdc88799c0d680b90252bf138fe550ff00ff0af574f3724073",
+      "row_fingerprints": [
+        "f785247e9969e70ebc68b163677a994824538b4e7b786c06db420c7aee0493d3",
+        "f687f707e38027f03ef03c60dd01db8f83df07fc1c703c7018f803f8a7ecf200",
+        "fa0029c724211ef89bf8663f277703fed00b99fe13f26401677492f799d06619",
+        "fe0106f8f3011c00677bfc00e632fff1ec00fe31ff00fc0dfc00ff33dc8df820",
+        "fb04db041bf8187dfc1f247b34716613039f03f3387101ff6007640326ff66f3",
+        "fb843cfb18f083bc6607d98c640336729879c7cc60ffe60699f96497d920133b",
+        "f804ff07cb06e31fc70807f92e6036707c003271fc8163f7e7ce678f6644fe01"
+      ],
+      "scores": {
+        "shop_title": 0.7986765503883362,
+        "refresh_button_3": 0.7971301674842834,
+        "buy_button": 0.8172870874404907
+      },
+      "shelf_readability_verified": true,
+      "layout": "top",
+      "complete_layout": "top"
+    }
+  },
+  "emulator/refresh_after_20261106": {
+    "sha256_pixels": "90f413aae49b95d5b76a8586aa90fc75c6f5bc037da0d023d2a2a69648a5d792",
+    "observation": {
+      "page": "shop",
+      "rows": [],
+      "refresh_point": [
+        326,
+        993
+      ],
+      "confirm_point": null,
+      "cancel_point": null,
+      "purchase_kind": "unknown",
+      "purchase_price": null,
+      "refresh_price": 3,
+      "list_fingerprint": "ecf088ffdc97d1d8d8819b0f04a7b1101a8f1b8fed40f3308d4be07cf3787113",
+      "row_fingerprints": [
+        "f784247b8b6c650f9dc8a17b247bcb0e2843095bcb7c6013fb4409dbee449bf1",
+        "f78fe786e38607e027f07c61f903d98f83cf07ee1c603c701cf807fc07ccf200",
+        "d30c05c06c311278997d27836636137e03c3c9bf18e864df27b29bf399cf26f8",
+        "fe0418fbe70c1c41e73afc00f633ff39f800fe31fc00f80ff800fe33fc8cf800",
+        "fb06cb0419f018f3f80f26ef2661764707fe067c347003df605b341926fb66cb",
+        "fb8024ff12709bf8660799882c2127779879dfe4649ffe6399dc64239a402db4",
+        "f80fef86c007e306ef8806712ee03e707c003c71f5896776e7cf272ee706fe00"
+      ],
+      "scores": {
+        "shop_title": 0.7985460758209229,
+        "refresh_button_3": 0.7976565837860108,
+        "buy_button": 0.8172870874404907
+      },
+      "shelf_readability_verified": true,
+      "layout": "top",
+      "complete_layout": "top"
+    }
+  },
+  "pc/friendship_purchase_confirm_pc_live_20261203": {
+    "sha256_pixels": "4e1234281191a1f6c147cd0f1f2b54f815b23ad5f268d1cec4cbba7418b7dbfb",
+    "observation": {
+      "page": "purchase_confirm",
+      "rows": [],
+      "refresh_point": null,
+      "confirm_point": [
+        1245,
+        764
+      ],
+      "cancel_point": [
+        721,
+        764
+      ],
+      "purchase_kind": "friendship",
+      "purchase_price": 18000,
+      "refresh_price": null,
+      "list_fingerprint": "",
+      "row_fingerprints": [],
+      "scores": {
+        "refresh_cancel": 0.8923760652542114,
+        "refresh_confirm": 0.6716046333312988,
+        "refresh_prompt": 0.3742399215698242,
+        "purchase_cancel": 0.8945501446723938,
+        "purchase_action": 0.9180088043212891,
+        "purchase_title": 0.7195301055908203,
+        "friendship_price_current": 0.9998118877410889
+      },
+      "shelf_readability_verified": false,
+      "layout": null,
+      "complete_layout": null
+    }
+  },
+  "pc/refresh_confirm_pc_live_20261203": {
+    "sha256_pixels": "7dc85d0e62d3101248e067c8821c61600c8056dbdc170c56923f2d6e13d31e30",
+    "observation": {
+      "page": "refresh_confirm",
+      "rows": [],
+      "refresh_point": null,
+      "confirm_point": [
+        1122,
+        691
+      ],
+      "cancel_point": [
+        799,
+        691
+      ],
+      "purchase_kind": "unknown",
+      "purchase_price": null,
+      "refresh_price": null,
+      "list_fingerprint": "",
+      "row_fingerprints": [],
+      "scores": {
+        "refresh_cancel": 0.8903765678405762,
+        "refresh_confirm": 0.9142798781394958,
+        "refresh_prompt": 0.6135547161102295
+      },
+      "shelf_readability_verified": false,
+      "layout": null,
+      "complete_layout": null
+    }
+  },
+  "pc/shop_frame_blackout_pc_live_20261126": {
+    "sha256_pixels": "6d70f1071ccaf03a0c2b1a68166675f0b927f7f8ee639e225c96b0376ac19932",
+    "observation": {
+      "page": "unknown",
+      "rows": [],
+      "refresh_point": null,
+      "confirm_point": null,
+      "cancel_point": null,
+      "purchase_kind": "unknown",
+      "purchase_price": null,
+      "refresh_price": null,
+      "list_fingerprint": "",
+      "row_fingerprints": [],
+      "scores": null,
+      "shelf_readability_verified": false,
+      "layout": null,
+      "complete_layout": null
+    }
+  },
+  "pc/lobby_shop_entry": {
+    "sha256_pixels": "afead7ef1a58894e74e4a8890ea4d973976af63283db5ac87780fa22c465b32d",
+    "observation": {
+      "page": "unknown",
+      "rows": [],
+      "refresh_point": null,
+      "confirm_point": null,
+      "cancel_point": null,
+      "purchase_kind": "unknown",
+      "purchase_price": null,
+      "refresh_price": null,
+      "list_fingerprint": "",
+      "row_fingerprints": [],
+      "scores": null,
+      "shelf_readability_verified": false,
+      "layout": null,
+      "complete_layout": null
+    }
+  }
+}

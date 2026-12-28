@@ -12,6 +12,7 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import (
     Action,
@@ -40,7 +41,8 @@ GLOBAL_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_global"
 def fixture(name: str, *, family: str = "arena") -> np.ndarray:
     base = GLOBAL_FIXTURES if family == "global" else FIXTURES
     image = np.asarray(Image.open(base / f"{name}.png").convert("RGB"))
-    return image[:1132, :1982]
+    frame_geometry.require_render_frame(image)
+    return image
 
 
 class ArenaEvidenceGuardTests(unittest.TestCase):
@@ -57,7 +59,9 @@ class ArenaEvidenceGuardTests(unittest.TestCase):
     def test_no_non_result_fixture_fires_the_fallback_anchor(self):
         threshold = self.machine._THRESHOLDS["result_rating"]
         offenders: list[str] = []
+        valid_paths = []
         for path in sorted(FIXTURES.glob("*.png")):
+            valid_paths.append(path)
             screen = fixture(path.stem)
             scores = self.machine.outcome_scores(screen)
             if scores["result_rating"] < threshold:
@@ -68,7 +72,13 @@ class ArenaEvidenceGuardTests(unittest.TestCase):
             if not has_banner:
                 offenders.append(path.name)
 
+        self.assertEqual(36, len(valid_paths))
         self.assertEqual([], offenders)
+        # Explicit malformed transport negative, not a game fixture. Preserve
+        # invalid original-size rejection independently of retired evidence.
+        invalid = np.full((1132, 1982, 3), 127, dtype=np.uint8)
+        with self.assertRaises(ValueError):
+            self.machine.outcome_scores(invalid)
 
     def test_weekly_reward_dot_fixtures_stay_on_opposite_sides(self):
         claimable = fixture("weekly_reward_claimable_live_20261117")
@@ -111,7 +121,7 @@ class ArenaEvidenceGuardTests(unittest.TestCase):
         claimable = fixture("weekly_reward_claimable_live_20261117")
         network = fixture("network_disconnected_live_20261004", family="global")
         overlay = claimable.copy()
-        overlay[450 : 450 + 180, 700 : 700 + 600] = network[450 : 450 + 180, 700 : 700 + 600]
+        overlay[398 : 398 + 180, 700 : 700 + 600] = network[398 : 398 + 180, 700 : 700 + 600]
         full = real_loader(TEMPLATES / "global")
         without = loader_without_variant(TEMPLATES / "global")
         self.assertIsNotNone(find_network_retry(overlay, full), "完好装配应认出断网文案")
@@ -179,7 +189,7 @@ class ArenaEvidenceGuardTests(unittest.TestCase):
         """11-18 等价现场帧：对手列表 + 红点被压暗 + 断网文案在场。
 
         真实断网帧 `network_disconnected_live_20261004.png` 本身是队伍页（LIST=False），
-        不能单独触发误判。这里把它 (700,450,600,180) 的文案区叠到「局部压暗红点」
+        不能单独触发误判。这里把它 (700,398,600,180) 的文案区叠到「局部压暗红点」
         的可领列表帧上，得到同时满足 LIST=True、红点读 0、断网文案 0.9992 的帧 ——
         这正是 11-18 的现场机制。旧等待器只看前两条，会误判已领。
         """
@@ -187,11 +197,11 @@ class ArenaEvidenceGuardTests(unittest.TestCase):
         network = fixture("network_disconnected_live_20261004", family="global")
 
         red = claimable.copy()
-        x, y, w, h = 265, 644, 45, 40
+        x, y, w, h = 265, 592, 45, 40
         red[y : y + h, x : x + w] = np.clip(
             red[y : y + h, x : x + w].astype(np.float32) * 0.3, 0, 255
         ).astype(np.uint8)
-        mx, my, mw, mh = 700, 450, 600, 180
+        mx, my, mw, mh = 700, 398, 600, 180
         red[my : my + mh, mx : mx + mw] = network[my : my + mh, mx : mx + mw]
 
         self.assertTrue(self.machine.is_in_state(red, ArenaState.LIST))
@@ -230,7 +240,7 @@ class ArenaEvidenceGuardTests(unittest.TestCase):
             sleep=lambda seconds: None,
         )
         return runner._wait_until_weekly_reward_claimed(
-            Action("claim-weekly-reward", (245, 696))
+            Action("claim-weekly-reward", (245, 644), frame_size=(1920, 1080))
         )
 
 

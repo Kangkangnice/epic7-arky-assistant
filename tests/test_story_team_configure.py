@@ -23,7 +23,7 @@ from auto_game_unified.games.epic7.story import (
 )
 
 TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "games" / "epic7" / "templates" / "story"
-REFERENCE = (1982, 1132)
+REFERENCE = (1920, 1080)
 
 
 @pytest.fixture(scope="module")
@@ -67,19 +67,19 @@ def frame_with(
     if list_shift:
         # 模拟英雄列表被滑动过：行位置整体位移，指纹随之改变。
         # ⚠️ 必须先画列表再贴加号，否则会把加号模板一起擦掉。
-        x, y, width, height = (1420, 220, 430, 560)
+        x, y, width, height = (1420, 168, 430, 560)
         frame[y : y + height, x : x + width] = 0
         for row in range(4):
             top = y + 40 + row * 120 + list_shift * 25
             frame[top : top + 80, x + 20 : x + width - 20] = 80 + row * 30
     if slot:
-        paste(frame, templates.team_slot_plus, 600, 400)
+        paste(frame, templates.team_slot_plus, 600, 348)
     if plus:
-        paste(frame, templates.team_list_plus, 1400, 400)
+        paste(frame, templates.team_list_plus, 1400, 348)
     if manage:
-        paste(frame, templates.team_manage, 40, 1000)
+        paste(frame, templates.team_manage, 40, 948)
     if start:
-        paste(frame, templates.start_mission, 1500, 980)
+        paste(frame, templates.start_mission, 1500, 928)
     return frame
 
 
@@ -111,7 +111,7 @@ def test_empty_slot_places_topmost_purple_plus(machine: StoryStateMachine) -> No
     action = machine._configure_team(frame)
     assert action is not None
     assert action.name == "team_slot_plus"
-    assert action.point == (600 + 69 // 2, 400 + 71 // 2)
+    assert action.point == (600 + 69 // 2, 348 + 71 // 2)
 
 
 def test_without_purple_plus_opens_the_list_first(machine: StoryStateMachine) -> None:
@@ -231,7 +231,7 @@ def test_preview_never_leaks_team_counters(machine: StoryStateMachine) -> None:
 
 
 def test_real_frame_places_then_scrolls_then_releases(machine: StoryStateMachine) -> None:
-    """真实帧重放完整一轮：加号 → 紫加号 → 换人（指纹确认动过）→ 再问 → 放行。"""
+    """受控派生帧重放完整一轮：加号 → 紫加号 → 换人（指纹确认动过）→ 再问 → 放行。"""
     machine._team_placements = 0
     machine._team_asked = 0
     machine._team_empty_asks = 0

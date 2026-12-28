@@ -430,7 +430,7 @@ class Epic7Window:
     def swipe_content(
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
     ) -> None:
-        """Swipe between two raw game pixels without a legacy coordinate transform."""
+        """Swipe between two raw game pixels within the captured game frame."""
         self._bound_content.discard_review()
         self._require_content(start, "滑动")
         self._require_content(end, "滑动")

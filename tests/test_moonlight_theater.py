@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from auto_game_unified.games.epic7 import moonlight_theater as mt
+from auto_game_unified.core.frame_geometry import is_content_point, require_render_frame
 from auto_game_unified.core.matcher import matching_backend
 
 import numpy as np
@@ -17,6 +18,7 @@ import pytest
 from auto_game_unified.games.epic7.evidence.moonlight_theater import (
     MAX_SWEEP_LEFT_STEPS,
     STORY_ARROW_EXCLUDE,
+    STORY_DARK_FRAME_MIN_DARK_PIXELS,
     THEATER_POSTER_REGION,
 )
 from auto_game_unified.games.epic7.moonlight_theater import (
@@ -83,6 +85,18 @@ def machine(
 class PageTests(unittest.TestCase):
     """每张夹具必须只认出一个页面 —— 页面判据的排他性。"""
 
+    def test_native_purchase_slider_never_offers_a_gold_purchase(self):
+        purchase = load("purchase")
+        require_render_frame(purchase)
+        for backend in ("emulator", "pc"):
+            with self.subTest(backend=backend), matching_backend(backend):
+                probe = machine(MoonlightState.EPISODE)
+                self.assertIs(probe.observe_page(purchase), MoonlightState.PURCHASE)
+                action = probe.next_action(purchase)
+                self.assertEqual("cancel-purchase", action.name)
+                self.assertTrue(550 < action.point[0] < 850)
+                self.assertIs(probe.observe_page(load("ticket")), MoonlightState.USE_TICKET)
+
     def test_current_purchase_slider_only_offers_cancel(self):
         purchase = load("purchase_slider_pc_live_20261203")
         for backend in ("emulator", "pc"):
@@ -119,7 +133,7 @@ class PageTests(unittest.TestCase):
             "purchase": MoonlightState.PURCHASE,
             # 2026-10-17 第二次实机卡死现场：这个弹窗原先**根本不在页面表里**。
             "ticket": MoonlightState.USE_TICKET,
-            "reward_popup": MoonlightState.REWARD,
+            "reward_popup": None,
         }
         probe = machine()
         for name, want in expected.items():
@@ -127,10 +141,28 @@ class PageTests(unittest.TestCase):
                 self.assertIs(probe.observe_page(load(name)), want)
 
     def test_a_blank_screen_is_unknown_and_produces_no_action(self) -> None:
-        blank = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        blank = np.zeros((1080, 1920, 3), dtype=np.uint8)
         probe = machine()
         self.assertIsNone(probe.observe_page(blank))
         self.assertIsNone(probe.next_action(blank))
+
+    def test_dark_frame_integer_boundary_requires_subtitle_evidence(self) -> None:
+        probe = machine()
+        # Explicit detector fixture: exactly the required count, plus visible subtitle white pixels.
+        screen = np.full((1080,1920,3),255,dtype=np.uint8)
+        flat = screen.reshape(-1,3)
+        flat[:STORY_DARK_FRAME_MIN_DARK_PIXELS-1] = 0
+        self.assertFalse(probe._looks_like_story_dark_frame(screen))
+        flat[STORY_DARK_FRAME_MIN_DARK_PIXELS-1] = 0
+        self.assertTrue(probe._looks_like_story_dark_frame(screen))
+        screen[:] = 0
+        self.assertFalse(probe._looks_like_story_dark_frame(screen))
+
+    def test_incompatible_dimensions_are_rejected_before_action(self) -> None:
+        probe = machine()
+        for shape in ((1132,1982,3),(1080,1919,3),(1920,1080,3)):
+            with self.subTest(shape=shape), self.assertRaises(ValueError):
+                probe.next_action(np.zeros(shape,dtype=np.uint8))
 
 
 class EntryTests(unittest.TestCase):
@@ -198,7 +230,7 @@ class TheaterListTests(unittest.TestCase):
         probe._tickets_exhausted = True
         action = probe.next_action(load("list_no_free"))
         self.assertTrue(action.name.startswith("next-theater"), action.name)
-        self.assertEqual(action.point, (1450, 550))
+        self.assertEqual(action.point, (1450, 498))
 
     def test_sweeping_left_keeps_going_while_the_poster_changes(self) -> None:
         """往左归位：海报换了一张就继续推，推不动了**当帧**接着处理当前剧场。
@@ -222,7 +254,7 @@ class TheaterListTests(unittest.TestCase):
         moved[y:y + height, x:x + width] = 0
         second = probe.next_action(moved)
         self.assertTrue(second.name.startswith("prev-theater"), second.name)
-        self.assertEqual(second.point, (532, 550))
+        self.assertEqual(second.point, (532, 498))
         self.assertFalse(probe._sweep_left_done, "画面变了就说明左边还有，不许提前归位")
 
         # 同一张再推一次 ⇒ 推不动了 ⇒ 当帧就处理当前剧场（不再空转一帧）
@@ -386,7 +418,7 @@ class GuideAndStoryTests(unittest.TestCase):
         probe = machine(MoonlightState.STORY)
         action = probe.next_action(load("story"))
         self.assertTrue(action.name.startswith("advance-story"), action.name)
-        self.assertEqual(action.point, (760, 1000))
+        self.assertEqual(action.point, (760, 948))
 
     def test_two_different_story_frames_advance_under_different_names(self) -> None:
         """推进了 ⇒ 指纹变 ⇒ 动作名变 ⇒ 主循环按「新动作」重新记账（不会被判死）。"""
@@ -417,7 +449,7 @@ class GuideAndStoryTests(unittest.TestCase):
 
     def test_story_page_never_issues_a_click_without_the_marker(self) -> None:
         probe = machine(MoonlightState.STORY)
-        blank = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        blank = np.zeros((1080, 1920, 3), dtype=np.uint8)
         self.assertIsNone(probe.next_action(blank))
 
     def test_a_half_faded_arrow_still_counts_as_the_story_page(self) -> None:
@@ -435,7 +467,7 @@ class GuideAndStoryTests(unittest.TestCase):
         action = probe.next_action(frame)
         self.assertIsNotNone(action, "认成剧情页就必须发动作，干等就是 180 秒熔断")
         self.assertTrue(action.name.startswith("advance-story"), action.name)
-        self.assertEqual(action.point, (760, 1000))
+        self.assertEqual(action.point, (760, 948))
 
 
 class ClearTests(unittest.TestCase):
@@ -478,7 +510,7 @@ class ClearTests(unittest.TestCase):
         实测弹出过一次购买门票。）
         """
         probe = machine(MoonlightState.CLEAR)
-        self.assertEqual(probe.next_action(load("clear")).point, (760, 1000))
+        self.assertEqual(probe.next_action(load("clear")).point, (760, 948))
 
     def test_clear_never_fires_on_the_other_pages(self) -> None:
         """页面排他性：CLEAR 认出来的地方不能是别的页，反过来也一样。"""
@@ -623,37 +655,29 @@ class WatchedFlagLifetimeTests(unittest.TestCase):
 
 
 class RewardClaimTransitionTests(unittest.TestCase):
-    """点完下载图标后，「成功」必须能用**画面自身**证明。
+    """领取须由本轮提交、专属奖励弹窗和退出回执共同证明。"""
 
-    真机 2026-11-05 00:58 实测：点完下载图标，游戏弹的「获得奖励」被**全局弹窗
-    守卫**在 capture 层就点掉了（日志 `动作=dismiss-reward-notice 坐标=(960,837)`，
-    落在点击后 3 秒内），状态机**一帧都看不到**它。此时若只写
-    「目标页面=获得奖励弹窗」，这条转场契约在真机上永远不成立 ⇒ 主循环按
-    「原页面仍存在且目标页面未出现」把 claim-reward 原地重放 4 次（每次都重新
-    打分、重新点击），再走自救分支。
-    """
-
-    def test_the_episode_page_is_also_a_landing_for_claim_reward(self) -> None:
+    def test_claim_reward_requires_the_owned_receipt(self) -> None:
         probe = machine(MoonlightState.EPISODE)
         action = probe.next_action(load("episode_reward"))
         self.assertEqual(action.name, "claim-reward")
         self.assertEqual(
             action.target_pages,
-            (),
-            "领奖不换页（橙点点灭后人还在分集页），不许写 target_pages；"
-            "写「来源页=目标页」会让「点了没反应」也判成转场完成",
+            (mt.state_label(MoonlightState.REWARD),),
+            "橙点消失不能单独证明奖励已领取",
         )
-        self.assertTrue(
-            action.in_page_evidence,
-            "页内验收依据不能为空：这条动作的成败全靠「橙点还在不在」证明",
-        )
+        self.assertFalse(action.in_page_evidence)
+        self.assertFalse(probe.claimed_current)
 
-    def test_a_still_lit_dot_keeps_asking_for_the_same_click(self) -> None:
-        """**不许静默降级**：橙点还在 ⇒ 下一帧仍是同名动作 ⇒ 重试链路照常生效。"""
+    def test_a_still_lit_dot_is_candidate_until_the_claim_is_sent(self) -> None:
+        """实际提交前可重读候选；已经提交则不能再次领取。"""
         probe = machine(MoonlightState.EPISODE)
         first = probe.next_action(load("episode_reward"))
         second = probe.next_action(load("episode_reward"))
         self.assertEqual((first.name, second.name), ("claim-reward", "claim-reward"))
+        probe._claim_sent_at = probe.clock()
+        self.assertIsNone(probe.next_action(load("episode_reward")))
+        self.assertFalse(probe.claimed_current)
 
 
 class TransitionExitTests(unittest.TestCase):
@@ -682,8 +706,7 @@ class TransitionExitTests(unittest.TestCase):
         },
         "confirm-guide": {"剧情页", "战斗中", "CLEAR 过场", "分集页"},
         "advance-clear": {"剧情页", "分集页", "战斗中"},
-        # ⚠️ `claim-reward` 刻意不在这里：它是**页内变化**动作（橙点灭掉），
-        # 走 `in_page_evidence` 而不是 target_pages（2026-11-05 真机）。
+        "claim-reward": {mt.state_label(MoonlightState.REWARD)},
         "close-reward": {"分集页", "剧场选择页"},
         "leave-theater": {"剧场选择页"},
         "abandon-theater": {"剧场选择页"},
@@ -713,6 +736,8 @@ class TransitionExitTests(unittest.TestCase):
         for fixture, _ in cases:
             probe = machine()
             probe._current_poster = "poster-x"
+            if fixture == "reward_popup":
+                probe._claim_sent_at = probe.clock()
             action = probe.next_action(load(fixture))
             if action is not None:
                 produced[action.name] = action
@@ -777,12 +802,12 @@ class TransitionExitTests(unittest.TestCase):
         left_sweep._sweep_left_done = False
         prev_theater = left_sweep.next_action(load("list_free"))
         story = machine(MoonlightState.STORY).next_action(load("story"))
-        # 领奖同样是页内变化（橙点灭掉）：弹窗会被全局弹窗守卫在 capture 层点掉，
-        # 写「目标页面=获得奖励弹窗」等于写一条永远不成立的契约（2026-11-05 真机）。
+        # 领奖单独需要专属回执，不属于同页的海报/字幕推进动作。
         claim = machine(MoonlightState.EPISODE).next_action(load("episode_reward"))
-        for action in (next_theater, prev_theater, story, claim):
+        for action in (next_theater, prev_theater, story):
             self.assertEqual(action.target_pages, (), f"{action.name} 不该有目标页")
             self.assertTrue(action.in_page_evidence, f"{action.name} 缺同页证据")
+        self.assertEqual(claim.target_pages, (mt.state_label(MoonlightState.REWARD),))
 
 
 class RewardClosedLoopTests(unittest.TestCase):
@@ -811,11 +836,8 @@ class RewardClosedLoopTests(unittest.TestCase):
             "claim-reward",
             "等到了却不领 = 这一集的奖励白看",
         )
-        # 2026-11-05 真机改口径：领奖是**页内变化**（橙点灭掉），不是换页 ⇒ 走
-        # `in_page_evidence`，不带 target_pages（弹窗会被全局弹窗守卫在 capture
-        # 层点掉，`目标页面=获得奖励弹窗` 那条契约在真机上永远不成立）。
-        self.assertEqual(action.target_pages, ())
-        self.assertTrue(action.in_page_evidence)
+        self.assertEqual(action.target_pages, (mt.state_label(MoonlightState.REWARD),))
+        self.assertFalse(probe.claimed_current)
 
     def test_the_dot_is_seen_even_when_the_template_misses(self) -> None:
         """橙点脉动到模板认不出时，**颜色判据**要顶上（否则就是实机那次漏领）。"""
@@ -937,17 +959,17 @@ class PurchaseSafetyTests(unittest.TestCase):
         probe = machine(MoonlightState.EPISODE)
         action = probe.next_action(load("episode_reward"))
         self.assertEqual(action.name, "claim-reward")
-        # 「进行观览」按钮在 y≈1050..1125；领奖图标在它左边、更靠上。
-        self.assertLess(action.point[1], 1000, "领奖点不能落到「进行观览」那一行")
-        # 2026-11-05 真机：这条动作**不换页**（橙点点灭、人还在分集页），
-        # 所以只能靠 `in_page_evidence` 验收，不能拿 target_pages 假装换了页。
-        self.assertEqual(action.target_pages, ())
-        self.assertTrue(action.in_page_evidence)
+        # 「进行观览」按钮约在 y998..1073；领奖图标在它左边、更靠上。
+        self.assertLess(action.point[1], 948, "领奖点不能落到「进行观览」那一行")
+        self.assertEqual(action.target_pages, (mt.state_label(MoonlightState.REWARD),))
+        self.assertFalse(action.in_page_evidence)
 
 
 class RewardPopupTests(unittest.TestCase):
     def test_reward_popup_closes_and_returns_to_the_episode(self) -> None:
         probe = machine(MoonlightState.REWARD)
+        self.assertIsNone(probe.next_action(load("reward_popup")))
+        probe._claim_sent_at = probe.clock()
         action = probe.next_action(load("reward_popup"))
         self.assertEqual(action.name, "close-reward")
         self.assertIn("分集页", action.target_pages)
@@ -1043,7 +1065,14 @@ class FakeRuntime:
             raise IndexError("replay has no frames")
         return self._last_frame
 
+    def capture_unguarded(self) -> np.ndarray:
+        return self.capture()
+
+    def last_frame(self) -> np.ndarray | None:
+        return self._last_frame
+
     def click(self, point, name) -> None:
+        assert is_content_point(point)
         self.clicks.append((point, name))
 
     def log(self, message: str) -> None:
@@ -1123,13 +1152,13 @@ def test_runner_walks_a_whole_theater_and_stops_at_the_right_edge():
             "clear",
             "episode_reward",
             "reward_popup",
-            "episode_claimed",
+            ("episode_claimed", 2),  # verify the dismissal, then leave the same visible episode
             "list_no_free",
             # 往右点一下，画面一点没变 ⇒ 右边没有海报了 ⇒ 收工（结论要连续两帧）
             "list_no_free",
             "list_no_free",
             "list_no_free",
-        )
+        ), step=4.0,
     )
 
     completed = _runner(runtime, tickets_exhausted=True).run(max_cycles=None)
@@ -1205,12 +1234,12 @@ def test_runner_spends_the_ticket_when_the_free_quota_is_gone():
             "story",
             "episode_reward",
             "reward_popup",
-            "episode_claimed",
+            ("episode_claimed", 2),  # receipt is completed before the leave action
             "list_no_free",
             "list_no_free",
             "list_no_free",
             "list_no_free",
-        )
+        ), step=4.0,
     )
 
     completed = _runner(runtime, tickets_exhausted=True).run(max_cycles=None)
@@ -1426,7 +1455,9 @@ def pc_load(name: str) -> np.ndarray:
     image = cv2.imread(str(path), cv2.IMREAD_COLOR)
     if image is None:
         raise FileNotFoundError(path)
-    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)[:1132, :1982]
+    frame = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    require_render_frame(frame)
+    return frame
 
 
 def pc_machine(state: MoonlightState = MoonlightState.ENTRY) -> MoonlightStateMachine:
@@ -1445,9 +1476,9 @@ def shared_pc_machine(monkeypatch) -> MoonlightStateMachine:
 def test_shared_pc_episode_uses_the_visible_watch_button(monkeypatch):
     probe = shared_pc_machine(monkeypatch)
     cases = (
-        ("episode_list_pc_20261104", (1210, 1039)),
-        ("episode_page_pc_20261105", (1255, 1039)),
-        ("episode_page_pc_20261106", (1262, 1050)),
+        ("episode_list_pc_20261104", (1210, 987)),
+        ("episode_page_pc_20261105", (1255, 987)),
+        ("episode_page_pc_20261106", (1262, 998)),
     )
     for fixture, (x, y) in cases:
         frame = pc_load(fixture)
@@ -1461,7 +1492,7 @@ def test_shared_pc_cannot_watch_a_covered_episode(monkeypatch):
     probe = shared_pc_machine(monkeypatch)
     frame = pc_load("use_ticket_pc_20261106").copy()
     # 遮住弹窗标题，保留底层仍能读出的「进行观览」和被遮挡的返回箭头。
-    frame[185:325, 770:1150] = 0
+    frame[133:273, 770:1150] = 0
 
     assert probe.observe_page(frame) is not MoonlightState.EPISODE
     assert probe.next_action(frame) is None
@@ -1481,7 +1512,7 @@ def test_shared_pc_confirms_only_an_identified_ticket_use_dialog(monkeypatch):
     assert probe.observe_page(ticket) is MoonlightState.USE_TICKET
     use = probe.next_action(ticket)
     assert use is not None and use.name == "accept-ticket"
-    assert abs(use.point[0] - 1108) <= 10 and abs(use.point[1] - 839) <= 10
+    assert abs(use.point[0] - 1108) <= 10 and abs(use.point[1] - 787) <= 10
     assert probe.observe_page(pc_load("story_dark_pc_20261106")) is MoonlightState.STORY
 
     probe.must_leave = True
@@ -1552,7 +1583,7 @@ def test_shared_pc_runner_releases_ticket_guard_when_story_lands(monkeypatch):
         yield story
         yield from _script("episode_reward", "reward_popup", "episode_claimed")
 
-    runtime = FakeRuntime(frames())
+    runtime = FakeRuntime(frames(), step=4.0)
     runner = MoonlightRunner(
         shared_pc_machine(monkeypatch), runtime, sleep=lambda _: None, poll_seconds=0,
     )
@@ -1622,7 +1653,7 @@ class PcStoryDarkFrameTests(unittest.TestCase):
         self.assertIsNotNone(action)
         self.assertTrue(action.name.startswith("advance-story"), action.name)
         # 没有 ▼ 也知道点哪儿：固定推进点在分集页是空白、在剧情页落在字幕框内
-        self.assertEqual((760, 1000), action.point)
+        self.assertEqual((760, 948), action.point)
 
     def test_a_story_frame_without_arrow_still_reads_via_the_hud(self) -> None:
         """字幕打完了、▼ 正好闪没的那一帧：靠右上角「记录」图标认出来。
@@ -1642,7 +1673,7 @@ class PcStoryDarkFrameTests(unittest.TestCase):
         self.assertIs(MoonlightState.STORY, page)
         self.assertIsNotNone(action)
         self.assertTrue(action.name.startswith("advance-story"), action.name)
-        self.assertEqual((760, 1000), action.point)
+        self.assertEqual((760, 948), action.point)
 
     def test_the_hud_anchor_does_not_leak_onto_other_pages(self) -> None:
         """排他：战斗 / CLEAR / 分集页 / 四类弹窗 / 列表页，都不许被 hud 认成剧情页。"""
@@ -1701,7 +1732,7 @@ class UnknownFrameRetryTests(unittest.TestCase):
         )
 
     def test_unrecognized_frame_does_not_resend_confirm(self):
-        black = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        black = np.zeros((1080, 1920, 3), dtype=np.uint8)
         frames = self._frames(("episode_fresh", 2), ("guide", 2)) + [black] * 4
         runtime = FakeRuntime(frames, step=5.0)
         runner = self._runner(runtime)
@@ -1719,7 +1750,7 @@ class UnknownFrameRetryTests(unittest.TestCase):
         用剧情页是因为它的状态超时（1200 秒）长于同名动作的重试窗口（45 秒），
         能观察到「重现 → 重新确认 → 再次点击」这条完整路径。
         """
-        black = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        black = np.zeros((1080, 1920, 3), dtype=np.uint8)
         frames = (
             self._frames(("story", 2))
             + [black] * 2
@@ -1764,7 +1795,9 @@ class GuideTitleLiteralTests(unittest.TestCase):
             np.fromfile(str(PC_GUIDE_DIAGNOSTIC), dtype=np.uint8), cv2.IMREAD_COLOR
         )
         self.assertIsNotNone(image)
-        return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)[:1132, :1982]
+        frame = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        require_render_frame(frame)
+        return frame
 
     def test_pc_guide_title_is_read_through_the_literal_candidate(self):
         frame = self._frame()
@@ -1774,7 +1807,7 @@ class GuideTitleLiteralTests(unittest.TestCase):
         action = probe.next_action(frame)
         self.assertIsNotNone(action)
         self.assertEqual("confirm-guide", action.name)
-        self.assertEqual((1120, 796), action.point)
+        self.assertEqual((1120, 744), action.point)
 
     def test_the_literal_candidate_does_not_leak_to_other_pages(self):
         """排他：分集页与使用门票页都不能因为文字佐证被判成观览指南。"""

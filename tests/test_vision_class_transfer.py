@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from auto_game_unified.core import matcher
+from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.battle_supervisor import AutoBattleState
 from auto_game_unified.core.visual_evidence import EvidenceTruth, VisualKind
 from auto_game_unified.core.vision_session import read_profile_atom
@@ -38,17 +38,24 @@ def test_white_glyph_transfers_across_battle_backgrounds(route, backend):
         ("epic7_story/battle_auto_on_live_20260809.png", False),
         ("epic7_tower_pc/battle_clear_pc_20261104.png", False),
     )
+    def fixture_frame(filename: str) -> np.ndarray:
+        frame = read_rgb_fixture(FIXTURES / filename)
+        frame_geometry.require_render_frame(frame)
+        return frame
+
     with matcher.matching_backend(backend):
         for filename, expected in examples:
-            frame = read_rgb_fixture(FIXTURES / filename)
+            frame = fixture_frame(filename)
             found = machine._locate(frame, "auto_off")
             assert (found is not None) == expected, filename
-            diagnostic = inspect_profile(frame, profile, profile.template_root).atoms["auto_off"]
+            diagnostic = inspect_profile(
+                frame, profile, profile.template_root,
+            ).atoms["auto_off"]
             assert diagnostic.observed == expected, filename
             if expected:
                 assert diagnostic.center == found.center
                 assert diagnostic.score == pytest.approx(found.score)
-        automatic = machine.observe_battle(read_rgb_fixture(FIXTURES / examples[0][0]), None)
+        automatic = machine.observe_battle(fixture_frame(examples[0][0]), None)
         assert automatic.auto_state is AutoBattleState.AUTO
         assert automatic.auto_point is None
     assert profile.atom("auto_off").visual_kind is VisualKind.WHITE_GLYPH

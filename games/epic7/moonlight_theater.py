@@ -32,13 +32,12 @@ from auto_game_unified.core.battle_supervisor import (
     BattleOutcome,
     BattleSupervisor,
     valid_game_frame,
-    valid_game_frame_content,
 )
 from auto_game_unified.core.image_io import imwrite as write_image
 from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, FailureHistory
 import os
 from auto_game_unified.core.matcher import Match, load_template, locate_with_fallback
-from auto_game_unified.core.recognition_trace import trace_reference_window
+from auto_game_unified.core.recognition_trace import trace_content_search
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import (
     ManualStop,
@@ -51,14 +50,11 @@ from auto_game_unified.games.epic7.battle_controls import (
     probe_partial_battle_ui,
     BattleControls,
     battle_scene_visible,
-    battle_scene_visible_content,
     observe_battle_controls,
-    observe_battle_controls_content,
 )
 from auto_game_unified.games.epic7.evidence.common import EvidenceState
 from auto_game_unified.games.epic7.evidence.moonlight_receipt_content import moonlight_viewing_receipt_content
 from auto_game_unified.games.epic7.evidence.moonlight_theater import (
-    REFERENCE_SIZE,
     EPISODE_DONE_MIN_GREEN_PIXELS,
     EPISODE_FRAME_HEIGHT,
     EPISODE_FRAME_LINE_MIN_PIXELS,
@@ -69,7 +65,7 @@ from auto_game_unified.games.epic7.evidence.moonlight_theater import (
     REWARD_DOT_PIXEL_REGION,
     STORY_ARROW_EXCLUDE,
     STORY_CLICK_POINT,
-    STORY_DARK_FRAME_MIN_DARK_RATIO,
+    STORY_DARK_FRAME_MIN_DARK_PIXELS,
     STORY_DARK_FRAME_MIN_SUBTITLE_WHITE,
     STORY_DARK_FRAME_SUBTITLE_REGION,
     THEATER_NEXT_POINT,
@@ -78,7 +74,7 @@ from auto_game_unified.games.epic7.evidence.moonlight_theater import (
     WATCH_TEXT_REGION,
     build_moonlight_evidence,
 )
-from auto_game_unified.games.epic7.route_action import RouteAction, coordinate_kwargs
+from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
 from auto_game_unified.games.epic7.template_paths import is_template_root
@@ -205,12 +201,9 @@ class MoonlightStateMachine:
     claimed_current 记录领取决策，不等于到账回执。
     """
 
-    _REFERENCE_SIZE = REFERENCE_SIZE
-
-    # PC 返回按钮 ROI 独立标定：模拟器 bbox (35,75,43,52)，PC (57,88,42,50)。
-    # 原 ROI 下缘截断约 8 px，PC 匹配分从 0.2035 提升至 0.8867 后可用。
-    _PC_REGION_OVERRIDES: dict[str, tuple[int, int, int, int]] = {
-        "back_button": (0, 40, 240, 160),
+    # 双端返回按钮所在原图区域覆盖模拟器与PC的控件位置。
+    _REGION_OVERRIDES: dict[str, tuple[int, int, int, int]] = {
+        "back_button": (0, 0, 240, 148),
     }
 
     # 存样用：由 ``MoonlightRunner`` 在构造时注入。单元测试直接构造状态机时是
@@ -223,9 +216,7 @@ class MoonlightStateMachine:
         *,
         initial_state: MoonlightState = MoonlightState.ENTRY,
         clock: Optional[Callable[[], float]] = None,
-        content_pixels: bool = False,
     ) -> None:
-        self._content_pixels = content_pixels
         self._claim_sent_at: float | None = None
         self._claim_dismiss_sent = False
         # 「等够 8 秒没有橙点」用的时钟。默认单调时钟；主循环会把它换成 ``runtime.now``
@@ -284,24 +275,18 @@ class MoonlightStateMachine:
         self._clock = clock
 
     @contextmanager
-    def _recognition_region(self, screen, region, ref_size):
-        if not self._content_pixels:
-            yield screen, region, ref_size
-            return
-        x, y, width, height = region
-        ref_width, ref_height = self._REFERENCE_SIZE
-        bounded = (x, y, min(width, ref_width - x), min(height, ref_height - y))
-        with trace_reference_window(screen, screen, bounded) as pixels:
+    def _recognition_region(self, screen, region):
+        with trace_content_search(screen, frame_geometry.ContentSearchRegion(region)) as pixels:
             size = (pixels.shape[1], pixels.shape[0])
             yield pixels, (0, 0, *size), size
 
-    def _region_match(self, screen, region, ref_size, read) -> Match | None:
-        with self._recognition_region(screen, region, ref_size) as (pixels, box, size):
+    def _region_match(self, screen, region, read) -> Match | None:
+        with self._recognition_region(screen, region) as (pixels, box, size):
             match = read(pixels, box, size)
-        if match is not None and self._content_pixels:
-            x, y, _, _ = frame_geometry.visible_reference_region(region)
+        if match is not None:
+            x, y, _, _ = region
             center = (x + match.center[0], y + match.center[1])
-            if frame_geometry.to_render_point(center) is None:
+            if not frame_geometry.is_content_point(center):
                 return None
             return replace(match, center=center)
         return match
@@ -310,12 +295,12 @@ class MoonlightStateMachine:
         atom = self.templates.evidence.atom(name)
         # 双端共用扩展搜索区域；避免 PC 控件偏移导致裁断（标定分数 0.92→0.20）。
         # 区域覆盖不改变阈值或选中语义，回归见 test_moonlight_theater.py。
-        region = self._PC_REGION_OVERRIDES.get(name, atom.region)
+        region = self._REGION_OVERRIDES.get(name, atom.region)
         # 走 ``locate_with_fallback``（与导航层、视觉诊断**同一把尺子**）：原样先比，
         # 不过阈才按 ``SMOOTH_FALLBACK_ANCHORS`` / ``SCALE_FALLBACK_ANCHORS`` 补一次。
         template = getattr(self.templates, name)
         match = self._region_match(
-            screen, region, atom.reference_size,
+            screen, region,
             lambda pixels, box, size: locate_with_fallback(
                 name, pixels, template, atom.threshold, region=box,
                 reference_size=size, mode=atom.match_mode,
@@ -324,7 +309,7 @@ class MoonlightStateMachine:
 
         def exact(box, literal, threshold=None):
             return self._region_match(
-                screen, box, atom.reference_size,
+                screen, box,
                 lambda pixels, local, size: confirm_text_template(
                     pixels, template, local, literal, size,
                     **({} if threshold is None else {"threshold": threshold}),
@@ -343,7 +328,7 @@ class MoonlightStateMachine:
             return exact(region, "使用剧场门票")
         if name == "purchase_title" and match is None:
             title = self._region_match(
-                screen, region, atom.reference_size,
+                screen, region,
                 lambda pixels, box, size: find_exact_text(pixels, box, "购买剧场门票", size),
             )
             if title is not None and self._locate(screen, "purchase_cancel") is not None:
@@ -370,7 +355,7 @@ class MoonlightStateMachine:
         for page_key, state in _PAGE_STATES:
             if profile.page(page_key).evaluate(flags) is not EvidenceState.SAFE:
                 continue
-            if self._content_pixels and state is MoonlightState.REWARD:
+            if state is MoonlightState.REWARD:
                 # The shared close button can veto a conflicting background
                 # classification; only this route's owned receipt authorizes it.
                 if self._claim_sent_at is None or not moonlight_viewing_receipt_content(screen):
@@ -391,22 +376,13 @@ class MoonlightStateMachine:
 
         两个量缺一不可：只看「暗」会把观览指南 / 门票弹窗（94~95%）一起收进来；
         只看「底部有白字」会把分集页（7.1%）收进来。实测表见
-        ``STORY_DARK_FRAME_MIN_DARK_RATIO`` 上面那段。
+        ``STORY_DARK_FRAME_MIN_DARK_PIXELS`` 的原图门槛。
         """
+        frame_geometry.require_render_frame(screen)
         gray = cv2.cvtColor(screen, cv2.COLOR_RGB2GRAY)
         dark = np.count_nonzero(gray < 40)
-        size = gray.size
-        if self._content_pixels:
-            width, height = self._REFERENCE_SIZE
-            size = width * height
-            dark += size - gray.size
-            band = cv2.cvtColor(
-                self._crop(screen, STORY_DARK_FRAME_SUBTITLE_REGION), cv2.COLOR_RGB2GRAY,
-            )
-        else:
-            x, y, width, height = STORY_DARK_FRAME_SUBTITLE_REGION
-            band = gray[y : y + height, x : x + width]
-        if dark / size < STORY_DARK_FRAME_MIN_DARK_RATIO:
+        band = cv2.cvtColor(self._crop(screen, STORY_DARK_FRAME_SUBTITLE_REGION), cv2.COLOR_RGB2GRAY)
+        if dark < STORY_DARK_FRAME_MIN_DARK_PIXELS:
             return False
         if band.size == 0:
             return False
@@ -497,44 +473,18 @@ class MoonlightStateMachine:
 
     # ---- 动作构造 ----
 
-    def _scaled_box(
-        self, screen: np.ndarray, box: tuple[int, int, int, int]
-    ) -> tuple[int, int, int, int]:
-        """把基准画布上的矩形换算到当前画面（模拟器与 PC 兼容画布都是 1982x1132）。"""
-        width, height = screen.shape[1], screen.shape[0]
-        scale_x = width / self._REFERENCE_SIZE[0]
-        scale_y = height / self._REFERENCE_SIZE[1]
-        x, y, w, h = box
-        return (
-            round(x * scale_x),
-            round(y * scale_y),
-            round(w * scale_x),
-            round(h * scale_y),
-        )
-
     def _crop(self, screen: np.ndarray, box) -> np.ndarray:
-        if self._content_pixels:
-            roi = frame_geometry.render_roi_for_legacy_region(screen, box)
-            if roi is None:
-                raise UnrecognizedScreen("月光剧场识别区无原图像素")
-            return roi.pixels
-        x, y, w, h = self._scaled_box(screen, box)
+        frame_geometry.require_render_frame(screen)
+        x, y, w, h = box
+        if min(x, y) < 0 or min(w,h) <= 0 or x+w > screen.shape[1] or y+h > screen.shape[0]:
+            raise UnrecognizedScreen("月光剧场识别区超出原图")
         return screen[y : y + h, x : x + w]
 
     def _story_fingerprint(self, screen: np.ndarray) -> str:
         """剧情页「这一下有没有推进」的画面指纹（挖掉会闪的 ▼，见证据档案）。"""
-        height, width = screen.shape[:2]
-        scale_x = width / self._REFERENCE_SIZE[0]
-        scale_y = height / self._REFERENCE_SIZE[1]
-        x, y, w, h = STORY_ARROW_EXCLUDE
-        x0, x1 = round(x * scale_x), round((x + w) * scale_x)
-        y0, y1 = round(y * scale_y), round((y + h) * scale_y)
-        if self._content_pixels:
-            exclude = frame_geometry.clip_legacy_region_to_render(STORY_ARROW_EXCLUDE)
-            if exclude is None:
-                raise UnrecognizedScreen("月光剧场剧情箭头区域无原图像素")
-            x0, y0, width, height = exclude
-            x1, y1 = x0 + width, y0 + height
+        frame_geometry.require_render_frame(screen)
+        x0, y0, width, height = STORY_ARROW_EXCLUDE
+        x1, y1 = x0 + width, y0 + height
         digest = blake2b(digest_size=3)
         digest.update(screen[:y0].tobytes())
         digest.update(screen[y0:y1, :x0].tobytes())
@@ -609,7 +559,6 @@ class MoonlightStateMachine:
             target_pages=target_pages,
             in_page_evidence=in_page_evidence,
             reason=reason,
-            content_pixels=self._content_pixels,
         )
 
     def _finish(self, reason: str) -> None:
@@ -687,7 +636,7 @@ class MoonlightStateMachine:
         self._poster_signature = poster
         return self._action(
             f"next-theater#{fingerprint}",
-            point=self._scaled_point(screen, THEATER_NEXT_POINT),
+            point=THEATER_NEXT_POINT,
             source_page=state_label(MoonlightState.LIST),
             in_page_evidence="下一张海报被选中（中间那张的画面必须变）",
             reason=(
@@ -757,7 +706,7 @@ class MoonlightStateMachine:
             # 名字带海报指纹：连点左边时右边那张一直在换，指纹跟着换才不会撞上
             # 主循环那本「同名动作 45 秒一次、4 次判死」的账。
             f"prev-theater#{fingerprint}",
-            point=self._scaled_point(screen, THEATER_PREV_POINT),
+            point=THEATER_PREV_POINT,
             source_page=state_label(MoonlightState.LIST),
             in_page_evidence="上一张海报被选中（中间那张的画面必须变）",
             reason="先把选中项推到最左边，避免漏掉左边的免费剧场",
@@ -771,17 +720,14 @@ class MoonlightStateMachine:
         # ``_has_reward_dot`` 的实测表）—— 漏认的代价是**奖励没领到**。
         if self._has_reward_dot(screen):
             self.watched_current = True
-            if not self._content_pixels:
-                self.claimed_current = True
             self._reward_wait_since = None
             return self._action(
                 "claim-reward",
-                point=self._scaled_point(screen, REWARD_BUTTON_POINT),
+                point=REWARD_BUTTON_POINT,
                 source_page=state_label(MoonlightState.EPISODE),
                 # 领取属于页内证据动作；橙点持续命中时由同名动作预算限制重复输入。
                 # 橙点消失不单独证明奖励到账。
-                target_pages=(state_label(MoonlightState.REWARD),) if self._content_pixels else (),
-                in_page_evidence="" if self._content_pixels else "橙点仍在（这一集的观览奖励还没领掉）",
+                target_pages=(state_label(MoonlightState.REWARD),),
                 reason="分集页识别到可领橙点，点下载图标，等待奖励回执",
             )
 
@@ -891,7 +837,7 @@ class MoonlightStateMachine:
         self.watched_current = True
         return self._action(
             f"advance-story#{self._story_fingerprint(screen)}",
-            point=self._scaled_point(screen, STORY_CLICK_POINT),
+            point=STORY_CLICK_POINT,
             source_page=state_label(MoonlightState.STORY),
             in_page_evidence="字幕推进（下一帧的字幕/画面指纹必须变）",
             reason="剧情不可跳过，点字幕往下推",
@@ -948,7 +894,7 @@ class MoonlightStateMachine:
         """
         return self._action(
             "advance-clear",
-            point=self._scaled_point(screen, STORY_CLICK_POINT),
+            point=STORY_CLICK_POINT,
             source_page=state_label(MoonlightState.CLEAR),
             target_pages=(
                 state_label(MoonlightState.STORY),
@@ -981,14 +927,9 @@ class MoonlightStateMachine:
 
     def _ticket_confirm_is_blue(self, screen: np.ndarray, confirm: Match) -> bool:
         height, width = self.templates.ticket_confirm.shape[:2]
-        if not self._content_pixels:
-            _, _, width, height = self._scaled_box(screen, (0, 0, width, height))
         x, y = confirm.center
         left, top = x - width // 2, y - height // 2
-        button = (
-            self._crop(screen, (left, top, width, height)) if self._content_pixels
-            else screen[top:top + height, left:left + width]
-        )
+        button = self._crop(screen, (left, top, width, height))
         if not button.size:
             return False
         hsv = cv2.cvtColor(button, cv2.COLOR_RGB2HSV)
@@ -1020,35 +961,17 @@ class MoonlightStateMachine:
     # ---- 主决策 ----
 
     def _capture_point(self, point: tuple[int, int]) -> tuple[int, int]:
-        """把参考坐标动作点收口到当前坐标域；原图模式越界即拒绝下发。"""
-        if not self._content_pixels:
-            return point
-        physical = frame_geometry.to_render_point(point)
-        if physical is None:
+        """Check the action point lies within the original game image."""
+        if not frame_geometry.is_content_point(point):
             raise UnrecognizedScreen("月光剧场动作点超出原图")
-        return physical
-
-    def _scaled_point(
-        self, screen: np.ndarray, point: tuple[int, int]
-    ) -> tuple[int, int]:
-        if self._content_pixels:
-            frame_geometry.require_render_frame(screen)
-            if frame_geometry.to_render_point(point) is None:
-                raise UnrecognizedScreen("月光剧场动作点超出原图")
-            return point
-        width, height = screen.shape[1], screen.shape[0]
-        scale_x = width / self._REFERENCE_SIZE[0]
-        scale_y = height / self._REFERENCE_SIZE[1]
-        if abs(scale_x - scale_y) > 0.02:
-            raise RuntimeError("画面宽高比与模板基准不一致")
-        return (round(point[0] * scale_x), round(point[1] * scale_y))
+        return point
 
     def next_action(self, screen: np.ndarray) -> Optional[MoonlightAction]:
         page = self.observe_page(screen)
         if self._ticket_submitted_at is not None and page not in _TICKET_RECEIPT_STATES:
             # 提交后的灰按钮仍可能是转场帧，不能提前取消或登记门票耗尽。
             return None
-        if self._content_pixels and self._claim_sent_at is not None:
+        if self._claim_sent_at is not None:
             if not self._claim_dismiss_sent and page is not MoonlightState.REWARD:
                 self._confirmed_page = ""
                 return None
@@ -1139,11 +1062,11 @@ class MoonlightStateMachine:
 
     # ---- 战斗观察（交给 BattleSupervisor） ----
 
-    _AUTO_CLICK_POINT = (1690, 96)
+    _AUTO_CLICK_POINT = (1690, 44)
 
     def original_closeout_page(self, screen: np.ndarray) -> str | None:
         if (
-            not self._content_pixels or (not self.completed_cycles and self.state is not MoonlightState.FINISHED)
+            (not self.completed_cycles and self.state is not MoonlightState.FINISHED)
             or self._claim_sent_at is not None or self._ticket_submitted_at is not None
         ):
             return None
@@ -1153,10 +1076,7 @@ class MoonlightStateMachine:
         return None
 
     def _battle_visible(self, screen: np.ndarray) -> bool:
-        return (
-            battle_scene_visible_content(screen)
-            if self._content_pixels else battle_scene_visible(screen)
-        )
+        return battle_scene_visible(screen)
 
     def observe_battle(
         self,
@@ -1168,10 +1088,7 @@ class MoonlightStateMachine:
         仅通用战斗 HUD 成立且无剧情箭头时提供自动战斗开关坐标。
         非战斗帧保持 UNKNOWN，避免误点剧情暂停按钮。
         """
-        controls = (
-            observe_battle_controls_content(screen)
-            if self._content_pixels else observe_battle_controls(screen)
-        )
+        controls = observe_battle_controls(screen)
         # 字幕箭头在 ⇒ 一定不是战斗画面（战斗界面没有剧情字幕框）。
         in_battle = (
             self._battle_visible(screen)
@@ -1185,7 +1102,7 @@ class MoonlightStateMachine:
                 BattleControls.TRANSITION: AutoBattleState.UNKNOWN,
             }[controls]
             auto_evidence = f"布局={controls.value}"
-            auto_point = self._capture_point(self._scaled_point(screen, self._AUTO_CLICK_POINT))
+            auto_point = self._capture_point(self._AUTO_CLICK_POINT)
         else:
             self._battle_sampled = False
             auto_state = AutoBattleState.UNKNOWN
@@ -1200,14 +1117,10 @@ class MoonlightStateMachine:
             pre_battle_visible=False,
             battle_visible=in_battle,
             result_visible=result_visible,
-            frame_valid=(
-                valid_game_frame_content(screen)
-                if self._content_pixels else valid_game_frame(screen)
-            ),
+            frame_valid=valid_game_frame(screen),
             auto_state=auto_state,
             auto_evidence=auto_evidence,
             auto_point=auto_point,
-            content_pixels=self._content_pixels,
         )
 
 
@@ -1273,7 +1186,7 @@ class MoonlightRunner(ModeRunnerBase):
             partial_ui_probe=probe_partial_battle_ui,
         )
     def _perform_action(self, action: MoonlightAction) -> None:
-        if self.machine._content_pixels and action.name in ("claim-reward", "close-reward"):
+        if action.name in ("claim-reward", "close-reward"):
             if self.runtime.dry_run:
                 super()._perform_action(action)
                 return
@@ -1316,7 +1229,7 @@ class MoonlightRunner(ModeRunnerBase):
         completed = super()._transition_completed(previous_action, current_action, confirmed_page)
         if completed and previous_action.name == "accept-ticket":
             self.machine._ticket_submitted_at = None
-        if completed and previous_action.name == "close-reward" and self.machine._content_pixels:
+        if completed and previous_action.name == "close-reward":
             self.machine._claim_sent_at = None
             self.machine._claim_dismiss_sent = False
             self.machine.claimed_current = True
@@ -1439,7 +1352,7 @@ class MoonlightRunner(ModeRunnerBase):
             action = self.machine.next_action(screen)
             if action is None or not action.name.startswith("advance-story"):
                 return
-            self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
+            self.runtime.click(action.point, action.name)
             self.sleep(self.poll_seconds)
         self.runtime.log(
             f"模式={self._MODE_LABEL} 收尾前推剧情 达到上限="

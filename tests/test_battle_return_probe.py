@@ -18,15 +18,18 @@ _SCREENS = Path(__file__).parent / "fixtures" / "epic7_navigation"
 
 
 def _screen(name):
-    return frame_geometry.render_view(read_rgb_fixture(_SCREENS / f"{name}.png", crop_to_reference=False))
+    frame = read_rgb_fixture(_SCREENS / f"{name}.png")
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 @pytest.mark.parametrize("source", [
     "expedition_battle_menu", "expedition_season_menu", "battle_menu_third_tab_20261012",
 ])
-def test_returns_to_lobby_using_the_two_production_clicks(pc, source):
+@pytest.mark.parametrize("arrival", ["lobby", "lobby_activity_updated_live_20261105_1909"])
+def test_returns_to_lobby_using_the_two_production_clicks(pc, source, arrival):
     game, _, _ = pc
-    battle, menu, lobby = (_screen(name) for name in (source, "quick_menu_over_lobby", "lobby"))
+    battle, menu, lobby = (_screen(name) for name in (source, "quick_menu_over_lobby", arrival))
     game._find_window.side_effect = None
     game._find_window.return_value = 123
     game._test_capture.side_effect = [battle, battle, menu, menu, menu, menu, lobby, lobby]
@@ -81,7 +84,8 @@ def test_exit_dialog_never_gets_a_back_or_click(pc):
     game._user32.PostMessageW.assert_not_called()
 
 
-def test_adb_return_never_leaves_the_original_transport(adb, monkeypatch):
+@pytest.mark.parametrize("arrival", ["lobby", "lobby_activity_updated_live_20261105_1909"])
+def test_adb_return_never_leaves_the_original_transport(adb, monkeypatch, arrival):
     game, calls, state = adb
     original = game._client._runner
     expected = iter(("1858 51", "1689 893"))
@@ -93,7 +97,7 @@ def test_adb_return_never_leaves_the_original_transport(adb, monkeypatch):
         return encoded.tobytes()
 
     state["png"] = png("expedition_battle_menu")
-    pages = iter((png("quick_menu_over_lobby"), png("lobby")))
+    pages = iter((png("quick_menu_over_lobby"), png(arrival)))
 
     def runner(executable, args):
         if len(args) == 4 and args[2] == "shell" and "input touchscreen -d 0 tap" in args[3]:

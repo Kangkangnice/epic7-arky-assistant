@@ -58,7 +58,7 @@ def gray_fraction_above(
 ) -> float | None:
     """Fraction of grayscale pixels strictly above a level in a complete ROI.
 
-    Preserve RGB-to-gray OpenCV conversion and reference coordinate rounding.
+    Use actual RGB-to-gray OpenCV conversion and complete physical pixel bounds.
     Missing/partial geometry returns unknown, never a measured zero fraction.
     """
     if not 0 <= level <= 255:
@@ -72,11 +72,8 @@ def gray_fraction_above(
     if reference_size is not None:
         if min(reference_size) <= 0:
             raise ValueError("Invalid reference size")
-        sx = screen.shape[1] / reference_size[0]
-        sy = screen.shape[0] / reference_size[1]
-        if abs(sx - sy) > 0.02:
+        if (screen.shape[1], screen.shape[0]) != reference_size:
             return None
-        x, y, width, height = round(x * sx), round(y * sy), round(width * sx), round(height * sy)
     if (
         min(x, y) < 0 or min(width, height) <= 0
         or x + width > screen.shape[1] or y + height > screen.shape[0]
@@ -90,8 +87,6 @@ def _complete_rgb_region(
     screen: np.ndarray,
     region: tuple[int, int, int, int],
     reference_size: tuple[int, int],
-    *,
-    round_endpoints: bool = False,
 ) -> np.ndarray | None:
     if screen.ndim != 3 or screen.shape[2] != 3 or screen.dtype != np.uint8 or not screen.size:
         return None
@@ -100,15 +95,12 @@ def _complete_rgb_region(
     x, y, width, height = region
     if min(x, y) < 0 or min(width, height) <= 0:
         return None
-    sx, sy = screen.shape[1] / reference_size[0], screen.shape[0] / reference_size[1]
-    if abs(sx - sy) > 0.02:
+    if (screen.shape[1], screen.shape[0]) != reference_size:
         return None
-    left, top = round(x * sx), round(y * sy)
-    right = round((x + width) * sx) if round_endpoints else left + round(width * sx)
-    bottom = round((y + height) * sy) if round_endpoints else top + round(height * sy)
-    if left >= right or top >= bottom or right > screen.shape[1] or bottom > screen.shape[0]:
+    right, bottom = x + width, y + height
+    if right > screen.shape[1] or bottom > screen.shape[0]:
         return None
-    return screen[top:bottom, left:right]
+    return screen[y:bottom, x:right]
 
 
 def hsv_fraction(
@@ -118,12 +110,11 @@ def hsv_fraction(
     *,
     lower: tuple[int, int, int],
     upper: tuple[int, int, int],
-    round_endpoints: bool = False,
 ) -> float | None:
     """Inclusive OpenCV HSV band fraction; missing ROI is not zero."""
     if any(not 0 <= lo <= hi <= cap for lo, hi, cap in zip(lower, upper, (179, 255, 255), strict=True)):
         raise ValueError("Invalid HSV band")
-    patch = _complete_rgb_region(screen, region, reference_size, round_endpoints=round_endpoints)
+    patch = _complete_rgb_region(screen, region, reference_size)
     if patch is None:
         return None
     hsv = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)

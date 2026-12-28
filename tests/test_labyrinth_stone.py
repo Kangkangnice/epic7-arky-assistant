@@ -19,13 +19,14 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import cv2
+from auto_game_unified.core.image_io import imread
 import numpy as np
 import pytest
 
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.runtime import PurchaseReceiptUnclear, ShopScanUnconfirmed
+from auto_game_unified.core.runtime import PurchaseReceiptUnclear, SceneEvidenceUnconfirmed, ShopScanUnconfirmed
 from auto_game_unified.games.epic7 import labyrinth_stone
-from auto_game_unified.games.epic7.evidence.shop_refresh import raw_list_fingerprint, yellow_mask
+from auto_game_unified.games.epic7.evidence.shop_refresh import raw_list_fingerprint
 from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
 from auto_game_unified.games.epic7.labyrinth_stone import (
     LabyrinthStoneRunner,
@@ -38,11 +39,11 @@ from auto_game_unified.tests.fixture_images import iter_named_frames
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE_ROOT = ROOT / "games" / "epic7" / "templates"
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone"
-REFERENCE_SIZE = (1982, 1132)
+REFERENCE_SIZE = (1920, 1080)
 
 
 def frame(name: str) -> np.ndarray:
-    raw = cv2.imread(str(FIXTURES / f"{name}.png"), cv2.IMREAD_COLOR)
+    raw = imread(str(FIXTURES / f"{name}.png"), cv2.IMREAD_COLOR)
     assert raw is not None, f"缺夹具 {name}.png"
     return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
 
@@ -194,14 +195,14 @@ def test_switches_to_region_one_when_it_is_not_selected(monkeypatch):
     # 新口径：先把区域列表拖回顶部（拖的过程中固定选中槽逐行套过去），
     # 拖到上界仍不满足才退回点选。回落点仍是模板量出来的区域 1 标签中心。
     assert switched.name == "scroll-regions"
-    assert switched.point == (1080, 621)
+    assert switched.point == (1080, 569)
     assert switched.target_pages == ()
     assert switched.in_page_evidence, "同页动作必须写清页内验收依据"
 
     machine.region_scrolls = labyrinth_stone.MAX_REGION_SCROLLS
     fallback = machine.next_action(screen)
     assert fallback.name == "select-region-1"
-    assert fallback.point == (1080, 621)
+    assert fallback.point == (1080, 569)
 
 
 def test_selecting_region_one_is_sent_as_a_double_click():
@@ -211,13 +212,14 @@ def test_selecting_region_one_is_sent_as_a_double_click():
     主循环的重试次数与页内验收依据。
     """
     machine = build_machine()
-    runtime = FakeRuntime([])
+    runtime = FakeRuntime([frame("labyrinth_detail")])
+    assert runtime.capture().shape == (1080, 1920, 3)
     runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
 
     runner._perform_action(
         machine._action(
             "select-region-1",
-            point=(1080, 621),
+            point=(1080, 569),
             source_page="迷宫详情页",
             reason="测试",
         )
@@ -225,7 +227,7 @@ def test_selecting_region_one_is_sent_as_a_double_click():
     runner._perform_action(
         machine._action(
             "open-team",
-            point=(1666, 1046),
+            point=(1666, 994),
             source_page="迷宫详情页",
             target_pages=("准备战斗页",),
             reason="测试",
@@ -233,9 +235,9 @@ def test_selecting_region_one_is_sent_as_a_double_click():
     )
 
     assert runtime.clicks == [
-        ((1080, 621), "select-region-1"),
-        ((1080, 621), "select-region-1_2"),
-        ((1666, 1046), "open-team"),
+        ((1080, 569), "select-region-1"),
+        ((1080, 569), "select-region-1_2"),
+        ((1666, 994), "open-team"),
     ]
 
 
@@ -252,7 +254,7 @@ def test_map_pans_until_the_merchant_pin_shows_up():
     pinned = machine.next_action(frame("map_pinned"))
     assert pinned.name == "use-exit-pin"
     # 坐标不是写死的：松鼠 pin 量出来在 (528,289)，出口 pin 在它的 (+171,-159) 处。
-    assert pinned.point == (699, 130)
+    assert pinned.point == (699, 78)
 
 
 def test_map_closes_itself_after_three_pans():
@@ -260,7 +262,8 @@ def test_map_closes_itself_after_three_pans():
     machine = build_machine(entered=True)
 
     screen = frame("map")
-    runtime = FakeRuntime([])
+    runtime = FakeRuntime([screen])
+    assert runtime.capture() is screen
     runner = LabyrinthStoneRunner(machine, runtime)
     for _ in range(6):
         assert machine.next_action(screen).name == "pan-map"
@@ -285,15 +288,15 @@ def test_map_pan_budget_is_consumed_only_by_real_swipes(backend):
     from auto_game_unified.games.epic7.modes import get_mode
 
     class StopAtMapClose(FakeRuntime):
-        def click(self, point, name, *, content_pixels: bool = False):
-            super().click(point, name, content_pixels=content_pixels)
+        def click(self, point, name):
+            super().click(point, name)
             if name == "close-map":
                 raise ManualStop("test stop after observing close request")
 
-    screen = frame_geometry.render_view(frame("map"))
+    screen = frame("map")
     with matching_backend(backend):
         spec = get_mode("labyrinth_stone")
-        machine = spec.build_content_machine(TEMPLATE_ROOT, spec.default_state)
+        machine = spec.build_machine(TEMPLATE_ROOT, spec.default_state)
         machine.mark_entered()
         runtime = StopAtMapClose([screen], step=1.0)
         runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
@@ -301,8 +304,8 @@ def test_map_pan_budget_is_consumed_only_by_real_swipes(backend):
             runner.run(max_cycles=1)
 
     expected_swipe = (
-        frame_geometry.to_render_point(labyrinth_stone.MAP_PAN_START),
-        frame_geometry.to_render_point(labyrinth_stone.MAP_PAN_END),
+        labyrinth_stone.MAP_PAN_START,
+        labyrinth_stone.MAP_PAN_END,
         labyrinth_stone.MAP_PAN_DURATION_MS,
         "labyrinth-map-pan",
     )
@@ -315,13 +318,13 @@ def test_map_pan_budget_is_consumed_only_by_real_swipes(backend):
 
 
 @pytest.mark.parametrize(("target", "expected"), [
-    ((1160, 342), (-74, 0)),        # #261：右界仅超出10，向左拉回地图内侧
-    ((-10, 342), (74, 0)),
-    ((784, 45), (0, 75)),           # #261：第一帧，基准坐标上界外11
-    ((784, 1126), (0, -74)),
-    ((1160, 45), (-74, 75)),
-    ((1536, 342), (-376, 0)),       # 单次幅度不超过既有搜索手势
-    ((699, 130), (0, 0)),
+    ((1160, 290), (-74, 0)),        # #261：右界仅超出10，向左拉回地图内侧
+    ((-10, 290), (74, 0)),
+    ((784, -7), (0, 75)),           # #261：第一帧，基准坐标上界外11
+    ((784, 1074), (0, -74)),
+    ((1160, -7), (-74, 75)),
+    ((1536, 290), (-376, 0)),       # 单次幅度不超过既有搜索手势
+    ((699, 78), (0, 0)),
 ])
 def test_map_pan_correction_only_moves_outside_axes(target, expected):
     assert labyrinth_stone._map_pan_correction(target) == expected
@@ -333,24 +336,24 @@ def test_map_overflow_correction_reaches_clickable_exit_with_real_runner(backend
     from auto_game_unified.core.runtime import ManualStop
     from auto_game_unified.games.epic7.modes import get_mode
 
-    # Reported #261 coordinates, converted by the existing content-to-reference
-    # contract. The page is a real fixture, with just the merchant match injected.
-    screen = frame_geometry.render_view(frame("map_pinned"))
-    observed = {"pin": (989, 501)}
+    # Reported #261 physical coordinates. The page is a real fixture, with only
+    # the merchant match injected.
+    screen = frame("map_pinned")
+    observed = {"pin": (989, 449)}
 
     class ReplayedMap(FakeRuntime):
-        def swipe(self, start, end, duration_ms, name, *, content_pixels: bool = False):
-            super().swipe(start, end, duration_ms, name, content_pixels=content_pixels)
+        def swipe(self, start, end, duration_ms, name):
+            super().swipe(start, end, duration_ms, name)
             observed["pin"] = tuple(p + e - a for p, a, e in zip(observed["pin"], start, end, strict=True))
 
-        def click(self, point, name, *, content_pixels: bool = False):
-            super().click(point, name, content_pixels=content_pixels)
+        def click(self, point, name):
+            super().click(point, name)
             if name == "use-exit-pin":
                 raise ManualStop("exit point observed")
 
     with matching_backend(backend):
         spec = get_mode("labyrinth_stone")
-        machine = spec.build_content_machine(TEMPLATE_ROOT, spec.default_state)
+        machine = spec.build_machine(TEMPLATE_ROOT, spec.default_state)
         machine.mark_entered()
         locate = machine._locate
         monkeypatch.setattr(
@@ -362,19 +365,19 @@ def test_map_overflow_correction_reaches_clickable_exit_with_real_runner(backend
         runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
         action = machine.preview(screen)[0]
         assert action.name == "pan-map" and action.map_pan_delta == (-74, 0)
-        assert "(1160, 342)" in action.reason and "x=0~1150" in action.reason
+        assert "(1160, 290)" in action.reason and "x=0~1150" in action.reason
         assert machine.map_drags == 0
         assert not machine.teleport_armed
         with pytest.raises(ManualStop, match="exit point observed"):
             runner.run(max_cycles=1)
 
     assert runtime.swipes == [(
-        frame_geometry.to_render_point((575, 586)),
-        frame_geometry.to_render_point((501, 586)),
+        (575, 534),
+        (501, 534),
         600,
         "labyrinth-map-pan",
     )]
-    assert runtime.clicks == [(frame_geometry.to_render_point((1086, 342)), "use-exit-pin")]
+    assert runtime.clicks == [((1086, 290), "use-exit-pin")]
     assert machine.map_drags == 1
 
 
@@ -397,17 +400,17 @@ def test_map_correction_direction_is_part_of_stable_signature(monkeypatch):
     no_pin, outcome = machine.preview(screen)
     assert no_pin.map_pan_delta is None
     assert "未识别到商人标记" in no_pin.reason
-    predicted["pin"] = (989, 501)
+    predicted["pin"] = (989, 449)
     overflow, outcome2 = machine.preview(screen)
     assert runner._stable_action_signature(no_pin, outcome) != runner._stable_action_signature(overflow, outcome2)
-    predicted["pin"] = (-181, 501)
+    predicted["pin"] = (-181, 449)
     opposite, outcome3 = machine.preview(screen)
     assert runner._stable_action_signature(overflow, outcome2) != runner._stable_action_signature(opposite, outcome3)
-    predicted["pin"] = (989, 501)
+    predicted["pin"] = (989, 449)
     machine.map_drags = labyrinth_stone.MAX_MAP_DRAGS
     closed = machine.next_action(screen)
     assert closed.name == "close-map"
-    assert "出口候选(1160, 342)超出地图范围" in machine.blocked_reason
+    assert "出口候选(1160, 290)超出地图范围" in machine.blocked_reason
     assert not runtime.swipes and not runtime.clicks
 
 def test_map_pan_exception_stops_without_confirming_input(monkeypatch):
@@ -415,7 +418,7 @@ def test_map_pan_exception_stops_without_confirming_input(monkeypatch):
     runtime = FakeRuntime([frame("map")], step=1.0)
     runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
 
-    def partial_input(*args):
+    def partial_input(*args, **kwargs):
         runtime.swipes.append(args)
         raise RuntimeError("uncertain input dispatch")
 
@@ -431,10 +434,12 @@ def test_map_pan_exception_stops_without_confirming_input(monkeypatch):
 
 def test_map_pan_dry_run_does_not_consume_the_real_budget():
     machine = build_machine(entered=True)
-    runtime = FakeRuntime([])
+    screen = frame("map")
+    runtime = FakeRuntime([screen])
     runtime.dry_run = True
+    assert runtime.capture() is screen
     runner = LabyrinthStoneRunner(machine, runtime)
-    runner._perform_action(machine.next_action(frame("map")))
+    runner._perform_action(machine.next_action(screen))
 
     assert machine.map_drags == 0
     assert not runtime.clicks
@@ -448,14 +453,14 @@ def test_teleport_dialog_is_cancelled_when_the_route_did_not_ask_for_it():
     action = machine.next_action(frame("teleport_confirm"))
 
     assert action.name == "cancel-teleport"
-    assert action.point == (802, 796)  # 弹窗左边的「取消」（模板量出来的）
+    assert action.point == (802, 744)  # 弹窗左边的「取消」（模板量出来的）
 
 
 def test_a_room_that_has_not_settled_yet_waits_instead_of_giving_up():
     """迷宫行走或淡入时地图按钮未命中须等待，不得直接放弃。真实淡入参考 0.337（阈值 0.80）；本测试用房间背景覆盖左上角模拟，不冒充真实淡入帧。"""
     machine = build_machine(entered=True)
     faded = frame("room").copy()
-    faded[40:240, 0:260] = faded[600:800, 900:1160]
+    faded[0:188, 0:260] = faded[560:748, 900:1160]
 
     assert machine.observe_page(faded) is LabyrinthStoneState.ROOM
     with pytest.raises(UnrecognizedScreen) as caught:
@@ -510,7 +515,7 @@ def test_shop_buys_friendship_points_first_when_they_sit_on_top():
     action = machine.next_action(frame("shop"))
 
     assert action.name == "buy-stone"
-    assert action.point == (1792, 299), "最上面那行是友情点数，现在它是目标商品"
+    assert action.point == (1792, 247), "最上面那行是友情点数，现在它是目标商品"
 
 
 def test_shop_refuses_the_glove_row_that_is_the_only_one_still_alive():
@@ -544,12 +549,12 @@ def test_shop_skips_the_rows_that_are_already_bought(monkeypatch):
     assert machine.next_action(frame("shop")).name == "buy-stone"
 
     # 反证：把售罄门槛抬到 1 以上（等于撤掉这条判据），已经卖完的行就会被当成还能买。
-    # shop_mostly_bought 上第一行名字读得出的售罄行是 (1792,408)「传说饰品强化石」。
+    # shop_mostly_bought 上第一行名字读得出的售罄行是 (1792,356)「传说饰品强化石」。
     monkeypatch.setattr(labyrinth_stone, "SOLD_OUT_THRESHOLD", 1.01)
     machine = build_machine(entered=True, teleported=True)
     row = machine._buyable_row(frame("shop_mostly_bought"))
     assert row is not None
-    assert row[0].center == (1792, 408)
+    assert row[0].center == (1792, 356)
 
 
 def test_a_clipped_sold_out_row_is_not_bought():
@@ -560,7 +565,7 @@ def test_a_clipped_sold_out_row_is_not_bought():
 
     # 同时把「旧口径在这帧上确实会翻车」钉住 —— 反证必须指着真会发生的后果。
     half_w, half_h = evidence.BUY_PAD_HALF
-    cx, cy = 1792, 1061
+    cx, cy = 1792, 1009
     wide_window = screen[cy - half_h : cy + half_h, cx - half_w : cx + half_w]
     assert int(wide_window.max(axis=2).max()) == 239, "旧口径应当被邻行碎片抬到 239"
 
@@ -569,10 +574,10 @@ def test_a_clipped_sold_out_row_is_not_bought():
     machine = build_machine(entered=True, teleported=True)
     action = machine.next_action(screen)
 
-    # 2026-10-31：友情点数（(1792,843) 那行，图标判据）现在是目标商品 ⇒ 会买它；
-    # 但**被裁掉的那行 (1792,1061) 仍然不能点** —— 那才是这条用例守的东西。
+    # 2026-10-31：友情点数（(1792,791) 那行，图标判据）现在是目标商品 ⇒ 会买它；
+    # 但**被裁掉的那行 (1792,1009) 仍然不能点** —— 那才是这条用例守的东西。
     assert action.name == "buy-stone"
-    assert action.point == (1792, 843)
+    assert action.point == (1792, 791)
     assert action.point != (cx, cy), "被裁的售罄行（3 颗白字）居然被点了"
 
 
@@ -580,12 +585,12 @@ def test_sold_template_separates_sold_and_buyable_rows():
     """同一张 0/1 模板：售罄行 0.93+、可买行 0.57，阈值 0.72 两头都留够。"""
     machine = build_machine()
     sold = [
-        machine._row_sold_out_score(yellow_mask(frame("shop_mostly_bought")), y)
-        for y in (191, 408, 626, 1061)
+        machine._row_sold_out_score(frame("shop_mostly_bought"), y)
+        for y in (139, 356, 574, 1009)
     ]
     live = [
-        machine._row_sold_out_score(yellow_mask(frame("shop")), y)
-        for y in (299, 516, 734, 951)
+        machine._row_sold_out_score(frame("shop"), y)
+        for y in (247, 464, 682, 899)
     ]
     threshold = labyrinth_stone.SOLD_OUT_THRESHOLD
 
@@ -602,7 +607,7 @@ def test_bottom_shelf_sold_stones_are_skipped_instead_of_bought():
     assert action.name == "scroll-shop"
     assert machine.buy_armed is False
     assert [center[1] for center in machine._sold_out_stone_rows(frame("shop_mostly_bought"))] == [
-        408, 626, 1061,
+        356, 574, 1009,
     ]
 
 
@@ -615,7 +620,7 @@ def test_shop_refuses_a_row_whose_category_cannot_be_paired(monkeypatch):
     machine = build_machine(entered=True, teleported=True)
     action = machine.next_action(frame("shop"))
     assert action.name == "buy-stone"
-    assert action.point == (1792, 299), "类别坏了之后只剩图标那一路：买友情点数"
+    assert action.point == (1792, 247), "类别坏了之后只剩图标那一路：买友情点数"
 
 
 # ---- ⑤ 附：秘密商店那几种书签也买（2026-11-07）--------------------------------
@@ -625,28 +630,29 @@ SHOP_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_shop_refresh"
 # 秘密商店真夹具里两张书签图标的实测中心（模板分 0.9815 / 0.966，阈 0.80）。
 # 迷宫商店至今没有「恰好刷出书签」的真帧，接线验证用**真图标块 + 真商店版面**拼一张。
 BOOKMARK_ICON_SOURCES = {
-    "covenant_candidate": ("covenant_row_live_20260831", (901, 695)),
-    "mystic_candidate": ("mystic_row_live_20260831", (901, 576)),
+    "covenant_candidate": ("covenant_row_live_20260831", (901, 643)),
+    "mystic_candidate": ("mystic_row_live_20260831", (901, 524)),
 }
 
 
 def shop_frame_with_bookmark_icon(kind: str) -> np.ndarray:
     """把秘密商店真帧里的书签图标，平移到迷宫商店「唯一还亮着」那行的图标位。
 
-    只挪图标那一列（x 812~1012），不碰类别 / 商品名 / 购买按钮三列 —— 这一行的
+    只挪图标那一列（x 818~1006），不碰类别 / 商品名 / 购买按钮三列 —— 这一行的
     类别与名字仍写着「强化拳套」，能不能买就**只取决于图标判据**接没接上。
     """
     source_name, (sx, sy) = BOOKMARK_ICON_SOURCES[kind]
-    raw = cv2.imread(str(SHOP_FIXTURES / f"{source_name}.png"), cv2.IMREAD_COLOR)
+    raw = imread(str(SHOP_FIXTURES / f"{source_name}.png"), cv2.IMREAD_COLOR)
     assert raw is not None, f"缺夹具 {source_name}.png"
     source = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
-    half_w, half_h = 100, 70
+    frame_geometry.require_render_frame(source)
+    half_w, half_h = 94, 70
     patch = source[sy - half_h : sy + half_h, sx - half_w : sx + half_w]
     assert patch.shape == (2 * half_h, 2 * half_w, 3)
 
     screen = frame("shop_mostly_bought").copy()
-    # 该行按钮中心 (1792,843)，同一行的商品图标中心实测比它高 43 像素。
-    tx, ty = 912, 800
+    # 该行按钮中心 (1792,791)，同一行的商品图标中心实测比它高 43 像素。
+    tx, ty = 912, 748
     screen[ty - half_h : ty + half_h, tx - half_w : tx + half_w] = patch
     return screen
 
@@ -657,7 +663,7 @@ def test_three_target_icons_share_one_search_region_and_threshold():
     keys = (*BOOKMARK_ICON_SOURCES, "friendship_candidate")
     assert len({profile.atom(key).region for key in keys}) == 1
     assert len({profile.atom(key).threshold for key in keys}) == 1
-    assert profile.atom("covenant_candidate").region == (830, 150, 200, 982)
+    assert profile.atom("covenant_candidate").region == (830, 98, 200, 982)
 
 
 @pytest.mark.parametrize("kind", list(BOOKMARK_ICON_SOURCES))
@@ -675,12 +681,46 @@ def test_bookmark_icons_never_false_positive_on_real_labyrinth_frames(fixture, k
 
 
 @pytest.mark.parametrize("kind", list(BOOKMARK_ICON_SOURCES))
+def test_copied_bookmark_icon_matches_original_physical_region_only(kind):
+    """An explicitly composed icon negative control, not a real maze shop screenshot."""
+    machine = build_machine(entered=True, teleported=True)
+    original = frame("shop_mostly_bought")
+    screen = shop_frame_with_bookmark_icon(kind)
+    hits = machine._locate_all(screen, kind)
+    assert len(hits) == 1
+    assert hits[0].center == (912, 748)
+    assert hits[0].score >= machine.templates.evidence.atom(kind).threshold
+    x, dy, w, h = labyrinth_stone.MERCHANT_ROW.name
+    y = 791 + dy
+    np.testing.assert_array_equal(screen[y:y+h, x:x+w], original[y:y+h, x:x+w])
+    np.testing.assert_array_equal(screen[:, 1010:], original[:, 1010:])
+
+
+@pytest.mark.parametrize("kind", list(BOOKMARK_ICON_SOURCES))
 def test_bookmark_icon_without_a_matching_item_name_cannot_authorize_purchase(kind):
     machine = build_machine(entered=True, teleported=True)
     screen = shop_frame_with_bookmark_icon(kind)
-    assert machine._buyable_row(screen)[0].center == (1792, 843)
+    row = machine._buyable_row(screen)
+    assert row is not None and row[0].center == (1792, 791)
+    assert row[3] == "强化拳套"
     with pytest.raises(ShopScanUnconfirmed, match="商品名未确认"):
         machine.next_action(screen)
+    assert machine.pending_row is None and not machine.buy_armed and machine.bought == 0
+
+
+@pytest.mark.parametrize("kind", list(BOOKMARK_ICON_SOURCES))
+def test_bookmark_icon_cannot_authorize_mismatched_name_from_row_reader(kind, monkeypatch):
+    # Independent safety decision with explicit mocked text; the real OCR case
+    # above is not replaced. Matching the icon itself still uses actual pixels.
+    machine = build_machine(entered=True, teleported=True)
+    screen = shop_frame_with_bookmark_icon(kind)
+    monkeypatch.setattr(labyrinth_stone, "read_shop_row_name", lambda *args: "强化拳套")
+    row = machine._buyable_row(screen)
+    assert row is not None and row[0].center == (1792, 791)
+    assert row[2] == kind.removesuffix("_candidate")
+    with pytest.raises(ShopScanUnconfirmed, match="商品名未确认"):
+        machine._at_shop(screen)
+    assert machine.pending_row is None and not machine.buy_armed and machine.bought == 0
 
 
 def test_a_purchase_dialog_the_route_did_not_ask_for_is_cancelled():
@@ -690,7 +730,7 @@ def test_a_purchase_dialog_the_route_did_not_ask_for_is_cancelled():
     action = machine.next_action(frame("buy_confirm"))
 
     assert action.name == "cancel-buy"
-    assert action.point == (722, 815)  # 弹窗左边的「取消」（模板量出来的）
+    assert action.point == (722, 763)  # 弹窗左边的「取消」（模板量出来的）
 
 
 def test_rows_remember_whether_they_are_stones_friendship_or_bookmarks():
@@ -700,14 +740,14 @@ def test_rows_remember_whether_they_are_stones_friendship_or_bookmarks():
     first = machine._buyable_row(frame("shop"))
     assert first is not None
     button, _live, kind, name = first
-    assert button.center == (1792, 299)
+    assert button.center == (1792, 247)
     assert kind == "friendship"
     assert name == "友情点数"
 
     machine.handled_rows.append(button.center[1])
     second = machine._buyable_row(frame("shop"))
     assert second is not None
-    assert second[0].center == (1792, 516)
+    assert second[0].center == (1792, 464)
     assert second[2] == "stone", "买了友情点数之后，强化石行仍应可买且记得品类"
 
     machine.buy_friendship = False
@@ -721,13 +761,13 @@ def test_stone_identity_is_decided_by_the_ocr_row_name(monkeypatch):
     machine = build_machine(entered=True, teleported=True, buy_friendship=False)
 
     def name_by_row(screen, y, layout):
-        return "下级饰品强化石" if y == 516 else "下级强化拳套"
+        return "下级饰品强化石" if y == 464 else "下级强化拳套"
 
     monkeypatch.setattr(labyrinth_stone, "read_shop_row_name", name_by_row)
 
     row = machine._buyable_row(frame("shop"))
     assert row is not None
-    assert row[0].center[1] == 516
+    assert row[0].center[1] == 464
     assert row[2] == "stone"
 
 
@@ -745,13 +785,13 @@ def test_unreadable_ocr_name_records_the_row_instead_of_buying(monkeypatch):
 def test_sold_out_rows_use_the_ocr_row_name():
     """卖完的强化石行也要靠 OCR 名字认出并计入，而不是「没认出来」。
 
-    同一帧 (1792,191) 售罄但名字读不出、(1792,843) 名字是「强化拳套」：都不计入。
+    同一帧 (1792,139) 售罄但名字读不出、(1792,791) 名字是「强化拳套」：都不计入。
     """
     machine = build_machine(entered=True, teleported=True)
 
     sold = [center[1] for center in machine._sold_out_stone_rows(frame("shop_mostly_bought"))]
 
-    assert sold == [408, 626, 1061]
+    assert sold == [356, 574, 1009]
 
 
 def test_leaving_the_shop_closes_the_pass_instead_of_reopening_it():
@@ -796,10 +836,22 @@ class FakeRuntime:
             raise IndexError("replay has no frames")
         return self._last_frame
 
-    def click(self, point, name, *, content_pixels: bool = False) -> None:
+    def require_action_frame(self, frame_size: tuple[int, int]) -> None:
+        if frame_size != (1920, 1080):
+            raise SceneEvidenceUnconfirmed("test action direction does not match landscape")
+        try:
+            frame_geometry.require_render_frame(self._last_frame)
+        except ValueError as error:
+            raise SceneEvidenceUnconfirmed("test input lacks an admitted original frame") from error
+
+    def click(self, point, name) -> None:
+        self.require_action_frame((1920, 1080))
+        assert frame_geometry.is_content_point(point)
         self.clicks.append((point, name))
 
-    def swipe(self, start, end, duration_ms, name, *, content_pixels: bool = False) -> None:
+    def swipe(self, start, end, duration_ms, name) -> None:
+        self.require_action_frame((1920, 1080))
+        assert frame_geometry.is_content_point(start) and frame_geometry.is_content_point(end)
         self.swipes.append((start, end, duration_ms, name))
 
     def log(self, message: str) -> None:
@@ -853,7 +905,7 @@ def replay_shop(*screens, entered=False):
 
 def shifted_shop(screen):
     shifted = screen.copy()
-    shifted[154:1012, 652:1870] = screen[274:1132, 652:1870]
+    shifted[102:960, 652:1870] = screen[222:1080, 652:1870]
     shifted[1012:, 652:1870] = 0
     return shifted
 
@@ -869,18 +921,18 @@ def test_team_title_requires_consecutive_observations(backend, allow_entry):
     confirmed = frame("team_ready")
     unconfirmed = confirmed.copy()
     # Hide only the title, leaving the prepare-page and start anchors intact.
-    unconfirmed[225:283, 1384:1642] = unconfirmed[229, 1600]
+    unconfirmed[173:231, 1384:1642] = unconfirmed[177, 1600]
     first, second = (confirmed, unconfirmed) if allow_entry else (unconfirmed, confirmed)
 
     with matching_backend(backend):
         spec = get_mode("labyrinth_stone")
-        machine = spec.build_content_machine(TEMPLATE_ROOT, spec.default_state)
+        machine = spec.build_machine(TEMPLATE_ROOT, spec.default_state)
         runtime = FakeRuntime([])
         runner = LabyrinthStoneRunner(machine, runtime)
         stable = StableObservation(required=2)
 
         def review(screen):
-            return runner._stable_next_action_checked(frame_geometry.render_view(screen), stable)
+            return runner._stable_next_action_checked(screen, stable)
 
         for screen in (first, second, first):
             assert review(screen) is NOT_STABLE
@@ -904,7 +956,7 @@ def test_runner_leaves_shop_when_scroll_reaches_verified_bottom(monkeypatch):
 
     for name in ("shop", "shop_mostly_bought"):
         screen = frame(name)
-        assert raw_list_fingerprint(frame_geometry.render_view(screen),
+        assert raw_list_fingerprint(screen,
                                     labyrinth_stone.SHOP_LIST_CONTENT_REGION) == machine._shop_list_fingerprint(screen)
 
     assert runner.run(max_cycles=1) == 1
@@ -914,7 +966,7 @@ def test_runner_leaves_shop_when_scroll_reaches_verified_bottom(monkeypatch):
     assert not machine.shop_scan_unproven
     assert [name for *_, name in runtime.swipes].count("labyrinth-shop-scroll") == 1
     [(start, end, duration)] = [entry[:3] for entry in runtime.swipes if entry[-1] == "labyrinth-shop-scroll"]
-    assert (frame_geometry.to_render_point(start), frame_geometry.to_render_point(end), duration) == (
+    assert (start, end, duration) == (
         (1400, 828), (1400, 528), 500,
     )
     clicks = [name for _, name in runtime.clicks]
@@ -927,30 +979,32 @@ def test_runner_leaves_shop_when_scroll_reaches_verified_bottom(monkeypatch):
 
 def test_merchant_face_tracks_body_click_despite_pose_change():
     screen = frame("merchant_room")
-    screen[570:740, 800:1180] = np.roll(screen[570:740, 800:1180], 14, axis=1)
+    screen[518:688, 800:1180] = np.roll(screen[518:688, 800:1180], 14, axis=1)
     machine = build_machine(entered=True)
     action = machine.next_action(screen)
     assert action.name == "open-shop"
-    assert action.point == pytest.approx((958, 612), abs=3)
+    assert action.point == pytest.approx((958, 560), abs=3)
 
 
 def test_merchant_label_alone_cannot_open_shop():
     machine = build_machine(entered=True)
     screen = frame("merchant_room")
-    screen[470:740, 800:1180] = 0
+    screen[418:688, 800:1180] = 0
     with pytest.raises(UnrecognizedScreen, match="merchant_body"):
         machine.next_action(screen)
 
 
 @pytest.mark.parametrize("name", ["shop", "shop_mostly_bought", "shop_clipped_bottom_row_live_20261019"])
 @pytest.mark.parametrize("truncate", [False, True])
-def test_shop_row_bands_match_legacy_pixels_for_actual_list_frames(name, truncate):
+def test_shop_row_bands_match_content_pixels_for_actual_list_frames(name, truncate):
     screen = frame(name)
+    machine = build_machine()
     if truncate:
         screen = screen[:1000, :1250]
-    machine = build_machine()
-    # Include a band that touches the archived top padding and one at the bottom edge.
-    for top, bottom in [(30, 85), (229, 284), (664, 719), (881, 936), (1077, 1132)]:
+        with pytest.raises(ValueError):
+            machine.observe_page(screen)
+    # Include both visible edges.
+    for top, bottom in [(0, 33), (177, 232), (612, 667), (829, 884), (1025, 1080)]:
         band = machine._shop_row_band(screen, top, bottom)
         np.testing.assert_array_equal(band, screen[top:bottom, 833:1280])
 
@@ -961,11 +1015,11 @@ def test_duplicate_stones_require_an_unambiguous_full_scroll():
     bottom = frame("shop_mostly_bought")
     machine._shop_sig_at_top = machine._shop_signature(top)
     # 同款商品在半行位置更像原图，另一行仍能区分整页与半行。
-    bottom[773:828, 833:1280] = top[881:936, 833:1280]
+    bottom[721:776, 833:1280] = top[829:884, 833:1280]
     assert machine._shop_full_page_moved(bottom)
-    bottom[556:611, 833:1280] = top[664:719, 833:1280]
-    bottom[773:828, 833:1280] = top[664:719, 833:1280]
-    top[881:936, 833:1280] = top[664:719, 833:1280]
+    bottom[504:559, 833:1280] = top[612:667, 833:1280]
+    bottom[721:776, 833:1280] = top[612:667, 833:1280]
+    top[829:884, 833:1280] = top[612:667, 833:1280]
     machine._shop_sig_at_top = machine._shop_signature(top)
     assert not machine._shop_full_page_moved(bottom)
 
@@ -974,16 +1028,16 @@ def test_mid_scroll_with_bottom_like_button_positions_does_not_close_shop():
     top = frame("shop")
     bottom = frame("shop_mostly_bought")
     mid = top.copy()
-    mid[154:1024, 652:1870] = top[262:1132, 652:1870]
-    sold_out_button = bottom[603:649, 1747:1837]
+    mid[102:972, 652:1870] = top[210:1080, 652:1870]
+    sold_out_button = bottom[551:597, 1747:1837]
     # 售罄行必须按钮与配额一起售罄（配额 0/1），否则「按钮灰、配额还在」是自相矛盾的帧。
-    sold_out_quota = bottom[383:431, 1630:1710]
-    for y in (191, 408, 626, 843, 1061):
+    sold_out_quota = bottom[331:379, 1630:1710]
+    for y in (139, 356, 574, 791, 1009):
         mid[y - 23:y + 23, 1747:1837] = sold_out_button
         mid[y - 25:y + 23, 1630:1710] = sold_out_quota
     machine, _, runner = replay_shop(entered=True)
     for screen in (top, mid):
-        assert raw_list_fingerprint(frame_geometry.render_view(screen),
+        assert raw_list_fingerprint(screen,
                                     labyrinth_stone.SHOP_LIST_CONTENT_REGION) == machine._shop_list_fingerprint(screen)
     machine._shop_scroll_candidate = machine._shop_signature(top)
     machine._shop_fp_candidate = machine._shop_list_fingerprint(top)
@@ -1033,13 +1087,13 @@ def test_runner_records_real_swipes_and_requires_verified_shop_bottom(movement):
 def friendship_confirmation(shop):
     """拼接友情点数购买确认框：只认商品名（实拍确认框属于传说神器强化石）。"""
     modal = frame("buy_confirm")
-    modal[550:602, 950:1260] = shop[235:287, 1010:1320]
+    modal[498:550, 950:1260] = shop[183:235, 1010:1320]
     return modal
 
 
 def changed_quota(screen, y):
     updated = screen.copy()
-    updated[y - 25:y + 23, 1630:1710] = frame("shop_mostly_bought")[383:431, 1630:1710]
+    updated[y - 25:y + 23, 1630:1710] = frame("shop_mostly_bought")[331:379, 1630:1710]
     return updated
 
 
@@ -1047,7 +1101,7 @@ def sold_row(screen, y):
     """把末屏一条真售罄行（按钮 + 0/1 配额）贴到 ``y``，商品名保留原样。"""
     bottom = frame("shop_mostly_bought")
     updated = screen.copy()
-    updated[y - 95:y + 95, 1500:1920] = bottom[313:503, 1500:1920]
+    updated[y - 95:y + 95, 1500:1920] = bottom[261:451, 1500:1920]
     updated[y - 61:y - 13, 1010:1320] = screen[y - 61:y - 13, 1010:1320]
     return updated
 
@@ -1055,7 +1109,7 @@ def sold_row(screen, y):
 def test_runner_buys_friendship_only_after_the_same_row_turns_sold():
     shop = frame("shop")
     modal = friendship_confirmation(shop)
-    done = sold_row(shop, 299)
+    done = sold_row(shop, 247)
     # 两张原售罄前帧等确认框，两张售罄帧核对回执；随后立刻进入下一行（强化石）。
     # 不能多喂同配额帧：那会被公共补点当成「这一下没生效」再点一次下一行。
     machine, runtime, runner = replay_shop(
@@ -1067,10 +1121,10 @@ def test_runner_buys_friendship_only_after_the_same_row_turns_sold():
         runner.run(max_cycles=1)
 
     assert runtime.clicks == [
-        ((1792, 299), "buy-stone"), ((1127, 822), "confirm-buy"), ((1792, 516), "buy-stone"),
+        ((1792, 247), "buy-stone"), ((1127, 770), "confirm-buy"), ((1792, 464), "buy-stone"),
     ]
     assert not runtime.swipes
-    assert machine.purchase_rows == [299]
+    assert machine.purchase_rows == [247]
     assert machine.purchase_kinds == ["friendship"]
     assert machine.bought == 1
     assert "友情点数 1 件" in machine.purchase_breakdown()
@@ -1085,7 +1139,7 @@ def test_runner_retries_confirm_while_the_dialog_is_still_open():
     """
     shop = frame("shop")
     modal = friendship_confirmation(shop)
-    done = sold_row(shop, 299)
+    done = sold_row(shop, 247)
     machine, runtime, runner = replay_shop(
         shop, shop, *([modal] * 14),
         shop, shop, done, done,
@@ -1099,7 +1153,7 @@ def test_runner_retries_confirm_while_the_dialog_is_still_open():
     assert names[:2] == ["buy-stone", "confirm-buy"]
     assert names.count("confirm-buy") == 4, f"框一直挂着，应按公共额度补点：{names}"
     assert names[-1] == "buy-stone"
-    assert machine.purchase_rows == [299]
+    assert machine.purchase_rows == [247]
     assert machine.purchase_kinds == ["friendship"]
     assert machine.bought == 1
 
@@ -1110,9 +1164,9 @@ def test_runner_waits_for_the_same_row_to_turn_sold_then_times_out(change):
     modal = friendship_confirmation(shop)
     changed = shop.copy()
     if change == "dim_button":
-        changed[285:318, 1750:1835] //= 2
+        changed[233:266, 1750:1835] //= 2
     elif change == "neighbor":
-        changed = changed_quota(changed, 516)
+        changed = changed_quota(changed, 464)
     machine, runtime, runner = replay_shop(
         shop, shop, modal, modal, changed, entered=True,
     )
@@ -1124,19 +1178,19 @@ def test_runner_waits_for_the_same_row_to_turn_sold_then_times_out(change):
 
     assert [name for _, name in runtime.clicks] == ["buy-stone", "confirm-buy"]
     assert not runtime.swipes
-    assert machine.receipt_row == 299
+    assert machine.receipt_row == 247
     assert machine.bought == 0 and not machine.purchase_rows
 
 
 def test_matching_real_stone_modal_authorizes_only_the_observed_price():
-    machine = build_machine(entered=True, teleported=True, handled_rows=[299, 516])
+    machine = build_machine(entered=True, teleported=True, handled_rows=[247, 464])
     shop, modal = frame("shop"), frame("buy_confirm")
 
-    assert machine.next_action(shop).point == (1792, 734)
+    assert machine.next_action(shop).point == (1792, 682)
 
     confirmation = machine.next_action(modal)
     assert confirmation.name == "confirm-buy"
-    assert confirmation.point == (1127, 822)
+    assert confirmation.point == (1127, 770)
     assert confirmation.target_pages == ("商店页",)
     assert machine.bought == 0 and machine.receipt_row is None
 
@@ -1304,9 +1358,9 @@ PC_LAB_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone_pc"
 
 
 def pc_lab_frame(name: str) -> np.ndarray:
-    raw = cv2.imread(str(PC_LAB_FIXTURES / f"{name}.png"), cv2.IMREAD_COLOR)
+    raw = imread(str(PC_LAB_FIXTURES / f"{name}.png"), cv2.IMREAD_COLOR)
     assert raw is not None, f"缺 PC 夹具 {name}.png"
-    return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)[:1132, :1982]
+    return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
 
 
 def pc_lab_machine(**flags):
@@ -1340,7 +1394,7 @@ def test_shared_pc_enters_the_visible_labyrinth_card(name, monkeypatch):
     action = machine.next_action(screen)
     assert action.name == "open-labyrinth-entry"
     assert 1635 <= action.point[0] <= 1710
-    assert 460 <= action.point[1] <= 505
+    assert 408 <= action.point[1] <= 453
 
 
 def test_shared_pc_completed_first_region_still_selects_it(monkeypatch):
@@ -1459,7 +1513,7 @@ def test_list_page_is_recognised_by_its_fixed_header_when_entry_is_offscreen():
     assert action.name == "scroll-labyrinth-list"
     assert action.target_pages == ()
     assert action.in_page_evidence, "同页动作必须写清页内验收依据"
-    assert 1540 <= action.point[0] <= 1790 and 180 <= action.point[1] <= 240
+    assert 1540 <= action.point[0] <= 1790 and 128 <= action.point[1] <= 188
 
 
 def test_list_scroll_is_bounded_and_fails_closed():
@@ -1478,14 +1532,14 @@ def test_content_list_search_reuses_visible_target_and_stops_after_three_swipes(
                else pc_lab_frame("labyrinth_list_pc_20261104"))
     hidden = visible.copy()
     hidden[300:, 1500:] = 0
-    visible, hidden = (frame_geometry.render_view(img).copy() for img in (visible, hidden))
+    visible, hidden = (img.copy() for img in (visible, hidden))
 
     with matching_backend(backend):
         machine = labyrinth_stone.LabyrinthStoneStateMachine(
             resolve_template_dir(TEMPLATE_ROOT, backend) / "labyrinth_stone",
-            content_pixels=True,
         )
-        runtime = FakeRuntime([])
+        runtime = FakeRuntime([hidden])
+        assert runtime.capture() is hidden
         runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None)
         assert machine.next_action(visible).name == "open-labyrinth-entry"
         assert machine.list_scrolls == 0
@@ -1573,9 +1627,9 @@ PC_COLLECTION = Path(
 
 
 def _collection_frame(name: str) -> np.ndarray:
-    raw = cv2.imread(str(PC_COLLECTION / f"{name}.png"), cv2.IMREAD_COLOR)
+    raw = imread(str(PC_COLLECTION / f"{name}.png"), cv2.IMREAD_COLOR)
     assert raw is not None, f"缺采集帧 {name}.png"
-    return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)[:1132, :1982]
+    return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
 
 
 def _pc_shop_machine():
@@ -1648,7 +1702,7 @@ def test_runner_shop_pixel_change_cannot_prove_the_scan_complete():
     machine = build_machine()
     first = frame("shop_mostly_bought")
     changed = first.copy()
-    changed[185:217, 962:1039] = 255 - changed[185:217, 962:1039]
+    changed[133:165, 962:1039] = 255 - changed[133:165, 962:1039]
     initial = list(_script(*FULL_CHAIN[:11]))
     runtime = FakeRuntime([*initial, first, first, *([changed] * 14)])
     runner = LabyrinthStoneRunner(
@@ -1666,14 +1720,14 @@ def test_runner_shop_pixel_change_cannot_prove_the_scan_complete():
 def test_open_rows_with_unreadable_names_are_not_bought():
     """整行名字读不出：不猜、不买，只记账并继续扫描，绝不按名字盲买。"""
     shop = frame("shop")
-    for y in (299, 516, 734, 951):
+    for y in (247, 464, 682, 899):
         shop[y - 61:y - 13, 1010:1320] = 0
     machine = build_machine(entered=True, teleported=True)
 
     assert machine._buyable_row(shop) is None
     assert machine.next_action(shop).name == "scroll-shop"
     assert machine.buy_armed is False and machine.bought == 0
-    assert machine.unrecognised_buyable_rows == [299, 516, 734, 951]
+    assert machine.unrecognised_buyable_rows == [247, 464, 682, 899]
 
 
 def test_a_buyable_row_without_a_recognised_kind_is_recorded_not_silently_skipped(monkeypatch):
@@ -1705,7 +1759,7 @@ def test_a_sold_out_row_is_not_recorded_as_unrecognised(monkeypatch):
     monkeypatch.setattr(machine, "_locate_all", only_buttons)
 
     assert machine._buyable_row(frame("shop_mostly_bought")) is None
-    assert not set(machine.unrecognised_buyable_rows) & {408, 626, 1061}
+    assert not set(machine.unrecognised_buyable_rows) & {356, 574, 1009}
 
 
 def test_route_note_reports_rows_skipped_without_a_recognised_kind():
@@ -1713,12 +1767,12 @@ def test_route_note_reports_rows_skipped_without_a_recognised_kind():
     machine = build_machine(entered=True, teleported=True)
     runtime = FakeRuntime([], step=1.0)
     runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
-    machine.unrecognised_buyable_rows.append(843)
+    machine.unrecognised_buyable_rows.append(791)
 
     note = runner.route_note()
 
     assert "没认出商品类别" in note
-    assert "y=843" in note
+    assert "y=791" in note
 
 
 @pytest.mark.parametrize("backend", ("emulator", "pc"))
@@ -1734,49 +1788,53 @@ def test_route_note_reports_rows_skipped_without_a_recognised_kind():
 def test_shop_content_scan_preserves_actual_route_decisions(
     monkeypatch, backend, fixture, flags, action_name,
 ):
-    from auto_game_unified.core import frame_geometry
     from auto_game_unified.core.matcher import matching_backend
     from auto_game_unified.core.recognition_trace import note_frame, recognition_scope
 
     screen = frame(fixture)
-    render_view = frame_geometry.render_view
     original_scan = labyrinth_stone.scan_repeated_with_fallback
-    content_scans = []
-    inside_scan = False
+    expected_rows = {"shop": (247, "friendship"), "shop_clipped_bottom_row_live_20261019": (791, "friendship")}
+    machine = build_machine(entered=True, teleported=True, **flags)
+    scanned = []
 
-    def observe_content(value):
-        if inside_scan:
-            content_scans.append(value is screen)
-        return render_view(value)
+    def observe_scan(name, pixels, *args, **kwargs):
+        atom = machine.templates.evidence.atom(name)
+        x, y, width, height = atom.region
+        expected_patch = screen[y:y+height, x:x+width]
+        assert pixels.shape == expected_patch.shape
+        assert pixels.ctypes.data == expected_patch.ctypes.data
+        assert kwargs["reference_size"] == (width, height)
+        assert kwargs["region"] == (0, 0, width, height)
+        scanned.append(atom.region)
+        return original_scan(name, pixels, *args, **kwargs)
 
-    def observe_scan(*args, **kwargs):
-        nonlocal inside_scan
-        inside_scan = True
-        try:
-            return original_scan(*args, **kwargs)
-        finally:
-            inside_scan = False
-
-    def legacy_scan(*args, **kwargs):
-        kwargs["prefer_content_view"] = False
-        return original_scan(*args, **kwargs)
-
-    def decide():
-        machine = build_machine(entered=True, teleported=True, **flags)
-        with matching_backend(backend), recognition_scope() as trace:
-            note_frame(screen)
-            action = machine.next_action(screen)
-        scans = [event for event in trace.events if event["name"] == "repeated_scan"]
-        return action, machine.pending_row, machine.pending_kind, machine.blocked_reason, scans
-
-    monkeypatch.setattr(frame_geometry, "render_view", observe_content)
     monkeypatch.setattr(labyrinth_stone, "scan_repeated_with_fallback", observe_scan)
-    actual = decide()
-    assert content_scans and all(content_scans)
-    monkeypatch.setattr(labyrinth_stone, "scan_repeated_with_fallback", legacy_scan)
-    assert actual == decide()
-    assert (actual[0].name if actual[0] else None) == action_name
-    assert actual[-1] and all(event["frame"] == 1 for event in actual[-1])
+    with matching_backend(backend), recognition_scope() as trace:
+        note_frame(screen)
+        action = machine.next_action(screen)
+    scans = [event for event in trace.events if event["name"] == "repeated_scan"]
+    assert scanned and scans
+    assert all(event["frame"] == 1 and event["frame_size"] == (1920, 1080)
+               and event["coordinate_space"] == "game_content_px" and event["region"] in scanned
+               for event in scans)
+    assert (action.name if action else None) == action_name
+    if action is not None:
+        assert action.frame_size == (1920, 1080)
+        assert frame_geometry.is_content_point(action.point)
+        assert action.source_page == "商店页"
+    if action_name == "buy-stone":
+        row, kind = expected_rows[fixture]
+        assert action.point == (1792, row)
+        assert (machine.pending_row, machine.pending_kind) == (row, kind)
+        assert action.target_pages == ("购买确认弹窗",)
+    elif action_name == "scroll-shop":
+        assert machine.pending_row is None and machine.pending_kind is None
+        assert action.in_page_evidence
+    else:
+        assert machine.shop_scan_unproven
+        assert machine.pending_row is None and machine.pending_kind is None
+        assert "迷宫商店扫描未确认" in machine.blocked_reason
+    assert machine.bought == 0
 
 
 @pytest.mark.parametrize("name", ["room", "room_entering", "room_west"])
@@ -1784,11 +1842,10 @@ def test_original_maze_map_blob_preserves_reference_result(name):
     from auto_game_unified.games.epic7.evidence import labyrinth_stone as visual
 
     screen = frame(name)
-    raw = frame_geometry.render_view(screen)
     ratio, center = visual.map_button_blue_blob(screen)
-    value, point = visual.map_button_blue_blob(raw, content_pixels=True)
-    assert value == ratio
-    assert point == (None if center is None else frame_geometry.to_render_point(center))
+    count, expected = (7395, (186, 132)) if name == "room_west" else (13958, (98, 78))
+    assert ratio == pytest.approx(count / 52000)
+    assert center == expected
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
@@ -1802,42 +1859,86 @@ def test_original_maze_merchant_reads_match_reference(name, backend):
     )
 
     screen = frame(name)
-    raw = frame_geometry.render_view(screen)
+    expected = {
+        "shop": {
+            247: (835, '友情点数', (1, 1)),
+            464: (844, '下级装备强化石', (1, 1)),
+            682: (835, '传说神器强化石', (1, 1)),
+            899: (844, '下级装备强化石', (1, 1)),
+        },
+        "shop_mostly_bought": {
+            139: (0, None, (0, 1)),
+            356: (0, '传说神器强化石', (0, 1)),
+            574: (0, '下级装备强化石', (0, 1)),
+            791: (844, '强化拳套', (1, 1)),
+            1009: (0, '下级装备强化石', (0, 1)),
+        },
+        "shop_clipped_bottom_row_live_20261019": {
+            139: (817, None, (1, 1)),
+            356: (0, '下级神器强化石', (0, 1)),
+            574: (835, '梦之卷轴', None),
+            791: (844, '友情点数', (1, 1)),
+            1009: (3, '下级装备强化石', (0, 1)),
+        },
+    }[name]
     with matching_backend(backend):
         buttons = build_machine()._locate_all(screen, "buy_button")
-        assert buttons
+        assert len(buttons) == len(expected)
         for button in buttons:
             _, y = button.center
-            assert visual.button_white_pixels(
-                raw, button.center, content_pixels=True,
-            ) == visual.button_white_pixels(screen, button.center)
-            for read_row in (read_shop_row_name, read_shop_row_quota):
-                assert read_row(
-                    raw, y, labyrinth_stone.MERCHANT_ROW, content_pixels=True,
-                ) == read_row(screen, y, labyrinth_stone.MERCHANT_ROW)
-
-
-def test_original_maze_signature_uses_reference_y_at_screen_bottom(monkeypatch):
-    from auto_game_unified.core.matcher import Match
-
-    legacy = frame("shop_clipped_bottom_row_live_20261019")
-    original = frame_geometry.render_view(legacy)
-    expected = build_machine()
-    native = build_machine(_content_pixels=True)
-    for machine in (expected, native):
-        # Deliberately straddle the raw-height boundary while staying inside
-        # the searchable reference-space shelf.
-        monkeypatch.setattr(machine, "_locate_all", lambda *_: [Match((1792, 1086), 0.99)])
-    reference, = expected._shop_signature(legacy)
-    measured, = native._shop_signature(original)
-    assert reference[0] == measured[0] == 1086
-    np.testing.assert_array_equal(measured[1], reference[1])
+            white, item, quota = expected[y]
+            assert visual.button_white_pixels(screen, button.center) == white
+            assert read_shop_row_quota(screen, y, labyrinth_stone.MERCHANT_ROW) == quota
+            assert read_shop_row_name(screen, y, labyrinth_stone.MERCHANT_ROW) == item
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-@pytest.mark.parametrize("raw", [True, False])
+def test_buy_button_right_occlusion_preserves_original_physical_centers(backend):
+    """Controlled right-side overlay on a real shop frame, not an additional live capture."""
+    from auto_game_unified.core.matcher import matching_backend, scan_repeated_with_fallback
+
+    screen = frame("shop")
+    with matching_backend(backend):
+        machine = build_machine()
+        template = machine.templates.buy_button
+        height, width = template.shape[:2]
+        expected = {(1792, y) for y in labyrinth_stone.SHOP_TOP_BUY_ROWS}
+        target = (1792, 247)
+        left, top = target[0] - width // 2, target[1] - height // 2
+        assert width > 60
+        blocked = screen.copy()
+        # Only the right portion of one button is covered with unrelated actual frame pixels.
+        blocked[top:top + height, left + 60:left + width] = screen[:height, :width - 60]
+        atom = machine.templates.evidence.atom("buy_button")
+        with machine._search_window(blocked, atom.region) as (pixels, region, size):
+            full_width = scan_repeated_with_fallback(
+                "buy_button", pixels, template, atom.threshold,
+                region=region, reference_size=size, text=atom.text_fallback,
+            )
+        assert full_width.rejection is None
+        full_centers = {
+            found.center for match in full_width.matches
+            if (found := machine._screen_match(match, atom.region)) is not None
+        }
+        assert full_centers == expected - {target}
+        assert {m.center for m in machine._locate_all(screen, "buy_button")} == expected
+        assert {m.center for m in machine._locate_all(blocked, "buy_button")} == expected
+
+
+def test_shop_signature_keeps_bottom_row(monkeypatch):
+    from auto_game_unified.core.matcher import Match
+
+    screen = frame("shop_clipped_bottom_row_live_20261019")
+    machine = build_machine()
+    monkeypatch.setattr(machine, "_locate_all", lambda *_: [Match((1792, 1034), 0.99)])
+    measured, = machine._shop_signature(screen)
+    assert measured[0] == 1034
+    np.testing.assert_array_equal(measured[1], screen[964:1019, 833:1280])
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
 @pytest.mark.parametrize("case", ["region1", "actual_pc_region2", "synthetic_region4"])
-def test_selected_row_number_must_confirm_own_gold_row(monkeypatch, backend, raw, case):
+def test_selected_row_number_must_confirm_own_gold_row(monkeypatch, backend, case):
     from auto_game_unified.core.matcher import Match, matching_backend
 
     screen = (pc_lab_frame("region1_completed_pc_20261104")
@@ -1845,16 +1946,14 @@ def test_selected_row_number_must_confirm_own_gold_row(monkeypatch, backend, raw
     if case == "synthetic_region4":
         screen = screen.copy()
         # Explicit synthetic counterexample: copy actual row-4 glyph pixels into the selected row.
-        screen[602:638, 1020:1110] = screen[1064:1100, 1020:1110]
-    if raw:
-        screen = frame_geometry.render_view(screen).copy()
+        screen[550:586, 1020:1110] = screen[1012:1048, 1020:1110]
     with matching_backend(backend):
-        machine = build_machine(_content_pixels=raw)
+        machine = build_machine()
         locate = machine._locate
         if case != "region1":
             # Inject only the documented false region-1 template reading; real gold and OCR stay live.
             monkeypatch.setattr(machine, "_locate", lambda pixels, name, **kwargs:
-                Match((1080, 621), .8913) if name == "region_row1_label"
+                Match((1080, 569), .8913) if name == "region_row1_label"
                 else locate(pixels, name, **kwargs))
         assert machine._region1_selected(screen) == (case == "region1")
         assert machine._at_labyrinth_detail(screen).name == (

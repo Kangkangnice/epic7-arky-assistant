@@ -6,9 +6,9 @@
       "id": "arena-list",
       "route": "arena",
       "split": "calibration",
-      "frame": "epic7_arena/list.png",
+      "frame": "epic7_arena/weekly_reward_claimed_live_20261117.png",
       "source_backend": "unknown",
-      "evidence": "tests/test_shared_pc_business_replay.py::test_arena_default_battle_to_result_receipt (list terminal); arena.py STATE_TEMPLATE",
+      "evidence": "tests/test_arena_original_contracts.py::test_actual_original_arena_replay_keeps_every_decision_and_point; original_expectations.json player list",
       "atoms": {
         "list_ready": true
       }
@@ -17,9 +17,9 @@
       "id": "arena-team",
       "route": "arena",
       "split": "calibration",
-      "frame": "epic7_arena/team.png",
+      "frame": "epic7_arena/normal_battle_ready_live_20260826.png",
       "source_backend": "unknown",
-      "evidence": "tests/test_shared_pc_business_replay.py::test_arena_default_battle_to_result_receipt (battle-start); arena.py STATE_TEMPLATE",
+      "evidence": "tests/test_arena_original_contracts.py::test_actual_original_arena_replay_keeps_every_decision_and_point; original_expectations.json battle-start",
       "atoms": {
         "battle_start": true
       }

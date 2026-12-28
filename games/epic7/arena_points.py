@@ -6,13 +6,14 @@
 可挑战状态。名字没有业务含义；英雄头像需要图鉴库才能识别；这一页**没有总战力**，对手详情页也没有。
 ⇒ 积分是唯一既读得出、又直接对应玩家决策的字段：赢积分高的对手得更多。
 
-## 口径（两张真帧实测）
+## 口径（真实原图与独立局部读数）
 
-- 三行「积分N」在画布上是**同一列**，行距 **192 px**，文字基线 y = 419 / 611 / 803。
-- 整列一条区域 `(560, 396, 260, 440)` 一次 OCR 就能拿三行（约 **0.35~0.45 秒**）；
+- 三行「积分N」在原图上是**同一列**，行距 **192 px**，文字基线 y = 367 / 559 / 751。
+- 整列一条区域 `(560, 344, 260, 440)` 一次 OCR 就能拿三行（约 **0.35~0.45 秒**）；
   分三块单独 OCR 反而更慢（约 1.5 秒）且第三行会被切成两段。
 - 放大 **2 倍**再喂 OCR：原尺寸只有约 20 px 高，召回率低。
-  实测两张真帧六个数字全对：`list.png` → 0 / 102 / 154；`selected.png` → 50 / 75 / 998。
+  两张真实原图读数为 5 / 5 / 5、4 / 4 / 4615；另用真实连续局部积分条
+  验证 0 / 102 / 154 的 OCR 识别与三行解析，受控数字用例保留独立解析边界。
 - 只认**以「积分」开头**的框（``匹配`` 而非 ``搜索``）：玩家昵称里也可能出现「积分」，
   再叠加「垂直位置必须贴近某一行的基线（±40 px）」这一条，昵称整行都会被排除。
 
@@ -40,10 +41,6 @@ from auto_game_unified.core.recognition_trace import recognition_active, record_
 # 整列一条：三行「积分N」都在这一条里，一次 OCR 拿全。
 _CONTENT_POINTS_STRIP = frame_geometry.ContentSearchRegion((560, 344, 260, 440))
 _CONTENT_ROW_BASELINES = (367, 559, 751)
-# Compatibility reference for archives and diagnostics that use the old canvas.
-_CONTENT_X, _CONTENT_Y, _CONTENT_W, _CONTENT_H = _CONTENT_POINTS_STRIP.rect
-_POINTS_STRIP = (_CONTENT_X, _CONTENT_Y + frame_geometry.LEGACY_TOP, _CONTENT_W, _CONTENT_H)
-_ROW_BASELINES = tuple(y + frame_geometry.LEGACY_TOP for y in _CONTENT_ROW_BASELINES)
 # 匹配时允许的垂直偏差。取 40：不到半个行距，昵称行（约 +130）进不来。
 _ROW_TOLERANCE = 40
 # 放大倍数。2 倍实测够用；再大只是更慢。
@@ -63,25 +60,8 @@ def _ocr_engine() -> Any:
     return get_ocr_engine()
 
 
-def _scaled_strip(
-    screen: np.ndarray, reference_size: tuple[int, int]
-) -> tuple[int, int, int, int]:
-    """把画布坐标的区域按实际帧尺寸缩放（运行期恒为 1982x1132，测试会喂其它尺寸）。"""
-    scale_x = screen.shape[1] / reference_size[0]
-    scale_y = screen.shape[0] / reference_size[1]
-    x, y, width, height = _POINTS_STRIP
-    return (
-        round(x * scale_x),
-        round(y * scale_y),
-        round(width * scale_x),
-        round(height * scale_y),
-    )
-
-
 def read_opponent_points(
     screen: np.ndarray,
-    reference_size: tuple[int, int] = frame_geometry.REFERENCE_SIZE,
-    *, content_pixels: bool = False,
 ) -> tuple[Optional[int], Optional[int], Optional[int]]:
     """读出三行对手的积分；读不出的位置为 ``None``。
 
@@ -93,27 +73,12 @@ def read_opponent_points(
                            details={"engine_available": engine is not None,
                                     "frame_available": screen is not None and bool(screen.size)})
         return (None, None, None)
-    if content_pixels:
-        if reference_size != frame_geometry.REFERENCE_SIZE:
-            raise ValueError("original Arena points require declared reference geometry")
-        frame_geometry.require_render_frame(screen)
-        x, origin_y, width, height = _CONTENT_POINTS_STRIP.rect
-        y = origin_y
-        crop = screen[y:y + height, x:x + width]
-        baselines = _CONTENT_ROW_BASELINES
-        tolerance = _ROW_TOLERANCE
-    elif reference_size == frame_geometry.REFERENCE_SIZE and screen.shape[:2] == reference_size[::-1]:
-        _, origin_y, width, height = _CONTENT_POINTS_STRIP.rect
-        crop, (x, y) = frame_geometry.crop_at_content_region(screen, _CONTENT_POINTS_STRIP.rect)
-        baselines = _CONTENT_ROW_BASELINES
-        tolerance = _ROW_TOLERANCE
-    else:
-        x, y, width, height = _scaled_strip(screen, reference_size)
-        crop = screen[y : y + height, x : x + width]
-        scale_y = screen.shape[0] / reference_size[1]
-        origin_y = y
-        baselines = tuple(round(value * scale_y) for value in _ROW_BASELINES)
-        tolerance = round(_ROW_TOLERANCE * scale_y)
+    frame_geometry.require_render_frame(screen)
+    x, origin_y, width, height = _CONTENT_POINTS_STRIP.rect
+    y = origin_y
+    crop = screen[y:y + height, x:x + width]
+    baselines = _CONTENT_ROW_BASELINES
+    tolerance = _ROW_TOLERANCE
     if crop.size == 0:
         record_observation("arena_points", "ocr", "invalid_region", frame=screen,
                            region=(x, y, width, height), details={})

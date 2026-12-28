@@ -9,8 +9,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.tests import legacy_frame_archive
-from auto_game_unified.core import frame_geometry, matcher
+from auto_game_unified.core import matcher
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import get_mode
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
@@ -34,25 +33,6 @@ def _pc_machine(route: str, state: str):
     """按 PC 正常入口的解析规则装配状态机（不读取任何 ``pc/`` 覆盖图）。"""
     templates = resolve_template_dir(main.ROOT / "games" / "epic7" / "templates", "pc")
     return get_mode(route).build_machine(templates, state)
-
-
-def _legacy_pc_hero_machine():
-    """旧 PC 覆盖图口径的英雄合成状态机（只用来验判据本身，不是生产入口）。
-
-    生产入口（``get_mode("hero_synthesis").build_machine``）在 PC 上已经失败关闭
-    （缺列表页满 SSS 判据），但视觉层对 PC 现场帧的判断还是要钉住 —— 见下面两条。
-    """
-    from auto_game_unified.games.epic7.hero_synthesis import (
-        HeroSynthStateMachine,
-        build_hero_templates,
-    )
-    from auto_game_unified.games.epic7.template_paths import TemplateDir
-
-    return HeroSynthStateMachine(
-        build_hero_templates(
-            TemplateDir(main.ROOT / "games" / "epic7" / "templates", "pc")
-        )
-    )
 
 
 def test_pc_hero_synthesis_reads_the_shared_badge_and_stops_on_ambiguity():
@@ -88,8 +68,8 @@ def test_achievement_reward_segment(monkeypatch, tmp_path, backend, recording):
     if recording == "pc-entry":
         names = ("lobby", "quick_menu", "page_alive", "reward_popup")
         frames = [load(f"{name}_pc_live_20261108") for name in names]
-        regions = [(1795, 55, 1985, 165), (1395, 750, 1485, 850),
-                   (1701, 1041, 1725, 1065), (950, 876, 974, 900)]
+        regions = [(1795, 3, 1919, 113), (1395, 698, 1485, 798),
+                   (1701, 989, 1725, 1013), (950, 824, 974, 848)]
     else:
         fixtures = main.ROOT / "tests" / "fixtures" / "epic7_achievement"
         names = ("page", "reward_popup")
@@ -100,17 +80,17 @@ def test_achievement_reward_segment(monkeypatch, tmp_path, backend, recording):
             )
             for name in names
         ]
-        regions = [(1696, 1041, 1720, 1065), (959, 893, 983, 917)]
+        regions = [(1696, 989, 1720, 1013), (959, 841, 983, 865)]
     clicks = []
     logs = []
     reads = []
     ticks = 0
 
-    def track_read(filename, *args, **kwargs):
+    def track_read(image, filename):
         path = Path(filename).absolute()
         if path.is_relative_to(templates):
             reads.append(path.relative_to(templates))
-        return imread(filename, *args, **kwargs)
+        return register_source(image, filename)
 
     def capture():
         nonlocal ticks
@@ -139,8 +119,8 @@ def test_achievement_reward_segment(monkeypatch, tmp_path, backend, recording):
     )
     # Keep diagnostic bookkeeping without writing copies of the recorded frames.
     monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
-    imread = cv2.imread
-    monkeypatch.setattr(cv2, "imread", track_read)
+    register_source = matcher.register_template_source
+    monkeypatch.setattr(matcher, "register_template_source", track_read)
     monkeypatch.setattr(matcher, "ACTIVE_BACKEND", matcher.ACTIVE_BACKEND)
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
     monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
@@ -150,7 +130,7 @@ def test_achievement_reward_segment(monkeypatch, tmp_path, backend, recording):
         main.run_mode(
             spec=spec, dry_run=False, max_cycles=1,
             start_state=spec.default_state, window_backend=backend,
-            sleep=lambda _seconds: None, raw_landscape_capture=False,
+            sleep=lambda _seconds: None,
         )
 
     assert len(clicks) == len(regions)
@@ -182,13 +162,13 @@ def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_pat
     greys = [category_frame(grey, index) for index in range(4)]
 
     steps = [
-        (lobby, (1795, 55, 1985, 165)),          # 打开快捷菜单
-        (quick_menu, (1395, 750, 1485, 850)),    # 进入成就
-        (page, (1696, 1041, 1720, 1065)),        # claim-all
-        (reward, (959, 893, 983, 917)),          # close-reward-popup
-        (greys[0], (83, 332, 99, 348)),          # switch-class → 第 2 个分类 (91, 340)
-        (greys[1], (83, 452, 99, 468)),          # switch-class → 第 3 个分类 (91, 460)
-        (greys[2], (83, 572, 99, 588)),          # switch-class → 第 4 个分类 (91, 580)
+        (lobby, (1795, 3, 1919, 113)),          # 打开快捷菜单
+        (quick_menu, (1395, 698, 1485, 798)),    # 进入成就
+        (page, (1696, 989, 1720, 1013)),        # claim-all
+        (reward, (959, 841, 983, 865)),          # close-reward-popup
+        (greys[0], (83, 280, 99, 296)),          # switch-class → 第 2 个分类 (91, 340)
+        (greys[1], (83, 400, 99, 416)),          # switch-class → 第 3 个分类 (91, 460)
+        (greys[2], (83, 520, 99, 536)),          # switch-class → 第 4 个分类 (91, 580)
         (greys[3], None),                         # 已收工：只观察，不再点
     ]
     clicks = []
@@ -198,11 +178,11 @@ def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_pat
     ticks = 0
     stage = 0
 
-    def track_read(filename, *args, **kwargs):
+    def track_read(image, filename):
         path = Path(filename).absolute()
         if path.is_relative_to(templates):
             reads.append(path.relative_to(templates))
-        return imread(filename, *args, **kwargs)
+        return register_source(image, filename)
 
     def capture():
         nonlocal ticks
@@ -240,8 +220,8 @@ def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_pat
         diagnostic_dir=tmp_path,
     )
     monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
-    imread = cv2.imread
-    monkeypatch.setattr(cv2, "imread", track_read)
+    register_source = matcher.register_template_source
+    monkeypatch.setattr(matcher, "register_template_source", track_read)
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
     monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
 
@@ -249,7 +229,7 @@ def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_pat
     result = main.run_mode(
         spec=spec, dry_run=False, max_cycles=1,
         start_state=spec.default_state, window_backend=backend,
-        sleep=lambda _seconds: None, raw_landscape_capture=False,
+        sleep=lambda _seconds: None,
     )
 
     assert [line for line in logs if "模式=导航 页面=" in line and "动作=打开快捷菜单" in line]
@@ -304,14 +284,16 @@ def test_countdown_normal_entry_reads_and_returns_home(
         lambda screen: dict(reading) if np.array_equal(screen, target) else original_reader(screen),
     )
     from auto_game_unified.tests.test_navigation import fixture as navigation_fixture
-    lobby = navigation_fixture("lobby")
-    if "minutes" in reading:
-        stages = [lobby, story_hub_page(), list_page(), target, lobby]
-    else:
-        stages = [
-            lobby, story_hub_page(), list_page(), target,
-            navigation_fixture("quick_menu_over_lobby"), lobby,
-        ]
+    lobby = navigation_fixture("lobby_activity_updated_live_20261105_1909")
+    # Hours/ended retain a visibly active blue quick-menu control on the
+    # Episode page (both ends: center 1858,51; scores .93699/.84519).
+    # Minutes does not have this control. Replay the real public home-return
+    # path for each frame: open menu -> tavern, or Back if no menu is visible.
+    via_menu = "minutes" not in reading
+    stages = [lobby, story_hub_page(), list_page(), target]
+    if via_menu:
+        stages.append(navigation_fixture("quick_menu_over_lobby"))
+    stages.append(lobby)
     stage = 0
     repeats = 0
     clicks = []
@@ -332,16 +314,16 @@ def test_countdown_normal_entry_reads_and_returns_home(
         repeats = 0
 
     def click(point):
-        assert stage < 5, f"只读巡检在业务页点击：{point}"
-        if stage == 3:
-            assert "minutes" not in reading and 1780 <= point[0] <= 1930 and 35 <= point[1] <= 165
-        elif stage == 4:
-            assert 1580 <= point[0] <= 1830 and 850 <= point[1] <= 1070
+        if stage >= 3:
+            # These two exact existing shared home-return controls are the
+            # only legal clicks after the reading, never a combat action.
+            permitted = {3: (1858, 51), 4: (1689, 893)} if via_menu else {}
+            assert permitted.get(stage) == point, f"只读巡检非法收尾点击：阶段={stage} {point}"
         clicks.append((stage, point))
         advance()
 
     def back():
-        assert stage == 3, f"非预期返回，阶段={stage}"
+        assert not via_menu and stage == 3, f"非预期返回，阶段={stage}"
         clicks.append((stage, "back"))
         advance()
 
@@ -362,7 +344,7 @@ def test_countdown_normal_entry_reads_and_returns_home(
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
 
     reported = main.inspect_side_story_countdown(
-        window_backend=backend, stop_file=None, sleep=lambda _seconds: None, raw_landscape_capture=False,
+        window_backend=backend, stop_file=None, sleep=lambda _seconds: None,
     )
 
     assert reported is not None
@@ -371,7 +353,9 @@ def test_countdown_normal_entry_reads_and_returns_home(
     assert [item[0] for item in clicks][:3] == [0, 1, 2]
     assert not any("发起点击 动作=start" in line for line in logs)
     (tmp_path / "countdown.log").write_text("\n".join(logs), encoding="utf-8")
-    assert any("收尾=已回到首页" in line for line in logs), (tmp_path / "countdown.log")
+    assert clicks[3:] == ([(3, (1858, 51)), (4, (1689, 893))] if via_menu else [(3, "back")]), (stage, clicks, logs[-15:])
+    assert stage == len(stages) - 1, (stage, clicks, logs[-15:])
+    assert any("收尾=已回到首页" in line for line in logs), (stage, clicks, logs[-15:])
     stored = countdown.load_countdown()
     if reading.get("ended"):
         assert stored["ended"] is True
@@ -381,7 +365,7 @@ def test_countdown_normal_entry_reads_and_returns_home(
     assert reads and not [path for path in reads if "pc" in path.parts]
 
 
-def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, raw, from_lobby):
+def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, from_lobby):
     """从成就页接力，把 ``test_achievement_reward_segment`` 延伸到业务完成。
 
     两端使用**同一组**现成真机帧（各自经 ``resolve_template_dir`` 装配，PC 仍不读
@@ -416,17 +400,17 @@ def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, r
     greys = [category_frame(grey, index) for index in range(4)]
 
     steps = [
-        (page, (1696, 1041, 1720, 1065)),        # claim-all（模拟器页）
-        (reward, (959, 893, 983, 917)),          # close-reward-popup（模拟器弹窗）
-        (greys[0], (83, 332, 99, 348)),          # switch-class → 第 2 个分类
-        (greys[1], (83, 452, 99, 468)),          # switch-class → 第 3 个分类
-        (greys[2], (83, 572, 99, 588)),          # switch-class → 第 4 个分类
+        (page, (1696, 989, 1720, 1013)),        # claim-all（模拟器页）
+        (reward, (959, 841, 983, 865)),          # close-reward-popup（模拟器弹窗）
+        (greys[0], (83, 280, 99, 296)),          # switch-class → 第 2 个分类
+        (greys[1], (83, 400, 99, 416)),          # switch-class → 第 3 个分类
+        (greys[2], (83, 520, 99, 536)),          # switch-class → 第 4 个分类
         (greys[3], None),                         # 已收工：只观察
     ]
     if from_lobby:
         steps[:0] = [
-            (lobby, (1795, 55, 1985, 165)),
-            (load("quick_menu_pc_live_20261108"), (1395, 750, 1485, 850)),
+            (lobby, (1795, 3, 1919, 113)),
+            (load("quick_menu_pc_live_20261108"), (1395, 698, 1485, 798)),
         ]
     clicks = []
     logs = []
@@ -435,11 +419,11 @@ def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, r
     ticks = 0
     stage = 0
 
-    def track_read(filename, *args, **kwargs):
+    def track_read(image, filename):
         path = Path(filename).absolute()
         if path.is_relative_to(templates):
             reads.append(path.relative_to(templates))
-        return imread(filename, *args, **kwargs)
+        return register_source(image, filename)
 
     def capture():
         nonlocal ticks
@@ -469,47 +453,30 @@ def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, r
     def unexpected_input(*args):
         pytest.fail(f"出现预期之外的窗口输入：{args}")
 
-    def physical_click(point):
-        logical = frame_geometry.to_legacy_point(point)
-        assert logical is not None
-        click(logical)
-
     window = Mock()
-    window.capture_content.side_effect = lambda: frame_geometry.render_view(capture())
-    window.click_content.side_effect = physical_click
+    window.capture_content.side_effect = capture
+    window.click_content.side_effect = click
     window.swipe_content.side_effect = unexpected_input
     window.back.side_effect = unexpected_input
     window.wake_content.side_effect = unexpected_input
     monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
     monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
     monkeypatch.setattr(main, "_make_stop_requested", lambda *_: lambda: False)
-    capture_options = {} if raw is None else {"raw_landscape_capture": raw}
-    if raw is False:
-        runtime = Runtime(
-            capture=lambda: legacy_frame_archive.embed_render_frame(window.capture_content()),
-            click=click, swipe=unexpected_input, back=unexpected_input, diagnostic_dir=tmp_path,
-        )
-    else:
-        runtime = main._build_runtime("achievement", dry_run=False, window_backend=backend)
+    runtime = main._build_runtime("achievement", dry_run=False, window_backend=backend)
     monkeypatch.setattr(runtime, "_emit", logs.append)
     monkeypatch.setattr(runtime, "_monotonic", lambda: ticks * 5.0)
     monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
-    imread = cv2.imread
-    monkeypatch.setattr(cv2, "imread", track_read)
+    register_source = matcher.register_template_source
+    monkeypatch.setattr(matcher, "register_template_source", track_read)
     monkeypatch.setattr(matcher, "ACTIVE_BACKEND", matcher.ACTIVE_BACKEND)
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
     monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
 
     spec = get_mode("achievement")
-    if raw:
-        def forbid_embedding(*_args):
-            pytest.fail("original achievement must not build the old full canvas")
-
-        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_embedding)
     result = main.run_mode(
         spec=spec, dry_run=False, max_cycles=1,
         start_state=spec.default_state, window_backend=backend,
-        sleep=lambda _seconds: None, **capture_options,
+        sleep=lambda _seconds: None,
     )
 
     entry_actions = ["打开快捷菜单", "进入成就"] if from_lobby else []
@@ -536,8 +503,8 @@ def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, r
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
 @pytest.mark.parametrize("from_lobby", [False, True], ids=["resume", "lobby"])
 def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, backend, from_lobby):
-    with monkeypatch.context() as legacy:
-        before = _replay_achievement_business_completion(legacy, tmp_path / "legacy", backend, raw=False, from_lobby=from_lobby)
-    with monkeypatch.context() as original:
-        after = _replay_achievement_business_completion(original, tmp_path / "original", backend, raw=True, from_lobby=from_lobby)
-    assert before == after
+    actions, points, result = _replay_achievement_business_completion(
+        monkeypatch, tmp_path, backend, from_lobby=from_lobby,
+    )
+    assert len(actions) == len(points)
+    assert result.completed_cycles == 1

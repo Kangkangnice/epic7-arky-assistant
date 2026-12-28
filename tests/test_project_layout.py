@@ -63,7 +63,7 @@ class ProjectLayoutTests(unittest.TestCase):
                 "relationship_unlock_pc_live_20261107.png",
                 # 模拟器解锁缘分（尤娜）正例。
                 "relationship_unlock_emulator_live_20261122.png",
-                # PC 宠物礼物角标；用户截图还原为 1982x1132 画布。
+                # PC 宠物礼物角标采用游戏原图。
                 "pet_gift_pc_live_20261107.png",
                 # 背包已满及关闭后页面正反例。
                 "equipment_bag_full_emulator_live_20261118.png",
@@ -79,27 +79,20 @@ class ProjectLayoutTests(unittest.TestCase):
 
     def test_epic7_arena_fixture_set_exists(self):
         expected = {
-            "list.png",
             # NPC 与交战对手为同一页的不同列表。
             "npc_list.png",
             # 每周排名开始覆盖层。
             "weekly_rank_start_popup.png",
             # 每周排名奖励选择与领取的正例。
             "weekly_rank_select_popup.png",
-            "selected.png",
-            "team.png",
-            "battle.png",
             "battle_auto_dead_one_live_20260814.png",
             "battle_auto_dead_three_live_20260814.png",
             "battle_manual_stuck_live_20260814.png",
             "battle_skill_animation_live_20260825.png",
             "battle_auto_off_enemy_turn_live_20260826.png",
-            "result.png",
             # 竞技场负场结算正例。
             "result_defeat_live_20260925.png",
-            "rank_confirm.png",
             "rank_promotion_master.png",
-            "no_ticket.png",
             "friendship_ticket_offer_live_20260826.png",
             "failed_first_opponent.png",
             "free_refresh_confirm_live_20260814.png",
@@ -125,9 +118,6 @@ class ProjectLayoutTests(unittest.TestCase):
             # PC 胜场结算页；购买弹窗反例。
             "result_victory_pc_live_20261101.png",
             # PC 段位 VS 确认页。
-            "arena_vs_confirm_pc_live_20261102.png",
-            # 队伍选择页上的旗帜购买弹窗渲染变体。
-            "arena_purchase_popup_team_pc_live_20261102.png",
             # PC 段位提升弹窗正例。
             "rank_promotion_pc_live_20261103.png",
             # 刷新确认覆盖层；半透明遮罩会影响底页红色状态，禁止当作安全对手列表。
@@ -146,29 +136,20 @@ class ProjectLayoutTests(unittest.TestCase):
 
     def test_epic7_story_fixture_set_exists(self):
         expected = {
-            "stage.png",
-            "stage_variant.png",
-            "assistant.png",
             "assistant_live_20260809.png",
-            "team.png",
             "team_live_20260809.png",
             # 普通战斗队伍准备页的绿色战斗开始按钮正例。
             "team_live_20260917.png",
             # 快速战斗队伍页；宽按钮标定 0.7341，右侧切换控件 0.9883。
             "team_quick_battle_live_20260918.png",
-            "story.png",
-            "story_variant.png",
             "story_watch_ready_live_20260810.png",
             "story_watch_next_ep4.png",
             "stage_battle_ready_updated.png",
             "stage_prepare_battle_ep5.png",
             "friendship_points_popup.png",
-            "skip_confirm.png",
             "skip_confirm_persisted_live_20260813.png",
             "stamina_popup_live_20260809.png",
             "stamina_popup_after_start_live_20260815.png",
-            "battle.png",
-            "battle_variant.png",
             "battle_auto_off_live_20260809.png",
             "battle_auto_on_live_20260809.png",
             "battle_auto_skill_cooldown_live_20260818.png",
@@ -176,12 +157,6 @@ class ProjectLayoutTests(unittest.TestCase):
             "battle_manual_skill_variant_live_20260815.png",
             "skill_animation_live_20260813.png",
             "friend_request.png",
-            "reward.png",
-            "clear.png",
-            "bonus_reward.png",
-            "results.png",
-            "complete.png",
-            "next_stage.png",
             # 完成故事弹窗；关闭落点为底部关闭控件，ESC 不足以退出。
             "complete_story_live_20261122.png",
             # PC 主线关卡入口共享文字锚点正例（标定 1.0000/0.9997）。
@@ -251,14 +226,10 @@ class ProjectLayoutTests(unittest.TestCase):
             "knights_weekly_reward_popup.png",
             # 配置队伍完成态；与未配置态成对（蓝/橙按钮）。
             "team_config_configured.png",
-            # 2026-09-22 「战斗开始」的**出口标志**：战斗画面本身没有稳定标题可裁模板，
-            # 靠 battle_controls.battle_scene_visible（右上控制区 + 左侧行动顺序）
-            # 判。这张图是「战斗画面已出现」的正例，用来守住「看到战斗画面才移交监督」。
-            "battle.png",
-            # 真实首领战布局；1920x1080 按 (0,+52) 还原生产画布。跳过控件正常帧与技能动画隐藏 UI 帧成对。
+            # 1920×1080 真实首领战原图。跳过控件正常帧与技能动画隐藏 UI 帧成对。
             "battle_live_skip.png",
             "battle_skill_anim.png",
-            # 0/2 时仍有可领宝箱；1920x1080 按 (0,+52) 还原画布，验证先领奖再判次数。
+            # 0/2 时仍有可领宝箱，原图验证先领奖再判次数。
             "worldboss_home_chest_claimable.png",
             # 领取后的绿色对勾态；可领模板分数参考 0.7085。
             "worldboss_home_chest_claimed.png",
@@ -470,7 +441,6 @@ class ProjectLayoutTests(unittest.TestCase):
             "share_sheet_live_20261006.png",
             "tasks_one_browse_done_live_20261006.png",
             "tasks_all_done_live_20261006.png",
-            "tasks_fresh_live_20261006.png",
             "exchange_center_live_20261006.png",
             "exchange_after_redeem_live_20261006.png",
             "item_detail_live_20261006.png",
@@ -512,7 +482,7 @@ class ProjectLayoutTests(unittest.TestCase):
           + 1 张官方帖标题「官」字标（``feed_official_badge``，浏览帖子点标中心）；
           判据型模板**一律不许缺**（``build_page_templates`` 是 fail-closed 的）。
         - ``digits/`` 十张字模，缺一张都会让积分/限购读数安静地失效。
-        - ``strings/`` 是**备用路径**（整串模板，不在生产上）—— 修的时候别把它当判据。
+        - 任务进度、限购和积分均使用归一化数字字模，不保留重复的整串模板。
         """
         templates = ROOT / "games" / "epic7" / "templates" / "community"
         self.assertEqual(
@@ -544,6 +514,7 @@ class ProjectLayoutTests(unittest.TestCase):
             {f"{digit}.png" for digit in range(10)},
             {path.name for path in (templates / "digits").glob("*.png")},
         )
+        self.assertFalse((templates / "strings").exists())
         navigation = ROOT / "games" / "epic7" / "templates" / "navigation"
         for name in (
             "lobby_activity.png",

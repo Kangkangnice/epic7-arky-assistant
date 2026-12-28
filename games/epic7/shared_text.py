@@ -13,6 +13,9 @@ from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import (
     MATCH_MODE_SMOOTH,
     TEXT_FALLBACK_SCALES,
+    TEXT_FALLBACK_NEAR_MISS,
+    best_match_with_fallback,
+    text_fallback_scales,
     Match,
     find_best_template,
     scan_repeated_templates,
@@ -21,7 +24,7 @@ from auto_game_unified.core.matcher import (
 
 
 from auto_game_unified.core.recognition_trace import (
-    CONTENT_PIXELS, frame_id, recognition_active, record_observation,
+    CONTENT_PIXELS, frame_id, recognition_active, record_match, record_observation,
 )
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 from auto_game_unified.core.vision_session import Attempt, NativeAtomReading, read_profile_atom
@@ -87,13 +90,13 @@ def _find_literal(
     white_text: bool,
     prefer_white_mask: bool = False,
     trace_source: ExactTextTraceSource | None = None,
-    content_pixels: bool = False,
+    strict_original: bool = False,
 ) -> Match | None:
     """Existing callers keep the Match | None contract; status is for strict atoms."""
     return _find_literal_outcome(
         screen, region, expected, reference_size, white_text=white_text,
         prefer_white_mask=prefer_white_mask, trace_source=trace_source,
-        content_pixels=content_pixels,
+        strict_original=strict_original,
     )[0]
 
 
@@ -106,9 +109,12 @@ def _find_literal_outcome(
     white_text: bool,
     prefer_white_mask: bool = False,
     trace_source: ExactTextTraceSource | None = None,
-    content_pixels: bool = False,
+    strict_original: bool = False,
 ) -> tuple[Match | None, str]:
     if screen.ndim != 3 or screen.shape[2] != 3 or not screen.size or min(reference_size) <= 0:
+        return None, "invalid_frame"
+    if (reference_size in (frame_geometry.RENDER_SIZE, frame_geometry.PORTRAIT_SIZE)
+            and (screen.dtype != np.uint8 or screen.shape[:2] != reference_size[::-1])):
         return None, "invalid_frame"
     sx = screen.shape[1] / reference_size[0]
     sy = screen.shape[0] / reference_size[1]
@@ -134,9 +140,9 @@ def _find_literal_outcome(
         return 0 <= round(cx) < image.shape[1] and 0 <= round(cy) < image.shape[0]
 
     def should_trace() -> bool:
-        return recognition_active() and (not content_pixels or frame_id(trace_frame) is not None)
+        return recognition_active() and (not strict_original or frame_id(trace_frame) is not None)
 
-    trace_space = CONTENT_PIXELS if content_pixels else None
+    trace_space = CONTENT_PIXELS if strict_original else None
 
     def matches(lines, representation):
         hits = [
@@ -146,7 +152,7 @@ def _find_literal_outcome(
             and math.isfinite(score) and score >= 0.62
             and math.isfinite(cx) and math.isfinite(cy)
             and 0 <= cx < image.shape[1] and 0 <= cy < image.shape[0]
-            and (not content_pixels or point_in_content_region(cx, cy))
+            and (not strict_original or point_in_content_region(cx, cy))
         ]
         if should_trace():
             cap = 32
@@ -167,7 +173,7 @@ def _find_literal_outcome(
                          "confidence": float(score) if math.isfinite(score) else None,
                          "center": trace_point((left + round(cx), top + round(cy)))
                          if math.isfinite(cx) and math.isfinite(cy)
-                         and (not content_pixels or point_in_content_region(cx, cy)) else None}
+                         and (not strict_original or point_in_content_region(cx, cy)) else None}
                         for text, score, (cx, cy) in lines[:cap]
                     ],
                     "accepted_count": len(hits),
@@ -219,29 +225,32 @@ def find_exact_content_text(
     """Read a literal from a canonical capture and return its content-pixel center."""
     frame_geometry.require_content_search(screen, region)
     return _find_literal(screen, region.rect, expected, frame_geometry.RENDER_SIZE,
-                         white_text=white_text, content_pixels=True)
+                         white_text=white_text, strict_original=True)
 
 
-def read_literal_atom(
-    screen: np.ndarray, atom: AtomEvidence, *, content_pixels: bool = False,
-) -> NativeAtomReading:
+def read_literal_atom(screen: np.ndarray, atom: AtomEvidence) -> NativeAtomReading:
     """Read a declared OCR-only atom through the same literal reader as other routes.
 
     Both the route state machine and evidence diagnostics call this single
     function so their truth and click center never diverge.
     """
-    if content_pixels:
-        region = frame_geometry.ContentSearchRegion.from_legacy(atom.region)
+    if atom.reference_size == frame_geometry.RENDER_SIZE:
+        region = frame_geometry.ContentSearchRegion(atom.region)
         frame_geometry.require_content_search(screen, region)
         match, status = _find_literal_outcome(
             screen, region.rect, atom.ocr_literal, frame_geometry.RENDER_SIZE,
-            white_text=False, content_pixels=True,
+            white_text=False, strict_original=True,
+        )
+    elif atom.reference_size == frame_geometry.PORTRAIT_SIZE:
+        frame_geometry.require_portrait_frame(screen)
+        x, y, w, h = atom.region
+        if min(x, y) < 0 or min(w, h) <= 0 or x+w > screen.shape[1] or y+h > screen.shape[0]:
+            raise ValueError("literal OCR region outside portrait frame")
+        match, status = _find_literal_outcome(
+            screen, atom.region, atom.ocr_literal, atom.reference_size, white_text=False,
         )
     else:
-        match, status = _find_literal_outcome(
-            screen, atom.region, atom.ocr_literal, atom.reference_size,
-            white_text=False,
-        )
+        raise ValueError("literal atom must declare an original game frame size")
     if status == "unique":
         truth = EvidenceTruth.PRESENT
     elif status == "not_accepted":
@@ -420,6 +429,44 @@ def confirm_text_template(
     return None
 
 
+def confirm_scoped_modal_title(
+    screen: np.ndarray,
+    template: np.ndarray,
+    region: tuple[int, int, int, int],
+    expected: str,
+    reference_size: tuple[int, int],
+    threshold: float,
+    raw: Match | None,
+) -> Match | None:
+    """Only a PC/verified overseas near miss can invoke exact title corroboration."""
+    if (
+        raw is None or not math.isfinite(raw.score) or raw.score >= threshold
+        or not text_fallback_scales() or raw.score < threshold - TEXT_FALLBACK_NEAR_MISS
+    ):
+        return None
+    return confirm_text_template(
+        screen, template, region, expected, reference_size, threshold=threshold,
+    )
+
+
+def locate_scoped_modal_title(
+    name: str,
+    screen: np.ndarray,
+    template: np.ndarray,
+    region: tuple[int, int, int, int],
+    expected: str,
+    reference_size: tuple[int, int],
+    threshold: float,
+) -> Match | None:
+    raw = best_match_with_fallback(name, screen, template, threshold, region, reference_size)
+    if raw is not None and math.isfinite(raw.score) and raw.score >= threshold:
+        return raw
+    confirmed = confirm_scoped_modal_title(screen, template, region, expected, reference_size, threshold, raw)
+    if confirmed is not None:
+        record_match(name, "smooth+exact_text", threshold, region, confirmed, frame=screen, template=template)
+    return confirmed
+
+
 def read_text_backed_atom(
     screen: np.ndarray, atom: AtomEvidence, template: np.ndarray
 ) -> NativeAtomReading:
@@ -437,19 +484,6 @@ def read_text_backed_atom(
         match=match, alternative=None, rejection=None,
     )
     return NativeAtomReading(EvidenceTruth.PRESENT, attempt, match)
-
-
-def read_text_backed_atom_content(
-    render: np.ndarray, atom: AtomEvidence, template: np.ndarray,
-) -> NativeAtomReading:
-    """Return a physical candidate for both OCR and template-based actions."""
-    if atom.reference_size != frame_geometry.REFERENCE_SIZE or atom.region == (0, 0, *frame_geometry.REFERENCE_SIZE):
-        raise ValueError("an original frame requires a bounded legacy atom")
-    region = frame_geometry.ContentSearchRegion.from_legacy(atom.region)
-    frame_geometry.require_content_search(render, region)
-    return read_text_backed_atom(render, replace(
-        atom, region=region.rect, reference_size=frame_geometry.RENDER_SIZE, prefer_content_view=False,
-    ), template)
 
 
 # ---- 逐行控件的身份判据：像素给位置，文字给身份 --------------------------
@@ -502,7 +536,6 @@ def scan_repeated_by_literal(
     label_min_score: float = 0.62,
     label_cache: dict[int, str] | None = None,
     max_matches: int = 128,
-    prefer_content_view: bool = False,
 ) -> RepeatedRowScan:
     """逐行控件：**像素给位置，控件本体的文字给身份**。
 
@@ -522,7 +555,6 @@ def scan_repeated_by_literal(
     probe = scan_repeated_templates(
         screen, template, probe_threshold, region=region,
         reference_size=reference_size, min_gap=min_gap, max_matches=max_matches,
-        prefer_content_view=prefer_content_view,
     )
     if probe.rejection is not None:
         return RepeatedRowScan(rejection=probe.rejection)

@@ -1,12 +1,14 @@
-"""Full foreground-first secret shop observation on archived original pixels."""
+"""Full foreground-first secret shop observation on native game pixels."""
 
-from dataclasses import replace
+from dataclasses import asdict
+from enum import Enum
+from hashlib import sha256
+import json
 from pathlib import Path
 
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
-from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     ShopItemKind, ShopPage, build_shop_refresh_observer,
 )
@@ -14,7 +16,6 @@ from auto_game_unified.games.epic7.shop_refresh import (
     ShopPhase, ShopRefreshRunner, ShopRefreshStateMachine,
 )
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
-from auto_game_unified.tests.fixture_images import read_rgb_fixture
 from auto_game_unified.tests.test_shop_refresh_runner import _Clock, _fixture, _runtime
 
 
@@ -40,43 +41,37 @@ ROOT = Path(__file__).resolve().parents[1]
         ("pc", "lobby_shop_entry", ShopPage.UNKNOWN),
     ],
 )
-def test_original_shop_exact_business_evidence(backend, name, page, monkeypatch):
-    archived = read_rgb_fixture(ROOT / "tests" / "fixtures" / "epic7_shop_refresh" / f"{name}.png")
-    original = frame_geometry.render_view(archived).copy()
+def test_original_shop_exact_business_evidence(backend, name, page):
+    fixtures = ROOT / "tests" / "fixtures" / "epic7_shop_refresh"
+    original = _fixture(name)
+    expected = json.loads((fixtures / "original_expectations.json").read_text(encoding="utf-8"))[f"{backend}/{name}"]
+    assert sha256(original.tobytes()).hexdigest() == expected["sha256_pixels"]
     template_root = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
-    reference = build_shop_refresh_observer(template_root).observe(archived)
-
-    def no_full_canvas(*_args):
-        pytest.fail("original shop observer reconstructed the full padded canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", no_full_canvas)
-    actual = build_shop_refresh_observer(template_root).observe(original, content_pixels=True)
-    def physical(point):
-        return None if point is None else frame_geometry.to_render_point(point)
-
-    reference = replace(
-        reference, refresh_point=physical(reference.refresh_point),
-        confirm_point=physical(reference.confirm_point), cancel_point=physical(reference.cancel_point),
-        rows=tuple(replace(row, item_center=physical(row.item_center), buy_point=physical(row.buy_point))
-                   for row in reference.rows),
-    )
-    assert actual.page is reference.page is page
+    with matching_backend(backend):
+        actual = build_shop_refresh_observer(template_root).observe(original)
+    assert actual.page is page
     assert actual.shelf_readability_verified is (page is ShopPage.SHOP)
-    # OpenCV may sum in a different order for a non-contiguous archival ROI.
-    assert actual.scores == pytest.approx(reference.scores, abs=1e-6)
-    assert len(actual.rows) == len(reference.rows)
-    for got, expected in zip(actual.rows, reference.rows, strict=True):
-        assert got.item_score == pytest.approx(expected.item_score, abs=1e-6)
-        assert got.alternate_score == pytest.approx(expected.alternate_score, abs=1e-6)
-        assert replace(got, item_score=0, alternate_score=0) == replace(
-            expected, item_score=0, alternate_score=0,
-        )
-    # Includes modal classification and item price, clickpoints and both fingerprints.
-    assert replace(actual, rows=(), scores=None) == replace(reference, rows=(), scores=None)
+    # Recorded baseline over exactly the same real native pixels; tolerate only OpenCV numeric noise.
+    result = json.loads(json.dumps(asdict(actual),default=lambda x:x.value if isinstance(x, Enum) else str(x)))
+    reference = expected["observation"]
+    assert result.pop("scores") == pytest.approx(reference.pop("scores"), abs=1e-6)
+    rows = result.pop("rows")
+    expected_rows = reference.pop("rows")
+    assert len(rows) == len(expected_rows)
+    for got, want in zip(rows, expected_rows, strict=True):
+        for field in ("item_score", "alternate_score"):
+            assert got.pop(field) == pytest.approx(want.pop(field), abs=1e-6)
+        assert got == want
+    assert result == reference
 
-@pytest.mark.parametrize("raw", [False, True], ids=["compatibility", "original"])
+@pytest.fixture(params=["pc", "emulator"])
+def backend_scope(request):
+    with matching_backend(request.param):
+        yield request.param
+
+
 @pytest.mark.parametrize("wrong_item", [False, True], ids=["receipt", "wrong-foreground"])
-def test_real_shop_runner_purchase_keeps_centers_and_requires_correct_receipt(raw, wrong_item):
+def test_real_shop_runner_purchase_keeps_centers_and_requires_correct_receipt(backend_scope, wrong_item):
     source, popup, sold = (
         _fixture(name) for name in (
             "covenant_row_live_20260831",
@@ -84,13 +79,10 @@ def test_real_shop_runner_purchase_keeps_centers_and_requires_correct_receipt(ra
             "covenant_purchased_row_live_20260831",
         )
     )
-    if raw:
-        source, popup, sold = (frame_geometry.render_view(frame).copy() for frame in (source, popup, sold))
-    observer = build_shop_refresh_observer(ROOT / "games" / "epic7" / "templates")
+    observer = build_shop_refresh_observer(resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend_scope))
     clock, clicks = _Clock(), []
     runtime = _runtime(
         [source, popup, popup, sold, sold], clock=clock, clicks=clicks, swipes=[], logs=[],
-        raw_landscape_capture=raw, landscape_input_is_content=raw,
     )
     assert runtime.capture() is source
     runner = ShopRefreshRunner(ShopRefreshStateMachine(0), runtime, observer=observer, sleep=clock.sleep)
@@ -112,13 +104,11 @@ def test_real_shop_runner_purchase_keeps_centers_and_requires_correct_receipt(ra
 
 @pytest.mark.parametrize("sample", ["a", "b", "c"])
 def test_real_original_shop_runner_scroll_reads_actual_frames(sample):
-    old = tuple(_fixture(f"shop_scroll_{step}_live_20260914_{sample}") for step in ("top", "peak", "bottom"))
-    raw = tuple(frame_geometry.render_view(frame).copy() for frame in old)
+    raw = tuple(_fixture(f"shop_scroll_{step}_live_20260914_{sample}") for step in ("top", "peak", "bottom"))
     observer = build_shop_refresh_observer(ROOT / "games" / "epic7" / "templates")
     clock, swipes, clicks = _Clock(), [], []
     runtime = _runtime(
         [raw[0], raw[1], raw[2], raw[2]], clock=clock, clicks=clicks, swipes=swipes, logs=[],
-        raw_landscape_capture=True, landscape_input_is_content=True,
     )
     assert runtime.capture() is raw[0]  # 绑定当前原图帧，滑动前需已有同空间画面
     runner = ShopRefreshRunner(ShopRefreshStateMachine(1), runtime, observer=observer, sleep=clock.sleep)
@@ -129,25 +119,18 @@ def test_real_original_shop_runner_scroll_reads_actual_frames(sample):
     assert clicks == []
 
 
-@pytest.mark.parametrize("backend", ["pc", "emulator"])
-@pytest.mark.parametrize("raw", [False, True], ids=["current", "original"])
-def test_paid_refresh_real_runner_requires_three_skystones_and_real_changed_shelf(backend, raw):
+def test_paid_refresh_real_runner_requires_three_skystones_and_real_changed_shelf(backend_scope):
     # The before/after pair are from one recorded list refresh. The confirm
     # modal is an independent client-specific sample used as the intermediate stage.
     source, popup, after = (
         _fixture("refresh_source_20261106"),
-        _fixture("refresh_confirm_pc_live_20261203" if backend == "pc" else "refresh_confirm_live"),
+        _fixture("refresh_confirm_pc_live_20261203" if backend_scope == "pc" else "refresh_confirm_live"),
         _fixture("refresh_after_20261106"),
     )
-    if raw:
-        source, popup, after = (
-            frame_geometry.render_view(frame).copy() for frame in (source, popup, after)
-        )
-    observer = build_shop_refresh_observer(resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend))
+    observer = build_shop_refresh_observer(resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend_scope))
     clock, clicks = _Clock(), []
     runtime = _runtime(
         [source, popup, popup, after, after], clock=clock, clicks=clicks, swipes=[], logs=[],
-        raw_landscape_capture=raw, landscape_input_is_content=raw,
     )
     assert runtime.capture() is source
     machine = ShopRefreshStateMachine(1)
@@ -171,15 +154,14 @@ def test_paid_refresh_real_runner_requires_three_skystones_and_real_changed_shel
 def test_original_shop_run_does_not_send_input_when_purchase_dialog_covers_shelf():
     # A real purchase dialog appeared after the original shelf observation.
     # Even after a successful probe, the shared runner must not act on the old shelf.
-    popup = frame_geometry.render_view(_fixture("covenant_purchase_confirm_live_20260831")).copy()
+    popup = _fixture("covenant_purchase_confirm_live_20260831").copy()
     observer = build_shop_refresh_observer(ROOT / "games" / "epic7" / "templates")
     clock, swipes, clicks = _Clock(), [], []
     runtime = _runtime([popup] * 12, clock=clock, clicks=clicks, swipes=swipes, logs=[])
-    runtime.raw_landscape_capture = True
-    machine = ShopRefreshStateMachine(0, observer=observer, content_pixels=True)
+    machine = ShopRefreshStateMachine(0, observer=observer)
     from auto_game_unified.games.epic7.modes import get_mode
 
-    shelf = frame_geometry.render_view(_fixture("shop_top_live")).copy()
+    shelf = _fixture("shop_top_live").copy()
     assert get_mode("shop_refresh").resume_probe(machine, shelf, None) is not None
     runner = ShopRefreshRunner(
         machine, runtime, sleep=clock.sleep, poll_seconds=.1, transaction_timeout=.4,
@@ -195,7 +177,7 @@ def test_registered_original_shop_resume_accepts_shelf_not_overlapping_modal(bac
 
     spec = get_mode("shop_refresh")
     root = resolve_template_dir(ROOT / "games" / "epic7" / "templates", backend)
-    assert spec.build_content_machine is not None and spec.resume_probe is not None
+    assert spec.build_machine is not None and spec.resume_probe is not None
     for name, expected in (
         ("shop_top_live", ShopPhase.SCAN_TOP),
         ("shop_scroll_bottom_live_20260914_a", ShopPhase.SCAN_BOTTOM),
@@ -203,8 +185,8 @@ def test_registered_original_shop_resume_accepts_shelf_not_overlapping_modal(bac
         ("refresh_confirm_live", None),
         ("lobby_shop_entry", None),
     ):
-        frame = frame_geometry.render_view(_fixture(name)).copy()
-        machine = spec.build_content_machine(root, spec.default_state)
+        frame = _fixture(name).copy()
+        machine = spec.build_machine(root, spec.default_state)
         point = spec.resume_probe(machine, frame, None)
         assert (point is not None) is (expected is not None)
         assert machine.phase is (expected or ShopPhase.SCAN_TOP)

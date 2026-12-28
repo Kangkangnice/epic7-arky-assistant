@@ -6,9 +6,7 @@ from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import Match, locate_with_fallback
 from auto_game_unified.core.recognition_trace import trace_content_search
 
-# Legacy 1982×1132 declaration retained for the navigation region table.
-WEB_COMMUNITY_REGION = (1540, 180, 400, 160)
-# Original 1920×1080 visible intersection: right 20px of the legacy region were padding.
+# 游戏横屏原图中网页活动的社区入口。
 WEB_COMMUNITY_CONTENT_REGION = frame_geometry.ContentSearchRegion((1540, 128, 380, 160))
 WEB_COMMUNITY_THRESHOLD = 0.82
 

@@ -85,7 +85,7 @@ def _inspect_expected_page_pair(
         # A route-owned title can identify a generic close label, never clear its veto.
         for index, frame in enumerate(frames):
             try:
-                notice = popups.find_season_commission_close(frame, content_render=frame)
+                notice = popups.find_season_commission_close(frame)
             except popups.SharedNoticeCloseUnconfirmed:
                 report["foreground"][index] = {
                     "status": "unsafe", "name": "season_commission", "reason": "close-not-confirmed",
@@ -97,7 +97,7 @@ def _inspect_expected_page_pair(
                     }
         if any(item["status"] != "not_covered" for item in report["foreground"]):
             return {**report, "status": "foreground_blocks_comparison"}
-        navigator = _read_only_navigator(backend, battle_content_pilot=False)
+        navigator = _read_only_navigator(backend)
         if find_navigation_blocker_in_pair(navigator, frames, report["foreground"]):
             return {**report, "status": "foreground_blocks_comparison"}
         if expected == "expedition_home":

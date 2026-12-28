@@ -1,6 +1,6 @@
 """主线「剧情过场」状态：点完跳过确认之后的那段无 UI 演出。
 
-合成帧口径：全黑 1982×1132 = 画面上没有任何可识别 UI；在 skip 搜索区内贴上
+合成帧口径：全黑 1920×1080 = 画面上没有任何可识别 UI；在 skip 搜索区内贴上
 ``templates/story/skip.png`` = 演出中跳过按钮重新出现。两种帧都不改任何阈值。
 """
 from pathlib import Path
@@ -21,8 +21,8 @@ from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "story"
-REFERENCE_SIZE = (1982, 1132)
-SKIP_PASTE_POINT = (1720, 20)  # 落在 STORY_SKIP_REGION=(1700,0,240,200) 内
+REFERENCE_SIZE = (1920, 1080)
+SKIP_PASTE_POINT = (1720, 20)  # 落在 STORY_SKIP_REGION=(1700,0,220,148) 内
 
 
 def blank_frame() -> np.ndarray:

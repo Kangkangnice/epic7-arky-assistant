@@ -1,0 +1,59 @@
+name: issue129-research-hotspots-profile
+on:
+  push:
+    branches: ["research/129-hotspots-profile"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    name: "Current baseline full timing / ${{ matrix.shard }}"
+    runs-on: windows-latest
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1,2,3,4]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      BASE_REV: 9ef2070faf3da03a68377e5025ae734ec1cbdeb1
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13.14"
+      - name: Install exact dependencies
+        run: |
+          python -m pip install --upgrade pip==26.3.1
+          python -m pip install -r auto_game_unified/requirements-dev.txt -c auto_game_unified/research/issue129/windows-lock.txt
+          python -m pip check
+      - name: Independent per-node timing of exact baseline, historical measured seed
+        run: |
+          $research = "auto_game_unified/research/issue129"
+          python "$research/bench129.py" --repo auto_game_unified --a $env:BASE_REV --rounds A --shard $env:SHARD --weight-file "$research/historic-file-seconds.json" --output "$env:RUNNER_TEMP/arky129-profile" --work "$env:RUNNER_TEMP/arky129-profile-work"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue129-hotspots-profile-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/arky129-profile/environment.json
+            ${{ runner.temp }}/arky129-profile/dependencies.txt
+            ${{ runner.temp }}/arky129-profile/summary.json
+            ${{ runner.temp }}/arky129-profile/*/collected.json
+            ${{ runner.temp }}/arky129-profile/*/all-collected.json
+            ${{ runner.temp }}/arky129-profile/*/protocol.json
+            ${{ runner.temp }}/arky129-profile/*/reports.jsonl
+            ${{ runner.temp }}/arky129-profile/*/session.json
+            ${{ runner.temp }}/arky129-profile/*/summary.json
+            ${{ runner.temp }}/arky129-profile/*/process.json
+            ${{ runner.temp }}/arky129-profile/*/stdout.txt
+            ${{ runner.temp }}/arky129-profile/*/junit.xml
+            ${{ runner.temp }}/arky129-profile/*/command.json
+          if-no-files-found: error
+          retention-days: 14

@@ -123,7 +123,10 @@ def pytest_configure(config):
     index = os.environ.pop("ARKY129_RESEARCH_SHARD", "")
     if index:
         from auto_game_unified.tools.full_regression_shards import Shard, ROOT
-        timing = json.loads((ROOT / "tools/test_timing/per_file_seconds.json").read_text(encoding="utf-8"))
+        
+        alternate = os.environ.pop("ARKY129_RESEARCH_WEIGHT_FILE", "")
+        weights = Path(alternate) if alternate else ROOT / "tools/test_timing/per_file_seconds.json"
+        timing = json.loads(weights.read_text(encoding="utf-8"))
         _SHARD = Shard(int(index), timing.get("timings", timing))
         config.pluginmanager.register(_SHARD, "arky129-research-shard")
 
@@ -276,6 +279,7 @@ def main():
     p.add_argument("--pictures", action="store_true")
     p.add_argument("--replay-audit", action="store_true", help="Separate business trace audit, never a timing result")
     p.add_argument("--shard", type=int, choices=(1, 2, 3, 4))
+    p.add_argument("--weight-file", type=Path, help="Research-only partition seed; never writes formal gate")
     args = p.parse_args()
     if ("B" in args.rounds and not args.b) or (args.shard and (args.rounds != "A" or args.targets_json)):
         p.error("B required for comparison; --shard is baseline full only")
@@ -313,6 +317,8 @@ def main():
                 env["EPIC7_REPLAY_AUDIT"] = str(folder / "replay-audit.json")
             if args.shard:
                 env["ARKY129_RESEARCH_SHARD"] = str(args.shard)
+                if args.weight_file:
+                    env["ARKY129_RESEARCH_WEIGHT_FILE"] = str(args.weight_file.resolve())
             selected = targets.get(label, ["tests"]) if args.targets_json else ["tests"]
             if not isinstance(selected, list) or not selected or any(not isinstance(t, str) or not t.startswith("tests") for t in selected):
                 raise RuntimeError("Invalid or empty target map")

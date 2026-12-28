@@ -23,10 +23,10 @@
 
 普通 pytest 仅在白名单中的真实原图回放测试中启用以下复用（`tests/scoped_vision_reuse.py`）。源图计算与铁匠匹配响应不能在同一节点叠加；直接识别算法单测、未验证文件及显式研究插件保持原样。生产运行不加载此配置、识别阈值及业务断言不变。
 
-- 原始像素、ROI有效尺寸、模式、变换及OpenCV配置完全一致时，复用现有有界标量LRU中的真实匹配分数和坐标；不缓存业务决策，不额外保留全帧结果。限定迷宫、默认原图门禁、共享回放、导航和公共弹窗白名单。
+- 原始像素、ROI有效尺寸、模式、变换及OpenCV配置完全一致时，复用现有有界标量LRU中的真实匹配分数和坐标；不缓存业务决策，不额外保留全帧结果。限定迷宫、默认原图门禁、共享回放、导航、公共弹窗、骑士团捐赠及竞技场原图结算白名单。
 - 铁匠两测试文件和四个双端业务节点中，单用例以内仅复用精确相同底层输入的 OpenCV 响应，保留16MiB容量/4MiB单条上限，各次返回独立可写副本。特殊参数或不支持的输入始终走真实原生调用；节点结束释放。
 - `EPIC7_TEST_SCOPED_VISION_REUSE=off` 可做同代码全关对照，`verify` 对每次命中独立重算并要求分数/位置或响应像素逐字节一致；默认 `reuse` 只作用于上述白名单。`EPIC7_MATCH_CACHE=0` 也会关闭。研究插件明确启用时不叠加此白名单方案，避免污染研究基线。
-- 四组同机ABBA与独立fresh依据：[源图扩围](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/52240604545)，[铁匠实际联合](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/52240758166)。各组独立收益不相加为全量节省。迷宫购买失败保留真实商店接力、购买/确认和不变货架安全回执，双端完整正例继续覆盖入场和收尾：[独立审计](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/52244743073)。
+- 四组同机ABBA与独立fresh依据：[源图扩围](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/52240604545)，[铁匠实际联合](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/52240758166)。各组独立收益不相加为全量节省。[剩余热点精确对照](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/52267252100)仅采用明显受益的竞技场原图结算及骑士团两文件，宠物和首领队伍不启用。迷宫购买失败保留真实商店接力、购买/确认和不变货架安全回执，双端完整正例继续覆盖入场和收尾：[独立审计](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/52244743073)。
 
 装备制作不整理的显式参数契约与默认真实流程经[双端严格对照](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/52246248064)确认：原 `test_craft_original_runs_from_lobby_through_receipt_and_returns[none-emulator/none-pc]` 两节点分别映射至保留的 `test_craft_equipment_default_ten_item_receipt_and_closeout[emulator/pc]` 完整真实回放，并统一保留独立 `test_craft_explicit_default_options_match_assembly`，核对完整clean选项、实际构造计划与两种公共弹窗偏好。出售、其他配置、异常及真实动作回执保持独立。该映射仅减少重复的全流程执行，不代表新增销售场景或削弱业务覆盖。
 

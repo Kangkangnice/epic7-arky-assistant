@@ -221,7 +221,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tools/tests/cnb_mirror_release.test.mjs": ("cnb_release_mirror", "cloud_scope"),
     "tools/pr_tests.py": ("check_gate", "governance_selfcheck"),
     "tools/regression_scope.py": ("check_gate", "governance_selfcheck"),
-    "tests/scoped_vision_reuse.py": ("scoped_vision_reuse", "labyrinth_stone", "default_raw_cutover_gate", "shared_pc_remaining_routes", "shared_pc_business_replay", "navigation", "navigation_original_regions", "global_popup_original_contracts", "shared_pc_daily_combo", "shared_pc_scenarios", "blacksmith_runner", "epic7_blacksmith"),
+    "tests/scoped_vision_reuse.py": ("scoped_vision_reuse", "labyrinth_stone", "default_raw_cutover_gate", "shared_pc_remaining_routes", "shared_pc_business_replay", "navigation", "navigation_original_regions", "global_popup_original_contracts", "shared_pc_daily_combo", "shared_pc_scenarios", "blacksmith_runner", "epic7_blacksmith", "knights_donation", "arena_raw_settlement_slice"),
     "tools/content_click_replay.py": ("content_click_replay",),
     "tools/frame_geometry_check.py": ("frame_geometry_check", "unicode_path_guard"),
     "tools/full_regression.py": ("full_regression",),

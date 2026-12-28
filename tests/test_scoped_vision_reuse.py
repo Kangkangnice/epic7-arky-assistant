@@ -10,6 +10,10 @@ def test_scope_is_exact_and_never_replaces_unqualified_matcher_tests():
     assert scope_for("auto_game_unified/tests/test_blacksmith_runner.py::test_example") == "response"
     assert scope_for("tests/test_default_raw_cutover_gate.py::test_default_blacksmith_sale_in_original_pixels[pc]") == "response"
     assert scope_for("tests/test_default_raw_cutover_gate.py::test_some_other_blacksmith_case[pc]") == "source"
+    assert scope_for("tests/test_knights_donation.py::test_example") == "source"
+    assert scope_for("tests/test_arena_raw_settlement_slice.py::test_example") == "source"
+    assert scope_for("tests/test_pet_adoption.py::test_example") is None
+    assert scope_for("tests/test_world_boss_content_team.py::test_example") is None
     assert scope_for("tests/test_matcher.py::test_example") is None
     assert scope_for("tests/test_vision_backend_parity.py::test_example") is None
 

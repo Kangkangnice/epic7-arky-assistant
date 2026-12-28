@@ -30,6 +30,8 @@ SOURCE_FILES = frozenset({
     "tests/test_global_popup_original_contracts.py",
     "tests/test_shared_pc_daily_combo.py",
     "tests/test_shared_pc_scenarios.py",
+    "tests/test_knights_donation.py",
+    "tests/test_arena_raw_settlement_slice.py",
 })
 RESPONSE_FILES = frozenset({
     "tests/test_blacksmith_runner.py",

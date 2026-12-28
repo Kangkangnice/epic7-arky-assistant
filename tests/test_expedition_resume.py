@@ -177,14 +177,9 @@ class ExpeditionResumeDetectionTests(unittest.TestCase):
                 )
 
     def test_expedition_home_carries_the_navigation_entry_point(self):
-        for name in ("expedition_home",):
-            with self.subTest(fixture=name):
-                point = detect_resume_point(
-                    new_machine(), navigation_fixture(name)
-                )
-
-                self.assertIs(ExpeditionState.HOME, point.state)
-                self.assertEqual(EXPEDITION_ENTRY_PAGE, point.entry)
+        point = detect_resume_point(new_machine(), expedition_fixture("home"))
+        self.assertIs(ExpeditionState.HOME, point.state)
+        self.assertEqual(EXPEDITION_ENTRY_PAGE, point.entry)
 
     def test_other_steps_need_no_navigation(self):
         for name in ("posters", "team", "result", "public_confirm"):
@@ -291,7 +286,7 @@ class ExpeditionResumeProbeTests(unittest.TestCase):
         machine = new_machine(ExpeditionState.POSTERS)
 
         point = get_mode("expedition").resume_probe(
-            machine, navigation_fixture("expedition_home"), self.navigator
+            machine, expedition_fixture("home"), self.navigator
         )
 
         self.assertEqual(EXPEDITION_ENTRY_PAGE, point.entry)
@@ -479,7 +474,7 @@ class ExpeditionResumeEntryTests(unittest.TestCase):
         return result, navigator_type.return_value, captured["machine"], runtime
 
     def test_expedition_home_resumes_without_re_walking_the_chain(self):
-        screen = navigation_fixture("expedition_home")
+        screen = expedition_fixture("home")
 
         _result, navigator, machine, runtime = self.run_expedition([screen])
 
@@ -538,7 +533,7 @@ class ExpeditionResumeEntryTests(unittest.TestCase):
         _result, navigator, machine, _runtime = self.run_expedition(
             [
                 navigation_fixture("arena_list"),
-                navigation_fixture("expedition_home"),
+                expedition_fixture("home"),
             ]
         )
 
@@ -551,7 +546,10 @@ class ExpeditionResumeNavigationTests(unittest.TestCase):
 
     def navigate_from(self, current: str, after: tuple[str, ...], page: str):
         """``current`` = 接力时**已经站在**的那一页；``after`` = 点击之后依次出现的帧。"""
-        starting_frame, capture = named_frame_replay(navigation_fixture, (current, *after))
+        starting_frame, capture = named_frame_replay(
+            lambda path: _load(NAVIGATION_FIXTURES.parent / Path(path).parent, Path(path).name),
+            (current, *after),
+        )
         clicks: list[tuple[int, int]] = []
 
         runtime = Runtime(
@@ -575,7 +573,7 @@ class ExpeditionResumeNavigationTests(unittest.TestCase):
     def test_expedition_home_needs_no_further_navigation(self):
         """已经在远征主页上：一次点击都不该有，尤其不能发 Back。"""
         clicks = self.navigate_from(
-            "expedition_home", (), EXPEDITION_ENTRY_PAGE
+            "epic7_expedition/home", (), EXPEDITION_ENTRY_PAGE
         )
 
         self.assertEqual([], clicks)
@@ -583,8 +581,8 @@ class ExpeditionResumeNavigationTests(unittest.TestCase):
     def test_season_menu_only_enters_the_expedition(self):
         """赛季菜单上只剩「进入远征队」一步：点一次就落到远征主页。"""
         clicks = self.navigate_from(
-            "expedition_season_menu",
-            ("expedition_home",) * 12,
+            "epic7_navigation/expedition_season_menu",
+            ("epic7_expedition/home",) * 12,
             EXPEDITION_SEASON_PAGE,
         )
 
@@ -593,8 +591,8 @@ class ExpeditionResumeNavigationTests(unittest.TestCase):
     def test_battle_menu_walks_the_remaining_two_steps(self):
         """战斗菜单上还有两步：先切赛季页签（赛季菜单稳定出现），再进远征队。"""
         clicks = self.navigate_from(
-            "expedition_battle_menu",
-            ("expedition_season_menu",) * 4 + ("expedition_home",) * 12,
+            "epic7_navigation/expedition_battle_menu",
+            ("epic7_navigation/expedition_season_menu",) * 4 + ("epic7_expedition/home",) * 12,
             EXPEDITION_BATTLE_MENU_PAGE,
         )
 

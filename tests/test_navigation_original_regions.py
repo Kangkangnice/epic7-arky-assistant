@@ -98,12 +98,12 @@ def test_navigation_anchor_input_requires_original_pixels():
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 def test_navigation_original_real_anchor_and_page_contract(backend):
-    """One traversal covers the actual 52 original frames and 57 anchors per side."""
+    """One traversal covers the actual 51 unique original frames and 57 anchors per side."""
     import json
 
     manifest = json.loads((FIXTURES / "epic7_navigation" / "original_expectations.json").read_text(encoding="utf-8"))
     cases = {key.split("/", 1)[1]: value for key, value in manifest.items() if key.startswith(backend+"/")}
-    assert len(cases) == 52
+    assert len(cases) == 51
     with matching_backend(backend):
         templates = build_navigation_templates(resolve_template_dir(TEMPLATES, backend))
         for relative, expected in cases.items():

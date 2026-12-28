@@ -17,7 +17,6 @@ CASES = (
     ("epic7_expedition/home.png", "expedition_home"),
     ("epic7_expedition/home_changed_badge.png", "expedition_home"),
     ("epic7_expedition/home_pc_live_20261204.png", "expedition_home"),
-    ("epic7_navigation/expedition_home.png", "expedition_home"),
     ("epic7_navigation/expedition_season_menu.png", "season_menu"),
     ("epic7_navigation/expedition_season_menu_live_20260917.png", "season_menu"),
     ("epic7_expedition/difficulty_pc_live_20261205_phase1.png", "unknown"),

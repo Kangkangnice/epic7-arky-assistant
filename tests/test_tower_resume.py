@@ -556,7 +556,7 @@ class TowerResumeNavigationTests(unittest.TestCase):
 
     def navigate_from(self, current: str, after: tuple[str, ...], page: str):
         """`current` = 接力时**已经站在**的那一页；`after` = 点击之后依次出现的帧。"""
-        starting_frame, capture = named_frame_replay(navigation_fixture, (current, *after))
+        starting_frame, capture = named_frame_replay(tower_fixture, (current, *after))
         clicks: list[tuple[int, int]] = []
 
         navigator = Epic7Navigator(
@@ -570,7 +570,7 @@ class TowerResumeNavigationTests(unittest.TestCase):
 
     def test_tower_home_needs_no_further_navigation(self):
         """已经在月塔主页上：一次点击都不该有，尤其不能发 Back。"""
-        clicks = self.navigate_from("expedition_home", (), TOWER_ENTRY_PAGE)
+        clicks = self.navigate_from("home", (), TOWER_ENTRY_PAGE)
 
         self.assertEqual([], clicks)
 

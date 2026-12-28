@@ -475,7 +475,7 @@ HOME_RETURN_CONTRACT_FIXTURES = frozenset(
         "epic7_navigation/battle_menu_third_tab_20261012.png",
         "epic7_navigation/exit_dialog_updated.png",
         "epic7_navigation/expedition_battle_menu.png",
-        "epic7_navigation/expedition_home.png",
+        "epic7_expedition/home.png",
         "epic7_navigation/expedition_season_menu.png",
         "epic7_navigation/expedition_season_menu_live_20260917.png",
         "epic7_navigation/lobby_activity_badge_live_20261208_205934.png",
@@ -518,6 +518,12 @@ HERO_PROVENANCE_FIXTURES = frozenset(
 
 # Explicit consumers of independent cross-route original frames.
 CROSS_ROUTE_ORIGINAL_FIXTURE_TESTS = {
+    "tests/fixtures/epic7_arena/battle_auto_dead_one_live_20260814.png": (
+        "world_boss_runner", "world_boss_resume", "world_boss_content_team",
+    ),
+    "tests/fixtures/epic7_expedition/home.png": (
+        "navigation", "navigation_expedition_entry_content", "navigation_expedition_home_content",
+    ),
     "tests/fixtures/epic7_global/unregistered_click_close_with_arrow_second_live_20261122.png": (
         "epic7_story", "global_popups",
     ),
@@ -564,6 +570,8 @@ def _base_asset_test_keywords(path: str) -> set[str]:
         return normal | {"global_popup_original_contracts"}
     if path in PET_NAVIGATION_FIXTURE_TESTS:
         return {"pet_adoption", *(f"test_{name}.py" for name in PET_NAVIGATION_FIXTURE_TESTS[path])}
+    if path == "games/epic7/templates/expedition/home.png":
+        return route_consumer_tests("expedition") | {"navigation", "navigation_expedition_home_content"}
     if path in NAVIGATION_ORIGINAL_FIXTURES:
         folder = path.removeprefix("tests/fixtures/epic7_").partition("/")[0]
         return route_consumer_tests(folder) | {"navigation_original_regions"}

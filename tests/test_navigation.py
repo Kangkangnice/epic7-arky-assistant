@@ -34,8 +34,16 @@ ARENA_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_arena"
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
 
 
+def _read_fixture(path: Path):
+    return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+
+
 def fixture(name: str):
-    return cv2.cvtColor(cv2.imread(str(FIXTURES / f"{name}.png")), cv2.COLOR_BGR2RGB)
+    return _read_fixture(FIXTURES / f"{name}.png")
+
+
+def expedition_home_fixture():
+    return _read_fixture(FIXTURES.parent / "epic7_expedition" / "home.png")
 
 
 def current_lobby():
@@ -1153,12 +1161,15 @@ class NavigationTests(unittest.TestCase):
             ("arena_list", "arena_ready"),
             ("expedition_battle_menu", "battle_menu"),
             ("expedition_season_menu", "season_menu"),
-            ("expedition_home", "expedition_home"),
         ):
             with self.subTest(frame=name):
                 frame = fixture(name)
                 self.assertEqual((1080, 1920, 3), frame.shape, f"缺少真实原图样本：{name}")
                 self.assertEqual(page, navigator.observe(frame).name)
+        with self.subTest(frame="epic7_expedition/home"):
+            frame = expedition_home_fixture()
+            self.assertEqual((1080, 1920, 3), frame.shape)
+            self.assertEqual("expedition_home", navigator.observe(frame).name)
 
     # ---- 社区签到路线：横屏段四个锚点（2026-10-06）----
     #
@@ -2667,7 +2678,7 @@ class NavigationTests(unittest.TestCase):
                 current_lobby(), current_lobby(),
                 fixture("expedition_battle_menu"), fixture("expedition_battle_menu"),
                 fixture("expedition_season_menu"), fixture("expedition_season_menu"),
-                fixture("expedition_home"), fixture("expedition_home"),
+                expedition_home_fixture(), expedition_home_fixture(),
             ],
             clicks=clicks,
         )
@@ -2682,7 +2693,7 @@ class NavigationTests(unittest.TestCase):
         def capture():
             if len(clicks) == 1:
                 return fixture("expedition_season_menu")
-            return fixture("expedition_home")
+            return expedition_home_fixture()
 
         navigator = Epic7Navigator(
             build_navigation_templates(TEMPLATES),
@@ -3107,7 +3118,7 @@ class NavigationTests(unittest.TestCase):
                 fixture("expedition_battle_menu"), fixture("expedition_battle_menu"),
                 fixture("expedition_season_menu_live_20260917"),
                 fixture("expedition_season_menu_live_20260917"),
-                fixture("expedition_home"), fixture("expedition_home"),
+                expedition_home_fixture(), expedition_home_fixture(),
             ],
             clicks=clicks,
         )

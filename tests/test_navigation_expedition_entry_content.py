@@ -22,7 +22,7 @@ CASES = (
     ("epic7_navigation/expedition_battle_menu.png", "battle_menu", None),
     ("epic7_navigation/battle_menu_third_tab_20261012.png", "battle_other_menu", None),
     ("epic7_navigation/arena_mode_regular_20261005.png", "arena_mode", None),
-    ("epic7_navigation/expedition_home.png", "expedition_home", None),
+    ("epic7_expedition/home.png", "expedition_home", None),
     ("epic7_expedition/difficulty_pc_live_20261205_phase1.png", "unknown", None),
 )
 

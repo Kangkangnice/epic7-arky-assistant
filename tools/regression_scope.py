@@ -465,6 +465,8 @@ def _asset(result, path):
     if path == "tests/fixtures/_probe_wb_chest/wb_chest_live_probe.png":
         result.add(ROUTES["world_boss"])
         return
+    if path == "games/epic7/templates/expedition/home.png":
+        result.add("navigation navigation_expedition_home_content")
     if path in check.CROSS_ROUTE_ORIGINAL_FIXTURE_TESTS:
         result.add(" ".join(check.CROSS_ROUTE_ORIGINAL_FIXTURE_TESTS[path]))
     if path in check.HOME_RETURN_CONTRACT_FIXTURES:

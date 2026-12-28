@@ -862,3 +862,11 @@ def test_raw_pet_adoption_keeps_free_and_paid_actions_separate(templates, backen
     assert action.frame_size == frame_geometry.RENDER_SIZE
     assert action.point == point
     assert action.target_pages == (state_label(target),)
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_pet_shop_purchase_drag_and_receipt(monkeypatch, tmp_path, backend):
+    from auto_game_unified.tests.fixture_images import require_original_frame
+    from auto_game_unified.tests.test_shared_pc_business_replay import _replay_pet_adoption
+
+    require_original_frame(monkeypatch)
+    _replay_pet_adoption(monkeypatch, tmp_path, backend, buy_food=True)

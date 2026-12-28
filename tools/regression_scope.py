@@ -1,6 +1,7 @@
 """按改动的行为和使用方选择云端回归。未登记和全局变化分别报告。"""
 
 import ast
+import json
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
@@ -72,22 +73,8 @@ CONTROLS.update({
         ("arena story side_story activity_story repeat tower expedition world_boss", "battle_start confirm"),
     ) for key in keys.split()
 })
-DEFAULT_NATIVE_REPLAYS = {
-    "shared_pc_business_replay::test_activity_story_default_manual_start",
-    "shared_pc_remaining_routes::test_side_story_default_exhausted_entry_terminal",
-    "shared_pc_business_replay::test_sanctuary_default_claim_receipts_and_closeout",
-    "shared_pc_business_replay::test_world_boss_default_two_battles_receipt_and_closeout",
-    "shared_pc_business_replay::test_expedition_battle_to_result_receipt",
-    "shared_pc_business_replay::test_repeat_battle_to_replay_receipt",
-    "shared_pc_business_replay::test_story_battle_to_reward_and_next_stage",
-    "shared_pc_business_replay::test_tower_resume_selected_card_to_floor_receipt_and_closeout",
-    "shared_pc_business_replay::test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns",
-    "shared_pc_daily_combo::test_real_daily_combo_waits_for_lobby_before_next_route",
-    "shared_pc_remaining_routes::test_moonlight_theater_default_free_ticket_watch_and_reward_receipt",
-    "shared_pc_scenarios::test_achievement_business_completion_offline_replay",
-}
-
 GATE = "check_gate cloud_scope full_regression full_regression_shards governance_selfcheck"
+TEST_RETIREMENTS = "tools/test_timing/test_retirements.json"
 PACK = "arky_packaging packaging_build_gate packaging_entry packaging_self_check build_identity"
 MATCH = "matcher matcher_nonfinite scaled_template_matching vision_session vision_backend_scope"
 SAFETY = "manual_stop_propagation execution_safety safety_fail_closed transition_contracts"
@@ -110,7 +97,7 @@ FILES = {
     "tools/doc_review.py": "doc_review governance_selfcheck",
     "tools/check_evidence.py": "evidence_diagnostics",
     "tools/regression_scope.py": GATE,
-    "tests/scoped_vision_reuse.py": "scoped_vision_reuse labyrinth_stone default_raw_cutover_gate shared_pc_remaining_routes shared_pc_business_replay navigation navigation_original_regions global_popup_original_contracts shared_pc_daily_combo shared_pc_scenarios blacksmith_runner epic7_blacksmith knights_donation arena_raw_settlement_slice",
+    "tests/scoped_vision_reuse.py": "scoped_vision_reuse labyrinth_stone shared_pc_remaining_routes shared_pc_business_replay navigation navigation_original_regions global_popup_original_contracts shared_pc_daily_combo shared_pc_scenarios blacksmith_runner epic7_blacksmith knights_donation arena_raw_settlement_slice penguin_purchase epic7_craft_equipment pet_adoption knights_donation epic7_expedition labyrinth_stone blacksmith_runner hero_synthesis community_original_channel",
     "tests/fixtures/epic7_arena/original_expectations.json": ROUTES["arena"],
     "tests/fixtures/epic7_world_boss/original_expectations.json": ROUTES["world_boss"],
     "tests/fixtures/epic7_navigation/original_expectations.json": "navigation_original_regions navigation navigation_plans",
@@ -131,18 +118,17 @@ FILES = {
         + " ".join(ROUTES[route] for route in ("pet_adoption", "knights_donation", "labyrinth_stone"))
     ),
     "tools/test_timing/per_file_seconds.json": "check_gate full_regression_shards",
+    TEST_RETIREMENTS: GATE,
     "tools/content_click_replay.py": "content_click_replay frame_geometry_check",
     "tools/vision_policy_replay.py": "vision_policy vision_class_transfer",
     "tools/vision_policy_diagnostic.py": "vision_policy",
-    # This deleted test helper remains in the main-to-candidate diff.
-    "tests/legacy_frame_archive.py": "default_raw_cutover_gate frame_geometry frame_geometry_check",
     "tests/fixtures/epic7_arena_local/README.md": "arena_local_result_and_vs",
     "tests/fixtures/epic7_arena_selected/README.md": "arena_selected_local_evidence",
     "tests/fixtures/epic7_story_evidence/README.md": "story_resume",
     "tests/arena_selected_observation.py": (
         "arena_selected_local_evidence arena_original_contracts arena_raw_settlement_slice "
         "arena_resume arena_runner epic7_arena evidence_diagnostics global_popups "
-        "navigation resume_contracts default_raw_cutover_gate"
+        "navigation resume_contracts"
     ),
     "tools/_verify_pc_input_elevated.py": "pc_window pc_window_background execution_safety",
     "tools/_verify_hero_tab_elevated.py": "pc_window pc_window_background execution_safety",
@@ -162,7 +148,7 @@ FILES = {
     "tools/capture_release_screenshots.py": "desktop_qt_arky desktop_v65_assets",
     "tools/probe_background_input.py": "pc_window pc_window_background execution_safety",
     "tools/probe_pc_wgc.py": "pc_window pc_window_background pc_capture_wgc window_capture",
-    "requirements-build.txt": PACK, "tests/fixture_images.py": "fixture_images unicode_paths default_raw_cutover_gate",
+    "requirements-build.txt": PACK, "tests/fixture_images.py": "fixture_images unicode_paths shared_pc_business_replay community_original_channel",
     "core/telemetry_poc.py": "telemetry_poc daily_tasks desktop_worker desktop_qt_arky",
     "core/consent_state.py": "onboarding telemetry_poc daily_tasks desktop_worker desktop_qt_arky v65_desktop_window core_dependencies",
     "core/run_events.py": "run_progress runtime desktop_worker v65_run_strip v65_desktop_window",
@@ -189,7 +175,7 @@ FILES = {
     "games/epic7/route_contract.py": "route_contract route_contract_wiring route_compliance",
     "games/epic7/template_paths.py": "template_paths project_layout desktop_preflight",
     "core/frame_geometry.py": "frame_geometry pc_window pc_window_background window_capture emulator_adb "
-                              "desktop_preflight shared_pc_business_replay manual_stop_propagation",
+                              "desktop_preflight shared_pc_business_replay community_original_channel manual_stop_propagation",
     "games/epic7/pc_canvas_evidence.py": "pc_window_fit desktop_preflight pc_capture_wgc",
     "core/pc_window_fit.py": "pc_window_fit pc_window desktop_preflight",
     "core/pc_window_recovery.py": "pc_window_fit pc_window desktop_preflight desktop_worker desktop_qt_arky",
@@ -228,14 +214,14 @@ GLOBAL = {
                         "_prepare _template_search _declared_original_rejection find_best_template find_template load_template "
                         "_imdecode_bytes best_match_with_fallback _legacy_best_match_with_fallback "
                         "locate_with_fallback SCALE_FALLBACK_STEPS active_backend matching_backend",
-                        MATCH + " frame_geometry content_search default_raw_cutover_gate"),
+                        MATCH + " frame_geometry content_search shared_pc_business_replay global_popup_original_contracts"),
     "core/vision_session.py": ("F1", "invalidate note_capture vision_execution route_vision_execution", "vision_tracking"),
     "core/visual_evidence.py": ("F1", "evaluate evaluate_strict evaluate_pages truth", "visual_evidence"),
     "core/image_io.py": ("F1", "imread", "matcher unicode_paths"),
     "core/content_target.py": ("F2", "task_action bind_task record_source clear discard_review _check_frame_age "
                                "_MAX_AGE_SECONDS", "content_target default_input_guards " + SAFETY),
     "core/runtime.py": ("F2", "_stop_if_requested check_stop check_landscape_input click swipe back capture capture_unguarded "
-                        "set_capture_guard ensure_input_channel", "runtime default_input_guards " + SAFETY),
+                        "set_capture_guard ensure_input_channel", "runtime default_input_guards shared_pc_business_replay community_original_channel " + SAFETY),
     "games/epic7/global_popups.py": ("F2", "__call__ _find_popup", "global_popups global_popup_original_contracts " + SAFETY),
     "core/supervisor.py": ("F3", "can_retry record_retry admit update observe", "supervisor conclusion_gate"),
     "games/epic7/navigation.py": ("F3", "_observe_page observe navigate _transition _wait_for_page", "navigation"),
@@ -675,17 +661,80 @@ def _retired_route_deletions(files, contents, deleted_files):
     return owned
 
 
+def _declared_test_retirements(files, contents, deleted_files):
+    """Only a changed, complete source-to-live-witness ledger may retire a test file.
+
+    The ledger is historical evidence, not a consumer selector: it is consulted
+    only for an actual deletion in the same diff and requires formal full review.
+    An undeclared deletion, missing old function or missing current witness stays blocked.
+    """
+    if not contents or TEST_RETIREMENTS not in files:
+        return {}
+    _, new = contents(TEST_RETIREMENTS)
+    entries = json.loads(new)
+    if not isinstance(entries, dict):
+        return {}
+    accepted = {}
+    for path in deleted_files:
+        item = entries.get(path)
+        if not isinstance(item, dict) or not item.get("evidence"):
+            continue
+        before, after = contents(path)
+        if not before or after.strip() or not path.startswith("tests/") or not path.endswith(".py"):
+            continue
+        functions = {
+            fn.name for fn in ast.walk(ast.parse(before))
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name.startswith("test_")
+        }
+        if functions:
+            mapping = item.get("functions", {})
+            if not isinstance(mapping, dict) or not functions <= mapping.keys():
+                continue
+            if any(not isinstance(mapping[fn], list) or not mapping[fn] for fn in functions):
+                continue
+            targets = {target for fn in functions for target in mapping[fn]}
+        else:
+            if PurePosixPath(path).name.startswith("test_"):
+                continue
+            targets = set(item.get("helper_consumers", []))
+        if not targets:
+            continue
+        verified = True
+        for target in targets:
+            file, sep, function = target.partition("::")
+            target_path = f"tests/test_{file}.py"
+            if not sep or not function.startswith("test_") or target_path not in files:
+                verified = False
+                break
+            _, source = contents(target_path)
+            if not source or not any(
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == function
+                for node in ast.walk(ast.parse(source))
+            ):
+                verified = False
+                break
+        if verified:
+            accepted[path] = targets
+    return accepted
+
+
 def select(files, contents=None, deleted_files=()):
     result = Scope()
     suite = _suite()
     retired_deletions = _retired_route_deletions(files, contents, set(deleted_files))
+    retired_tests = _declared_test_retirements(files, contents, set(deleted_files))
+    if retired_tests:
+        result.add(GATE)
+        result.full.append("F4 测试职责迁移及退役证据")
+        for targets in retired_tests.values():
+            result.tests.update(targets)
     if retired_deletions:
         result.full.append("F4 正式移除已下线路线及专属测试")
         result.add(GATE + " " + PACK + " modes desktop_catalog desktop_session desktop_controller "
                    "desktop_worker route_contract_wiring project_layout template_paths "
                    "status_doc docs_index desktop_v65_assets v65_desktop_window")
     for path in files:
-        if path in retired_deletions:
+        if path in retired_deletions or path in retired_tests:
             continue
         p = PurePosixPath(path)
         if check.is_project_doc(path) or check.bounded_behavior_tests(path) or (
@@ -760,13 +809,8 @@ def select(files, contents=None, deleted_files=()):
             if any(node.name.startswith("test_" + label) for route in result.routes
                    for label in (route + "_", *prefixes.get(route, ()))):
                 result.tests.add(f"{name}::{node.name}")
-    # Native-frame checks live with their complete business replays.
-    # A geometry/gate change must execute the moved checks, too.
-    if "default_raw_cutover_gate" in result.tests:
-        result.tests.update(
-            node for node in DEFAULT_NATIVE_REPLAYS
-            if node.split("::", 1)[0] not in result.tests
-        )
+    # Avoid collecting a function twice if its file is already selected.
+    result.tests = {test for test in result.tests if "::" not in test or test.split("::", 1)[0] not in result.tests}
     for test in sorted(result.tests):
         if "test_" + test.split("::")[0] + ".py" not in suite:
             result.unknown.append(f"缺少必测文件 {test}")

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import unittest
+import pytest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -487,6 +488,15 @@ class CraftEquipmentMachineTest(unittest.TestCase):
         self.assertEqual(plan.hunt_title, "报丧妖")
         self.assertEqual(plan.slot_title, "戒指")
         self.assertEqual(plan.total_items, 10)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_craft_equipment_sell_receipt_and_return(monkeypatch, tmp_path, backend):
+    from auto_game_unified.tests.fixture_images import require_original_frame
+    from auto_game_unified.tests.test_shared_pc_business_replay import _replay_craft_original
+
+    require_original_frame(monkeypatch)
+    _replay_craft_original(monkeypatch, tmp_path, backend, "sell")
 
 
 if __name__ == "__main__":

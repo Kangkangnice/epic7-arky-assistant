@@ -1930,3 +1930,11 @@ def test_selected_row_number_must_confirm_own_gold_row(monkeypatch, backend, cas
             machine.region_scrolls = labyrinth_stone.MAX_REGION_SCROLLS
             with pytest.raises(UnrecognizedScreen, match="仍未确认"):
                 machine._at_labyrinth_detail(screen)
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_labyrinth_purchase_scroll_receipt_and_return(monkeypatch, tmp_path, backend):
+    from auto_game_unified.tests.fixture_images import require_original_frame
+    from auto_game_unified.tests.test_shared_pc_business_replay import _replay_labyrinth_purchase
+
+    require_original_frame(monkeypatch)
+    _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, receipt=True)

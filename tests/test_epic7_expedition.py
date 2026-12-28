@@ -1,5 +1,6 @@
 import dataclasses
 import unittest
+import pytest
 from pathlib import Path
 
 import cv2
@@ -774,6 +775,15 @@ class OptionalTemplateGuardTests(unittest.TestCase):
         self.assertEqual(
             from_evidence, set(ExpeditionStateMachine._OPTIONAL_TEMPLATES)
         )
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_expedition_activity_tab_empty_posters_and_return(monkeypatch, tmp_path, backend):
+    from auto_game_unified.tests.fixture_images import require_original_frame
+    from auto_game_unified.tests.test_shared_pc_business_replay import _replay_expedition_empty_posters
+
+    require_original_frame(monkeypatch)
+    _replay_expedition_empty_posters(monkeypatch, tmp_path, backend)
 
 
 if __name__ == "__main__":

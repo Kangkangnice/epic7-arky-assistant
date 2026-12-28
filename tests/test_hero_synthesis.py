@@ -4388,3 +4388,11 @@ def test_hero_list_reads_only_visible_pixels(name):
     patch = machine()._native_crop(original, zone)
     assert np.shares_memory(patch, original)
     assert patch.shape[1] == original.shape[1] - zone[0]
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_hero_synthesis_full_receipt_and_return(monkeypatch, tmp_path, backend):
+    from auto_game_unified.tests.fixture_images import require_original_frame
+    from auto_game_unified.tests.test_shared_pc_remaining_routes import replay_hero_synthesis
+
+    require_original_frame(monkeypatch)
+    replay_hero_synthesis(monkeypatch, tmp_path, backend, synthesize=True)

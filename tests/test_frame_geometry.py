@@ -104,3 +104,42 @@ def test_portrait_is_valid_only_in_its_own_direction():
         geometry.require_render_frame(portrait)
     with pytest.raises(ValueError):
         geometry.require_portrait_frame(np.zeros((1080,1920,3),np.uint8))
+
+@pytest.mark.parametrize("reader", ["story_skip", "artwork_wake_veto"])
+def test_top_edge_readers_use_only_game_pixels(monkeypatch, reader):
+    from auto_game_unified.games.epic7 import battle_controls, story, unknown_screen
+
+    raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    native_read = geometry.read_content_roi
+
+    def check_pixels(*args, **kwargs):
+        roi = native_read(*args, **kwargs)
+        assert np.shares_memory(roi.pixels, raw)
+        return roi
+
+    monkeypatch.setattr(geometry, "read_content_roi", check_pixels)
+    if reader == "story_skip":
+        glyph = np.zeros((24, 30, 3), dtype=np.uint8)
+        glyph[2:21, 6:18] = 250
+        raw[:24, 1890:] = glyph
+        match = story.find_story_skip_button(raw, glyph)
+        assert match is not None and match.center == (1905, 12)
+    else:
+        raw[68:848, :140] = 255
+        band = raw[:113, 1780:].reshape(-1, 3)
+        # Only 113 × 140 visible pixels contribute to the 8%–85% wake veto.
+        # Bright artwork alone cannot confirm battle controls.
+        for count, expected in [(1265, False), (1266, True), (13447, True), (13448, False)]:
+            band[:count] = 255
+            raw[:113, 1780:] = band.reshape(113, 140, 3)
+            assert unknown_screen._artwork_wake_veto(raw) is expected
+            assert not battle_controls.battle_scene_visible(raw)
+
+
+
+def test_blank_original_frame_does_not_confirm_battle_controls():
+    from auto_game_unified.games.epic7 import battle_controls
+
+    raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    assert battle_controls.observe_battle_controls(raw) == battle_controls.BattleControls.TRANSITION
+    assert not battle_controls.battle_scene_visible(raw)

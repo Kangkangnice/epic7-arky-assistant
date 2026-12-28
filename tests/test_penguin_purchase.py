@@ -2,12 +2,13 @@
 
 这些用例钉死的是业务口径：一轮 50 只、默认 10 轮共 500 只、
 不是 50/50 就点「最多」补、每轮只买一次、跑完回大厅。
-页面证据与点击坐标由采帧后的 evidence 层接入，不在本文件范围内。
+另以双端真实录屏执行完整购买、扣款回执、回大厅。
 """
 
 from __future__ import annotations
 
 import unittest
+import pytest
 
 from auto_game_unified.games.epic7.penguin_purchase import (
     DEFAULT_CYCLES,
@@ -189,6 +190,15 @@ class PenguinPurchaseDecisionTests(unittest.TestCase):
     def test_cycles_must_be_at_least_one(self):
         with self.assertRaises(ValueError):
             PenguinPurchaseMachine(cycles=0)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_penguin_purchase_receipt_and_return(monkeypatch, tmp_path, backend):
+    from auto_game_unified.tests.fixture_images import require_original_frame
+    from auto_game_unified.tests.test_shared_pc_business_replay import _replay_penguin_purchase
+
+    require_original_frame(monkeypatch)
+    _replay_penguin_purchase(monkeypatch, tmp_path, backend)
 
 
 if __name__ == "__main__":

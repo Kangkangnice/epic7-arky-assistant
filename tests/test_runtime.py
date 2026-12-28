@@ -3,6 +3,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 import numpy as np
+import pytest
 
 from auto_game_unified.core.runtime import ManualStop, PortraitCapture, PortraitInput, Runtime, SceneEvidenceUnconfirmed
 
@@ -324,6 +325,18 @@ class RuntimeTests(unittest.TestCase):
             with patch.object(runtime, "_write_image", return_value=None):
                 runtime.save_current_frame(frame)
             self.assertIsNone(runtime._current_frame_identity)
+
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_unsupported_capture_option_never_reaches_live_runtime(monkeypatch, backend):
+    from auto_game_unified import main
+
+    def no_device():
+        pytest.fail("An unsupported capture option touched the live device")
+
+    monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", no_device)
+    with pytest.raises(TypeError, match="unsupported_capture_mode"):
+        main._build_runtime("sanctuary", False, window_backend=backend, unsupported_capture_mode=False)
 
 
 if __name__ == "__main__":

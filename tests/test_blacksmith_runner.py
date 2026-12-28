@@ -676,3 +676,11 @@ def test_scripted_runtime_original_assets_and_lazy_copy_isolation():
     a[0, 0, 0] ^= 255
     assert a[0, 0, 0] != b[0, 0, 0]
     assert first.frames["reward"] is a
+
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_blacksmith_sale_receipt_and_closeout(monkeypatch, tmp_path, backend):
+    from auto_game_unified.tests.fixture_images import require_original_frame
+    from auto_game_unified.tests.test_shared_pc_business_replay import _replay_blacksmith
+
+    require_original_frame(monkeypatch)
+    _replay_blacksmith(monkeypatch, tmp_path, backend, scenario="sale")

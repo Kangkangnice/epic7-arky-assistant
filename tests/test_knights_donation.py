@@ -1937,6 +1937,15 @@ def test_shared_pc_distinguishes_request_button_from_request_popup(monkeypatch):
     assert 1500 <= action.point[0] <= 1750 and 560 <= action.point[1] <= 780
 
 
+@pytest.mark.parametrize("backend", ["pc", "emulator"])
+def test_knights_donation_full_receipts_and_return(monkeypatch, tmp_path, backend):
+    from auto_game_unified.tests.fixture_images import require_original_frame
+    from auto_game_unified.tests.test_shared_pc_business_replay import _replay_knights_donation
+
+    require_original_frame(monkeypatch)
+    _replay_knights_donation(monkeypatch, tmp_path, backend)
+
+
 if __name__ == "__main__":
     unittest.main()
 

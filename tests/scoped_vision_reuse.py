@@ -22,7 +22,6 @@ STATS = Counter()
 # Exact scopes qualified by same Windows runner ABBA and every-hit fresh checks.
 SOURCE_FILES = frozenset({
     "tests/test_labyrinth_stone.py",
-    "tests/test_default_raw_cutover_gate.py",
     "tests/test_shared_pc_remaining_routes.py",
     "tests/test_shared_pc_business_replay.py",
     "tests/test_navigation.py",
@@ -33,13 +32,24 @@ SOURCE_FILES = frozenset({
     "tests/test_knights_donation.py",
     "tests/test_arena_raw_settlement_slice.py",
 })
+SOURCE_NODES = frozenset({
+    "tests/test_penguin_purchase.py::test_penguin_purchase_receipt_and_return[pc]",
+    "tests/test_penguin_purchase.py::test_penguin_purchase_receipt_and_return[emulator]",
+    "tests/test_epic7_craft_equipment.py::test_craft_equipment_sell_receipt_and_return[pc]",
+    "tests/test_epic7_craft_equipment.py::test_craft_equipment_sell_receipt_and_return[emulator]",
+    "tests/test_pet_adoption.py::test_pet_shop_purchase_drag_and_receipt[pc]",
+    "tests/test_pet_adoption.py::test_pet_shop_purchase_drag_and_receipt[emulator]",
+    "tests/test_epic7_expedition.py::test_expedition_activity_tab_empty_posters_and_return[pc]",
+    "tests/test_epic7_expedition.py::test_expedition_activity_tab_empty_posters_and_return[emulator]",
+    "tests/test_hero_synthesis.py::test_hero_synthesis_full_receipt_and_return[pc]",
+    "tests/test_hero_synthesis.py::test_hero_synthesis_full_receipt_and_return[emulator]",
+    "tests/test_community_original_channel.py::test_community_signin_tasks_and_return",
+})
 RESPONSE_FILES = frozenset({
     "tests/test_blacksmith_runner.py",
     "tests/test_epic7_blacksmith.py",
 })
 RESPONSE_NODES = frozenset({
-    "tests/test_default_raw_cutover_gate.py::test_default_blacksmith_sale_in_original_pixels[pc]",
-    "tests/test_default_raw_cutover_gate.py::test_default_blacksmith_sale_in_original_pixels[emulator]",
     "tests/test_shared_pc_business_replay.py::test_blacksmith_original_route_keeps_sale_and_challenge_evidence[challenge-pc]",
     "tests/test_shared_pc_business_replay.py::test_blacksmith_original_route_keeps_sale_and_challenge_evidence[challenge-emulator]",
 })
@@ -50,7 +60,7 @@ def scope_for(node):
     path = node.split("::", 1)[0]
     if node in RESPONSE_NODES or path in RESPONSE_FILES:
         return "response"
-    if path in SOURCE_FILES:
+    if node in SOURCE_NODES or path in SOURCE_FILES:
         return "source"
     return None
 

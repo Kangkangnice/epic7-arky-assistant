@@ -108,7 +108,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tests/arena_selected_observation.py": (
         "arena_selected_local_evidence", "arena_original_contracts", "arena_raw_settlement_slice",
         "arena_resume", "arena_runner", "epic7_arena", "evidence_diagnostics", "global_popups",
-        "navigation", "resume_contracts", "default_raw_cutover_gate",
+        "navigation", "resume_contracts",
     ),
     # 串跑编排层：主模块 + 桌面入口 + 圣域（它直接调用 daily_tasks 的编排）。
     "games/epic7/daily_tasks.py": (
@@ -184,7 +184,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
         "frame_geometry", "pc_window", "pc_window_background", "window_capture", "emulator_adb",
         "desktop_preflight", "shared_pc_business_replay", "manual_stop_propagation",
     ),
-    "core/runtime.py": ("runtime", "unicode_paths", "default_input_guards"),
+    "core/runtime.py": ("runtime", "unicode_paths", "default_input_guards", "shared_pc_business_replay", "community_original_channel"),
     "core/content_target.py": ("content_target", "default_input_guards", "manual_stop_propagation"),
     "core/pc_window.py": ("pc_window", "pc_window_background", "content_target", "default_input_guards", "desktop_preflight"),
     "core/window.py": ("window", "content_target", "default_input_guards"),
@@ -194,7 +194,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "core/evidence_diagnostics.py": ("evidence_diagnostics", "unicode_paths"),
     "games/epic7/moonlight_theater.py": ("moonlight_theater", "unicode_paths"),
     # 测试共用的夹具读图与缓存（不是 ``test_*.py``，按 prefixes 规则映射不到）。
-    "tests/fixture_images.py": ("fixture_images", "unicode_paths", "default_raw_cutover_gate"),
+    "tests/fixture_images.py": ("fixture_images", "unicode_paths", "shared_pc_business_replay", "community_original_channel"),
     "tests/fixtures/epic7_arena/original_expectations.json": ("arena",),
     "tests/fixtures/epic7_world_boss/original_expectations.json": ("world_boss",),
     "tests/fixtures/epic7_navigation/original_expectations.json": ("navigation",),
@@ -221,7 +221,8 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tools/tests/cnb_mirror_release.test.mjs": ("cnb_release_mirror", "cloud_scope"),
     "tools/pr_tests.py": ("check_gate", "governance_selfcheck"),
     "tools/regression_scope.py": ("check_gate", "governance_selfcheck"),
-    "tests/scoped_vision_reuse.py": ("scoped_vision_reuse", "labyrinth_stone", "default_raw_cutover_gate", "shared_pc_remaining_routes", "shared_pc_business_replay", "navigation", "navigation_original_regions", "global_popup_original_contracts", "shared_pc_daily_combo", "shared_pc_scenarios", "blacksmith_runner", "epic7_blacksmith", "knights_donation", "arena_raw_settlement_slice"),
+    "tools/test_timing/test_retirements.json": ("check_gate", "cloud_scope"),
+    "tests/scoped_vision_reuse.py": ("scoped_vision_reuse", "labyrinth_stone", "shared_pc_remaining_routes", "shared_pc_business_replay", "navigation", "navigation_original_regions", "global_popup_original_contracts", "shared_pc_daily_combo", "shared_pc_scenarios", "blacksmith_runner", "epic7_blacksmith", "knights_donation", "arena_raw_settlement_slice", "penguin_purchase", "epic7_craft_equipment", "pet_adoption", "knights_donation", "epic7_expedition", "labyrinth_stone", "blacksmith_runner", "hero_synthesis", "community_original_channel"),
     "tools/content_click_replay.py": ("content_click_replay",),
     "tools/frame_geometry_check.py": ("frame_geometry_check", "unicode_path_guard"),
     "tools/full_regression.py": ("full_regression",),
@@ -640,7 +641,7 @@ def _base_asset_test_keywords(path: str) -> set[str]:
         return {
             "arena_selected_local_evidence", "arena_original_contracts", "arena_raw_settlement_slice",
             "arena_resume", "arena_runner", "epic7_arena", "evidence_diagnostics",
-            "global_popups", "navigation", "resume_contracts", "default_raw_cutover_gate",
+            "global_popups", "navigation", "resume_contracts",
         }
     if path.startswith("tests/fixtures/epic7_story_evidence/"):
         return {"story_resume"}
@@ -785,13 +786,6 @@ def plan_tests(
             "以下关键词没匹配到测试（已跳过，不自动跑全量）："
             + "、".join(sorted(keywords))
         )
-    # Local file-level selection must follow the full business tests moved out
-    # of the original-frame gate, just as the cloud node-level planner does.
-    if "test_default_raw_cutover_gate.py" in picked:
-        from auto_game_unified.tools.regression_scope import DEFAULT_NATIVE_REPLAYS
-
-        moved = {"test_" + node.split("::", 1)[0] + ".py" for node in DEFAULT_NATIVE_REPLAYS}
-        picked.update(moved.intersection(all_tests))
     if unmapped:
         warnings.append(
             "以下文件没有定向测试（已跳过，不自动跑全量）："

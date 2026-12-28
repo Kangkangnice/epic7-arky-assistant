@@ -8,8 +8,8 @@ from auto_game_unified.tests.scoped_vision_reuse import exact_response, scope_fo
 def test_scope_is_exact_and_never_replaces_unqualified_matcher_tests():
     assert scope_for("tests/test_labyrinth_stone.py::test_example") == "source"
     assert scope_for("auto_game_unified/tests/test_blacksmith_runner.py::test_example") == "response"
-    assert scope_for("tests/test_default_raw_cutover_gate.py::test_default_blacksmith_sale_in_original_pixels[pc]") == "response"
-    assert scope_for("tests/test_default_raw_cutover_gate.py::test_some_other_blacksmith_case[pc]") == "source"
+    assert scope_for("tests/test_blacksmith_runner.py::test_blacksmith_sale_receipt_and_closeout[pc]") == "response"
+    assert scope_for("tests/test_pet_adoption.py::test_pet_shop_purchase_drag_and_receipt[pc]") == "source"
     assert scope_for("tests/test_knights_donation.py::test_example") == "source"
     assert scope_for("tests/test_arena_raw_settlement_slice.py::test_example") == "source"
     assert scope_for("tests/test_pet_adoption.py::test_example") is None

@@ -12,7 +12,7 @@ from auto_game_unified.core.runtime import PORTRAIT_PIXELS, SceneEvidenceUnconfi
 from auto_game_unified.games.epic7 import community as cm
 from auto_game_unified.games.epic7.community import attach_dual_channel
 from auto_game_unified.games.epic7.modes import get_mode
-from auto_game_unified.tests.fixture_images import read_rgb_fixture
+from auto_game_unified.tests.fixture_images import read_rgb_fixture, require_original_frame
 from auto_game_unified.tests.test_shared_pc_business_replay import _frame
 
 
@@ -336,3 +336,40 @@ def test_horizontal_entry_point_is_recomputed_after_orientation_round_trip(chann
     runtime.click(next_action.point, next_action.name)
     window.click_content.assert_called_once_with(next_action.point)
     assert history.record_operation.call_args.kwargs["point_coordinate_space"] == "game_content_px"
+
+def test_community_portrait_untouched_and_return_uses_plain_landscape(monkeypatch, tmp_path):
+    portrait_pixels = np.zeros((1920, 1080, 3), dtype=np.uint8)
+    portrait_pixels[1900, 110] = (175, 8, 30)
+    raw = _frame("epic7_sanctuary", "lobby_entry").copy()
+    require_original_frame(monkeypatch, allow_portrait=True)
+    window = Mock()
+    window.capture_content.return_value = raw
+    window.capture.side_effect = AssertionError("unexpected alternate capture channel")
+    monkeypatch.setattr(main, "Epic7Window", lambda: window)
+    monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: None)
+    runtime = main._build_runtime("sanctuary", dry_run=False, window_backend="emulator")
+    portrait = Mock()
+    portrait.capture.return_value = portrait_pixels
+    portrait.is_portrait.return_value = True
+    switch = attach_dual_channel(runtime, portrait)
+    switch.expect("portrait")
+    assert runtime.capture() is portrait_pixels
+    runtime.click((110, 1900), "portrait-only")
+    portrait.click.assert_called_once_with((110, 1900))
+    window.capture_content.assert_not_called()
+    window.click_content.assert_not_called()
+
+    switch.expect("landscape")
+    portrait.is_portrait.return_value = False
+    landscape = runtime.capture()
+    assert landscape.shape == raw.shape
+    np.testing.assert_array_equal(landscape, raw)
+    window.capture_content.assert_called_once_with()
+    portrait.capture.assert_called_once_with()
+
+
+
+def test_community_signin_tasks_and_return(monkeypatch, tmp_path):
+    require_original_frame(monkeypatch, allow_portrait=True)
+    _replay_community_original(monkeypatch, tmp_path)

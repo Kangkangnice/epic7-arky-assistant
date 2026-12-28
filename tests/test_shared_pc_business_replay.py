@@ -367,18 +367,37 @@ def _run_replay(
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_runtime_accepts_original_and_rejects_wrong_dimensions(monkeypatch, tmp_path, backend):
     original = _frame("epic7_sanctuary", "home").copy()
+    require_original_frame(monkeypatch)
 
     window = Mock()
     window.capture_content.return_value = original
+    window.capture.side_effect = AssertionError("unexpected alternate capture channel")
     monkeypatch.setattr(main, "Epic7PcWindow" if backend == "pc" else "Epic7Window", lambda: window)
     monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
     monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: None)
     runtime = main._build_runtime(
         "sanctuary", dry_run=False, window_backend=backend,
     )
-    assert runtime.capture() is original
+    seen = []
+
+    def remember(_runtime, frame):
+        seen.append(frame)
+        return frame, False
+
+    runtime.set_capture_guard(remember)
+    actual = runtime.capture()
+    assert seen[0] is actual is original
+    assert actual.shape == original.shape
+    np.testing.assert_array_equal(actual, original)
+    window.capture_content.assert_called_once_with()
     runtime.click((90, 260), "原图点直达")
     window.click_content.assert_called_once_with((90, 260))
+    with pytest.raises(SceneEvidenceUnconfirmed, match="游戏内容外"):
+        runtime.click((1920, 842), "outside-game")
+    with pytest.raises(SceneEvidenceUnconfirmed, match="游戏内容外"):
+        runtime.swipe((750, 842), (760, 1080), 200, "outside-game")
+    window.swipe_content.assert_not_called()
+    assert window.click_content.call_count == 1
     for shape in ((1132, 1982, 3), (1920, 1080, 3)):
         window.capture_content.return_value = np.zeros(shape, dtype=np.uint8)
         with pytest.raises(SceneEvidenceUnconfirmed, match="原图取图通道"):
@@ -406,7 +425,7 @@ def _check_original_assembly(monkeypatch, tmp_path, backend, route):
     """The production entry selects the native runtime and registered route factory.
 
     Full business execution, including actions, receipts and closeout, belongs
-    to the corresponding default-cutover replay. Stop at the factory boundary
+    to the corresponding route business replay. Stop at the factory boundary
     here, after checking the real runtime assembly.
     """
     class ReachedNativeFactory(Exception):

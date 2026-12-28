@@ -315,15 +315,32 @@ def test_invalid_diff_cannot_run_the_directory(monkeypatch):
     assert ci.main() != 0
 
 
-def test_default_raw_cutover_gate_is_collected_and_selected():
-    result = scope.select(["tests/test_default_raw_cutover_gate.py"])
-    assert result.tests == {"default_raw_cutover_gate"} | scope.DEFAULT_NATIVE_REPLAYS
-    deletion = scope.select(["tests/legacy_frame_archive.py"])
-    assert deletion.tests == {"default_raw_cutover_gate", "frame_geometry", "frame_geometry_check"} | scope.DEFAULT_NATIVE_REPLAYS
-    assert not deletion.unknown and not deletion.full
-    assert "test_default_raw_cutover_gate.py" in scope._suite()
-    assert not result.unknown and not result.full
-    assert ci.decision(result, "develop") == "targeted"
+def test_test_file_retirement_requires_complete_live_replacement_witnesses():
+    import json
+
+    removed = "tests/test_removed_example.py"
+    replacement = "tests/test_navigation.py"
+    ledger = scope.TEST_RETIREMENTS
+    old = "def test_first(): pass\ndef test_second(): pass"
+    source = "def test_navigation_first(): pass\ndef test_navigation_second(): pass"
+    mapping = {
+        removed: {
+            "evidence": "reviewed sample",
+            "functions": {
+                "test_first": ["navigation::test_navigation_first"],
+                "test_second": ["navigation::test_navigation_second"],
+            },
+        },
+    }
+    versions = {removed: (old, ""), replacement: ("", source), ledger: ("{}", json.dumps(mapping))}
+    files = [removed, replacement, ledger]
+    assert scope._declared_test_retirements(files, versions.__getitem__, {removed})
+    assert not scope._declared_test_retirements([removed, ledger], versions.__getitem__, {removed})
+    assert not scope._declared_test_retirements([removed, replacement], versions.__getitem__, {removed})
+    mapping[removed]["functions"].pop("test_second")
+    versions[ledger] = ("{}", json.dumps(mapping))
+    assert not scope._declared_test_retirements(files, versions.__getitem__, {removed})
+    assert scope.select(files, versions.__getitem__, deleted_files={removed}).unknown
 
 
 def test_test_file_and_known_route_are_both_included():
@@ -485,7 +502,7 @@ def test_matcher_original_geometry_rejection_is_shared_fail_closed_behavior():
     old = "def _declared_original_rejection(screen, reference_size): return None"
     new = "def _declared_original_rejection(screen, reference_size): return screen.shape != reference_size"
     outcome = source("core/matcher.py", old, new)
-    assert {"matcher", "frame_geometry", "content_search", "default_raw_cutover_gate"} <= outcome.tests
+    assert {"matcher", "frame_geometry", "content_search", "shared_pc_business_replay", "global_popup_original_contracts"} <= outcome.tests
     assert not outcome.unknown
     assert ci.decision(outcome, "develop") == "targeted"
     assert ci.decision(outcome, "submit") == "full"

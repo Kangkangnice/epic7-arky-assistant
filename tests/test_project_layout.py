@@ -572,3 +572,15 @@ class ProjectLayoutTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+def test_selectable_routes_have_original_frame_factories():
+    from auto_game_unified.desktop.catalog import ROUTES
+    from auto_game_unified.games.epic7.modes import MODE_SPECS
+
+    # Registration is required but cannot replace running the real route.
+    missing = sorted(
+        route.mode for route in ROUTES if route.selectable
+        and not callable(MODE_SPECS[route.mode].build_machine)
+    )
+    assert not missing, f"Selectable routes lack an original-frame machine: {', '.join(missing)}"
+

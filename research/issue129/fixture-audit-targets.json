@@ -1,0 +1,22 @@
+{
+  "A": [
+    "tests/test_labyrinth_stone.py",
+    "tests/test_blacksmith_runner.py",
+    "tests/test_epic7_blacksmith.py",
+    "tests/test_world_boss_content_team.py",
+    "tests/test_default_raw_cutover_gate.py::test_default_blacksmith_sale_in_original_pixels[pc]",
+    "tests/test_default_raw_cutover_gate.py::test_default_blacksmith_sale_in_original_pixels[emulator]",
+    "tests/test_shared_pc_business_replay.py::test_blacksmith_original_route_keeps_sale_and_challenge_evidence[challenge-pc]",
+    "tests/test_shared_pc_business_replay.py::test_blacksmith_original_route_keeps_sale_and_challenge_evidence[challenge-emulator]"
+  ],
+  "B": [
+    "tests/test_labyrinth_stone.py",
+    "tests/test_blacksmith_runner.py",
+    "tests/test_epic7_blacksmith.py",
+    "tests/test_world_boss_content_team.py",
+    "tests/test_default_raw_cutover_gate.py::test_default_blacksmith_sale_in_original_pixels[pc]",
+    "tests/test_default_raw_cutover_gate.py::test_default_blacksmith_sale_in_original_pixels[emulator]",
+    "tests/test_shared_pc_business_replay.py::test_blacksmith_original_route_keeps_sale_and_challenge_evidence[challenge-pc]",
+    "tests/test_shared_pc_business_replay.py::test_blacksmith_original_route_keeps_sale_and_challenge_evidence[challenge-emulator]"
+  ]
+}

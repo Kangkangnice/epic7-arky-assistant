@@ -61,7 +61,6 @@ STORY_TEMPLATES = TEMPLATES / "story"
 
 # 夹具 -> 期望落点（页面名, 状态）。None 表示期望认不出来。
 EXPECTED_RESUME_POINTS: dict[str, tuple[str, StoryState] | None] = {
-    "assistant.png": ("助手选择", StoryState.TEAM),
     "assistant_live_20260809.png": ("助手选择", StoryState.TEAM),
     "battle.png": ("战斗中", StoryState.WAIT_BATTLE),
     "battle_auto_off_live_20260809.png": ("战斗中", StoryState.WAIT_BATTLE),
@@ -77,7 +76,6 @@ EXPECTED_RESUME_POINTS: dict[str, tuple[str, StoryState] | None] = {
     "next_stage.png": ("关卡入口", StoryState.STAGE),
     "results.png": ("结算确认", StoryState.WAIT_RESULTS),
     "skill_animation_live_20260813.png": None,
-    "skip_confirm.png": ("跳过确认", StoryState.WAIT_SKIP_CONFIRM),
     "skip_confirm_persisted_live_20260813.png": ("跳过确认", StoryState.WAIT_SKIP_CONFIRM),
     "stage.png": ("关卡入口", StoryState.STAGE),
     "stage_battle_ready_updated.png": ("关卡入口", StoryState.STAGE),
@@ -89,7 +87,6 @@ EXPECTED_RESUME_POINTS: dict[str, tuple[str, StoryState] | None] = {
     "story_variant.png": ("剧情播放", StoryState.ACTIVE),
     "story_watch_next_ep4.png": ("剧情关卡入口", StoryState.STAGE),
     "story_watch_ready_live_20260810.png": ("剧情关卡入口", StoryState.STAGE),
-    "team.png": ("队伍准备", StoryState.TEAM),
     "team_live_20260809.png": ("队伍准备", StoryState.TEAM),
     # 换皮后的队伍准备页（绿「战斗开始」）同样要能接力，别只顾着运行期。
     "team_live_20260917.png": ("队伍准备", StoryState.TEAM),
@@ -102,7 +99,7 @@ EXPECTED_FIRST_ACTION = {
     "complete.png": "complete",
     "next_stage.png": "prepare_battle",
     "results.png": "results_confirm",
-    "skip_confirm.png": "skip_confirm",
+    "skip_confirm_persisted_live_20260813.png": "skip_confirm",
     "stage.png": "prepare_battle",
     "story.png": "skip",
     "story_watch_ready_live_20260810.png": "watch_story",

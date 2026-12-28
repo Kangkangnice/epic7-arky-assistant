@@ -142,7 +142,7 @@ class StoryRunnerTests(unittest.TestCase):
 
     def test_delayed_stage_transition_does_not_repeat_the_click(self):
         after_stage = (
-            "assistant", "team", "story", "skip_confirm",
+            "assistant_live_20260809", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
             "clear", "results", "complete", "next_stage",
         )
@@ -170,7 +170,7 @@ class StoryRunnerTests(unittest.TestCase):
 
     def test_retry_click_gets_a_fresh_transition_timeout(self):
         names = [
-            "assistant", "team", "story", "skip_confirm",
+            "assistant_live_20260809", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
             "clear", "results", "complete", "next_stage",
         ]
@@ -226,11 +226,11 @@ class StoryRunnerTests(unittest.TestCase):
 
     def test_two_cycles_complete_and_enable_auto_once_per_cycle(self):
         names = [
-            "stage", "assistant", "team", "story", "skip_confirm",
+            "stage", "assistant_live_20260809", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
-            "story", "skip_confirm", "battle_auto_on_live_20260809",
+            "story", "skip_confirm_persisted_live_20260813", "battle_auto_on_live_20260809",
             "clear", "results", "complete", "next_stage",
-            "stage", "team", "story", "skip_confirm",
+            "stage", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
             "clear", "results", "complete", "story_watch_next_ep4",
         ]

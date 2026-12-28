@@ -16,7 +16,6 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates" / "story"
 @pytest.mark.parametrize("profile", ["pc", "emulator"])
 @pytest.mark.parametrize(("name", "page"), [
     ("epic7_navigation/story_playing_live_20260813.png", "playing"),
-    ("epic7_story/skip_confirm.png", "confirm"),
     ("epic7_story/skip_confirm_persisted_live_20260813.png", "confirm"),
     ("epic7_shop_refresh/refresh_confirm_live.png", None),
     ("epic7_shop_refresh/refresh_confirm_pc_live_20261203.png", None),
@@ -50,7 +49,7 @@ def test_story_skip_matches_existing_guard_priority(profile, name, page):
 
 @pytest.mark.parametrize("profile", ["pc", "emulator"])
 def test_story_confirmation_still_requires_prompt_text(profile):
-    screen = read_rgb_fixture(FIXTURES / "epic7_story/skip_confirm.png")
+    screen = read_rgb_fixture(FIXTURES / "epic7_story/skip_confirm_persisted_live_20260813.png")
     template = load_template(str(TEMPLATES / "skip_confirm.png"))
     with matching_backend(profile):
         assert story.find_story_skip_confirm(screen, template) is not None

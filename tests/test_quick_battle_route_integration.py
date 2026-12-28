@@ -94,7 +94,7 @@ def test_normal_pages_keep_each_route_start_action():
         ),
         (
             StoryStateMachine(build_story_templates(TEMPLATES / "story")),
-            fixture("epic7_story", "team"),
+            fixture("epic7_story", "team_live_20260809"),
             "start_mission",
         ),
         (

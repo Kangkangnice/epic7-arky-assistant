@@ -81,7 +81,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                 without_button, title, dont_show
             )
         )
-        for fixture in ("team", "battle_auto_on_live_20260809", "results"):
+        for fixture in ("team_live_20260809", "battle_auto_on_live_20260809", "results"):
             with self.subTest(fixture=fixture):
                 self.assertIsNone(
                     story_module.find_battle_guide_dont_show(
@@ -215,19 +215,10 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
         story = machine.observe_battle(load_fixture("story"), None)
-        skip_confirm = machine.observe_battle(load_fixture("skip_confirm"), None)
+        skip_confirm = machine.observe_battle(load_fixture("skip_confirm_persisted_live_20260813"), None)
 
         self.assertEqual("skip", story.allowed_action[0])
         self.assertEqual("skip_confirm", skip_confirm.allowed_action[0])
-
-    def test_battle_adapter_recognizes_persisted_live_skip_confirmation(self):
-        machine = StoryStateMachine(build_story_templates(TEMPLATES))
-
-        observation = machine.observe_battle(
-            load_fixture("skip_confirm_persisted_live_20260813"), None
-        )
-
-        self.assertEqual("skip_confirm", observation.allowed_action[0])
 
     def test_friendship_points_popup_requires_title_and_close_anchor(self):
         popup = load_fixture("friendship_points_popup")
@@ -368,7 +359,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
     def test_prepare_battle_glyph_does_not_match_other_bottom_right_actions(self):
         templates = build_story_templates(TEMPLATES)
 
-        for name in ("story_watch_next_ep4", "assistant", "team", "results"):
+        for name in ("story_watch_next_ep4", "assistant_live_20260809", "team_live_20260809", "results"):
             with self.subTest(name=name):
                 match = story_module.find_prepare_battle_button(
                     load_fixture(name),
@@ -390,22 +381,13 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
         machine.next_action(load_fixture("stage_variant"))
 
-        select_team = machine.next_action(load_fixture("assistant"))
-        start_mission = machine.next_action(load_fixture("team"))
+        select_team = machine.next_action(load_fixture("assistant_live_20260809"))
+        start_mission = machine.next_action(load_fixture("team_live_20260809"))
 
         self.assertEqual("select_team", select_team.name)
         self.assertEqual("start_mission", start_mission.name)
 
     def test_can_resume_directly_from_assistant_screen(self):
-        machine = StoryStateMachine(build_story_templates(TEMPLATES))
-
-        select_team = machine.next_action(load_fixture("assistant"))
-        start_mission = machine.next_action(load_fixture("team"))
-
-        self.assertEqual("select_team", select_team.name)
-        self.assertEqual("start_mission", start_mission.name)
-
-    def test_current_live_assistant_and_team_pages_are_distinguished(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
         select_team = machine.next_action(load_fixture("assistant_live_20260809"))
@@ -529,10 +511,10 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
 
         self.assertEqual(0, machine.stamina_replenished)
         for _ in range(2):
-            machine.preview(load_fixture("team"))
+            machine.preview(load_fixture("team_live_20260809"))
         self.assertEqual(0, machine.stamina_budget.used)
         self.assertEqual(0, machine.stamina_replenished)
-        machine.next_action(load_fixture("team"))
+        machine.next_action(load_fixture("team_live_20260809"))
         self.assertEqual(1, machine.stamina_replenished)
         self.assertEqual(1, machine.stamina_budget.used)
 
@@ -603,7 +585,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             "stage_battle_ready_updated",
             "stage",
             "next_stage",
-            "team",
+            "team_live_20260809",
             "results",
         ]:
             with self.subTest(name=name):
@@ -746,9 +728,9 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
 
         actions = [
             machine.next_action(load_fixture("stage")),
-            machine.next_action(load_fixture("team")),
+            machine.next_action(load_fixture("team_live_20260809")),
             machine.next_action(load_fixture("story")),
-            machine.next_action(load_fixture("skip_confirm")),
+            machine.next_action(load_fixture("skip_confirm_persisted_live_20260813")),
             machine.next_action(load_fixture("battle_auto_off_live_20260809")),
             machine.next_action(load_fixture("battle_auto_on_live_20260809")),
             machine.next_action(load_fixture("clear")),
@@ -776,12 +758,12 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
         for name in [
-            "stage", "team", "story", "skip_confirm",
+            "stage", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
         ]:
             machine.next_action(load_fixture(name))
         skip = machine.next_action(load_fixture("story"))
-        confirm = machine.next_action(load_fixture("skip_confirm"))
+        confirm = machine.next_action(load_fixture("skip_confirm_persisted_live_20260813"))
         resumed_battle = machine.next_action(load_fixture("battle_auto_on_live_20260809"))
 
         self.assertEqual("skip", skip.name)
@@ -794,7 +776,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             initial_state=StoryState.WAIT_SKIP_CONFIRM,
         )
 
-        action = machine.next_action(load_fixture("skip_confirm"))
+        action = machine.next_action(load_fixture("skip_confirm_persisted_live_20260813"))
 
         self.assertEqual("skip_confirm", action.name)
         self.assertIn("剧情播放", action.target_pages)
@@ -806,7 +788,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             initial_state=StoryState.WAIT_SKIP_CONFIRM,
         )
 
-        action = machine.next_action(load_fixture("skip_confirm"))
+        action = machine.next_action(load_fixture("skip_confirm_persisted_live_20260813"))
 
         self.assertEqual("skip_confirm", action.name)
         self.assertIn("通关提示", action.target_pages)
@@ -825,7 +807,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
             initial_state=StoryState.WAIT_SKIP_CONFIRM,
         )
 
-        action = machine.next_action(load_fixture("skip_confirm"))
+        action = machine.next_action(load_fixture("skip_confirm_persisted_live_20260813"))
 
         self.assertEqual("skip_confirm", action.name)
         self.assertIn("结算确认", action.target_pages)
@@ -960,10 +942,9 @@ if __name__ == "__main__":
 
 
 class TeamPageParityTests(unittest.TestCase):
-    """真实满员队伍页双端须给出相同动作和落点。四张整屏样本的黄圈比例为 0.139%~0.507%，均无紫加号；空位补人目前只有 test_story_team_configure.py 的合成帧覆盖。缺少带紫加号的真实 PC 队伍页，不能据此宣称空位分支实机一致。"""
+    """真实满员队伍页双端须给出相同动作和落点。三张真实整屏样本均无紫加号；空位补人目前只有 test_story_team_configure.py 的合成帧覆盖。缺少带紫加号的真实 PC 队伍页，不能据此宣称空位分支实机一致。"""
 
     FRAMES = (
-        "team",
         "team_live_20260809",
         "team_live_20260917",
         "team_quick_battle_live_20260918",

@@ -147,9 +147,7 @@ class ProjectLayoutTests(unittest.TestCase):
         expected = {
             "stage.png",
             "stage_variant.png",
-            "assistant.png",
             "assistant_live_20260809.png",
-            "team.png",
             "team_live_20260809.png",
             # 普通战斗队伍准备页的绿色战斗开始按钮正例。
             "team_live_20260917.png",
@@ -162,7 +160,6 @@ class ProjectLayoutTests(unittest.TestCase):
             "stage_battle_ready_updated.png",
             "stage_prepare_battle_ep5.png",
             "friendship_points_popup.png",
-            "skip_confirm.png",
             "skip_confirm_persisted_live_20260813.png",
             "stamina_popup_live_20260809.png",
             "stamina_popup_after_start_live_20260815.png",

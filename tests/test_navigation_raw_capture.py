@@ -100,7 +100,6 @@ def test_general_tab_literal_fallback_keeps_exact_original_crop_and_point(templa
         ("epic7_global", "friendship_points_pc_20260830", "friendship_points_popup"),
         ("epic7_arena", "rank_promotion_master", "arena_rank_promotion"),
         ("epic7_navigation", "story_playing_live_20260813", "story_playing"),
-        ("epic7_story", "skip_confirm", "story_skip_confirm"),
         ("epic7_story", "skip_confirm_persisted_live_20260813", "story_skip_confirm"),
         ("epic7_navigation", "exit_dialog", "exit_dialog"),
         ("epic7_navigation", "exit_dialog_updated", "exit_dialog"),

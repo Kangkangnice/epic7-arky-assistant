@@ -80,7 +80,7 @@ class SharedBattleControlsTests(unittest.TestCase):
             ("epic7_arena", "normal_battle_ready_live_20260826"),
             ("epic7_arena", "quick_battle_selected_live_20260826"),
             ("epic7_arena", "result"),
-            ("epic7_story", "team"),
+            ("epic7_story", "team_live_20260809"),
             ("epic7_repeat", "team"),
             ("epic7_expedition", "team"),
         ):

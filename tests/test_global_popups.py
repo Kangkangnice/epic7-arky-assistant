@@ -3321,13 +3321,12 @@ def test_shared_notice_white_mask_is_shop_opt_in_only(monkeypatch):
         assert [flag for _, flag in flags] == [True, False]
 
 
-@pytest.mark.parametrize("relative", (
-    "epic7_arena/battle.png", "epic7_arena/result.png", "epic7_arena/list.png", "epic7_arena/team.png",
-    "epic7_story/stage.png", "epic7_story/team.png",
+@pytest.mark.parametrize("height,width", (
+    (1080, 1919), (1079, 1920), (1080, 1921), (1081, 1920), (720, 1280),
 ))
-def test_historical_non_original_global_popup_frames_are_rejected(relative):
-    frame = np.asarray(Image.open(FIXTURES.parent / relative).convert("RGB"))
-    assert frame.shape != (1080, 1920, 3)
+def test_non_original_global_popup_frames_are_rejected(height, width):
+    # Geometric rejection is independent of screenshot contents.
+    frame = np.zeros((height, width, 3), dtype=np.uint8)
     guard = Epic7GlobalPopupGuard(load_network_reconnect_templates(TEMPLATES))
     assert guard.navigation_is_blocked(frame)
     with pytest.raises(ValueError):

@@ -727,12 +727,21 @@ def test_craft_equipment_default_ten_item_receipt_and_closeout(
     assert any("收尾=已回到首页" in line for line in logs)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("tidy", ["none"])
-def test_craft_original_runs_from_lobby_through_receipt_and_returns(
-    monkeypatch, tmp_path, backend, tidy,
-):
-    _replay_craft_original(monkeypatch, tmp_path, backend, tidy)
+def test_craft_explicit_default_options_match_assembly(tmp_path):
+    from auto_game_unified.games.epic7.route_options import clean
+
+    mode = "craft_equipment"
+    spec = get_mode(mode)
+    explicit = {"tidy": "none"}
+    assert clean(mode, {}) == clean(mode, explicit)
+    assert spec.runner_options is not None
+    implicit_options = spec.runner_options(tmp_path, False, {})
+    explicit_options = spec.runner_options(tmp_path, False, explicit)
+    assert implicit_options == explicit_options
+    assert explicit_options["plan"].tidy == "none"
+    assert main._popup_preference(mode, None, "weekly_reward", "diamond") == main._popup_preference(
+        mode, explicit, "weekly_reward", "diamond"
+    )
 
 
 def _replay_craft_original(monkeypatch, tmp_path, backend, tidy):

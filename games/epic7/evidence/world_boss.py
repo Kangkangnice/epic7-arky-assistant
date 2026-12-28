@@ -59,6 +59,7 @@
 from pathlib import Path
 
 from auto_game_unified.core.visual_evidence import VisualKind
+from auto_game_unified.games.epic7.evidence.story import TITLE_LITERALS
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 
@@ -189,6 +190,7 @@ def build_world_boss_evidence(template_dir: Path) -> EvidenceProfile:
             reference_size=REFERENCE_SIZE,
             visual_kind=_VISUAL_KINDS[key],
             text_fallback=key in _TEXT_FALLBACK_ATOMS,
+            title_literal=TITLE_LITERALS[key] if key == "stamina_popup" else "",
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }

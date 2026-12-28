@@ -46,10 +46,21 @@ from pathlib import Path
 from auto_game_unified.core.matcher import MATCH_MODE_RAW, MATCH_MODE_WHITE_MASK
 
 from auto_game_unified.core.visual_evidence import VisualKind
+from auto_game_unified.games.epic7.evidence.story import TITLE_LITERALS
+from auto_game_unified.games.epic7.shared_text import find_exact_text
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 
 REFERENCE_SIZE = (1920, 1080)
+
+# The floor list repeats a fixed tower name on the right, independent of the
+# generic “选择队伍” button. The left presentation also appears on the home page.
+FLOOR_LIST_TITLE_REGION = (1500, 190, 380, 115)
+
+
+def floor_list_title_visible(screen) -> bool:
+    return find_exact_text(screen, FLOOR_LIST_TITLE_REGION, "欧多马顿塔", REFERENCE_SIZE) is not None
+
 
 SHARED_TEXT_LABELS = {
     "card_decide": "决定装置",
@@ -181,6 +192,7 @@ def build_tower_evidence(template_dir: Path) -> EvidenceProfile:
             match_mode=MATCH_MODES.get(name, MATCH_MODE_RAW),
             visual_kind=_VISUAL_KINDS[name],
             text_fallback=name in _TEXT_FALLBACK_ATOMS,
+            title_literal=TITLE_LITERALS[name] if name == "battle_guide_title" else "",
         )
         for name in _TEMPLATE_NAMES
     }

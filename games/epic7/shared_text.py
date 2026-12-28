@@ -13,6 +13,9 @@ from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import (
     MATCH_MODE_SMOOTH,
     TEXT_FALLBACK_SCALES,
+    TEXT_FALLBACK_NEAR_MISS,
+    best_match_with_fallback,
+    text_fallback_scales,
     Match,
     find_best_template,
     scan_repeated_templates,
@@ -21,7 +24,7 @@ from auto_game_unified.core.matcher import (
 
 
 from auto_game_unified.core.recognition_trace import (
-    CONTENT_PIXELS, frame_id, recognition_active, record_observation,
+    CONTENT_PIXELS, frame_id, recognition_active, record_match, record_observation,
 )
 from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
 from auto_game_unified.core.vision_session import Attempt, NativeAtomReading, read_profile_atom
@@ -424,6 +427,44 @@ def confirm_text_template(
             if confirmed is not None:
                 return confirmed
     return None
+
+
+def confirm_scoped_modal_title(
+    screen: np.ndarray,
+    template: np.ndarray,
+    region: tuple[int, int, int, int],
+    expected: str,
+    reference_size: tuple[int, int],
+    threshold: float,
+    raw: Match | None,
+) -> Match | None:
+    """Only a PC/verified overseas near miss can invoke exact title corroboration."""
+    if (
+        raw is None or not math.isfinite(raw.score) or raw.score >= threshold
+        or not text_fallback_scales() or raw.score < threshold - TEXT_FALLBACK_NEAR_MISS
+    ):
+        return None
+    return confirm_text_template(
+        screen, template, region, expected, reference_size, threshold=threshold,
+    )
+
+
+def locate_scoped_modal_title(
+    name: str,
+    screen: np.ndarray,
+    template: np.ndarray,
+    region: tuple[int, int, int, int],
+    expected: str,
+    reference_size: tuple[int, int],
+    threshold: float,
+) -> Match | None:
+    raw = best_match_with_fallback(name, screen, template, threshold, region, reference_size)
+    if raw is not None and math.isfinite(raw.score) and raw.score >= threshold:
+        return raw
+    confirmed = confirm_scoped_modal_title(screen, template, region, expected, reference_size, threshold, raw)
+    if confirmed is not None:
+        record_match(name, "smooth+exact_text", threshold, region, confirmed, frame=screen, template=template)
+    return confirmed
 
 
 def read_text_backed_atom(

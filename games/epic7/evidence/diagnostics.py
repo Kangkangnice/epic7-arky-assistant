@@ -17,7 +17,7 @@ import numpy as np
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.evidence_diagnostics import evidence_entries, write_evidence_diagnostic
 from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, FailureHistory
-from auto_game_unified.core.matcher import Match, best_match_with_fallback, load_template
+from auto_game_unified.core.matcher import Match, best_match_with_fallback, load_template, locate_with_fallback
 from auto_game_unified.core.recognition_trace import CONTENT_PIXELS, recognition_scope
 from auto_game_unified.core.visual_evidence import EvidenceTruth
 from auto_game_unified.core.vision_session import NativeAtomReading, combine_native_readings, read_profile_atom
@@ -27,7 +27,9 @@ from auto_game_unified.games.epic7.evidence.common import (
     EvidenceProfile,
     EvidenceState,
 )
-from auto_game_unified.games.epic7.shared_text import read_literal_atom
+from auto_game_unified.games.epic7.evidence.story import TITLE_LITERALS
+from auto_game_unified.games.epic7.evidence.tower import floor_list_title_visible
+from auto_game_unified.games.epic7.shared_text import confirm_scoped_modal_title, read_literal_atom
 
 
 @dataclass(frozen=True)
@@ -140,6 +142,40 @@ def inspect_profile(
                 "status": "measured" if valid else "unknown",
                 "match": asdict(match) if valid and match is not None else None,
             })
+            # The shared modal titles have the same scoped, literal-backed
+            # fallback as their non-strict runtime readers. Keep the raw
+            # measurement alongside any independently corroborated result.
+            if atom.title_literal and TITLE_LITERALS.get(key) == atom.title_literal:
+                confirmed = confirm_scoped_modal_title(
+                    screen, template, atom.region, atom.title_literal, atom.reference_size,
+                    atom.threshold, match,
+                )
+                if confirmed is not None:
+                    details.append({
+                        "template": str(path), "mode": "smooth+exact_text",
+                        "cardinality": atom.cardinality, "status": "measured",
+                        "match": asdict(confirmed),
+                    })
+                    match, valid = confirmed, True
+            if (
+                key == "floor_select_team" and atom.text_fallback
+                and (match is None or not valid or match.score < atom.threshold)
+            ):
+                fallback = locate_with_fallback(
+                    key, screen, template, atom.threshold, region=atom.region,
+                    reference_size=atom.reference_size, mode=atom.match_mode, text=True,
+                )
+                if fallback is not None:
+                    accepted = fallback.scale == 1.0 or floor_list_title_visible(screen)
+                    details.append({
+                        "template": str(path), "mode": "text_fallback",
+                        "cardinality": atom.cardinality,
+                        "status": "measured" if accepted else "rejected",
+                        "reason": None if accepted else "tower_floor_title_absent",
+                        "match": asdict(fallback),
+                    })
+                    if accepted:
+                        match, valid = fallback, True
             if match is not None and valid and (best is None or match.score > best.score):
                 best, best_path = match, path
         candidate_details[key] = details

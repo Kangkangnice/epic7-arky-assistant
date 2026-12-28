@@ -1,4 +1,4 @@
-name: issue129 architecture static cost ledger
+name: issue129 static backend-axis upper bound
 on:
   push:
     branches: [research/129-architecture-cost-audit]
@@ -8,23 +8,9 @@ permissions:
 jobs:
   report:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-      - uses: actions/download-artifact@v4
-        with:
-          artifact-ids: 17889452463
-          run-id: 51885445086
-          github-token: ${{ github.token }}
-          path: audit-ledger/old
-      - uses: actions/download-artifact@v4
-        with:
-          artifact-ids: 17889580180
-          run-id: 51885445086
-          github-token: ${{ github.token }}
-          path: audit-ledger/mid
       - uses: actions/download-artifact@v4
         with:
           artifact-ids: 18037986303
@@ -37,9 +23,9 @@ jobs:
           run-id: 52283442212
           github-token: ${{ github.token }}
           path: audit-ledger/final
-      - name: Read existing artifacts and static Git snapshots, no pytest
-        run: python research/issue129/architecture_cost_audit.py audit-ledger
+      - name: Bound backend axis cost only, no test execution
+        run: python research/issue129/backend_axis_cost.py audit-ledger
       - uses: actions/upload-artifact@v4
         with:
-          name: architecture-audit-ledger
-          path: audit-ledger/architecture-audit.json
+          name: backend-axis-ledger
+          path: audit-ledger/backend_axis.json

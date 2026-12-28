@@ -1,0 +1,10 @@
+{
+  "A": [
+    "tests/test_shared_pc_business_replay.py::test_craft_equipment_default_ten_item_receipt_and_closeout",
+    "tests/test_shared_pc_business_replay.py::test_craft_original_runs_from_lobby_through_receipt_and_returns"
+  ],
+  "B": [
+    "tests/test_shared_pc_business_replay.py::test_craft_equipment_default_ten_item_receipt_and_closeout",
+    "tests/test_shared_pc_business_replay.py::test_craft_explicit_default_options_match_assembly"
+  ]
+}

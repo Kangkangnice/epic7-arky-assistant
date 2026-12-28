@@ -1,0 +1,54 @@
+name: issue129-two-worker-qualification
+on:
+  push:
+    branches: ["research/129-two-worker-qualification"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    name: Complete one-worker vs two-worker same-host qualification
+    runs-on: windows-latest
+    timeout-minutes: 175
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13.14"
+      - name: Install exact dependencies
+        run: |
+          python -m pip install --upgrade pip==26.3.1
+          python -m pip install -r auto_game_unified/requirements-dev.txt -c auto_game_unified/research/issue129/windows-lock.txt
+          python -m pip check
+      - name: Complete one-worker reference
+
+        run: |
+          python auto_game_unified/research/issue129/qualify_two_workers.py --repo auto_game_unified --output "$env:RUNNER_TEMP/arky129-two" --work "$env:RUNNER_TEMP/arky129-two-work" --phase serial
+      - name: Two workers on identical 4-core runner, actual weighted partition and memory guard
+        run: |
+          python auto_game_unified/research/issue129/qualify_two_workers.py --repo auto_game_unified --output "$env:RUNNER_TEMP/arky129-two" --work "$env:RUNNER_TEMP/arky129-two-work" --phase parallel
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue129-two-worker-qualification
+          path: |
+            ${{ runner.temp }}/arky129-two/identity.json
+            ${{ runner.temp }}/arky129-two/dependencies.txt
+            ${{ runner.temp }}/arky129-two/comparison.json
+            ${{ runner.temp }}/arky129-two/*/report.json
+            ${{ runner.temp }}/arky129-two/*/plan.json
+            ${{ runner.temp }}/arky129-two/*/wave-*/collected.json
+            ${{ runner.temp }}/arky129-two/*/wave-*/reports.jsonl
+            ${{ runner.temp }}/arky129-two/*/wave-*/metrics.json
+            ${{ runner.temp }}/arky129-two/*/wave-*/threads.json
+            ${{ runner.temp }}/arky129-two/*/wave-*/pytest.log
+            ${{ runner.temp }}/arky129-two/*/wave-*/pytest/junit.xml
+          if-no-files-found: error
+          retention-days: 14

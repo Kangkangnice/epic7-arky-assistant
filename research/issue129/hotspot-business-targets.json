@@ -1,0 +1,9 @@
+{
+  "A": [
+    "tests/test_default_raw_cutover_gate.py::test_default_labyrinth_purchase_scroll_and_return_in_original_pixels[pc]",
+    "tests/test_shared_pc_business_replay.py::test_labyrinth_original_purchase_scroll_and_return[unchanged-row-pc]",
+    "tests/test_shared_pc_remaining_routes.py::test_world_boss_default_two_battle_receipts[pc]",
+    "tests/test_shared_pc_daily_combo.py::test_real_daily_combo_waits_for_lobby_before_next_route[reminder-on-pc]",
+    "tests/test_default_raw_cutover_gate.py::test_default_blacksmith_sale_in_original_pixels[pc]"
+  ]
+}

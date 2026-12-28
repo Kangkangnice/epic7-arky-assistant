@@ -1,0 +1,8 @@
+{
+  "A": [
+    "tests/test_labyrinth_stone.py::test_runner_searches_list_head_then_tail_before_clicking_entry[3]",
+    "tests/test_labyrinth_stone.py::test_runner_waits_for_the_same_row_to_turn_sold_then_times_out[unchanged]",
+    "tests/test_labyrinth_stone.py::test_runner_records_real_swipes_and_requires_verified_shop_bottom[repeated]",
+    "tests/test_labyrinth_stone.py::test_runner_leaves_shop_when_scroll_reaches_verified_bottom"
+  ]
+}

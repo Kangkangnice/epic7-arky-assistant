@@ -1,0 +1,57 @@
+name: issue129-research-deep-hotspots
+on:
+  push:
+    branches: ["research/129-deep-hotspots"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  attribution:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [business, vision, labyrinth, blacksmith]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      BASE_REV: 57921af17a5736160e4eb8dd0832df8e5655ff56
+      GROUP: ${{ matrix.group }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13.14"
+      - name: Install exact dependencies
+        run: |
+          python -m pip install --upgrade pip==26.3.1
+          python -m pip install -r auto_game_unified/requirements-dev.txt -c auto_game_unified/research/issue129/windows-lock.txt
+          python -m pip check
+      - name: Measure calls and exact duplicate input cost without reusing results
+        run: |
+          $r = "auto_game_unified/research/issue129"
+          python "$r/bench129.py" --repo auto_game_unified --a $env:BASE_REV --rounds A --targets-json "$r/hotspot-$env:GROUP-targets.json" --hotspot-profile --fixture-stats --output "$env:RUNNER_TEMP/arky129-deep" --work "$env:RUNNER_TEMP/arky129-deep-work"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue129-deep-hotspots-${{ matrix.group }}
+          path: |
+            ${{ runner.temp }}/arky129-deep/environment.json
+            ${{ runner.temp }}/arky129-deep/dependencies.txt
+            ${{ runner.temp }}/arky129-deep/summary.json
+            ${{ runner.temp }}/arky129-deep/*/collected.json
+            ${{ runner.temp }}/arky129-deep/*/protocol.json
+            ${{ runner.temp }}/arky129-deep/*/reports.jsonl
+            ${{ runner.temp }}/arky129-deep/*/session.json
+            ${{ runner.temp }}/arky129-deep/*/summary.json
+            ${{ runner.temp }}/arky129-deep/*/process.json
+            ${{ runner.temp }}/arky129-deep/*/stdout.txt
+            ${{ runner.temp }}/arky129-deep/*/junit.xml
+            ${{ runner.temp }}/arky129-deep/*/hotspot-profile.json
+          if-no-files-found: error
+          retention-days: 14

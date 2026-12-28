@@ -1,0 +1,7 @@
+{
+  "A": [
+    "tests/test_global_popup_original_contracts.py::test_actual_native_popup_decisions_and_permission_contract[pc]",
+    "tests/test_navigation_original_regions.py::test_navigation_original_real_anchor_and_page_contract[pc]",
+    "tests/test_world_boss_content_team.py::test_raw_world_boss_archive_keeps_business_and_battle_decisions[pc]"
+  ]
+}

@@ -20,10 +20,13 @@ _IMREAD = imread
 _OPEN = Image.open
 
 def story_fixture(name: str) -> np.ndarray:
-    """主线通关与结算复用已有的无模拟器工具栏截图。"""
+    """主线夹具；跨路线共享判据可直接指定真实文件的相对路径。"""
     root = Path(__file__).parent / "fixtures"
-    stem = Path(name).stem
-    if stem == "clear":
+    source = Path(name)
+    stem = source.stem
+    if source.parent != Path("."):
+        path = root / source.with_suffix(".png")
+    elif stem == "clear":
         path = root / "epic7_repeat/main_story_clear.png"
     elif stem == "results":
         path = root / "epic7_side_story/results.png"

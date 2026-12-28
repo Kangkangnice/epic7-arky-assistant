@@ -142,9 +142,9 @@ class StoryRunnerTests(unittest.TestCase):
 
     def test_delayed_stage_transition_does_not_repeat_the_click(self):
         after_stage = (
-            "assistant_live_20260809", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
+            "assistant_live_20260809", "team_live_20260809", "epic7_navigation/story_playing_live_20260813", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
-            "clear", "results", "complete", "stage_prepare_battle_ep5",
+            "clear", "results", "complete_story_live_20261122", "stage_prepare_battle_ep5",
         )
         screens = iter_named_frames(fixture, (("stage_battle_ready_updated", 8), *((name, 2) for name in after_stage)))
         logs: list[str] = []
@@ -170,9 +170,9 @@ class StoryRunnerTests(unittest.TestCase):
 
     def test_retry_click_gets_a_fresh_transition_timeout(self):
         names = [
-            "assistant_live_20260809", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
+            "assistant_live_20260809", "team_live_20260809", "epic7_navigation/story_playing_live_20260813", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
-            "clear", "results", "complete", "stage_prepare_battle_ep5",
+            "clear", "results", "complete_story_live_20261122", "stage_prepare_battle_ep5",
         ]
         screens = iter(
             [fixture("stage_battle_ready_updated")] * 6
@@ -226,13 +226,13 @@ class StoryRunnerTests(unittest.TestCase):
 
     def test_two_cycles_complete_and_enable_auto_once_per_cycle(self):
         names = [
-            "stage_battle_ready_updated", "assistant_live_20260809", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
+            "stage_battle_ready_updated", "assistant_live_20260809", "team_live_20260809", "epic7_navigation/story_playing_live_20260813", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
-            "story", "skip_confirm_persisted_live_20260813", "battle_auto_on_live_20260809",
-            "clear", "results", "complete", "stage_prepare_battle_ep5",
-            "stage_battle_ready_updated", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
+            "epic7_navigation/story_playing_live_20260813", "skip_confirm_persisted_live_20260813", "battle_auto_on_live_20260809",
+            "clear", "results", "complete_story_live_20261122", "stage_prepare_battle_ep5",
+            "stage_battle_ready_updated", "team_live_20260809", "epic7_navigation/story_playing_live_20260813", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
-            "clear", "results", "complete", "story_watch_next_ep4",
+            "clear", "results", "complete_story_live_20261122", "story_watch_next_ep4",
         ]
         screens = iter_named_frames(
             fixture, ((name, 4 if name == "clear" else 2) for name in names)

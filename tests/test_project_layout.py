@@ -151,8 +151,6 @@ class ProjectLayoutTests(unittest.TestCase):
             "team_live_20260917.png",
             # 快速战斗队伍页；宽按钮标定 0.7341，右侧切换控件 0.9883。
             "team_quick_battle_live_20260918.png",
-            "story.png",
-            "story_variant.png",
             "story_watch_ready_live_20260810.png",
             "story_watch_next_ep4.png",
             "stage_battle_ready_updated.png",
@@ -161,7 +159,6 @@ class ProjectLayoutTests(unittest.TestCase):
             "skip_confirm_persisted_live_20260813.png",
             "stamina_popup_live_20260809.png",
             "stamina_popup_after_start_live_20260815.png",
-            "battle.png",
             "battle_auto_off_live_20260809.png",
             "battle_auto_on_live_20260809.png",
             "battle_auto_skill_cooldown_live_20260818.png",

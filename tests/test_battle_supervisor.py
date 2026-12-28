@@ -95,7 +95,7 @@ def _raw_supervisor(runtime, observations):
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 @pytest.mark.parametrize(("group", "fixture", "action"), [
-    ("epic7_story", "story", "skip"),
+    ("epic7_side_story", "story_skip", "skip"),
     ("epic7_navigation", "story_playing_live_20260813", "skip"),
     ("epic7_story", "skip_confirm_persisted_live_20260813", "skip_confirm"),
 ])

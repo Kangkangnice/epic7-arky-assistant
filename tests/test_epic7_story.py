@@ -48,7 +48,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                     machine.next_action(frame)
                 self.assertEqual(machine.completed_cycles, before)
                 for name in ("stage_battle_ready_updated", "team_live_20260809", "battle_auto_on_live_20260809",
-                             "results", "complete", "stamina_popup_live_20260809"):
+                             "results", "complete_story_live_20261122", "stamina_popup_live_20260809"):
                     self.assertIsNone(machine._battle_failed(load_fixture(name)), name)
 
     def test_battle_guide_warning_requires_title_and_dont_show_button(self):
@@ -214,7 +214,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
     def test_battle_adapter_whitelists_post_start_story_actions(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
-        story = machine.observe_battle(load_fixture("story"), None)
+        story = machine.observe_battle(load_fixture("epic7_navigation/story_playing_live_20260813"), None)
         skip_confirm = machine.observe_battle(load_fixture("skip_confirm_persisted_live_20260813"), None)
 
         self.assertEqual("skip", story.allowed_action[0])
@@ -521,7 +521,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
     def test_story_background_variant_still_recognizes_skip(self):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
-        action = machine.next_action(load_fixture("story_variant"))
+        action = machine.next_action(load_fixture("epic7_side_story/story_skip"))
 
         self.assertEqual("skip", action.name)
 
@@ -600,7 +600,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         machine = StoryStateMachine(
             build_story_templates(TEMPLATES), initial_state=StoryState.ACTIVE
         )
-        story = load_fixture("story").copy()
+        story = load_fixture("epic7_navigation/story_playing_live_20260813").copy()
         x, y, width, height = story_module.STORY_REGIONS["skip"]
         area = story[y : y + height, x : x + width]
         hsv = cv2.cvtColor(area, cv2.COLOR_RGB2HSV)
@@ -731,13 +731,13 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         actions = [
             machine.next_action(load_fixture("stage_battle_ready_updated")),
             machine.next_action(load_fixture("team_live_20260809")),
-            machine.next_action(load_fixture("story")),
+            machine.next_action(load_fixture("epic7_navigation/story_playing_live_20260813")),
             machine.next_action(load_fixture("skip_confirm_persisted_live_20260813")),
             machine.next_action(load_fixture("battle_auto_off_live_20260809")),
             machine.next_action(load_fixture("battle_auto_on_live_20260809")),
             machine.next_action(load_fixture("clear")),
             machine.next_action(load_fixture("results")),
-            machine.next_action(load_fixture("complete")),
+            machine.next_action(load_fixture("complete_story_live_20261122")),
             machine.next_action(load_fixture("stage_prepare_battle_ep5")),
         ]
 
@@ -760,11 +760,11 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
         for name in [
-            "stage_battle_ready_updated", "team_live_20260809", "story", "skip_confirm_persisted_live_20260813",
+            "stage_battle_ready_updated", "team_live_20260809", "epic7_navigation/story_playing_live_20260813", "skip_confirm_persisted_live_20260813",
             "battle_auto_off_live_20260809", "battle_auto_on_live_20260809",
         ]:
             machine.next_action(load_fixture(name))
-        skip = machine.next_action(load_fixture("story"))
+        skip = machine.next_action(load_fixture("epic7_navigation/story_playing_live_20260813"))
         confirm = machine.next_action(load_fixture("skip_confirm_persisted_live_20260813"))
         resumed_battle = machine.next_action(load_fixture("battle_auto_on_live_20260809"))
 
@@ -784,7 +784,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertIn("剧情播放", action.target_pages)
 
     def test_skip_confirmation_may_end_the_story_on_the_clear_prompt(self):
-        """通关提示是 skip_confirm 的合法目标页；样本 complete=0.996、next_stage=0.954，其余模板未命中。"""
+        """真实通关提示是 skip_confirm 的合法目标页。"""
         machine = StoryStateMachine(
             build_story_templates(TEMPLATES),
             initial_state=StoryState.WAIT_SKIP_CONFIRM,
@@ -796,7 +796,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         self.assertIn("通关提示", action.target_pages)
         self.assertIn(StoryState.WAIT_COMPLETE, action.target_states)
 
-        endpoint = machine.next_action(load_fixture("complete"))
+        endpoint = machine.next_action(load_fixture("complete_story_live_20261122"))
 
         self.assertEqual("complete", endpoint.name)
         self.assertEqual("通关提示", machine._confirmed_page)

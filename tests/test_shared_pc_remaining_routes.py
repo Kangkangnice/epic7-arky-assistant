@@ -287,10 +287,10 @@ def test_story_default_resume_completion_receipt(monkeypatch, tmp_path, backend)
     stages = (
         Stage(
             "story_complete",
-            _frame("epic7_story", "complete"),
+            _frame("epic7_story", "complete_story_live_20261122"),
             (_click("complete", (600, 648, 1400, 798)),),
         ),
-    ) + _closeout(Stage("story_next_stage", _frame("epic7_story", "next_stage")))
+    ) + _closeout(Stage("story_next_stage", _frame("epic7_story", "stage_prepare_battle_ep5")))
 
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "story", stages, backend=backend

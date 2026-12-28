@@ -181,6 +181,10 @@ def test_explicit_original_evidence_manifests_select_actual_consumers(path, cons
 
 
 @pytest.mark.parametrize(("path", "consumers"), [
+    ("tests/fixtures/epic7_navigation/story_playing_live_20260813.png",
+     {"epic7_story", "story_resume", "story_runner", "battle_supervisor"}),
+    ("tests/fixtures/epic7_side_story/story_skip.png",
+     {"epic7_story", "story_resume", "battle_supervisor"}),
     ("tests/fixtures/epic7_arena/battle_auto_dead_one_live_20260814.png",
      {"world_boss_runner", "world_boss_resume", "world_boss_content_team"}),
     ("tests/fixtures/epic7_expedition/home.png",

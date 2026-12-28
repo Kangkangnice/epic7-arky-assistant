@@ -62,14 +62,13 @@ STORY_TEMPLATES = TEMPLATES / "story"
 # 夹具 -> 期望落点（页面名, 状态）。None 表示期望认不出来。
 EXPECTED_RESUME_POINTS: dict[str, tuple[str, StoryState] | None] = {
     "assistant_live_20260809.png": ("助手选择", StoryState.TEAM),
-    "battle.png": ("战斗中", StoryState.WAIT_BATTLE),
     "battle_auto_off_live_20260809.png": ("战斗中", StoryState.WAIT_BATTLE),
     "battle_auto_on_live_20260809.png": ("战斗中", StoryState.WAIT_BATTLE),
     "battle_auto_skill_cooldown_live_20260818.png": ("战斗中", StoryState.WAIT_BATTLE),
     "battle_guide_warning_live_20260815.png": None,
     "battle_manual_skill_variant_live_20260815.png": ("战斗中", StoryState.WAIT_BATTLE),
     "clear.png": ("通关结算", StoryState.WAIT_RESULTS),
-    "complete.png": ("通关提示", StoryState.WAIT_COMPLETE),
+    "complete_story_live_20261122.png": ("通关提示", StoryState.WAIT_COMPLETE),
     "friend_request.png": None,
     "friendship_points_popup.png": None,
     "results.png": ("结算确认", StoryState.WAIT_RESULTS),
@@ -80,8 +79,8 @@ EXPECTED_RESUME_POINTS: dict[str, tuple[str, StoryState] | None] = {
     "stage_pc_live_20261101.png": ("关卡入口", StoryState.STAGE),
     "stamina_popup_after_start_live_20260815.png": None,
     "stamina_popup_live_20260809.png": None,
-    "story.png": ("剧情播放", StoryState.ACTIVE),
-    "story_variant.png": ("剧情播放", StoryState.ACTIVE),
+    "epic7_navigation/story_playing_live_20260813.png": ("剧情播放", StoryState.ACTIVE),
+    "epic7_side_story/story_skip.png": ("剧情播放", StoryState.ACTIVE),
     "story_watch_next_ep4.png": ("剧情关卡入口", StoryState.STAGE),
     "story_watch_ready_live_20260810.png": ("剧情关卡入口", StoryState.STAGE),
     "team_live_20260809.png": ("队伍准备", StoryState.TEAM),
@@ -93,12 +92,13 @@ EXPECTED_RESUME_POINTS: dict[str, tuple[str, StoryState] | None] = {
 EXPECTED_FIRST_ACTION = {
     "assistant_live_20260809.png": "select_team",
     "clear.png": "clear",
-    "complete.png": "complete",
+    "complete_story_live_20261122.png": "complete",
     "stage_prepare_battle_ep5.png": "prepare_battle",
     "results.png": "results_confirm",
     "skip_confirm_persisted_live_20260813.png": "skip_confirm",
     "stage_battle_ready_updated.png": "prepare_battle",
-    "story.png": "skip",
+    "epic7_navigation/story_playing_live_20260813.png": "skip",
+    "epic7_side_story/story_skip.png": "skip",
     "story_watch_ready_live_20260810.png": "watch_story",
     "team_live_20260809.png": "start_mission",
     "team_live_20260917.png": "start_mission",
@@ -171,7 +171,7 @@ class StoryResumeDetectionTests(unittest.TestCase):
                 self.assertEqual(STORY_ENTRY_PAGE, point.entry)
 
     def test_steps_past_the_entry_page_need_no_navigation(self):
-        for name in ("team_live_20260809", "results", "complete"):
+        for name in ("team_live_20260809", "results", "complete_story_live_20261122"):
             with self.subTest(fixture=name):
                 point = detect_resume_point(self.machine(), story_fixture(name))
 

@@ -901,7 +901,7 @@ def _replay_story_battle(monkeypatch, tmp_path, backend):
     stages = (
         Stage(
             "story_stage",
-            _frame("epic7_story", "stage"),
+            _frame("epic7_story", "stage_battle_ready_updated"),
             (_click("prepare_battle", (1600, 948, 1800, 1058)),),
         ),
         Stage(
@@ -926,10 +926,10 @@ def _replay_story_battle(monkeypatch, tmp_path, backend):
         ),
         Stage(
             "story_complete",
-            _frame("epic7_story", "complete"),
+            _frame("epic7_story", "complete_story_live_20261122"),
             (_click("complete", (600, 648, 1400, 798)),),
         ),
-    ) + _closeout(Stage("story_next_stage", _frame("epic7_story", "next_stage")))
+    ) + _closeout(Stage("story_next_stage", _frame("epic7_story", "stage_prepare_battle_ep5")))
 
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "story", stages, backend=backend,
@@ -1519,7 +1519,7 @@ def test_story_original_dark_battle_to_reward_and_next_stage(monkeypatch, tmp_pa
     stages = (
         Stage(
             "story_stage",
-            _frame("epic7_story", "stage"),
+            _frame("epic7_story", "stage_battle_ready_updated"),
             (_click("prepare_battle", (1600, 948, 1800, 1058)),),
         ),
         Stage(
@@ -1549,10 +1549,10 @@ def test_story_original_dark_battle_to_reward_and_next_stage(monkeypatch, tmp_pa
         ),
         Stage(
             "story_complete",
-            _frame("epic7_story", "complete"),
+            _frame("epic7_story", "complete_story_live_20261122"),
             (_click("complete", (600, 648, 1400, 798)),),
         ),
-    ) + _closeout(Stage("story_next_stage", _frame("epic7_story", "next_stage")))
+    ) + _closeout(Stage("story_next_stage", _frame("epic7_story", "stage_prepare_battle_ep5")))
 
     result, logs, observed, _ = _run_replay(
         monkeypatch,

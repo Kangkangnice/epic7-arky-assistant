@@ -917,10 +917,71 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                 self.assertFalse(action.starts_battle)
                 self.assertEqual(0, machine.completed_cycles)
 
+    def test_actual_loading_and_mid_battle_currency_frames_never_authorize_story_reward(self):
+        """Generic loading and a currency notice during an active battle are not a story result."""
+        from auto_game_unified.main import build_route_popup_guard
+        from auto_game_unified.core.runtime import Runtime
+        from auto_game_unified.games.epic7.modes import get_mode
+        from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
+        from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
+
+        sources = (
+            ("epic7_pet_adoption/house_loading_pc_live_20261203.png", False),
+            ("epic7_shop_refresh/shop_frame_blackout_pc_live_20261126.png", False),
+            # Authentic mid-battle 2/5 frame: "获得的货币" appears during attack
+            # animation, with no actionable reward confirmation or completion.
+            ("epic7_repeat/battle.png", True),
+        )
+        spec = get_mode("story")
+        for backend in ("pc", "emulator"):
+            with matching_backend(backend):
+                root = resolve_template_dir(TEMPLATES.parent, backend)
+                for name, active_battle in sources:
+                    with self.subTest(backend=backend, source=name):
+                        source = np.asarray(Image.open(ROOT / "tests/fixtures" / name).convert("RGB"))
+                        frame_geometry.require_render_frame(source)
+                        runtime = Runtime(lambda source=source: source,
+                                          lambda point: self.fail(f"loading frame dispatched {point}"),
+                                          emit=lambda _line: None)
+                        guard = build_route_popup_guard(spec, {}, root, allow_battle_start_confirm=True)
+                        runtime.set_capture_guard(guard)
+                        runtime.set_unknown_popup_finder(guard.find_unknown_close)
+                        frame = runtime.capture()
+                        navigator = Epic7Navigator(build_navigation_templates(root), runtime, template_root=root)
+                        resume_machine = spec.build_machine(root, spec.default_state)
+                        point = spec.resume_probe(resume_machine, frame, navigator)
+                        entry = StoryState.WAIT_BATTLE if active_battle else StoryState.WAIT_RESULTS
+                        result_machine = spec.build_machine(root, entry.value)
+                        observation = result_machine.observe_battle(frame, None)
+                        try:
+                            action = result_machine.next_action(frame)
+                        except (UnknownPage, UnrecognizedScreen):
+                            action = None
+                        # Evaluate the capture guard, registered resume probe, battle
+                        # observation and actual state-machine decision together.
+                        details = (point, observation.result_visible,
+                                   observation.allowed_action, action, result_machine.state)
+                        self.assertFalse(observation.result_visible, details)
+                        self.assertIsNone(observation.allowed_action, details)
+                        if active_battle:
+                            self.assertIsNotNone(point, details)
+                            self.assertEqual(("战斗中", StoryState.WAIT_BATTLE), (point.page, point.state), details)
+                            self.assertTrue(observation.battle_visible, details)
+                            self.assertTrue(action is None or action.name == "enable_auto", details)
+                        else:
+                            self.assertIsNone(point, details)
+                            self.assertIsNone(action, details)
+                            self.assertIs(result_machine.state, StoryState.WAIT_RESULTS, details)
+                        self.assertEqual(0, result_machine.completed_cycles)
+
     def test_authentic_original_regular_reward_frame_remains_required(self):
-        # The distinct ordinary reward is missing its authenticated original.
-        # The archived source is retained in Git; the separate star-bonus
-        # contract above uses its independently verified authentic original.
+        # The historical ordinary currency notification was covered by a generic
+        # loading diamond. This missing-source gate is not proof that a click is
+        # actually required. Before changing the historical contract, obtain a
+        # native sequence showing the currency notice, loading disappearing, and
+        # subsequent CLEAR/confirmation; distinguish natural progression from
+        # an explicit actionable foreground control. The separate star bonus is
+        # an independently verified different business page.
         required = (
             ("reward", "奖励结算", StoryState.WAIT_RESULTS,
              "fe39906e58942261e246e587b0051991f59c9ea2d07c7877b06f67c92f6242a7"),

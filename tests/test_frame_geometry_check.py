@@ -164,10 +164,8 @@ def test_real_lobby_wrong_dimensions_do_not_reach_recognition():
 def test_lobby_battle_probe_does_not_invent_positive_in_other_scenes(name):
     frame = _navigation_frame(name)
     evidence = check.inspect_native_lobby_battle(frame, backend="pc")
-    if name == "arena_mode":
-        assert evidence["status"] == "invalid_original_frame"
-    else:
-        assert evidence["native_evidence"] is None
+    assert evidence["status"] == "not_on_lobby"
+    assert evidence["native_evidence"] is None
     assert evidence["verified_point_in_content"] is None
 
 
@@ -211,7 +209,7 @@ def test_lobby_battle_navigation_keeps_page_and_point_on_real_bright_frame(backe
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 @pytest.mark.parametrize(("name", "expected_status"), [
-    ("arena_mode", "invalid_original_frame"),
+    ("arena_mode", "not_on_lobby"),
     ("arena_mode_regular_rank_20261005", "not_on_lobby"),
     ("quick_menu_over_lobby", "not_on_lobby"),
     ("lobby_spectator_live_20261122", "not_on_lobby"),

@@ -236,3 +236,26 @@ def test_points_parser_accepts_zero_and_multidigit_values_but_ignores_nicknames(
         items.extend((word("昵称积分999", 367), word("积分666", 440)))
         monkeypatch.setattr(arena_points, "run_ocr", lambda engine, crop, items=items: (items, None))
         assert arena_points.read_opponent_points(frame) == values
+
+@NEEDS_OCR
+def test_independent_window_roi_preserves_real_zero_and_multi_digit_ocr(monkeypatch):
+    """Actual OCR on a historical local strip; never a valid complete game frame."""
+    from auto_game_unified.games.epic7 import arena_points
+
+    source = ROOT / "tests/fixtures/epic7_arena_points/opponent_points_window_roi.png"
+    raw = cv2.imread(str(source), cv2.IMREAD_COLOR)
+    assert raw is not None and raw.shape == (440, 260, 3)
+    # Exact continuous historical pixels (560,396,260,440), no resize on disk.
+    # The existing production OCR scaling is applied only for this local reader test.
+    pixels = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
+    enlarged = cv2.resize(pixels, (520, 880), interpolation=cv2.INTER_CUBIC)
+    engine = arena_points._ocr_engine()
+    assert engine is not None
+    captured = arena_points.run_ocr(engine, enlarged)
+    assert captured[0], "real OCR must produce the historical local digit lines"
+
+    # Feed actual local OCR output into the production row parser explicitly as a
+    # controlled substitute. The original-frame geometry and ROI extraction are
+    # independently tested on the two real full-size current screenshots.
+    monkeypatch.setattr(arena_points, "run_ocr", lambda _engine, _crop: captured)
+    assert arena_points.read_opponent_points(load_frame("failed_first_opponent")) == (0, 102, 154)

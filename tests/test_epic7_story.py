@@ -893,6 +893,30 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                 self.assertFalse(action.starts_battle)
                 self.assertEqual(0, machine.completed_cycles)
 
+    def test_independent_pc_and_emulator_completion_closes_on_real_original_control(self):
+        """Distinct actual renderer samples, including the near-threshold PC title."""
+        sources = (
+            ("emulator", "epic7_story/complete_story_live_20261122.png", (964, 722)),
+            ("pc", "epic7_story_pc/complete_popup_live_20261104.png", (965, 718)),
+        )
+        for backend, relative, close_point in sources:
+            with self.subTest(backend=backend), matching_backend(backend):
+                pixels = np.asarray(Image.open(ROOT / "tests/fixtures" / relative).convert("RGB"))
+                frame_geometry.require_render_frame(pixels)
+                root = resolve_template_dir(TEMPLATES.parent, backend)
+                machine = StoryStateMachine(
+                    build_story_templates(root / "story"), StoryState.WAIT_COMPLETE,
+                    pc_rules=(backend == "pc"),
+                )
+                point = story_module.detect_resume_point(machine, pixels)
+                self.assertIsNotNone(point)
+                self.assertEqual(("通关提示", StoryState.WAIT_COMPLETE), (point.page, point.state))
+                action = machine.next_action(pixels)
+                self.assertIsNotNone(action)
+                self.assertEqual(("complete", close_point), (action.name, action.point))
+                self.assertFalse(action.starts_battle)
+                self.assertEqual(0, machine.completed_cycles)
+
     def test_authentic_original_regular_reward_frame_remains_required(self):
         # The distinct ordinary reward is missing its authenticated original.
         # The archived source is retained in Git; the separate star-bonus

@@ -555,7 +555,8 @@ class ArenaRunnerTests(unittest.TestCase):
         )
 
         source = fixture("failed_first_opponent")
-        action = Action("refresh-opponents", machine._refresh_point(source))
+        action = Action("refresh-opponents", machine._refresh_point(source),
+                        source_state=ArenaState.LIST, target_states=(ArenaState.LIST,))
         self.assertTrue(runner._wait_until_safe_list(action, source_list=source))
         self.assertEqual(1, len(clicks))
         self.assertTrue(1160 <= clicks[0][0] <= 1300)
@@ -580,7 +581,8 @@ class ArenaRunnerTests(unittest.TestCase):
         )
 
         source = fixture("failed_first_opponent")
-        action = Action("refresh-opponents", machine._refresh_point(source))
+        action = Action("refresh-opponents", machine._refresh_point(source),
+                        source_state=ArenaState.LIST, target_states=(ArenaState.LIST,))
         self.assertTrue(runner._wait_until_safe_list(action, source_list=source))
         self.assertEqual(1, len(clicks))
         self.assertEqual(1, machine.gold_refresh_count)
@@ -649,7 +651,8 @@ class ArenaRunnerTests(unittest.TestCase):
         )
 
         source = fixture("weekly_reward_claimed_live_20261117")
-        action = Action("refresh-opponents", machine._refresh_point(source))
+        action = Action("refresh-opponents", machine._refresh_point(source),
+                        source_state=ArenaState.LIST, target_states=(ArenaState.LIST,))
         with self.assertRaises(NoEligibleOpponent):
             runner._wait_until_safe_list(action, source_list=source)
         self.assertEqual([], clicks)
@@ -1051,7 +1054,8 @@ class ArenaRunnerTests(unittest.TestCase):
         )
 
         source = fixture("weekly_reward_claimed_live_20261117")
-        action = Action("refresh-opponents", machine._refresh_point(source))
+        action = Action("refresh-opponents", machine._refresh_point(source),
+                        source_state=ArenaState.LIST, target_states=(ArenaState.LIST,))
         self.assertFalse(runner._wait_until_safe_list(action, source_list=source))
         self.assertEqual(1, len(times))
 

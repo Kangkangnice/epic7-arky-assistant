@@ -321,7 +321,7 @@ class NavigationTests(unittest.TestCase):
 
         for name in (
             "arena_other_tab_live_20261124",
-            "list",
+            "weekly_reward_claimed_live_20261117",
             "npc_list",
             "selected",
         ):
@@ -347,7 +347,8 @@ class NavigationTests(unittest.TestCase):
         )
         self.assertEqual([(1661, 176)], clicks)
         for name in (
-            "list", "npc_list", "selected", "team", "weekly_rank_start_popup",
+            "weekly_reward_claimed_live_20261117", "npc_list", "selected",
+            "normal_battle_ready_live_20260826", "weekly_rank_start_popup",
             "gold_refresh_confirm_pc_live_20261206",
             "quick_wait_early_live_20261209", "quick_wait_live_20261209",
         ):

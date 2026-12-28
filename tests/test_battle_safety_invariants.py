@@ -493,11 +493,11 @@ def _load_battle_matrix_fixture(group: str, name: str) -> np.ndarray:
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
 @pytest.mark.parametrize("landing", ["normal", "battle", "late-confirm"])
-@pytest.mark.parametrize(("battle_witness", "result_witness"), [
-    ("battle_auto_dead_one_live_20260814", "result_defeat_live_20260925"),
-    ("battle", "result"),
+@pytest.mark.parametrize("battle_witness", [
+    "battle_auto_dead_one_live_20260814",
+    "battle_manual_stuck_live_20260814",
 ])
-def test_arena_quick_switch_and_battle_authorization(tmp_path, backend, landing, battle_witness, result_witness):
+def test_arena_quick_switch_and_battle_authorization(tmp_path, backend, landing, battle_witness):
     """快速页可切到普通页或直进局内，结算采样也必须遵守授权边界。"""
     from auto_game_unified.games.epic7.arena import (
         ArenaRunner,
@@ -521,9 +521,14 @@ def test_arena_quick_switch_and_battle_authorization(tmp_path, backend, landing,
     popup = _load_battle_matrix_fixture(
         "epic7_global", "battle_start_confirm_emulator_live_20261129"
     )
-    # Independently recorded auto battle and defeat are real valid witnesses
-    # for the same generic authorization gate; retain the distinct older
-    # scene combination as an explicit pending original-frame witness.
+    # Different independently recorded battle controls exercise the same authorization gate.
+    # Use the actual PC victory confirmation only on PC; native emulator victory receipt
+    # remains a separate original-frame requirement in test_arena_original_contracts.
+    result_witness = (
+        "result_victory_pc_live_20261101"
+        if backend == "pc" and battle_witness == "battle_manual_stuck_live_20260814"
+        else "result_defeat_live_20260925"
+    )
     battle = _load_battle_matrix_fixture("epic7_arena", battle_witness)
     result = _load_battle_matrix_fixture("epic7_arena", result_witness)
     assert battle.shape == (1080, 1920, 3), f"缺少可信竞技场战斗原图：{battle_witness}"

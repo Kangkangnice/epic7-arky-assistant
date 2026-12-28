@@ -32,7 +32,6 @@ MAX_FRAMES = 12
 def _frames(route: str) -> list[Path]:
     folder = FIXTURES / f"epic7_{route}"
     paths = list(png_fixtures_of_size(folder, frame_geometry.RENDER_SIZE))
-    paths.extend(png_fixtures_of_size(folder, (1982, 1132)))
     return sorted(paths)[:MAX_FRAMES]
 
 

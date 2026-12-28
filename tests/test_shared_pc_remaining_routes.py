@@ -593,7 +593,9 @@ def test_arena_default_result_confirmation_receipt(monkeypatch, tmp_path, backen
         monkeypatch, tmp_path, "arena", stages, backend=backend
     )
     assert result.completed_cycles == 1
-    assert result.outcome_summary and ("胜 1" if backend == "pc" else "负 1") in result.outcome_summary
+    # Direct RESULT resume confirms the user's already-finished battle; the runner
+    # did not observe a committed battle in this run, so no outcome is invented.
+    assert result.outcome_summary == "胜 0 / 负 0"
     assert [action for _, action in observed] == [
         "confirm-result", "open-quick-menu", "go-tavern",
     ]

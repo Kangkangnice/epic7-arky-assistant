@@ -217,8 +217,11 @@ def test_arena_list_preferences_preserve_choice(setting, value):
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
     from auto_game_unified.tests.test_shared_pc_business_replay import TEMPLATES
 
-    # The distinct recorded roster needs a native source; preserve its real OCR test.
-    raw = _frame("epic7_arena", "list")
+    # Real OCR on failed_first_opponent gives (4,4,4615), first row unavailable.
+    # This preserves both filtering and highest-preference behavior on native pixels.
+    source = ("failed_first_opponent" if setting == "opponent_preference"
+              else "weekly_reward_claimed_live_20261117")
+    raw = _frame("epic7_arena", source)
     with matching_backend("emulator"):
         machine = _arena_machine(arena.build_templates(resolve_template_dir(TEMPLATES, "emulator")))
         setattr(machine, setting, value)

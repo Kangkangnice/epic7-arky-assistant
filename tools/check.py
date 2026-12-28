@@ -522,27 +522,27 @@ CROSS_ROUTE_ORIGINAL_FIXTURE_TESTS = {
         "shared_pc_business_replay",
     ),
     "tests/fixtures/epic7_arena/battle_manual_stuck_live_20260814.png": (
-        "epic7_battle_controls", "navigation_arena_arrival_content",
+        "epic7_battle_controls", "navigation_arena_arrival_content", "resume_contracts",
     ),
     "tests/fixtures/epic7_arena/weekly_reward_claimed_live_20261117.png": (
         "navigation", "navigation_arena_arrival_content", "vision_calibration",
-        "shared_pc_business_replay", "shared_pc_remaining_routes",
+        "shared_pc_business_replay", "shared_pc_remaining_routes", "resume_contracts",
     ),
     "tests/fixtures/epic7_arena/result_defeat_live_20260925.png": (
         "epic7_battle_controls", "battle_safety_invariants",
-        "shared_pc_business_replay", "shared_pc_remaining_routes",
+        "shared_pc_business_replay", "shared_pc_remaining_routes", "resume_contracts",
     ),
     "tests/fixtures/epic7_arena/result_victory_pc_live_20261101.png": (
         "shared_pc_business_replay", "shared_pc_remaining_routes",
     ),
     "tests/fixtures/epic7_navigation/story_playing_live_20260813.png": (
-        "epic7_story", "story_resume", "story_runner", "battle_supervisor",
+        "epic7_story", "story_resume", "story_runner", "battle_supervisor", "resume_contracts",
     ),
     "tests/fixtures/epic7_side_story/story_skip.png": (
         "epic7_story", "story_resume", "battle_supervisor",
     ),
     "tests/fixtures/epic7_arena/battle_auto_dead_one_live_20260814.png": (
-        "world_boss_runner", "world_boss_resume", "world_boss_content_team",
+        "world_boss_runner", "world_boss_resume", "world_boss_content_team", "resume_contracts",
     ),
     "tests/fixtures/epic7_expedition/home.png": (
         "navigation", "navigation_expedition_entry_content", "navigation_expedition_home_content",
@@ -585,6 +585,8 @@ def asset_test_keywords(path: str) -> set[str]:
 
 
 def _base_asset_test_keywords(path: str) -> set[str]:
+    if path == "tests/fixtures/epic7_arena_points/opponent_points_window_roi.png":
+        return {"arena_points"}
     if path == "tests/fixtures/epic7_community_numbers/task_progress_window_roi_20261006.png":
         return {"community_numbers"}
     if path in GLOBAL_POPUP_CONTRACT_FIXTURES:

@@ -401,7 +401,7 @@ class OutcomeNotificationTests(unittest.TestCase):
     ("free_refresh_confirm_pc_live_20261107", "free", (1231, 748), 0.9578317404),
     ("gold_refresh_confirm_live_20261207", "paid", (1230, 748), 0.9993333817),
     ("gold_refresh_confirm_pc_live_20261206", "paid", (1230, 748), 0.9058054090),
-    ("list", None, None, None),
+    ("weekly_reward_claimed_live_20261117", None, None, None),
     ("quick_result_victory_live_20261209", None, None, None),
     ("ticket_purchase_popup_pc_live_20261101", None, None, None),
 ])

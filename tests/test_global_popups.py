@@ -1496,7 +1496,7 @@ def test_pc_arena_rank_reward_popup_rejects_neighbour_pages():
 
     for name in (
         "rank_promotion_master.png",
-        "selected.png",
+        "weekly_reward_claimed_live_20261117.png",
         "result_defeat_live_20260925.png",
     ):
         assert (
@@ -1584,7 +1584,7 @@ def test_arena_rank_reward_popup_rejects_the_pages_around_it():
 
     for name in (
         "rank_promotion_master.png",
-        "selected.png",
+        "weekly_reward_claimed_live_20261117.png",
         "result_defeat_live_20260925.png",
     ):
         assert (
@@ -1765,7 +1765,7 @@ def test_battle_record_popup_rejects_the_pages_around_it():
                 / "quick_menu_over_arena_live_20261030.png"
             ).convert("RGB")
         ),
-        _arena_screen("selected.png"),
+        _arena_screen("weekly_reward_claimed_live_20261117.png"),
         _arena_screen("result_defeat_live_20260925.png"),
     ):
         assert find_battle_record_close(frame, templates.title, templates.close) is None
@@ -1773,7 +1773,7 @@ def test_battle_record_popup_rejects_the_pages_around_it():
 
 def test_guard_dismisses_the_battle_record_popup():
     popup = _global_screen("battle_record_live_20261030.png")
-    # 弹窗消掉之后落回的「对手详情」那一页。
+    # 弹窗消失后落回真实普通对手列表。
     recovered = _arena_screen("weekly_reward_claimed_live_20261117.png")
     screens = iter([popup, popup, recovered])
     clicks = []
@@ -2009,7 +2009,7 @@ def test_weekly_rank_start_popup_rejects_nearby_popups_and_pages():
     templates = load_weekly_rank_start_templates(NAVIGATION_TEMPLATES)
 
     for frame in (
-        _arena_screen("selected.png"),
+        _arena_screen("weekly_reward_claimed_live_20261117.png"),
         _global_screen("battle_record_live_20261030.png"),
         # 跨路线反例：同一天另一条 ✗ 的首领战主页现场帧。
         _world_boss_screen("worldboss_home_manage_support_team.png"),
@@ -2187,10 +2187,26 @@ def test_weekly_rank_select_popup_rejects_other_arena_pages():
     templates = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
 
     for frame in (
-        _arena_screen("selected.png"),
+        _arena_screen("weekly_reward_claimed_live_20261117.png"),
         _global_screen("battle_record_live_20261030.png"),
     ):
         assert find_weekly_rank_select_action(frame, templates) is None
+
+
+def test_authentic_selected_page_is_not_any_neighbouring_arena_popup():
+    """真实详情页是独立的反例；其完整原图仍须补采，不能被其它普通页替代。"""
+    from auto_game_unified.core.frame_geometry import require_render_frame
+    frame = _arena_screen("selected.png")
+    require_render_frame(frame)
+    for directory in (PC_NAVIGATION_TEMPLATES, NAVIGATION_TEMPLATES):
+        templates = load_arena_rank_reward_templates(directory)
+        assert find_arena_rank_reward_close(frame, templates.title, templates.close) is None
+    record = load_battle_record_templates(NAVIGATION_TEMPLATES)
+    assert find_battle_record_close(frame, record.title, record.close) is None
+    rank_start = load_weekly_rank_start_templates(NAVIGATION_TEMPLATES)
+    assert find_weekly_rank_start_close(frame, rank_start.title, rank_start.close) is None
+    rank_select = load_weekly_rank_select_templates(NAVIGATION_TEMPLATES)
+    assert find_weekly_rank_select_action(frame, rank_select) is None
 
 
 def test_guard_selects_the_diamond_then_claims_the_reward():

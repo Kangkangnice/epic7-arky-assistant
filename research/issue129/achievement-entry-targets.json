@@ -1,0 +1,9 @@
+{
+  "A": [
+    "tests/test_shared_pc_scenarios.py::test_achievement_normal_lobby_entry_business_completion",
+    "tests/test_shared_pc_scenarios.py::test_achievement_business_completion_offline_replay"
+  ],
+  "B": [
+    "tests/test_shared_pc_scenarios.py::test_achievement_business_completion_offline_replay"
+  ]
+}

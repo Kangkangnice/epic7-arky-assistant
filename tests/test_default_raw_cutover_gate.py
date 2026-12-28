@@ -1,6 +1,5 @@
 """Guard the PC/emulator routes' original-frame contract in ordinary regression."""
 
-from functools import wraps
 from unittest.mock import Mock
 
 import numpy as np
@@ -13,57 +12,24 @@ from auto_game_unified.desktop.catalog import ROUTES
 from auto_game_unified.games.epic7 import battle_controls
 from auto_game_unified.games.epic7.modes import MODE_SPECS
 from auto_game_unified.games.epic7.community import attach_dual_channel
+from auto_game_unified.tests.fixture_images import require_original_frame as _require_original_frame
 from auto_game_unified.tests.test_arena_raw_settlement_slice import replay_original_arena
 from auto_game_unified.tests.test_community_original_channel import _replay_community_original
 from auto_game_unified.tests.test_shared_pc_business_replay import (
     _frame,
     _replay_craft_original,
     _replay_blacksmith,
-    _replay_expedition_battle_receipt,
     _replay_expedition_empty_posters,
     _replay_knights_donation,
     _replay_labyrinth_purchase,
     _replay_penguin_purchase,
     _replay_pet_adoption,
-    _replay_repeat_battle,
-    _replay_sanctuary,
-    _replay_story_battle,
-    _replay_tower_receipt,
-    _replay_world_boss,
-    test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns as _replay_shop,
-)
-from auto_game_unified.tests.test_shared_pc_remaining_routes import (
-    test_moonlight_theater_default_free_ticket_watch_and_reward_receipt as _replay_moonlight,
-)
-from auto_game_unified.tests.test_shared_pc_daily_combo import (
-    test_real_daily_combo_waits_for_lobby_before_next_route as _replay_combo,
 )
 from auto_game_unified.tests.test_side_activity_story_original import (
     replay_activity_manual_selector,
     replay_side_story_exhausted,
 )
 from auto_game_unified.tests.test_shared_pc_remaining_routes import replay_hero_synthesis
-from auto_game_unified.tests.test_shared_pc_scenarios import _replay_achievement_business_completion
-
-
-def _require_original_frame(monkeypatch, *, allow_portrait=False):
-    allowed = {(1080, 1920, 3)}
-    if allow_portrait:
-        allowed.add((1920, 1080, 3))
-
-    def guarded_read(read):
-        @wraps(read)
-        def validate_shape(runtime):
-            received = read(runtime)
-            assert received.dtype == np.uint8
-            assert received.shape in allowed, f"{read.__name__} published unsupported frame {received.shape}"
-            return received
-
-        return validate_shape
-
-    # Check both backend captures and the frame actually returned after guards.
-    for name in ("capture_unguarded", "capture"):
-        monkeypatch.setattr(Runtime, name, guarded_read(getattr(Runtime, name)))
 
 
 @pytest.fixture(params=["pc", "emulator"])
@@ -101,8 +67,8 @@ def test_default_landscape_publishes_unchanged_game_pixels(monkeypatch, tmp_path
 
 
 @pytest.mark.parametrize(
-    "replay", [_replay_sanctuary, _replay_world_boss, _replay_penguin_purchase],
-    ids=["sanctuary", "worldboss", "penguin"],
+    "replay", [_replay_penguin_purchase],
+    ids=["penguin"],
 )
 def test_archived_route_completes_receipts_and_return_in_original_pixels(
     monkeypatch, tmp_path, backend, replay,
@@ -139,19 +105,9 @@ def test_community_portrait_untouched_and_return_uses_plain_landscape(monkeypatc
     portrait.capture.assert_called_once_with()
 
 
-def test_default_shop_drag_and_return_in_original_pixels(monkeypatch, tmp_path, backend):
-    _require_original_frame(monkeypatch)
-    _replay_shop(monkeypatch, tmp_path, backend, start="lobby")
-
-
 def test_default_craft_sells_and_returns_in_original_pixels(monkeypatch, tmp_path, backend):
     _require_original_frame(monkeypatch)
     _replay_craft_original(monkeypatch, tmp_path, backend, "sell")
-
-
-def test_default_daily_combo_in_original_pixels(monkeypatch, tmp_path, capfd, backend):
-    _require_original_frame(monkeypatch)
-    _replay_combo(monkeypatch, tmp_path, capfd, backend, False, "on")
 
 
 def test_selectable_routes_have_original_frame_factories():
@@ -173,11 +129,6 @@ def test_default_knights_donation_route_in_original_pixels(monkeypatch, tmp_path
     _replay_knights_donation(monkeypatch, tmp_path, backend)
 
 
-def test_default_expedition_receipts_and_return_in_original_pixels(monkeypatch, tmp_path, backend):
-    _require_original_frame(monkeypatch)
-    _replay_expedition_battle_receipt(monkeypatch, tmp_path, backend)
-
-
 def test_default_expedition_from_activity_tab_in_original_pixels(monkeypatch, tmp_path, backend):
     _require_original_frame(monkeypatch)
     _replay_expedition_empty_posters(monkeypatch, tmp_path, backend)
@@ -188,19 +139,9 @@ def test_default_labyrinth_purchase_scroll_and_return_in_original_pixels(monkeyp
     _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, receipt=True)
 
 
-def test_default_repeat_battle_receipt_in_original_pixels(monkeypatch, tmp_path, backend):
-    _require_original_frame(monkeypatch)
-    _replay_repeat_battle(monkeypatch, tmp_path, backend)
-
-
 def test_default_blacksmith_sale_in_original_pixels(monkeypatch, tmp_path, backend):
     _require_original_frame(monkeypatch)
     _replay_blacksmith(monkeypatch, tmp_path, backend, scenario="sale")
-
-
-def test_default_story_battle_receipt_in_original_pixels(monkeypatch, tmp_path, backend):
-    _require_original_frame(monkeypatch)
-    _replay_story_battle(monkeypatch, tmp_path, backend)
 
 
 def test_default_activity_manual_selector_in_original_pixels(monkeypatch, tmp_path, backend):
@@ -223,25 +164,10 @@ def test_default_community_runs_landscape_and_portrait_in_original_pixels(monkey
     _replay_community_original(monkeypatch, tmp_path)
 
 
-def test_default_tower_card_receipt_in_original_pixels(monkeypatch, tmp_path, backend):
-    _require_original_frame(monkeypatch)
-    _replay_tower_receipt(monkeypatch, tmp_path, backend)
-
-
-def test_default_moonlight_theater_owned_receipt_in_original_pixels(monkeypatch, tmp_path, backend):
-    _require_original_frame(monkeypatch)
-    _replay_moonlight(monkeypatch, tmp_path, backend)
-
-
 @pytest.mark.parametrize("quick", [False, True])
 def test_default_arena_battle_and_receipt_in_original_pixels(monkeypatch, tmp_path, backend, quick):
     _require_original_frame(monkeypatch)
     replay_original_arena(monkeypatch, tmp_path, backend, quick, "list", candidate_default=True)
-
-
-def test_default_achievement_claim_and_exit_in_original_pixels(monkeypatch, tmp_path, backend):
-    _require_original_frame(monkeypatch)
-    _replay_achievement_business_completion(monkeypatch, tmp_path, backend, from_lobby=True)
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])

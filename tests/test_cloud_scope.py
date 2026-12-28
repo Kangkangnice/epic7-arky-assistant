@@ -317,9 +317,9 @@ def test_invalid_diff_cannot_run_the_directory(monkeypatch):
 
 def test_default_raw_cutover_gate_is_collected_and_selected():
     result = scope.select(["tests/test_default_raw_cutover_gate.py"])
-    assert result.tests == {"default_raw_cutover_gate"}
+    assert result.tests == {"default_raw_cutover_gate"} | scope.DEFAULT_NATIVE_REPLAYS
     deletion = scope.select(["tests/legacy_frame_archive.py"])
-    assert deletion.tests == {"default_raw_cutover_gate", "frame_geometry", "frame_geometry_check"}
+    assert deletion.tests == {"default_raw_cutover_gate", "frame_geometry", "frame_geometry_check"} | scope.DEFAULT_NATIVE_REPLAYS
     assert not deletion.unknown and not deletion.full
     assert "test_default_raw_cutover_gate.py" in scope._suite()
     assert not result.unknown and not result.full

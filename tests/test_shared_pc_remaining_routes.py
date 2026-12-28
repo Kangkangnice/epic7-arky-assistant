@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
+from auto_game_unified.tests.fixture_images import require_original_frame
 from auto_game_unified.tests.fixture_images import read_rgb_fixture
 from auto_game_unified.core import matcher
 from auto_game_unified.games.epic7.modes import get_mode
@@ -454,6 +455,7 @@ def test_moonlight_theater_default_free_ticket_watch_and_reward_receipt(
     与上一条（无票取消路径）互补：这条走的是"有免费票"的主干，``completed_cycles=1``
     由真实状态机在「离开剧场」那一步给出。
     """
+    require_original_frame(monkeypatch)
     stages = (
         Stage(
             "lobby",

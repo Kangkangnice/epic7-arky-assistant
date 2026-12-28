@@ -3,6 +3,7 @@
 import os
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
+from functools import wraps
 from itertools import groupby, repeat
 from pathlib import Path
 from threading import Lock
@@ -185,3 +186,25 @@ WORLD_BOSS_EXPECTED_CLICK_POINTS = {
     "confirm-level-reward": (959, 942), # 奖励弹窗「确认」（同一按钮换字）
     "confirm-result": (1730, 984),     # 结算页「确认」→ 回主页
 }
+
+def require_original_frame(monkeypatch, *, allow_portrait=False):
+    """Assert both captured and guarded frames retain native RGB dimensions."""
+    from auto_game_unified.core.runtime import Runtime
+
+    allowed = {(1080, 1920, 3)}
+    if allow_portrait:
+        allowed.add((1920, 1080, 3))
+
+    def guarded_read(read):
+        @wraps(read)
+        def validate_shape(runtime):
+            received = read(runtime)
+            assert received.dtype == np.uint8
+            assert received.shape in allowed, f"{read.__name__} published unsupported frame {received.shape}"
+            return received
+
+        return validate_shape
+
+    # Check both backend captures and the frame actually returned after guards.
+    for name in ("capture_unguarded", "capture"):
+        monkeypatch.setattr(Runtime, name, guarded_read(getattr(Runtime, name)))

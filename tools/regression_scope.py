@@ -72,6 +72,19 @@ CONTROLS.update({
         ("arena story side_story activity_story repeat tower expedition world_boss", "battle_start confirm"),
     ) for key in keys.split()
 })
+DEFAULT_NATIVE_REPLAYS = {
+    "shared_pc_business_replay::test_sanctuary_default_claim_receipts_and_closeout",
+    "shared_pc_business_replay::test_world_boss_default_two_battles_receipt_and_closeout",
+    "shared_pc_business_replay::test_expedition_battle_to_result_receipt",
+    "shared_pc_business_replay::test_repeat_battle_to_replay_receipt",
+    "shared_pc_business_replay::test_story_battle_to_reward_and_next_stage",
+    "shared_pc_business_replay::test_tower_resume_selected_card_to_floor_receipt_and_closeout",
+    "shared_pc_business_replay::test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns",
+    "shared_pc_daily_combo::test_real_daily_combo_waits_for_lobby_before_next_route",
+    "shared_pc_remaining_routes::test_moonlight_theater_default_free_ticket_watch_and_reward_receipt",
+    "shared_pc_scenarios::test_achievement_business_completion_offline_replay",
+}
+
 GATE = "check_gate cloud_scope full_regression full_regression_shards governance_selfcheck"
 PACK = "arky_packaging packaging_build_gate packaging_entry packaging_self_check build_identity"
 MATCH = "matcher matcher_nonfinite scaled_template_matching vision_session vision_backend_scope"
@@ -146,7 +159,7 @@ FILES = {
     "tools/capture_release_screenshots.py": "desktop_qt_arky desktop_v65_assets",
     "tools/probe_background_input.py": "pc_window pc_window_background execution_safety",
     "tools/probe_pc_wgc.py": "pc_window pc_window_background pc_capture_wgc window_capture",
-    "requirements-build.txt": PACK, "tests/fixture_images.py": "fixture_images unicode_paths",
+    "requirements-build.txt": PACK, "tests/fixture_images.py": "fixture_images unicode_paths default_raw_cutover_gate",
     "core/telemetry_poc.py": "telemetry_poc daily_tasks desktop_worker desktop_qt_arky",
     "core/consent_state.py": "onboarding telemetry_poc daily_tasks desktop_worker desktop_qt_arky v65_desktop_window core_dependencies",
     "core/run_events.py": "run_progress runtime desktop_worker v65_run_strip v65_desktop_window",
@@ -744,6 +757,13 @@ def select(files, contents=None, deleted_files=()):
             if any(node.name.startswith("test_" + label) for route in result.routes
                    for label in (route + "_", *prefixes.get(route, ()))):
                 result.tests.add(f"{name}::{node.name}")
+    # Native-frame checks live with their complete business replays.
+    # A geometry/gate change must execute the moved checks, too.
+    if "default_raw_cutover_gate" in result.tests:
+        result.tests.update(
+            node for node in DEFAULT_NATIVE_REPLAYS
+            if node.split("::", 1)[0] not in result.tests
+        )
     for test in sorted(result.tests):
         if "test_" + test.split("::")[0] + ".py" not in suite:
             result.unknown.append(f"缺少必测文件 {test}")

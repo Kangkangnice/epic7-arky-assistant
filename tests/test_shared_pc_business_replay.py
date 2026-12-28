@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
+from auto_game_unified.tests.fixture_images import require_original_frame
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import PurchaseReceiptUnclear, SceneEvidenceUnconfirmed
 from auto_game_unified.core.vision_session import current_tracker
@@ -496,6 +497,7 @@ def test_activity_story_default_manual_start(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_sanctuary_default_claim_receipts_and_closeout(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     _replay_sanctuary(monkeypatch, tmp_path, backend)
 
 
@@ -823,6 +825,7 @@ def _world_boss_battle() -> tuple[Stage, ...]:
 def test_world_boss_default_two_battles_receipt_and_closeout(
     monkeypatch, tmp_path, backend
 ):
+    require_original_frame(monkeypatch)
     _replay_world_boss(monkeypatch, tmp_path, backend)
 
 
@@ -887,6 +890,7 @@ def _replay_world_boss(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_story_battle_to_reward_and_next_stage(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     _replay_story_battle(monkeypatch, tmp_path, backend)
 
 
@@ -946,6 +950,7 @@ def _replay_story_battle(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_repeat_battle_to_replay_receipt(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     _replay_repeat_battle(monkeypatch, tmp_path, backend)
 
 
@@ -994,6 +999,7 @@ def _replay_repeat_battle(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_expedition_battle_to_result_receipt(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     _replay_expedition_battle_receipt(monkeypatch, tmp_path, backend)
 
 
@@ -1134,6 +1140,7 @@ def test_arena_default_battle_to_result_receipt(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     _replay_tower_receipt(monkeypatch, tmp_path, backend)
 
 
@@ -1234,6 +1241,8 @@ def test_business_replay_blocked_by_missing_battle_progress_input(
 def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns(
     monkeypatch, tmp_path, backend, start,
 ):
+    if start == "lobby":
+        require_original_frame(monkeypatch)
     # The three shelf frames are one recorded top/peak/bottom sequence. The
     # lobby is an independent archive. Friendship is off; neither endpoint
     # contains a covenant or mystic purchase target in this sequence.

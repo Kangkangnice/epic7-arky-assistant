@@ -1,0 +1,12 @@
+{
+  "A": [
+    "tests/test_shared_pc_remaining_routes.py::test_world_boss_default_two_battle_receipts[pc]",
+    "tests/test_shared_pc_business_replay.py::test_world_boss_default_two_battles_receipt_and_closeout[pc]",
+    "tests/test_shared_pc_daily_combo.py::test_real_daily_combo_waits_for_lobby_before_next_route[reminder-on-pc]"
+  ],
+  "B": [
+    "tests/test_shared_pc_remaining_routes.py::test_world_boss_default_two_battle_receipts[pc]",
+    "tests/test_shared_pc_business_replay.py::test_world_boss_default_two_battles_receipt_and_closeout[pc]",
+    "tests/test_shared_pc_daily_combo.py::test_real_daily_combo_waits_for_lobby_before_next_route[reminder-on-pc]"
+  ]
+}

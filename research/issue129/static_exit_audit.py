@@ -3,7 +3,14 @@ root=pathlib.Path(__file__).resolve().parents[2]
 def git(*args):
     return subprocess.check_output(["git", *args], cwd=root)
 refs=["5a386807dff58ed06023739d3d57625f91741131","414e87e96f1eb45a2faa57c8fb1392528b136d73","639699605565b3e37316d529361eac9c3b5b52f7","9ef2070faf3da03a68377e5025ae734ec1cbdeb1","9ca6463549424acce62776d0784fe6e9aa77f8c8","d30a284dfd1f7ed1e4e25caddedfb4bfffb7ed47","07a4cda576a9deb8a673c8bfab3432bcc3d9ff03"]
+available=[]
 for ref in refs:
+    if subprocess.run(["git", "cat-file", "-e", ref+"^{commit}"],cwd=root,capture_output=True).returncode:
+        fetch=subprocess.run(["git", "fetch", "--no-tags", "origin", ref],cwd=root,capture_output=True,text=True)
+        if fetch.returncode:
+            print("UNAVAILABLE_TREE",ref,fetch.stderr.strip(),flush=True)
+            continue
+    available.append(ref)
     entries=[]
     for line in git("ls-tree","-r","-l",ref,"--","tests").splitlines():
         meta,path=line.split(b"\t",1); mode,kind,sha,size=meta.split()
@@ -24,7 +31,7 @@ for ref in refs:
                 param+=bool(pars);decor+=len(pars)
     p.stdin.close();p.wait()
     print("TREE",ref,len(py),defs,param,decor,len(imgs),sum(e[2] for e in imgs),flush=True)
-for a,b in zip(refs,refs[1:]):
+for a,b in zip(available,available[1:]):
     stats=collections.Counter()
     for line in git("diff","--name-status","-M",a,b,"--","tests","tools",".github").decode("utf-8","replace").splitlines():
         status,*paths=line.split("\t"); path=paths[-1]

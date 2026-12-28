@@ -14,6 +14,7 @@ jobs:
       - name: Static Git inventory and historical-token scan only
         run: python research/issue129/static_exit_audit.py
   targeted:
+    if: ${{ false }} # Already running independently for the prior research SHA.
     runs-on: windows-latest
     timeout-minutes: 35
     steps:

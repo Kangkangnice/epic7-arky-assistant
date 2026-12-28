@@ -133,14 +133,14 @@ def test_content_match_dispatch_and_diagnostic_share_a_single_origin(monkeypatch
     from auto_game_unified.core.failure_history import operation_basis
     from auto_game_unified.games.epic7.route_action import RouteAction
     from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
-    from auto_game_unified.tests.test_default_raw_cutover_gate import _runtime
+    from auto_game_unified.tests.runtime_fixtures import native_runtime
 
     raw = np.zeros((1080, 1920, 3), np.uint8)
     tile = np.random.default_rng(171).integers(0, 256, (11, 11, 3), dtype=np.uint8)
     raw[235:246, 525:536] = tile
     incident = tmp_path / "coordinates.zip"
     monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
-    runtime, window = _runtime(monkeypatch, tmp_path, backend, raw)
+    runtime, window = native_runtime(monkeypatch, tmp_path, backend, raw)
     frame = runtime.capture()
     region = frame_geometry.ContentSearchRegion((500, 200, 80, 80))
     roi = frame_geometry.read_content_roi(frame, region)

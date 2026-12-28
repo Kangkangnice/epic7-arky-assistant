@@ -1,0 +1,76 @@
+name: issue129-research-precise-vision-trials
+on:
+  push:
+    branches: ["research/129-precise-vision-trials"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: windows-latest
+    name: "${{ matrix.trial }} / ${{ matrix.kind }}"
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [source, ladder, response]
+        kind: [timing, verify]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      BASE_REV: 57921af17a5736160e4eb8dd0832df8e5655ff56
+      TRIAL: ${{ matrix.trial }}
+      KIND: ${{ matrix.kind }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: auto_game_unified
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13.14"
+      - name: Install exact dependencies
+        run: |
+          python -m pip install --upgrade pip==26.3.1
+          python -m pip install -r auto_game_unified/requirements-dev.txt -c auto_game_unified/research/issue129/windows-lock.txt
+          python -m pip check
+      - name: Separate same-machine ABBA or fresh verification
+        run: |
+          $r = "auto_game_unified/research/issue129"
+          $targets = "$r/vision-maze-targets.json"
+          if ($env:TRIAL -eq "response") { $targets = "$r/vision-smith-targets.json" }
+          $rounds = "ABBA"
+          $mode = "reuse"
+          if ($env:KIND -eq "verify") { $rounds = "AB"; $mode = "verify" }
+          python "$r/bench129.py" --repo auto_game_unified --a $env:BASE_REV --b $env:BASE_REV --rounds $rounds --targets-json $targets --vision-trial $env:TRIAL --trial-mode $mode --output "$env:RUNNER_TEMP/arky129-trial" --work "$env:RUNNER_TEMP/arky129-trial-work"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Print small measured summary
+        if: always()
+        run: |
+          if (Test-Path "$env:RUNNER_TEMP/arky129-trial/summary.json") { 
+            $summary = Get-Content "$env:RUNNER_TEMP/arky129-trial/summary.json" -Raw | ConvertFrom-Json
+            foreach ($row in $summary) {
+              Write-Output ("TRIAL " + $row.label + " " + $row.nodes + " wall=" + $row.wall_seconds + " digest=" + $row.report_digest)
+              if ($row.trial) { $row.trial.stats | ConvertTo-Json -Compress | Write-Output }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue129-precise-${{ matrix.trial }}-${{ matrix.kind }}
+          path: |
+            ${{ runner.temp }}/arky129-trial/environment.json
+            ${{ runner.temp }}/arky129-trial/dependencies.txt
+            ${{ runner.temp }}/arky129-trial/summary.json
+            ${{ runner.temp }}/arky129-trial/*/collected.json
+            ${{ runner.temp }}/arky129-trial/*/protocol.json
+            ${{ runner.temp }}/arky129-trial/*/reports.jsonl
+            ${{ runner.temp }}/arky129-trial/*/session.json
+            ${{ runner.temp }}/arky129-trial/*/summary.json
+            ${{ runner.temp }}/arky129-trial/*/process.json
+            ${{ runner.temp }}/arky129-trial/*/stdout.txt
+            ${{ runner.temp }}/arky129-trial/*/junit.xml
+            ${{ runner.temp }}/arky129-trial/*/trial-stats.json
+          if-no-files-found: error
+          retention-days: 14

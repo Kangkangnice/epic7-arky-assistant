@@ -1,0 +1,16 @@
+{
+  "A": [
+    "tests/test_shared_pc_business_replay.py::test_labyrinth_original_purchase_scroll_and_return[unchanged-row-pc]",
+    "tests/test_default_raw_cutover_gate.py::test_default_labyrinth_purchase_scroll_and_return_in_original_pixels[pc]",
+    "tests/test_labyrinth_stone.py::test_runner_searches_list_head_then_tail_before_clicking_entry[3]",
+    "tests/test_labyrinth_stone.py::test_runner_waits_for_the_same_row_to_turn_sold_then_times_out[unchanged]",
+    "tests/test_labyrinth_stone.py::test_runner_records_real_swipes_and_requires_verified_shop_bottom[repeated]"
+  ],
+  "B": [
+    "tests/test_shared_pc_business_replay.py::test_labyrinth_original_purchase_scroll_and_return[unchanged-row-pc]",
+    "tests/test_default_raw_cutover_gate.py::test_default_labyrinth_purchase_scroll_and_return_in_original_pixels[pc]",
+    "tests/test_labyrinth_stone.py::test_runner_searches_list_head_then_tail_before_clicking_entry[3]",
+    "tests/test_labyrinth_stone.py::test_runner_waits_for_the_same_row_to_turn_sold_then_times_out[unchanged]",
+    "tests/test_labyrinth_stone.py::test_runner_records_real_swipes_and_requires_verified_shop_bottom[repeated]"
+  ]
+}

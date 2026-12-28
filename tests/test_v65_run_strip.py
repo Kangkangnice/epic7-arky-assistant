@@ -304,9 +304,9 @@ def test_mascot_outcome_art_can_extend_above_the_plaque(qt_app, monkeypatch):
 
 
 def test_bubble_dismissal_waits_for_the_pointer_to_leave_the_bridge(qt_app, monkeypatch):
-    from PySide6.QtCore import QEvent, QPoint
+    from PySide6.QtCore import QAbstractAnimation, QEvent, QPoint
     from PySide6.QtGui import QCursor
-    from PySide6.QtTest import QTest
+    from PySide6.QtTest import QSignalSpy, QTest
     from PySide6.QtWidgets import QTextEdit, QWidget
 
     from auto_game_unified.desktop_qt import brand
@@ -329,15 +329,42 @@ def test_bubble_dismissal_waits_for_the_pointer_to_leave_the_bridge(qt_app, monk
         QTest.qWait(390)
         assert log_line.isVisible() and log_line.toPlainText() == "10:20:30  进入路线"
         assert log_bubble.grab().toImage().pixelColor(log_bubble.rect().center()).alpha() > 0
+        timer = runner.panel._close_timer
+        assert timer.interval() == 160
         QCursor.setPos(bubble.frameGeometry().topLeft() - QPoint(3, 3))
+        bridge_timeout = QSignalSpy(timer.timeout)
         qt_app.sendEvent(runner.panel, QEvent(QEvent.Leave))
-        QTest.qWait(180)
+        assert bridge_timeout.count() or bridge_timeout.wait(1000)
         assert bubble.isVisible() and log_bubble.isVisible()
-        QCursor.setPos(start - QPoint(20, 40))
-        QTest.qWait(175)
-        assert bubble.isVisible() and log_bubble.isVisible()
-        QTest.qWait(250)
-        assert not bubble.isVisible() and not log_bubble.isVisible()
+        assert timer.isActive(), "the real bridge timeout must re-arm while pointer is inside"
+
+        # Leaving the bridge does not restart its periodic check. The timer
+        # may have any remaining phase, so 175ms from cursor movement is not
+        # a deterministic lower bound for visibility. Observe the real timer
+        # and hold only the test animation clock to inspect its last visible frame.
+        def hold_real_close_animation():
+            for widget in (bubble, log_bubble):
+                if not widget._opening:
+                    widget._animation.pause()
+
+        timer.timeout.connect(hold_real_close_animation)
+        outside_timeout = QSignalSpy(timer.timeout)
+        try:
+            QCursor.setPos(start - QPoint(20, 40))
+            assert outside_timeout.count() or outside_timeout.wait(1000)
+            for widget in (bubble, log_bubble):
+                assert not widget._opening
+                assert widget._animation.duration() == 140
+                assert widget._animation.state() == QAbstractAnimation.State.Paused
+                assert widget.isVisible(), "dismissal must animate, not hide immediately"
+                widget._animation.setCurrentTime(widget._animation.duration() - 1)
+                assert widget.isVisible(), "must remain visible until the real close animation ends"
+            for widget in (bubble, log_bubble):
+                widget._animation.resume()
+            QTest.qWait(250)
+            assert not bubble.isVisible() and not log_bubble.isVisible()
+        finally:
+            timer.timeout.disconnect(hold_real_close_animation)
     finally:
         runner.hide_all()
         runner.animation.stop()

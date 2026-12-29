@@ -211,7 +211,10 @@ def find_rank_promotion_confirm(
             confirm_template, _RANK_PROMOTION_CONFIRM_REGION,
             white_lower, white_upper, MATCH_MODE_SMOOTH,
         )
-    if confirm is None or (render_compensation_enabled(render_compensation) and not _enabled_green_confirm(screen, confirm.center)):
+        # 渲染补偿候选必须还原原有可用确认键；原样命中仍沿用模拟器判据。
+        if confirm is not None and not _enabled_green_confirm(screen, confirm.center):
+            return None
+    if confirm is None:
         return None
     return Match(confirm.center, min(arrow.score, confirm.score))
 
@@ -1204,18 +1207,17 @@ class ArenaStateMachine:
             self.templates.refresh_confirm,
             self._THRESHOLDS["refresh_confirm"],
         )
-        if not render_compensation_enabled(self.templates.render_compensation):
+        if match is not None or not render_compensation_enabled(self.templates.render_compensation):
             return match
-        if match is None:
-            if self._refresh_popup_title(screen) is None or _refresh_confirm_text(
-                screen, self.templates.refresh_free, _FREE_REFRESH_OFFER_REGION,
-                "免费",
-            ) is None:
-                return None
-            match = _refresh_confirm_text(
-                screen, self.templates.refresh_confirm, _FREE_REFRESH_CONFIRM_REGION,
-                "确认",
-            )
+        if self._refresh_popup_title(screen) is None or _refresh_confirm_text(
+            screen, self.templates.refresh_free, _FREE_REFRESH_OFFER_REGION,
+            "免费",
+        ) is None:
+            return None
+        match = _refresh_confirm_text(
+            screen, self.templates.refresh_confirm, _FREE_REFRESH_CONFIRM_REGION,
+            "确认",
+        )
         if match is None or not _enabled_green_confirm(
             screen, match.center,
         ):
@@ -1304,8 +1306,6 @@ class ArenaStateMachine:
                 screen, "purchase_cancel"
             )
             return popup_evidence or (
-                render_compensation_enabled(self.templates.render_compensation) and self._ticket_popup_visible(screen)
-            ) or (
                 self._visible(screen, "no_ticket")
                 and self._visible(screen, "friendship_ticket_offer")
                 and self._visible(screen, "ticket_purchase_button")
@@ -1656,8 +1656,6 @@ class ArenaStateMachine:
             self._ticket_popup_visible(screen)
         )
         if ticket_popup:
-            if render_compensation_enabled(self.templates.render_compensation) and self._raw_ticket_cancel(screen) is None:
-                raise TicketExhausted("旗帜购买弹窗前景证据不足，停止购旗")
             if self.ticket_mode == "skystone":
                 raise TicketExhausted("天空石购旗已停用，旧设置在缺旗时停止")
             offer = self._locate(screen, "friendship_ticket_offer")
@@ -2009,8 +2007,6 @@ def detect_resume_state(
     快速战斗排在列表前面：等待页背景是压暗的列表（list_ready 0.9263），
     次序颠倒会把过场页接力成「可点列表」。
     """
-    if render_compensation_enabled(machine.templates.render_compensation) and machine._ticket_popup_visible(screen):
-        return None
     if machine._quick_result_visible(screen):
         return ArenaState.QUICK_RESULT, state_label(ArenaState.QUICK_RESULT)
     if machine._quick_wait_visible(screen):
@@ -2586,12 +2582,7 @@ class ArenaRunner(TransactionalRunnerBase):
                 raise
             except Exception:  # noqa: BLE001
                 return False
-            still_visible = (
-                self.machine._ticket_popup_visible(screen)
-                if isinstance(self.machine.templates, ArenaTemplates)
-                and render_compensation_enabled(self.machine.templates.render_compensation)
-                else self._purchase_popup_cancel(screen) is not None
-            )
+            still_visible = self._purchase_popup_cancel(screen) is not None
             if not still_visible:
                 self.runtime.log("模式=竞技场 收尾=购买弹窗未再识别到")
                 return True

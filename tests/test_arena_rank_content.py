@@ -101,29 +101,32 @@ def test_pc_promotion_rejects_grayed_out_button_in_both_sources():
         assert _promotion(no_anchor, True) is None
 
 
-@pytest.mark.parametrize(("profile", "name", "method"), [
-    ("emulator", "rank_promotion_master.png", "_rank_promotion_match"),
-    ("pc", "rank_promotion_pc_live_20261103.png", "_rank_promotion_match"),
-    ("emulator", "free_refresh_confirm_live_20260814.png", "free_refresh_confirm"),
-    ("pc", "free_refresh_confirm_pc_live_20261107.png", "free_refresh_confirm"),
+@pytest.mark.parametrize(("name", "method"), [
+    ("rank_promotion_master.png", "_rank_promotion_match"),
+    ("rank_promotion_pc_live_20261103.png", "_rank_promotion_match"),
+    ("free_refresh_confirm_live_20260814.png", "free_refresh_confirm"),
+    ("free_refresh_confirm_pc_live_20261107.png", "free_refresh_confirm"),
 ])
-def test_confirmation_retains_existing_profile_enabled_evidence(profile, name, method):
+def test_confirmation_uses_native_rule_with_render_only_compensation(name, method):
     screen = _capture("epic7_arena/" + name)
-    with matching_backend(profile):
-        machine = arena.ArenaStateMachine(arena.build_templates(resolve_template_dir(TEMPLATES, profile)))
-        read = getattr(machine, method)
-        match = read(screen)
+    with matching_backend("pc"):
+        pc = arena.ArenaStateMachine(arena.build_templates(resolve_template_dir(TEMPLATES, "pc")))
+        match = getattr(pc, method)(screen)
         assert match is not None
-        x, y = match.center
-        # Only remove the enabled-color evidence; the title, arrow/offer and confirmation
-        # glyph remain unchanged. This isolates authorization from recognition compensation.
-        strip = screen[y+17:y+41, x-45:x+45]
-        strip[:] = cv2.cvtColor(cv2.cvtColor(strip, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
-        if profile == "pc":
-            assert read(screen) is None
-        else:
-            # The native template path must not acquire the additional render-profile check.
-            assert read(screen) is not None
+    x, y = match.center
+    strip = screen[y+17:y+41, x-45:x+45]
+    strip[:] = cv2.cvtColor(cv2.cvtColor(strip, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
+    with matching_backend("emulator"):
+        native = arena.ArenaStateMachine(arena.build_templates(resolve_template_dir(TEMPLATES, "emulator")))
+        expected = getattr(native, method)(screen)
+    with matching_backend("pc"):
+        actual = getattr(pc, method)(screen)
+    if expected is not None:
+        # A direct hit uses exactly the native rule on either backend.
+        assert actual is not None and actual.center == expected.center
+    else:
+        # A render-only fallback must independently confirm the usable button.
+        assert actual is None
 
 
 @pytest.mark.parametrize("profile", ["emulator", "pc"])

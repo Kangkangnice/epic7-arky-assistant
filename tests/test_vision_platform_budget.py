@@ -77,10 +77,15 @@ def test_the_switch_definition_still_lives_in_one_place():
 def test_retired_platform_metadata_cannot_return():
     """所有素材已共享，不允许旧名字再次混淆素材目录与识别画像。"""
     retired = []
-    for base in ("games", "core"):
-        for path in (ROOT / base).rglob("*.py"):
-            if any(token in path.read_text(encoding="utf-8") for token in ("shared_only", "pc_rules", "assume_non_max_rating")):
-                retired.append(path.relative_to(ROOT).as_posix())
+    roots = [ROOT / "main.py"]
+    for base in ("games", "core", "desktop", "desktop_qt", "packaging"):
+        roots.extend((ROOT / base).rglob("*.py"))
+    for path in roots:
+        source = path.read_text(encoding="utf-8")
+        if any(token in source for token in (
+            "shared_only", "pc_rules", "assume_non_max_rating", "PC_ONLY_ROUTES",
+        )):
+            retired.append(path.relative_to(ROOT).as_posix())
     assert retired == []
 
 # 比文件级名单更细：唯一允许的端别读取位置。新增分歧先审查它究竟是图像映射、产品范围
@@ -91,10 +96,8 @@ PROFILE_READ_SITES = {
         "ArenaStateMachine._locate_window", "ArenaStateMachine._has_overlay",
         "ArenaStateMachine._raw_ticket_cancel", "ArenaStateMachine._quick_count_title_visible",
         "ArenaStateMachine.free_refresh_confirm", "ArenaStateMachine._rank_promotion_match",
-        "ArenaStateMachine.action_source_visible", "ArenaStateMachine.observe_battle",
-        "ArenaStateMachine.next_action", "detect_resume_state",
-        "ArenaRunner._dismiss_purchase_popup", "ArenaRunner._quick_count_cancel",
-    },  # 既有国服/补偿画像差异；禁止扩大国服购买或开战规则，详细证据见竞技场手册。
+        "ArenaStateMachine.observe_battle", "ArenaRunner._quick_count_cancel",
+    },  # 购买、回执与接力采用原模拟器规则；只保留真实渲染映射等已有画像差异，详细证据见竞技场手册。
     "evidence/hero_synthesis.py": {"build_hero_evidence"},  # 有实证的 SSS ROI。
     "evidence/knights_donation.py": {"build_knights_donation_evidence"},  # 外服标题近失的独立按钮见证。
     "evidence/shop_refresh.py": {"ShopRefreshObserver.__init__", "ShopRefreshObserver._observe_shared_shop"},

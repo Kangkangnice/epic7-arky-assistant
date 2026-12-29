@@ -383,7 +383,7 @@ def cnb_release_url(release):
 def test_cnb_is_preferred_for_exact_github_release(tmp_path, monkeypatch, tag):
     release = u.release_from_payload(release_payload(tag, version="0.1.3"), "0.1.2")
     calls = []
-    def mirror(url):
+    def mirror(url, **_kwargs):
         calls.append(url)
         return io.BytesIO(b"abc")
     monkeypatch.setattr(u, "_open_cnb", mirror)
@@ -528,7 +528,7 @@ def _manifest(payload):
 
 def test_cnb_metadata_and_download_work_without_github(tmp_path, monkeypatch):
     calls = []
-    def cnb(url):
+    def cnb(url, **_kwargs):
         calls.append(url)
         return io.BytesIO(_manifest(release_payload()) if url == u.CNB_MANIFEST_URL else b"abc")
     monkeypatch.setattr(u, "_open_cnb", cnb)
@@ -544,7 +544,7 @@ def test_cnb_metadata_and_download_work_without_github(tmp_path, monkeypatch):
                                     TimeoutError(), OSError("offline")])
 def test_cnb_metadata_failure_falls_back_to_github(monkeypatch, invalid):
     calls = []
-    def cnb(url):
+    def cnb(url, **_kwargs):
         calls.append(url)
         if isinstance(invalid, Exception):
             raise invalid
@@ -562,13 +562,13 @@ def test_cnb_metadata_failure_falls_back_to_github(monkeypatch, invalid):
 def test_invalid_cnb_asset_is_never_used(monkeypatch, field, value):
     p = release_payload()
     p["assets"][0][field] = value
-    monkeypatch.setattr(u, "_open_cnb", lambda _: io.BytesIO(_manifest(p)))
+    monkeypatch.setattr(u, "_open_cnb", lambda _, **_kwargs: io.BytesIO(_manifest(p)))
     monkeypatch.setattr(u, "_open", lambda _: io.BytesIO(json.dumps(release_payload()).encode("utf-8")))
     assert u.fetch_release("0.1.2").source == "github"
 
 
 def test_cnb_same_version_does_not_downgrade_or_query_github(monkeypatch):
-    monkeypatch.setattr(u, "_open_cnb", lambda _: io.BytesIO(_manifest(release_payload())))
+    monkeypatch.setattr(u, "_open_cnb", lambda _, **_kwargs: io.BytesIO(_manifest(release_payload())))
     monkeypatch.setattr(u, "_open", lambda _: pytest.fail("GitHub not required"))
     assert u.fetch_release("0.1.3") is None
     assert u.fetch_release("0.1.4") is None
@@ -586,7 +586,7 @@ def test_unsafe_release_url_cannot_generate_cnb_request(tmp_path):
 def test_both_metadata_sources_fail_with_stage_and_rate_limit(monkeypatch):
     def github(_):
         raise HTTPError(u.API, 403, "rate limit exceeded", {}, None)
-    def cnb(_):
+    def cnb(_, **_kwargs):
         raise TimeoutError()
     monkeypatch.setattr(u, "_open", github)
     monkeypatch.setattr(u, "_open_cnb", cnb)
@@ -685,7 +685,7 @@ def test_cancel_after_final_progress_removes_preparation_and_preserves_original(
     cancel = Event()
     release = u.release_from_payload(release_payload(), "0.1.2")
 
-    def stream(_url):
+    def stream(_url, **_kwargs):
         return io.BytesIO(b"abc")
 
     monkeypatch.setattr(u, "_open_cnb", stream)
@@ -716,7 +716,7 @@ def test_cancel_during_unpack_removes_partial_preparation(tmp_path, monkeypatch)
     payload = archive.getvalue()
     release = u.release_from_payload(release_payload(digest_of=payload), "0.1.2")
     cancel = Event()
-    monkeypatch.setattr(u, "_open_cnb", lambda _: io.BytesIO(payload))
+    monkeypatch.setattr(u, "_open_cnb", lambda _, **_kwargs: io.BytesIO(payload))
     real_open = zipfile.ZipFile.open
 
     def cancel_open(self, *args, **kwargs):
@@ -794,7 +794,7 @@ def test_cancel_version_check_closes_response(monkeypatch):
             return b"{"
 
     response = CancelStream()
-    monkeypatch.setattr(u, "_open_cnb", lambda _: response)
+    monkeypatch.setattr(u, "_open_cnb", lambda _, **_kwargs: response)
     monkeypatch.setattr(u, "_open", lambda _: pytest.fail("cancelled"))
     with pytest.raises(u.UpdateCancelled):
         u.fetch_release("0.1.2", cancel=cancel)
@@ -882,3 +882,69 @@ def test_cancel_at_fallback_boundary_does_not_start_github(tmp_path):
         u.download(release, dest, lambda *_: cancel.set(), opener=opener, cancel=cancel)
     assert calls == [cnb_release_url(release)]
     assert not dest.exists()
+
+
+def test_cnb_direct_ignores_windows_proxy(monkeypatch):
+    from types import SimpleNamespace
+    routes = []
+    class Proxy:
+        def __init__(self, proxies=None):
+            self.proxies = {"https": "http://127.0.0.1:7897"} if proxies is None else proxies
+
+    def build(proxy, redirect):
+        routes.append(proxy.proxies)
+        return SimpleNamespace(open=lambda request, timeout: io.BytesIO(b"manifest"))
+
+    monkeypatch.setattr(u, "ProxyHandler", Proxy)
+    monkeypatch.setattr(u, "build_opener", build)
+    assert u._open_cnb(u.CNB_MANIFEST_URL).read() == b"manifest"
+    assert routes == [{}]
+
+
+def test_cnb_connection_failure_tries_system_proxy(monkeypatch):
+    from types import SimpleNamespace
+    from urllib.error import URLError
+    import socket
+    routes = []
+    class Proxy:
+        def __init__(self, proxies=None):
+            self.proxies = {"https": "http://127.0.0.1:7897"} if proxies is None else proxies
+
+    def build(proxy, redirect):
+        routes.append(proxy.proxies)
+        def connect(request, timeout):
+            if not proxy.proxies:
+                raise URLError(socket.gaierror(11001, "getaddrinfo failed"))
+            return io.BytesIO(b"manifest")
+        return SimpleNamespace(open=connect)
+
+    monkeypatch.setattr(u, "ProxyHandler", Proxy)
+    monkeypatch.setattr(u, "build_opener", build)
+    assert u._open_cnb(u.CNB_MANIFEST_URL).read() == b"manifest"
+    assert routes == [{}, {"https": "http://127.0.0.1:7897"}]
+
+
+def test_cnb_cancel_during_direct_connect_never_tries_proxy(monkeypatch):
+    from types import SimpleNamespace
+    from threading import Event
+    cancel = Event()
+    def build(proxy, redirect):
+        assert not proxy.proxies
+        def connect(request, timeout):
+            cancel.set()
+            raise TimeoutError()
+        return SimpleNamespace(open=connect)
+
+    monkeypatch.setattr(u, "build_opener", build)
+    with pytest.raises(u.UpdateCancelled):
+        u._open_cnb(u.CNB_MANIFEST_URL, cancel=cancel)
+
+
+def test_metadata_errors_keep_network_reason():
+    from urllib.error import URLError
+    import socket
+    import ssl
+    assert "DNS" in u._metadata_error(URLError(socket.gaierror(11001, "getaddrinfo failed")))
+    assert "超时" in u._metadata_error(URLError(TimeoutError()))
+    assert "TLS" in u._metadata_error(URLError(ssl.SSLError()))
+    assert "拒绝" in u._metadata_error(URLError(ConnectionRefusedError()))

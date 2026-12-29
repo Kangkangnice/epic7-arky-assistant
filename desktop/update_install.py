@@ -10,15 +10,17 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
+import ssl
 import stat
 import sys
 import tempfile
 from threading import Event
 from time import monotonic
 from typing import Callable
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.error import HTTPError
-from urllib.request import Request, HTTPRedirectHandler, build_opener
+from urllib.request import Request, HTTPRedirectHandler, ProxyHandler, build_opener
 import zipfile
 
 REPO = "Kangkangnice/epic7-arky-assistant"
@@ -150,18 +152,36 @@ class _CnbRedirect(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _open_cnb(url: str):
+def _open_cnb(url: str, *, cancel: Event | None = None):
     if not _trusted_url(url, CNB_HOSTS):
         raise UpdateError("CNB 下载地址不受信任。")
-    open_response = build_opener(_CnbRedirect()).open  # HTTP response, not a text file.
-    return open_response(
-        Request(url, headers={
-            "User-Agent": "ArkyAssistant-Updater",
-            "Accept": "application/octet-stream",
-            "Accept-Encoding": "identity",
-        }),
-        timeout=CNB_TIMEOUT_SECONDS,
-    )
+    _check_cancel(cancel)
+    request = Request(url, headers={
+        "User-Agent": "ArkyAssistant-Updater",
+        "Accept": "application/octet-stream",
+        "Accept-Encoding": "identity",
+    })
+    # Domestic connections must not inherit a stale Windows/VPN proxy.
+    direct = build_opener(ProxyHandler({}), _CnbRedirect()).open
+    try:
+        return direct(request, timeout=5)
+    except HTTPError:
+        raise
+    except (OSError, HTTPException) as direct_error:
+        _check_cancel(cancel)
+        proxy = ProxyHandler()
+        if not (proxy.proxies.get("https") or proxy.proxies.get("http")):
+            raise
+        open_response = build_opener(proxy, _CnbRedirect()).open  # HTTP response, not a text file.
+        try:
+            return open_response(request, timeout=CNB_TIMEOUT_SECONDS)
+        except HTTPError:
+            raise
+        except (OSError, HTTPException) as proxy_error:
+            _check_cancel(cancel)
+            raise UpdateError(
+                f"直连：{_metadata_error(direct_error)}；系统代理：{_metadata_error(proxy_error)}"
+            ) from proxy_error
 
 
 def _cnb_url(release: Release) -> str:
@@ -256,8 +276,18 @@ def _metadata_error(error: BaseException) -> str:
         if error.code in (403, 429):
             return f"HTTP {error.code}（访问被限制或限流）"
         return f"HTTP {error.code}"
+    if isinstance(error, URLError) and isinstance(error.reason, BaseException):
+        return _metadata_error(error.reason)
+    if isinstance(error, socket.gaierror):
+        return "DNS 域名解析失败"
     if isinstance(error, TimeoutError):
         return "连接或读取超时"
+    if isinstance(error, ssl.SSLError):
+        return "TLS 安全连接失败"
+    if isinstance(error, ConnectionRefusedError):
+        return "连接被拒绝"
+    if isinstance(error, ConnectionResetError):
+        return "连接被重置"
     if isinstance(error, UpdateError):
         return str(error)
     if isinstance(error, ValueError):
@@ -267,7 +297,7 @@ def _metadata_error(error: BaseException) -> str:
 
 def _mirror_release(*, cancel: Event | None = None) -> Release:
     record = _read_release_payload(
-        CNB_MANIFEST_URL, _open_cnb, cancel=cancel, limit=1024 * 1024,
+        CNB_MANIFEST_URL, lambda url: _open_cnb(url, cancel=cancel), cancel=cancel, limit=1024 * 1024,
     )
     if (not isinstance(record, dict) or type(record.get("schema")) is not int
             or record["schema"] != 1 or record.get("repository") != REPO):
@@ -385,7 +415,8 @@ def download(
     try:
         _download_source(
             release, dest, progress, url=mirror_url,
-            opener=opener or _open_cnb, deadline=monotonic() + CNB_TRANSFER_SECONDS,
+            opener=opener or (lambda url: _open_cnb(url, cancel=cancel)),
+            deadline=monotonic() + CNB_TRANSFER_SECONDS,
             cancel=cancel,
         )
     except _SourceFailure:

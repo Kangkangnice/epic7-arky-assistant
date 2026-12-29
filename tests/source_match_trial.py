@@ -263,6 +263,12 @@ def scoped_source_match(nodeid: str, mode: str):
         matcher._SOURCE_MATCH_RESOLVER.reset(token)
         if mode == "verify":
             assert trial.stats["hits"] == trial.stats["verified"]
+        # Isolated research branch only: prove the scoped resolver was exercised.
+        research_output = os.environ.get("EPIC7_SCOPED_RESEARCH_STATS")
+        if research_output:
+            with Path(research_output).open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps({"nodeid": nodeid, "stats": dict(trial.stats),
+                                         "mode": mode}) + "\n")
 
 
 def pytest_addoption(parser):

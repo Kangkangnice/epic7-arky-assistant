@@ -226,7 +226,7 @@ def find_rank_promotion_confirm(
             confirm_template, _RANK_PROMOTION_CONFIRM_REGION,
             white_lower, white_upper, MATCH_MODE_SMOOTH,
         )
-    if confirm is None or ((shared_only or overseas_text_enabled()) and not _enabled_green_confirm(screen, confirm.center)):
+    if confirm is None or not _enabled_green_confirm(screen, confirm.center):
         return None
     return Match(confirm.center, min(arrow.score, confirm.score))
 
@@ -269,7 +269,7 @@ def find_free_refresh_confirm(
         screen, confirm_template, _FREE_REFRESH_CONFIRM_REGION,
         white_lower, white_upper, threshold,
     )
-    if title is None or free_offer is None or confirm is None:
+    if title is None or free_offer is None or confirm is None or not _enabled_green_confirm(screen, confirm.center):
         return None
     return Match(
         confirm.center,
@@ -419,7 +419,7 @@ def arena_tab_point(opponent_source: str) -> tuple[int, int]:
     return point
 
 
-# VS 段位确认页（PC 独有）的搜索区与阈值。
+# VS 段位确认页的共享搜索区与阈值。
 # 区取原图底部居中（x[700,1480] y[878,1080]），与结算页右下角的「确认」(x[1500,1920]) 不重叠；
 # 只裁绿色「确认」按钮本身，段位（铜牌/银牌…）文字一律不进模板，保证普适。
 _VS_CONFIRM_REGION = (700, 878, 780, 202)
@@ -523,8 +523,8 @@ class ArenaTemplates:
     quick_count_cancel: np.ndarray
     quick_switch_off: np.ndarray
     quick_exhausted_badge: np.ndarray
-    # VS 段位确认页（PC 独有）：点完「战斗开始」后、真正进战斗前的一道拦截页。
-    # 只裁绿色「确认」按钮本身（段位无关，满足"公共部分"要求）；模拟器无此页 → None。
+    # VS 段位确认页：战斗开始与正式入场之间可能出现的确认页。
+    # 只裁共享的绿色「确认」按钮，缺少可选模板时不使用该候选。
     vs_confirm: "np.ndarray | None" = None
     # 可选关闭提示用于定位升级奖励上层控件，避免点到底层确认按钮。
     rank_close_hint: "np.ndarray | None" = None
@@ -539,7 +539,7 @@ class ArenaTemplates:
     evidence: EvidenceProfile | None = None
     pc: bool = False
     # 全局断网文案模板：判奖等待器用它排除「遮罩压暗红点」的误判。
-    # 与全局守卫共用同一份 loader / 同一套模板根，PC 下自动挑 pc/ 字形图。
+    # 与全局守卫共用同一份加载器和共享模板根。
     network_templates: "NetworkReconnectTemplates | None" = None
     shared_only: bool = False
 
@@ -635,8 +635,7 @@ def build_templates(template_dir: Path) -> ArenaTemplates:
         quick_exhausted_badge=load_template(
             str(template_dir / "arena_quick_exhausted_badge.png")
         ),
-        # VS 段位确认页：PC 独有。``template_dir`` 已按平台挑图（pc/ 优先），
-        # 模拟器回落共享目录本就没有这张图 → 加载成 None，业务上整段跳过，零影响。
+        # VS 段位确认：两端共用可选候选，缺图时该候选不参与识别。
         vs_confirm=(
             load_template(str(vs_confirm_path))
             if vs_confirm_path.is_file()
@@ -819,7 +818,7 @@ class ArenaStateMachine:
 
     #: PC 后端下按同类型映射补低通的锚点：快速结算的绿色确认键与「取消」按钮，
     #: 与 ``confirm`` / ``purchase_cancel`` 同一类（PC 原样约 0.87 / 0.78，低通 ≥0.95）。
-    #: 只在本类所辖的 PC 后端生效，模拟器与反例判定口径不变。
+    #: PC 与已确认外服共用映射；仅命中登记锚点时执行补偿。
     _PC_SHARED_SMOOTH = frozenset({"quick_result_confirm", "quick_count_cancel"})
 
     def _locate(

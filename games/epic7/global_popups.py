@@ -188,9 +188,7 @@ class WeeklyRankSelectTemplates:
     127x127（标定真帧 1.0000）；
     ``confirm`` = 底部按钮文字 213x38（真帧 1.0000，反例最高 0.3730）。
 
-    ⚠️ 三张图都裁自**模拟器**现场帧。PC 端会压低文字类锚点（见
-    ``PC_TEMPLATE_MIGRATION.md``），真要在 PC 上跑这条时，先量一次分数再决定是否补
-    ``navigation/pc/`` 同名图。
+    双端共用同一素材；渲染差异按公共识别补偿处理，不创建平台覆盖图库。
     """
 
     title: np.ndarray
@@ -250,7 +248,7 @@ class UncontrollableTemplates:
 
     它是标准的**居中模态弹窗**（不像「骑士团活动」是整屏页面），放全局守卫是安全的。
 
-    ⚠️ 模板只有 PC 版 ⇒ 模拟器加载成 None ⇒ 整段跳过，行为不变。
+    两端共用可选标题和关闭模板；缺少必需候选时不确认关闭点。
     """
 
     title: np.ndarray | None
@@ -269,7 +267,7 @@ class TutorialUnlockTemplates:
     再点黑框箭头指向的高亮图标（教学本身要求轻触的目标）。两者都定位不到就
     **不动手**，不猜坐标。
 
-    ⚠️ 三张图都只在 ``templates/global/pc/`` 下 ⇒ 模拟器加载成 None ⇒ 整段跳过。
+    双端共用标题和可选点击候选；缺少标题时不确认该教学层。
     """
 
     title: np.ndarray | None
@@ -286,7 +284,7 @@ class TutorialSkipTemplates:
     教学控件占用大厅快捷菜单位置。点击点必须是文字右侧的 ✕；
     文字仅展开或收起说明，✕ 才用于结束教学。
 
-    ⚠️ 两张图都只在 ``templates/global/pc/`` 下 ⇒ 模拟器加载成 None ⇒ 整段跳过。
+    双端共用按钮与关闭目标；任一模板缺失时不确认该控件。
     """
 
     button: np.ndarray | None
@@ -299,8 +297,7 @@ class KnightsActivityTemplates:
 
     骑士团活动是整屏页面，PC 客户端退出需定位关闭控件。
 
-    ⚠️ 模板只有 PC 版（``templates/global/pc/``）—— 模拟器加载不到 ⇒ 两个字段都是
-    None 时跳过该识别。
+    两端共用可选标题和关闭候选；任一缺失时不确认该页。
     """
 
     title: np.ndarray | None
@@ -311,7 +308,7 @@ class KnightsActivityTemplates:
 class DateChangeTemplates:
     """「日期变更，将前往大厅。」弹窗：标题排他 + 底部「点击关闭」定位。
 
-    模板位于 ``templates/global/pc/``；模拟器加载不到时两个字段均为 None，跳过该弹窗。
+    PC 与已识别外服使用限区文字判据；其他视觉画像按共享模板是否可用装配。
     """
 
     title: np.ndarray | None
@@ -2559,7 +2556,7 @@ def find_uncontrollable_close(
 
 
 def load_tutorial_unlock_templates(template_dir: Path) -> TutorialUnlockTemplates:
-    """三张图都在 ``global/pc/``；模拟器口径下一张都找不到 ⇒ 整段跳过。"""
+    """双端共用可选教学模板，缺少标题时不装配该候选。"""
     title = template_dir / "tutorial_unlock_title.png"
     skip = template_dir / "tutorial_skip_button.png"
     highlight = template_dir / "tutorial_highlight_icon.png"
@@ -2946,17 +2943,14 @@ def build_global_popup_guard(
                 template_root / "global"
             ),
             # 「无法控制」剧情弹窗（主线关卡入口页会弹出，整页盖住）。
-            # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过。
             uncontrollable_templates=load_uncontrollable_templates(
                 template_root / "global"
             ),
             # 「轻触后解锁」教学遮罩（主线 Episode 4 第 11 关；吞点击也吞 ESC）。
-            # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过。
             tutorial_unlock_templates=load_tutorial_unlock_templates(
                 template_root / "global"
             ),
             # 新手账号大厅右上角的「跳过教学 ✕」（把快捷菜单蓝四格顶掉的那块）。
-            # 图只在 pc/ 里 ⇒ 模拟器加载成 None ⇒ 整段跳过。
             tutorial_skip_templates=load_tutorial_skip_templates(
                 template_root / "global"
             ),

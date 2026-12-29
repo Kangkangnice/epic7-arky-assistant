@@ -25,7 +25,6 @@ _DEFINITION = "games/epic7/template_paths.py"
 # 只减不增。每一条都对应一条还没收掉的平台分支，理由见各自的源码注释。
 PLATFORM_BRANCH_FILES = frozenset(
     {
-        "games/epic7/achievement.py",
         "games/epic7/arena.py",
         "games/epic7/evidence/hero_synthesis.py",
         "games/epic7/evidence/shop_refresh.py",

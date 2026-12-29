@@ -8,6 +8,7 @@ import pytest
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import load_template, matching_backend
 from auto_game_unified.games.epic7 import arena, global_popups
+from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -91,3 +92,24 @@ def test_pc_promotion_rejects_grayed_out_button_in_both_sources():
         no_anchor = _capture("epic7_arena/rank_promotion_pc_live_20261103.png").copy()
         no_anchor[y:y+h, x:x+w] = 0
         assert _promotion(no_anchor, True) is None
+
+
+@pytest.mark.parametrize(("profile", "name", "method"), [
+    ("emulator", "rank_promotion_master.png", "_rank_promotion_match"),
+    ("pc", "rank_promotion_pc_live_20261103.png", "_rank_promotion_match"),
+    ("emulator", "free_refresh_confirm_live_20260814.png", "free_refresh_confirm"),
+    ("pc", "free_refresh_confirm_pc_live_20261107.png", "free_refresh_confirm"),
+])
+def test_confirmation_requires_enabled_foreground_on_both_backends(profile, name, method):
+    screen = _capture("epic7_arena/" + name)
+    with matching_backend(profile):
+        machine = arena.ArenaStateMachine(arena.build_templates(resolve_template_dir(TEMPLATES, profile)))
+        read = getattr(machine, method)
+        match = read(screen)
+        assert match is not None
+        x, y = match.center
+        # Only remove the enabled-color evidence; the title, arrow/offer and confirmation
+        # glyph remain unchanged. This isolates authorization from recognition compensation.
+        strip = screen[y+17:y+41, x-45:x+45]
+        strip[:] = cv2.cvtColor(cv2.cvtColor(strip, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
+        assert read(screen) is None

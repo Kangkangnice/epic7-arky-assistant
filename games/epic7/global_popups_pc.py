@@ -49,7 +49,7 @@ class RelationshipUnlockTemplates:
 
 
 def load_relationship_unlock_templates(template_dir) -> RelationshipUnlockTemplates:
-    """按传入目录策略加载；正常双端共享图，允许覆盖的离线 PC 目录可选 pc/ 图。"""
+    """从传入共享目录加载；缺少任一必要候选时不装配。"""
     title = template_dir / "relationship_unlock_title.png"
     ok = template_dir / "relationship_unlock_ok.png"
     if not (title.exists() and ok.exists()):

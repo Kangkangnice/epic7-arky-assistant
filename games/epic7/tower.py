@@ -197,27 +197,21 @@ class TowerTemplates:
     stamina_popup: np.ndarray
     stamina_material: np.ndarray
     stamina_confirm: np.ndarray
-    # PC 端「楼层列表右下角按钮变成『编队』」的覆盖图：**存在才载入**。
+    # 楼层列表右下角「编队」的共享可选证据：存在才载入。
     #
     # 语义：月塔一层的按钮平时是「选择队伍」，本阶段 25 层全部占领后同一槽位
     # 换成「编队」（不能再挑战，只能改队伍）。⇒ 它是一个**终态判据**，
     # 不是普通业务锚点。
     #
-    # ⚠️ 为什么允许它是 ``None``（本路线 ``_OPTIONAL_TEMPLATES`` 是空集）：
-    # 这枚图只存在于 ``templates/tower/pc/``，模拟器根本不该有它 —— ``None``
-    # 表达的是「当前平台没有这枚图」，不是「文件配错了」。与 ``story.complete_close``
-    # 同一条口径：模拟器侧 ``is None`` ⇒ 两个判断点全部短路，行为逐字节不变。
+    # 缺失时两端均不使用该可选候选；仍按现行终态的其他证据确认。
     floor_team_edit: Optional[np.ndarray] = None
     evidence: EvidenceProfile | None = None
-    # PC 专属新增判据只在这项为真时启用；模拟器走改动前的判定路径。
+    # 已登记的视觉兼容开关；不是素材目录开关。
     shared_only: bool = False
 
 
 def _load_floor_team_edit(template_dir) -> Optional[np.ndarray]:
-    """PC 端「编队」按钮：覆盖图存在才载入，否则返回 ``None``（模拟器零改动）。
-
-    ``template_dir`` 可能是 ``TemplateDir``（PC 后端会指到 ``tower/pc/``），
-    ``Path(...) / name`` 与 ``.is_file()`` 两种都适用。
+    """「编队」按钮：读取共享可选模板，缺失时两端均返回 None。
     """
     candidate = template_dir / "floor_team_edit.png"
     if not Path(candidate).is_file():

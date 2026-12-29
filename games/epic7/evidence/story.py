@@ -160,11 +160,7 @@ _VISUAL_KINDS = {
 
 
 def build_story_evidence(template_dir: Path) -> EvidenceProfile:
-    """主线证据画像。
-
-    ⚠️ 这里**只有一套阈值**，就是模拟器基线。以前有一张 `PC_THRESHOLD_OVERRIDES`
-    给 PC 客户端单独降阈值，那是「拿模拟器的图去认 PC 的按钮」导致的补丁；
-    现在平台差异收敛到图片本身（`templates/story/pc/*.png`），阈值不再分平台。
+    """双端主线证据画像；共享模板、搜索区与阈值，渲染差异由公共识别层处理。
     """
     thresholds = THRESHOLDS
     default_threshold = DEFAULT_THRESHOLD

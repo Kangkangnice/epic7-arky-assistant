@@ -408,7 +408,7 @@ def return_home_v2(
             sleep(poll_seconds)
             continue
 
-        # 「骑士团活动」整屏页 ⇒ 点底部「✕ 点击关闭」（PC 专属，模拟器整段跳过）。
+        # 「骑士团活动」整屏页 ⇒ 点底部「✕ 点击关闭」（双端共用可选标题和关闭证据）。
         activity_close = _activity_close_point(screen, templates)
         if activity_close is not None and not verifier.is_retired("关闭骑士团活动", observed):
             runtime.log(
@@ -717,7 +717,7 @@ def _at_lobby(
     return False
 
 
-# 「骑士团活动」整屏页（PC 专属）。区域照那两张图的实测包围盒留余量：
+# 「骑士团活动」整屏页（双端共享候选）。区域照那两张图的实测包围盒留余量：
 # 标题 bbox (103,152) 215x42；「点击关闭」bbox (933,1082) 92x21。
 _ACTIVITY_TITLE_REGION = (60, 68, 340, 110)
 _ACTIVITY_CLOSE_REGION = (820, 988, 400, 80)

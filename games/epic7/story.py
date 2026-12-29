@@ -448,10 +448,7 @@ class StoryTemplates:
 
 
 def _load_prepare_battle_updated(template_dir) -> tuple[np.ndarray, ...]:
-    """「准备战斗」按钮：主图必载，PC 的第二套渲染图存在才追加为候选。
-
-    放在 ``pc/`` 子目录里，模拟器解析到的是共享路径下不存在的同名文件，
-    ``is_file()`` 为假时只使用主图。
+    """「准备战斗」按钮：共享主图必载，可选的另一真实外观存在才追加为候选。
     """
     primary = load_template(str(template_dir / "prepare_battle_updated.png"))
     alt = template_dir / "prepare_battle_updated_alt.png"
@@ -571,7 +568,7 @@ class StoryStateMachine:
             }
         # 「点击关闭」是**纯点击目标**，不是证据原子（不参与判据），所以不能从
         # evidence 里取它的搜索区，要单独登记。
-        # 只有载入 PC 专用模板才复制并追加这个搜索区；模拟器保留共享搜索区。
+        # 两端按共享的可选点击目标登记搜索区。
         if templates.complete_close is not None:
             self._REGIONS = dict(self._REGIONS)
             self._REGIONS["complete_close"] = self._COMPLETE_CLOSE_REGION

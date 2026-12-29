@@ -169,7 +169,6 @@ class MoonlightTemplates:
     battle_clear: np.ndarray
     reward_popup_close: np.ndarray
     evidence: object = None
-    # PC 专属判据只在这项为真时启用；模拟器走改动前的判定路径。
 
 
 def build_moonlight_templates(template_dir: Path) -> MoonlightTemplates:

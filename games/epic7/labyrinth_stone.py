@@ -312,14 +312,14 @@ class LabyrinthStoneAction(RouteAction):
 class LabyrinthStoneTemplates:
     labyrinth_card: np.ndarray
     labyrinth_entry: np.ndarray
-    # PC 迷宫列表卡片的另一外观；模拟器不装配此候选。
+    # 迷宫列表卡片的可选共享候选；缺图时两端均不装配。
     labyrinth_entry_alt: np.ndarray | None
     # 列表页固定的「进行中的迷宫」标题栏：条目滚出视口后仍能认出这一页。
     labyrinth_list_header: np.ndarray
     select_team_button: np.ndarray
     region_row1_label: np.ndarray
     region_selected_box: np.ndarray
-    # PC 专属：图只放在 ``labyrinth_stone/pc/``，模拟器载入为 None。
+    # 双端共用的战斗开始按钮。
     battle_start_button: np.ndarray
     skip_button: np.ndarray
     morale_smiley: np.ndarray
@@ -358,7 +358,7 @@ class LabyrinthStoneTemplates:
     pause_icon: np.ndarray
     quick_menu_button: np.ndarray
     evidence: object = None
-    # PC 专属判据仅在 pc 为真时启用。
+    # 保留平台元数据和已登记的视觉兼容分支。
     pc: bool = False
     shared_only: bool = False
 

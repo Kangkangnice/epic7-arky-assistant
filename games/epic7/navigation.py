@@ -508,18 +508,14 @@ class NavigationTemplates:
 
 
 def _load_optional_template(path) -> Optional[np.ndarray]:
-    """PC 专属图：文件存在才加载，模拟器回落路径上没有这张图时为 None。"""
+    """可选共享图：文件存在才加载，缺失时两端均返回 None。"""
     return load_template(str(path)) if Path(path).is_file() else None
 
 
 def _load_navigation_candidates(directory, basename: str) -> tuple[np.ndarray, ...]:
     """主图必载；``<basename>_alt.png`` 存在才追加为第二候选（缺失不报错）。
 
-    两种用途，机制同一条：
-
-    * PC 专用候选位于 ``pc/``；模拟器缺少该候选时只加载主图。
-      标定互比分数：特别的时间之书 0.7720，准备战斗 0.8515。
-    * 跨端共享的另一种真实外观与主图并列；登记前须排除抓图通道差异。
+    跨端共享的另一种真实外观与主图并列；登记前须排除抓图通道差异。
 
     ⚠️ 这里**不做存在性 fail-closed**：alt 是「另一种长相」，不是判据本体，
     缺了顶多少一档长相，主图照旧工作。主图缺失仍由 ``load_template`` 抛错。
@@ -899,14 +895,14 @@ class Epic7Navigator:
         # 是因为「判据缺失」是配置故障，应该在启动时立刻暴露。
         self._assert_anchor_templates(templates)
         self.runtime = runtime
-        # 平台差异只在最上游注入一次（``main`` 传进来的模板根已经会按平台挑图）。
+        # main 传入共享模板根及后端元数据；模板文件不按平台选择。
         # 不传就用模块级默认根 —— 测试替身与离线脚本走这条路。
         self._template_root = (
             resolve_template_dir(TEMPLATE_ROOT)
             if template_root is None
             else template_root
         )
-        # 只有模拟器基线一套阈值；平台差异收敛到图片（templates/**/pc/*.png）。
+        # 两端共用阈值；必要的识别补偿由公共匹配层处理。
         self._story_thresholds = STORY_THRESHOLDS
         self._arena_thresholds = ARENA_THRESHOLDS
         self.sleep = sleep

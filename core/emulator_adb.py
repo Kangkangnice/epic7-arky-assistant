@@ -162,9 +162,6 @@ _INPUT_FAILURE_MARKERS = (
     b"closed",
 )
 
-#: adb 服务冷启动时``devices``会夹带这两行提示，首批设备状态可能仍是 offline。
-_DAEMON_START_MARKERS = ("daemon not running", "daemon started successfully")
-
 
 class EmulatorNotFound(ProbeError):
     """找不到正在运行第七史诗的安卓模拟器。"""
@@ -228,7 +225,7 @@ def _command_kind(args: list[str]) -> str:
     if command[:2] == ["exec-out", "screencap"]:
         return "screencap"
     return command[0] if command and command[0] in {
-        "devices", "connect", "reconnect", "kill-server", "start-server", "version",
+        "devices", "connect", "version",
     } else "other"
 
 
@@ -497,14 +494,10 @@ def _game_pids(output: bytes) -> tuple[int, ...]:
     return tuple(sorted({int(p) for p in tokens}))
 
 
-def _probe_devices(
-    adb: Path,
-    game_packages: tuple[str, ...],
-    runner: Callable[[Path, list[str]], subprocess.CompletedProcess],
-    selected_serial: str = "",
-    verified_serials: set[str] | None = None,
-) -> tuple[list[AdbDeviceSpec], list[str], str, list[str]]:
-    """列一次设备，返回（运行游戏的实例、离线设备、原始输出、在线设备）。"""
+def _list_devices(
+    adb: Path, runner: Callable[[Path, list[str]], subprocess.CompletedProcess],
+    verified: set[str] | None = None,
+) -> dict[str, str]:
     try:
         listed = runner(adb, ["devices"])
     except subprocess.TimeoutExpired as error:
@@ -516,8 +509,26 @@ def _probe_devices(
         _raise_on_adb_error(listed, "设备发现")
     except RuntimeError as error:
         raise ProbeError(str(error), "ENV-ADB-002") from error
-    output = _output_bytes(listed).decode("utf-8", "replace")
+    states: dict[str, str] = {}
+    for line in _output_bytes(listed).decode("utf-8", "replace").splitlines():
+        fields = line.split()
+        if len(fields) < 2 or fields[1] not in {"device", "offline", "unauthorized", "recovery", "bootloader"}:
+            continue
+        serial, state = fields[:2]
+        note("adb_device", device=device_alias(serial), state=state)
+        if state == "device" and verified is not None and serial not in verified:
+            raise EmulatorNotFound("无法核实模拟器连接端口归属。", "ENV-ADB-008")
+        if serial in states and states[serial] != state:
+            raise EmulatorNotFound("设备状态冲突，请重新检测。", "ENV-ADB-008")
+        states[serial] = state
+    return states
 
+
+def _probe_devices(
+    adb: Path, game_packages: tuple[str, ...],
+    runner: Callable[[Path, list[str]], subprocess.CompletedProcess],
+    online: list[str],
+) -> list[AdbDeviceSpec]:
     devices: list[tuple[AdbDeviceSpec, tuple[int, ...]]] = []
     boot_ids: dict[str, str] = {}
 
@@ -533,27 +544,7 @@ def _probe_devices(
             note("adb_alias_identity", device=device_alias(serial), available=bool(boot_ids[serial]))
         return boot_ids[serial]
 
-    offline: list[str] = []
-    online: list[str] = []
-    # Prefer the selected alias when several serials refer to the same instance.
-    rows = output.splitlines()
-    if selected_serial:
-        rows.sort(key=lambda row: row.split()[:1] != [selected_serial])
-    for line in rows:
-        fields = line.split()
-        if len(fields) < 2:
-            continue
-        serial, state = fields[0], fields[1]
-        if state in {"device", "offline", "unauthorized", "recovery", "bootloader"}:
-            note("adb_device", device=device_alias(serial), state=state)
-        if state == "offline":
-            offline.append(serial)
-            continue
-        if state != "device":
-            continue
-        if verified_serials is not None and serial not in verified_serials:
-            raise EmulatorNotFound("无法核实模拟器连接端口归属。", "ENV-ADB-008")
-        online.append(serial)
+    for serial in online:
         # 同一实例可同时运行多个渠道。只查询前台活动，不记录其他应用信息。
         packages = game_packages
         if game_packages == GAME_PACKAGES:
@@ -594,26 +585,7 @@ def _probe_devices(
             continue
         note("adb_game_candidate", device=device_alias(serial), package=matched_package)
         devices.append((AdbDeviceSpec(serial, pids[0], matched_package), pids))
-    return [device for device, _ in devices], offline, output, online
-
-
-def _repair_adb(
-    adb: Path,
-    runner: Callable[[Path, list[str]], subprocess.CompletedProcess],
-    commands: tuple[list[str], ...],
-) -> tuple[str, ...]:
-    """尝试有界连接；超时端口由随后设备列表确认，不以部分结果选择游戏。"""
-    timed_out: list[str] = []
-    for command in commands:
-        note("adb_repair_started", command=_command_kind(command))
-        try:
-            result = runner(adb, command)
-            note("adb_repair_result", command=_command_kind(command), returncode=result.returncode)
-        except (OSError, subprocess.SubprocessError, RuntimeError) as error:
-            note("adb_repair_exception", command=_command_kind(command), exception_type=type(error).__name__)
-            if isinstance(error, subprocess.TimeoutExpired) and command[:1] == ["connect"]:
-                timed_out.append(command[1])
-    return tuple(timed_out)
+    return [device for device, _ in devices]
 
 
 def _local_emulator_ports(
@@ -809,10 +781,7 @@ def reuse_confirmed_game_device(
     if not serial or package not in GAME_PACKAGES or not boot:
         return None
     try:
-        listed = runner(adb, ["devices"])
-        _raise_on_adb_error(listed, "设备发现")
-        online = [parts[0] for line in _output_bytes(listed).decode("utf-8", "replace").splitlines()
-                  if len(parts := line.split()) >= 2 and parts[1] == "device"]
+        online = [key for key, state in _list_devices(adb, runner).items() if state == "device"]
         if serial not in online or len(online) > _MAX_LOCAL_CONNECTS:
             return None
         online.remove(serial)
@@ -851,7 +820,6 @@ def discover_game_device(
     *,
     game_packages: tuple[str, ...] = GAME_PACKAGES,
     runner: Callable[[Path, list[str]], subprocess.CompletedProcess] = _run,
-    allow_global_repair: bool = False,
     selected_serial: str = "",
     expected_package: str = "",
     maa_candidates: maa_discovery.Candidates | None = None,
@@ -861,84 +829,74 @@ def discover_game_device(
     同一模拟器可能有多个设备号。只有游戏包、完整 PID 集合和安卓启动标识
     同时一致，才能合并别名。设备编号与 TCP 端口不互相推算。
 
-    默认不执行影响共享 ADB 服务的全局重连或重建；仅经明确授权的调用方可启用。
-    未识别到游戏时，有限尝试厂商证据或已知模拟器进程确认拥有的本机回环端口。只支持单开。
+    有框架候选时只连接已核实的原始地址。无候选且未找到游戏时才从本机监听补找。
     """
     note("adb_probe_started", executable=adb.name, registered_packages=list(game_packages))
-    verified_ports = None
-    verified_serials = None
-    reported = {d.address for d in maa_candidates or ()}
-    if maa_candidates:
-        verified_ports = _local_emulator_ports(adb, maa_candidates) if any(map(is_loopback_serial, reported)) else []
-        verified_serials = {f"127.0.0.1:{port}" for port in verified_ports}
-        verified_serials.update(d.address for d in maa_candidates if d.address.startswith("emulator-"))
-        for candidate in maa_candidates:
-            note("maa_candidate", device=device_alias(candidate.address),
-                 kind="tcp" if is_loopback_serial(candidate.address) else "emulator",
-                 accepted=candidate.address in verified_serials)
-    game_devices, offline, output, online = _probe_devices(adb, game_packages, runner, selected_serial, verified_serials)
-    repairs = 0
+    verified: set[str] | None = None
+    expected: list[str] = []
+    if maa_candidates and not selected_serial:
+        # Toolkit supplies the connection list. Local ownership can veto an
+        # address, but an extra listener must never become a new target.
+        reported = dict.fromkeys(d.address for d in maa_candidates)
+        verified = {serial for serial in reported if serial.startswith("emulator-")}
+        if any(map(is_loopback_serial, reported)):
+            verified.update(f"127.0.0.1:{port}" for port in _local_emulator_ports(adb, maa_candidates))
+        for serial in reported:
+            note("maa_candidate", device=device_alias(serial),
+                 kind="tcp" if is_loopback_serial(serial) else "emulator", accepted=serial in verified)
+            if serial in verified:
+                expected.append(serial)
 
-    if allow_global_repair and not selected_serial and not game_devices and not online and (
-        offline or any(marker in output.lower() for marker in _DAEMON_START_MARKERS)
-    ):
-        _repair_adb(adb, runner, (["reconnect", "offline"],))
-        repairs = 1
-        game_devices, offline, output, online = _probe_devices(adb, game_packages, runner, selected_serial, verified_serials)
+    states = _list_devices(adb, runner, verified)
+    online = [key for key, state in states.items() if state == "device"]
+    targets: list[str] = []
+    game_devices: list[AdbDeviceSpec] | None = None
+    if selected_serial:
+        if is_loopback_serial(selected_serial) and states.get(selected_serial) in (None, "offline"):
+            targets.append(selected_serial)
+    elif maa_candidates:
+        targets = [serial for serial in expected if serial not in states and is_loopback_serial(serial)]
+    else:
+        game_devices = _probe_devices(adb, game_packages, runner, online)
+        if not game_devices:
+            addresses = (f"127.0.0.1:{port}" for port in _local_emulator_ports(adb))
+            targets = [serial for serial in addresses if serial not in states]
 
-        # 重连后设备已在线却没游戏进程 ⇒ 是「游戏没开」，不是连接故障，不再折腾服务。
-        if not game_devices and not online:
-            _repair_adb(adb, runner, (["kill-server"], ["start-server"]))
-            repairs = 2
-            game_devices, offline, output, online = _probe_devices(adb, game_packages, runner, selected_serial, verified_serials)
-
-    if selected_serial and not any(d.serial == selected_serial for d in game_devices) and is_loopback_serial(selected_serial):
-        unauthorized_serials = {parts[0] for line in output.splitlines()
-                                if len(parts := line.split()) >= 2 and parts[1] == "unauthorized"}
-        if selected_serial not in set(online) | unauthorized_serials:
-            _repair_adb(adb, runner, (["connect", selected_serial],))
-            repairs += 1
-            game_devices, offline, output, online = _probe_devices(adb, game_packages, runner, selected_serial, verified_serials)
-
-    if not selected_serial and (not game_devices or verified_ports is not None):
-        if not allow_global_repair and (offline or any(marker in output.lower() for marker in _DAEMON_START_MARKERS)):
-            note("adb_global_repair_skipped", reason="not_authorized")
-        # An unrelated online device must not prevent discovery of an unconnected
-        # emulator. Only use verified live loopback listener ownership.
-        unauthorized = {fields[0] for line in output.splitlines()
-                        if len(fields := line.split()) >= 2 and fields[1] == "unauthorized"}
-        known = set(online) | unauthorized | set(offline)
-        available = verified_ports if verified_ports is not None else _local_emulator_ports(adb)
-        if game_devices:
-            # Check remaining framework candidates for a second game instance.
-            available = [port for port in available if f"127.0.0.1:{port}" in reported]
-        ports = [port for port in available if f"127.0.0.1:{port}" not in known]
-        note("adb_local_ports", ports=ports[:32], total=len(ports))
-        if len(ports) > _MAX_LOCAL_CONNECTS:
+    if targets:
+        note("adb_local_ports", ports=[int(s.split(":")[1]) for s in targets[:32]], total=len(targets))
+        if len(targets) > _MAX_LOCAL_CONNECTS:
             raise EmulatorNotFound("发现过多模拟器监听端口，无法安全确定连接目标。请关闭不用的模拟器后重试。",
                                    "ENV-ADB-007")
-        commands = tuple(["connect", f"127.0.0.1:{port}"] for port in ports)
-        timed_out: tuple[str, ...] = ()
-        if commands:
-            timed_out = _repair_adb(adb, runner, commands)
-            repairs += 1
-            game_devices, offline, output, online = _probe_devices(adb, game_packages, runner, selected_serial, verified_serials)
-        if timed_out or reported:
-            observed = {fields[0] for line in output.splitlines() if len(fields := line.split()) >= 2
-                        and fields[1] in {"device", "offline", "unauthorized", "recovery", "bootloader"}}
-            unresolved = set(timed_out) - observed
-            if unresolved:
-                note("adb_local_connect_incomplete", unresolved_count=len(unresolved))
-                raise EmulatorNotFound(
-                    "本机候选连接超时，无法确认唯一设备。请重新检测。", "ENV-ADB-006")
-            missing = reported.intersection(verified_serials or ()) - observed
-            if missing:
-                note("maa_candidate_missing", count=len(missing))
-                if game_devices:
-                    raise EmulatorNotFound("模拟器候选已失联，无法确认唯一游戏实例。", "ENV-ADB-008")
+        timed_out: set[str] = set()
+        for serial in targets:
+            note("adb_repair_started", command="connect")
+            try:
+                result = runner(adb, ["connect", serial])
+                note("adb_repair_result", command="connect", returncode=result.returncode)
+            except (OSError, subprocess.SubprocessError, RuntimeError) as error:
+                note("adb_repair_exception", command="connect", exception_type=type(error).__name__)
+                if isinstance(error, subprocess.TimeoutExpired):
+                    timed_out.add(serial)
+        states = _list_devices(adb, runner, verified)
+        if not selected_serial and (unresolved := timed_out - states.keys()):
+            note("adb_local_connect_incomplete", unresolved_count=len(unresolved))
+            raise EmulatorNotFound("本机候选连接超时，无法确认唯一设备。请重新检测。", "ENV-ADB-006")
+        online = [key for key, state in states.items() if state == "device"]
+        game_devices = None
 
+    if game_devices is None:
+        # Prefer the selected alias when several serials refer to the same instance.
+        if selected_serial:
+            online.sort(key=lambda serial: serial != selected_serial)
+        game_devices = _probe_devices(adb, game_packages, runner, online)
+    if missing := set(expected) - states.keys():
+        note("maa_candidate_missing", count=len(missing))
+        if game_devices:
+            raise EmulatorNotFound("模拟器候选已失联，无法确认唯一游戏实例。", "ENV-ADB-008")
+
+    offline = [key for key, state in states.items() if state == "offline"]
     note("adb_probe_finished", game_candidates=len(game_devices), online=len(online),
-         offline=len(offline), repair_rounds=repairs)
+         offline=len(offline), repair_rounds=int(bool(targets)))
     if len(game_devices) > 1:
         devices = ", ".join(sorted(device.serial for device in game_devices))
         raise EmulatorNotFound(
@@ -948,7 +906,7 @@ def discover_game_device(
     if selected_serial and selected_serial not in online:
         if selected_serial in offline:
             raise EmulatorNotFound("指定设备离线，请检查模拟器连接。", "ENV-ADB-004")
-        if any(len(parts := line.split()) >= 2 and parts[0] == selected_serial and parts[1] == "unauthorized" for line in output.splitlines()):
+        if states.get(selected_serial) == "unauthorized":
             raise EmulatorNotFound("指定设备尚未授权 ADB 调试。", "ENV-ADB-005")
         raise EmulatorNotFound("未确认指定设备连接，请核对高级连接设置。", "ENV-ADB-003")
     if not game_devices:
@@ -957,15 +915,13 @@ def discover_game_device(
                 "ADB 已连接，但未找到正在运行第七史诗的安卓设备。"
                 "请在模拟器中打开游戏（国服或外服）并进入大厅，再点「检测环境」。", "ENV-GAME-001"
             )
-        repaired = f"已尝试修复 ADB 连接 {repairs} 次，仍未确认在线设备。" if repairs else ""
+        repaired = "已尝试连接，仍未确认在线设备。" if targets else ""
         if offline:
             raise EmulatorNotFound(
                 f"ADB 设备 {', '.join(offline)} 处于 offline（离线）。"
                 f"{repaired}请重启模拟器后再点「检测环境」。", "ENV-ADB-004"
             )
-        has_unauthorized = any(len(fields := line.split()) >= 2 and fields[1] == "unauthorized"
-                           for line in output.splitlines())
-        if has_unauthorized:
+        if "unauthorized" in states.values():
             raise EmulatorNotFound("安卓设备尚未授权本机调试。", "ENV-ADB-005")
         raise EmulatorNotFound(f"ADB 未连接到安卓设备。{repaired}", "ENV-ADB-003")
     selected = game_devices[0]

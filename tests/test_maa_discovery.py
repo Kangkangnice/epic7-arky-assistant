@@ -147,10 +147,12 @@ def test_framework_cannot_query_unverified_endpoint(monkeypatch, tmp_path, alrea
         emulator_adb.discover_game_device(adb, runner=run, maa_candidates=candidates)
 
 
-def test_framework_already_found_game_checks_only_remaining_candidates(monkeypatch, tmp_path):
+@pytest.mark.parametrize("first_running", [True, False])
+def test_framework_only_connects_reported_targets_then_checks_games_once(monkeypatch, tmp_path, first_running):
     adb = tmp_path / "adb.exe"
     monkeypatch.setattr(emulator_adb, "_local_emulator_ports", lambda *_: [5555, 5557, 5601])
     connected = False
+    checked = []
 
     def run(path, args, **kwargs):
         nonlocal connected
@@ -161,17 +163,54 @@ def test_framework_already_found_game_checks_only_remaining_candidates(monkeypat
             connected = True
             data = "connected"
         elif "dumpsys" in args:
+            checked.append(args[1])
             data = "mResumedActivity: ActivityRecord{123 u0 com.stove.epic7.google/.Main t1}"
+            if not first_running and args[1].endswith("5555"):
+                data = data.replace("com.stove.epic7.google", "com.android.launcher")
         elif "pidof" in args:
             data = "22" if args[1].endswith("5555") else "33"
         else:
             data = "12345678-1234-1234-1234-123456789abc"
         return subprocess.CompletedProcess(args, 0, data.encode(), b"")
 
-    with pytest.raises(emulator_adb.EmulatorNotFound, match="多个"):
-        candidates = tuple(_device(adb, f"127.0.0.1:{port}") for port in (5555, 5557))
-        emulator_adb.discover_game_device(adb, runner=run, maa_candidates=candidates)
+    candidates = tuple(_device(adb, f"127.0.0.1:{port}") for port in (5555, 5557))
+    if first_running:
+        with pytest.raises(emulator_adb.EmulatorNotFound, match="多个"):
+            emulator_adb.discover_game_device(adb, runner=run, maa_candidates=candidates)
+    else:
+        device = emulator_adb.discover_game_device(adb, runner=run, maa_candidates=candidates)
+        assert device.serial == "127.0.0.1:5557"
     assert connected
+    assert checked == ["127.0.0.1:5555", "127.0.0.1:5557"]
+
+
+@pytest.mark.parametrize("state,code", [("offline", "ENV-ADB-004"), ("unauthorized", "ENV-ADB-005")])
+def test_framework_does_not_retry_listed_tcp_device(tmp_path, monkeypatch, state, code):
+    adb = tmp_path / "adb.exe"
+    serial = "127.0.0.1:5555"
+    monkeypatch.setattr(emulator_adb, "_local_emulator_ports", lambda *_: [5555, 5601])
+
+    def run(path, args):
+        assert args == ["devices"]
+        return subprocess.CompletedProcess(args, 0, f"{serial} {state}".encode(), b"")
+
+    with pytest.raises(emulator_adb.EmulatorNotFound) as caught:
+        emulator_adb.discover_game_device(adb, runner=run, maa_candidates=(_device(adb, serial),))
+    assert caught.value.code == code
+
+
+def test_conflicting_device_states_block_game_queries(tmp_path):
+    adb = tmp_path / "adb.exe"
+    serial = "emulator-5554"
+
+    def run(path, args):
+        assert args == ["devices"]
+        output = f"{serial} device\n{serial} offline\n"
+        return subprocess.CompletedProcess(args, 0, output.encode(), b"")
+
+    with pytest.raises(emulator_adb.EmulatorNotFound) as caught:
+        emulator_adb.discover_game_device(adb, runner=run, maa_candidates=(_device(adb, serial),))
+    assert caught.value.code == "ENV-ADB-008"
 
 
 def test_bound_target_skips_framework(tmp_path, monkeypatch):

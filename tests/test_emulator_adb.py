@@ -318,57 +318,6 @@ class DiscoverGameDeviceTests(unittest.TestCase):
         )
         self.assertIsNone(region_for_package(""))
 
-    def test_offline_device_is_repaired_automatically(self):
-        steps = [
-            (["devices"], _result(b"List of devices attached\nemulator-5554\toffline\n")),
-            (["reconnect", "offline"], _result()),
-            (["devices"], _result(b"List of devices attached\n")),
-            (["kill-server"], _result()),
-            (["start-server"], _result(stdout=b"* daemon started successfully\n")),
-            (["devices"], _result(b"List of devices attached\nemulator-5554\tdevice\n")),
-            (["-s", "emulator-5554", "shell", "pidof", GAME_PACKAGES[0]], _result(b"2247\n")),
-        ]
-        calls: list[list[str]] = []
-
-        def runner(_adb, args, **_kwargs):
-            if "dumpsys" in args:
-                return _result(returncode=1)
-            expected, result = steps.pop(0)
-            self.assertEqual(expected, args)
-            calls.append(args)
-            return result
-
-        device = discover_game_device(Path("adb.exe"), runner=runner, allow_global_repair=True)
-        self.assertEqual(
-            AdbDeviceSpec(
-                serial="emulator-5554",
-                game_pid=2247,
-                game_package=GAME_PACKAGES[0],
-            ),
-            device,
-        )
-        self.assertEqual([], steps)
-        self.assertIn(["reconnect", "offline"], calls)
-        self.assertIn(["kill-server"], calls)
-        self.assertIn(["start-server"], calls)
-
-    def test_repaired_online_device_without_game_does_not_restart_adb_service(self):
-        calls: list[list[str]] = []
-
-        def runner(_adb, args, **_kwargs):
-            calls.append(args)
-            if args == ["devices"]:
-                offline = b"List of devices attached\nemulator-5554\toffline\n"
-                online = b"List of devices attached\nemulator-5554\tdevice\n"
-                return _result(offline if calls.count(["devices"]) == 1 else online)
-            return _result()
-
-        with self.assertRaisesRegex(EmulatorNotFound, "未找到正在运行第七史诗"):
-            discover_game_device(Path("adb.exe"), runner=runner, allow_global_repair=True)
-        self.assertIn(["reconnect", "offline"], calls)
-        self.assertNotIn(["kill-server"], calls)
-        self.assertNotIn(["start-server"], calls)
-
     @patch("auto_game_unified.core.emulator_adb.psutil.process_iter", return_value=[])
     def test_empty_device_list_does_not_touch_adb_service(self, _process_iter):
         calls: list[list[str]] = []
@@ -430,18 +379,17 @@ class DiscoverGameDeviceTests(unittest.TestCase):
         self.assertEqual([], steps)
 
     @patch("auto_game_unified.core.emulator_adb.psutil.process_iter", return_value=[])
-    def test_offline_devices_get_specific_hint(self, _process_iter):
-        calls: list[list[str]] = []
+    def test_daemon_start_message_never_triggers_global_repair(self, _process_iter):
+        calls = []
 
-        def runner(_adb, args, **_kwargs):
+        def runner(_adb, args):
             calls.append(args)
-            return _result(b"List of devices attached\nemulator-5554\toffline\n")
+            return _result(b"List of devices attached\n", stderr=b"* daemon started successfully\n")
 
-        with self.assertRaisesRegex(EmulatorNotFound, "offline") as caught:
-            discover_game_device(Path("adb.exe"), runner=runner, allow_global_repair=True)
-        self.assertIn("尝试修复 ADB 连接 2 次，仍未确认在线设备", str(caught.exception))
-        self.assertIn(["reconnect", "offline"], calls)
-        self.assertIn(["kill-server"], calls)
+        with self.assertRaises(EmulatorNotFound) as caught:
+            discover_game_device(Path("adb.exe"), runner=runner)
+        self.assertEqual("ENV-ADB-003", caught.exception.code)
+        self.assertEqual([["devices"]], calls)
 
 
 class AdbEmulatorClientTests(unittest.TestCase):

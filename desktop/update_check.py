@@ -1,33 +1,4 @@
-"""版本检查：**只提示，不下载、不静默更新**。
-
-## 为什么要有、以及为什么只做这么多
-
-游戏一改版，模板就会整体失效。没有版本检查时，用户的处境是「昨天还能用，今天就报
-一堆认不出页面」，而他并不知道这可能是版本问题。所以启动时顺手看一眼有没有新版，
-有就在界面上留一行「点这里查看」。
-
-但这一行**只到「告诉你去哪看」为止**：
-
-- 不自动下载、不自动替换文件 —— 自动更新等于在用户机器上执行新代码，那是另一件
-  需要被认真设计（签名、回滚、断点续传）的事，不是这个版本该顺手做掉的；
-- 不弹模态窗、不拦启动 —— 用户此刻可能急着跑日常，一个「有新版本」的弹窗只会碍事；
-- 连不上就当没这回事 —— 局域网、代理、公司网络都可能访问不到 GitHub，
-  一次静默失败不该变成一次报错。
-
-## 频率
-
-成功查到后 **24 小时**内不再查；查失败后 **6 小时**再试（网络抖动不该让用户等一天）。
-状态存在运行产物目录（`core/data_paths.py` 定的那个根），装到只读目录也不受影响。
-
-设环境变量 ``EPIC7_DISABLE_UPDATE_CHECK=1`` 可整体关掉 —— 离线部署、或不希望程序
-任何时刻联网的用户，有权利彻底关掉它。
-
-## 版本号怎么比
-
-只认 `tag_name` 里的数字段：`v0.2.0` 与 `0.2.0` 等价。数字段相同时，**正式版比预发布新**
-（`0.1.0` 比 `0.1.0-dev` 新，反之不成立）。解析不了的版本号一律**不提示** ——
-宁可漏报一次，也不要因为解析错而天天喊「有新版本」。
-"""
+"""启动时尽力查询正式发行，仅提示，不下载、不静默更新。成功间隔24小时，失败间隔6小时。"""
 
 from __future__ import annotations
 
@@ -37,21 +8,15 @@ import json
 import os
 from pathlib import Path
 import re
-from typing import Any, Callable, Mapping
-from urllib.request import Request, urlopen
+from typing import Callable, Mapping
+from auto_game_unified.desktop.update_install import CNB_RELEASES_PAGE, discover_release
 
-#: GitHub 的「最新正式发布」接口。跟着仓库走，不在别处再写一份。
-RELEASES_API = (
-    "https://api.github.com/repos/Kangkangnice/epic7-arky-assistant/releases/latest"
-)
 #: 用户点「查看」时打开的页面（比 API 地址更适合给人看）。
 RELEASES_PAGE = "https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest"
 
 DISABLE_ENV = "EPIC7_DISABLE_UPDATE_CHECK"
 STATE_FILENAME = "update_check.json"
 
-#: 网络超时。启动路径上的事，宁可放弃也不要拖住界面。
-TIMEOUT_SECONDS = 5.0
 #: 查到之后隔多久再查 / 查失败之后隔多久再试。
 SUCCESS_INTERVAL = timedelta(hours=24)
 FAILURE_INTERVAL = timedelta(hours=6)
@@ -97,35 +62,15 @@ def is_newer(current: str, latest: str) -> bool:
     return bool(current_suffix) and not latest_suffix
 
 
-def fetch_latest_release(
-    *,
-    opener: Callable[..., Any] = urlopen,
-    timeout: float = TIMEOUT_SECONDS,
-) -> tuple[str, str] | None:
-    """问一次 GitHub，返回 `(版本号, 页面地址)`；任何问题都返回 `None`。
-
-    ⚠️ 这里**必须**把异常全部吞掉：调用方在启动路径上，一次网络异常不该让程序起不来。
-    """
-    request = Request(
-        RELEASES_API,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "epic7-auto-assistant",
-        },
-    )
+def fetch_latest_release() -> tuple[str, str] | None:
+    """启动提醒与手动检查共用国内优先的正式发行查询；失败不影响启动。"""
     try:
-        with opener(request, timeout=timeout) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except Exception:  # noqa: BLE001 —— 网络、DNS、TLS、JSON 坏了，全都当「没查到」
+        release = discover_release()
+    except Exception:  # noqa: BLE001
         return None
-    if not isinstance(payload, dict):
-        return None
-    tag = payload.get("tag_name")
-    if not isinstance(tag, str) or not tag.strip():
-        return None
-    url = payload.get("html_url")
-    page = url if isinstance(url, str) and url.startswith("https://") else RELEASES_PAGE
-    return tag.strip(), page
+    page = (f"{CNB_RELEASES_PAGE}/tag/{release.tag}" if release.source == "cnb"
+            else f"https://github.com/Kangkangnice/epic7-arky-assistant/releases/tag/{release.tag}")
+    return release.tag, page
 
 
 def state_path(data_root: Path) -> Path:
@@ -200,7 +145,10 @@ def check_for_update(
     if not due_for_check(state, moment):
         tag = state.get("latest")
         if state.get("outcome") == "ok" and isinstance(tag, str) and is_newer(current_version, tag):
-            return UpdateInfo(current_version, tag, RELEASES_PAGE)
+            page = state.get("url")
+            valid = page in (RELEASES_PAGE, f"{CNB_RELEASES_PAGE}/tag/{tag}",
+                             f"https://github.com/Kangkangnice/epic7-arky-assistant/releases/tag/{tag}")
+            return UpdateInfo(current_version, tag, page if valid and isinstance(page, str) else RELEASES_PAGE)
         return None
 
     release = fetch()

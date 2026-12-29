@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 from http.client import HTTPException
 import json
@@ -10,14 +10,17 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
+import ssl
 import stat
 import sys
 import tempfile
 from threading import Event
 from time import monotonic
 from typing import Callable
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, HTTPRedirectHandler, build_opener
+from urllib.request import Request, HTTPRedirectHandler, ProxyHandler, build_opener
 import zipfile
 
 REPO = "Kangkangnice/epic7-arky-assistant"
@@ -44,6 +47,8 @@ HOSTS = {
 }
 CNB_HOSTS = {"cnb.cool", "asset.cnb.cool"}
 CNB_RELEASES_PAGE = f"https://cnb.cool/{REPO}/-/releases"
+CNB_MANIFEST_NAME = "arky-update-manifest.json"
+CNB_MANIFEST_URL = f"{CNB_RELEASES_PAGE}/latest/download/{CNB_MANIFEST_NAME}"
 CNB_TIMEOUT_SECONDS = 10
 CNB_TRANSFER_SECONDS = 15 * 60
 #: Windows 保留设备名（含扩展名同样保留，例如 ``CON.txt``）。``PurePath.is_reserved``
@@ -78,6 +83,7 @@ class Release:
     url: str
     size: int
     sha256: str
+    source: str = "github"
 
 
 def _core_version(text: object) -> tuple[int, int, int] | None:
@@ -146,22 +152,40 @@ class _CnbRedirect(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _open_cnb(url: str):
+def _open_cnb(url: str, *, cancel: Event | None = None):
     if not _trusted_url(url, CNB_HOSTS):
         raise UpdateError("CNB 下载地址不受信任。")
-    open_response = build_opener(_CnbRedirect()).open  # HTTP response, not a text file.
-    return open_response(
-        Request(url, headers={
-            "User-Agent": "ArkyAssistant-Updater",
-            "Accept": "application/octet-stream",
-            "Accept-Encoding": "identity",
-        }),
-        timeout=CNB_TIMEOUT_SECONDS,
-    )
+    _check_cancel(cancel)
+    request = Request(url, headers={
+        "User-Agent": "ArkyAssistant-Updater",
+        "Accept": "application/octet-stream",
+        "Accept-Encoding": "identity",
+    })
+    # Domestic connections must not inherit a stale Windows/VPN proxy.
+    direct = build_opener(ProxyHandler({}), _CnbRedirect()).open
+    try:
+        return direct(request, timeout=5)
+    except HTTPError:
+        raise
+    except (OSError, HTTPException) as direct_error:
+        _check_cancel(cancel)
+        proxy = ProxyHandler()
+        if not (proxy.proxies.get("https") or proxy.proxies.get("http")):
+            raise
+        open_response = build_opener(proxy, _CnbRedirect()).open  # HTTP response, not a text file.
+        try:
+            return open_response(request, timeout=CNB_TIMEOUT_SECONDS)
+        except HTTPError:
+            raise
+        except (OSError, HTTPException) as proxy_error:
+            _check_cancel(cancel)
+            raise UpdateError(
+                f"直连：{_metadata_error(direct_error)}；系统代理：{_metadata_error(proxy_error)}"
+            ) from proxy_error
 
 
 def _cnb_url(release: Release) -> str:
-    # Only a canonical GitHub release determines the mirror path.
+    # Both official sources use the same canonical release identity.
     m = RELEASE_TAG.fullmatch(release.tag)
     if m is None or ".".join(str(int(v)) for v in m.groups()) != release.version:
         raise UpdateError("发行版本无效。")
@@ -172,7 +196,7 @@ def _cnb_url(release: Release) -> str:
 
 
 def release_from_payload(payload: object, current: str) -> Release | None:
-    """从 GitHub ``releases/latest`` 响应里解析正式发行；不比当前新则返回 ``None``。
+    """从官方发行信息解析正式发行；不比当前新则返回 ``None``。
 
     只认本仓库正式发行：产品版本取自 tag 前段的 ``vX.Y.Z``（允许发布工程后缀），
     附件名必须是 ``ArkyAssistant-v<产品版本>-win-x64.zip``，且下载地址、大小、
@@ -223,27 +247,98 @@ def release_from_payload(payload: object, current: str) -> Release | None:
     )
 
 
-def fetch_release(current: str, *, cancel: Event | None = None) -> Release | None:
+def _read_release_payload(url: str, opener, *, cancel: Event | None = None,
+                          limit: int = 4 * 1024**2) -> object:
     _check_cancel(cancel)
     data = bytearray()
-    limit = 4 * 1024**2 + 1
-    try:
-        with _open(API) as response:
-            read = getattr(response, "read1", response.read)
-            while len(data) < limit:
-                _check_cancel(cancel)
-                chunk = read(min(1024**2, limit - len(data)))
-                _check_cancel(cancel)
-                if not chunk:
-                    break
-                data.extend(chunk)
-    except (OSError, HTTPException, UpdateError):
-        _check_cancel(cancel)
-        raise
+    deadline = monotonic() + 20
+    with opener(url) as response:
+        read = getattr(response, "read1", response.read)
+        while len(data) <= limit:
+            _check_cancel(cancel)
+            if monotonic() >= deadline:
+                raise UpdateError("版本查询超时。")
+            chunk = read(min(64 * 1024, limit + 1 - len(data)))
+            _check_cancel(cancel)
+            if monotonic() >= deadline:
+                raise UpdateError("版本查询超时。")
+            if not chunk:
+                break
+            data.extend(chunk)
     _check_cancel(cancel)
-    if len(data) > 4 * 1024**2:
+    if len(data) > limit:
         raise UpdateError("版本响应过大。")
-    return release_from_payload(json.loads(data), current)
+    return json.loads(data)
+
+
+def _metadata_error(error: BaseException) -> str:
+    if isinstance(error, HTTPError):
+        if error.code in (403, 429):
+            return f"HTTP {error.code}（访问被限制或限流）"
+        return f"HTTP {error.code}"
+    if isinstance(error, URLError) and isinstance(error.reason, BaseException):
+        return _metadata_error(error.reason)
+    if isinstance(error, socket.gaierror):
+        return "DNS 域名解析失败"
+    if isinstance(error, TimeoutError):
+        return "连接或读取超时"
+    if isinstance(error, ssl.SSLError):
+        return "TLS 安全连接失败"
+    if isinstance(error, ConnectionRefusedError):
+        return "连接被拒绝"
+    if isinstance(error, ConnectionResetError):
+        return "连接被重置"
+    if isinstance(error, UpdateError):
+        return str(error)
+    if isinstance(error, ValueError):
+        return "版本清单格式错误"
+    return "网络连接失败"
+
+
+def _mirror_release(*, cancel: Event | None = None) -> Release:
+    record = _read_release_payload(
+        CNB_MANIFEST_URL, lambda url: _open_cnb(url, cancel=cancel), cancel=cancel, limit=1024 * 1024,
+    )
+    if (not isinstance(record, dict) or type(record.get("schema")) is not int
+            or record["schema"] != 1 or record.get("repository") != REPO):
+        raise UpdateError("国内版本清单无效。")
+    release = release_from_payload(record.get("release"), "0.0.0")
+    if release is None:
+        raise UpdateError("国内版本清单没有有效正式版本。")
+    return replace(release, source="cnb")
+
+
+def discover_release(*, cancel: Event | None = None) -> Release:
+    """查询自己的公开 CNB 正式发行；缺失、网络失败或格式异常则尝试 GitHub。"""
+    try:
+        return _mirror_release(cancel=cancel)
+    except UpdateCancelled:
+        raise
+    except (OSError, HTTPException, UpdateError, ValueError) as mirror_error:
+        _check_cancel(cancel)
+        try:
+            payload = _read_release_payload(API, _open, cancel=cancel)
+            release = release_from_payload(payload, "0.0.0")
+            if release is None:
+                raise UpdateError("GitHub 没有有效正式版本。")
+            return release
+        except UpdateCancelled:
+            raise
+        except (OSError, HTTPException, UpdateError, ValueError) as github_error:
+            _check_cancel(cancel)
+            raise UpdateError(
+                f"国内版本查询失败：{_metadata_error(mirror_error)}；"
+                f"GitHub 版本查询失败：{_metadata_error(github_error)}。"
+            ) from github_error
+
+
+def fetch_release(current: str, *, cancel: Event | None = None) -> Release | None:
+    old = _core_version(current)
+    if old is None:
+        raise UpdateError("当前版本号无效。")
+    release = discover_release(cancel=cancel)
+    new = _core_version(release.version)
+    return release if new is not None and new > old else None
 
 
 class _SourceFailure(UpdateError):
@@ -320,7 +415,8 @@ def download(
     try:
         _download_source(
             release, dest, progress, url=mirror_url,
-            opener=opener or _open_cnb, deadline=monotonic() + CNB_TRANSFER_SECONDS,
+            opener=opener or (lambda url: _open_cnb(url, cancel=cancel)),
+            deadline=monotonic() + CNB_TRANSFER_SECONDS,
             cancel=cancel,
         )
     except _SourceFailure:

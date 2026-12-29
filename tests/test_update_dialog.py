@@ -205,7 +205,7 @@ def test_dialog_real_prepare_cancel_then_retry(monkeypatch, tmp_path, source):
 
     stream = StalledStream(payload)
 
-    def opener(url):
+    def opener(url, **_kwargs):
         calls.append(url)
         if source == "github" and url.startswith("https://cnb.cool/"):
             raise TimeoutError()
@@ -238,6 +238,27 @@ def test_dialog_real_prepare_cancel_then_retry(monkeypatch, tmp_path, source):
     u.verify_install(old, "0.1.2")
     assert (dlg.work / "plan.json").is_file()
     assert (data / "user").read_bytes() == b"personal"
+
+
+def test_dialog_reports_latest_cnb_version_without_github(monkeypatch, tmp_path):
+    import io
+    import json
+
+    from auto_game_unified.desktop import update_install as u
+    from auto_game_unified.tests.test_update_install import release_payload
+
+    app = QApplication.instance() or QApplication([])
+    manifest = json.dumps({
+        "schema": 1, "repository": u.REPO, "release": release_payload(),
+    }).encode("utf-8")
+    monkeypatch.setattr(u, "_open_cnb", lambda _url, **_kwargs: io.BytesIO(manifest))
+    monkeypatch.setattr(u, "_open", lambda _url: pytest.fail("GitHub not needed for latest CNB"))
+    dlg = dialog_module.UpdateDialog(None, "0.1.3", tmp_path)
+    dlg.show()
+    wait_for(app, lambda: not dlg.busy)
+    assert "当前版本 0.1.3 已是最新正式版" in dlg.status.text()
+    assert not dlg.install.isEnabled() and dlg.release is None
+    dlg.close()
 
 
 def test_modal_download_window_close_restores_parent_event_loop(monkeypatch, tmp_path):

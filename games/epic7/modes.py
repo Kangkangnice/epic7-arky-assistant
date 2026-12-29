@@ -98,7 +98,6 @@ from auto_game_unified.games.epic7.navigation_plan import (
     NavigationStep,
 )
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
-from auto_game_unified.games.epic7.template_paths import is_pc
 from auto_game_unified.games.epic7.knights_donation import (
     KNIGHTS_GUILD_HOME_PAGE,
     KnightsDonationRunner,
@@ -272,7 +271,6 @@ def _build_story(
     return StoryStateMachine(
         build_story_templates(template_root / "story"),
         initial_state=StoryState(state),
-        pc_rules=is_pc(template_root),
         story_cutscene=True,
     )
 

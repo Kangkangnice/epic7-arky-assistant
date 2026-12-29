@@ -80,7 +80,7 @@ class FriendRequestTemplates:
 class KnightsSigninTemplates:
     title: np.ndarray
     close: np.ndarray
-    shared_only: bool = False
+    render_compensation: bool = False
 
 
 @dataclass(frozen=True)
@@ -128,7 +128,7 @@ class ArenaRankRewardTemplates:
 
     title: np.ndarray
     close: np.ndarray
-    shared_only: bool = False
+    render_compensation: bool = False
 
 
 @dataclass(frozen=True)
@@ -313,7 +313,7 @@ class DateChangeTemplates:
 
     title: np.ndarray | None
     close: np.ndarray | None
-    shared_only: bool = False
+    render_compensation: bool = False
 
 
 @dataclass(frozen=True)
@@ -322,7 +322,7 @@ class LoginRewardTemplates:
 
     title: np.ndarray | None
     close: np.ndarray | None
-    shared_only: bool = False
+    render_compensation: bool = False
 
 
 @dataclass(frozen=True)
@@ -525,7 +525,7 @@ def load_knights_signin_templates(
     return KnightsSigninTemplates(
         title=load_template(str(template_dir / "knights_signin_title.png")),
         close=load_template(str(template_dir / "knights_signin_close.png")),
-        shared_only=bool(getattr(template_dir, "shared_only", False)),
+        render_compensation=bool(getattr(template_dir, "render_compensation", False)),
     )
 
 
@@ -633,7 +633,7 @@ def load_arena_rank_reward_templates(
     return ArenaRankRewardTemplates(
         title=load_template(str(template_dir / "arena_rank_reward_title.png")),
         close=load_template(str(template_dir / "arena_rank_reward_close.png")),
-        shared_only=bool(getattr(template_dir, "shared_only", False)),
+        render_compensation=bool(getattr(template_dir, "render_compensation", False)),
     )
 
 
@@ -1331,7 +1331,7 @@ def find_arena_rank_reward_close(
     title_template: np.ndarray,
     close_template: np.ndarray,
     *,
-    shared_only: bool = False,
+    render_compensation: bool = False,
 ) -> Match | None:
     """认「竞技场段位升级奖励」弹窗，命中就返回底部「点击关闭」那行字的中心。
 
@@ -1343,7 +1343,7 @@ def find_arena_rank_reward_close(
     （`reward_popup.png` 一类领奖弹窗），单锚点会在它们上面乱点。
     """
     reader = _PopupRegionReader(screen)
-    if shared_only or overseas_text_enabled():
+    if render_compensation or overseas_text_enabled():
         title = reader.confirm(title_template, _ARENA_RANK_REWARD_TITLE_REGION, "升级奖励")
         if title is None:
             return None
@@ -1356,7 +1356,7 @@ def find_arena_rank_reward_close(
         return None
     close = reader.template(close_template, _ARENA_RANK_REWARD_THRESHOLD, _ARENA_RANK_REWARD_CLOSE_REGION)
     if close is None:
-        return None
+        raise SharedNoticeCloseUnconfirmed("「升级奖励」弹窗的关闭标签无法确认，已停止输入")
     return Match(close.center, min(title.score, close.score))
 
 
@@ -1810,7 +1810,7 @@ class Epic7GlobalPopupGuard:
         if rank is not None:
             try:
                 if find_arena_rank_reward_close(
-                    render, rank.title, rank.close, shared_only=rank.shared_only,
+                    render, rank.title, rank.close, render_compensation=rank.render_compensation,
                 ):
                     return OriginalPopupEvidence("confirmed", "arena_rank_reward")
             except SharedNoticeCloseUnconfirmed:
@@ -2210,7 +2210,7 @@ class Epic7GlobalPopupGuard:
                 screen,
                 self.arena_rank_reward_templates.title,
                 self.arena_rank_reward_templates.close,
-                shared_only=self.arena_rank_reward_templates.shared_only,
+                render_compensation=self.arena_rank_reward_templates.render_compensation,
             )
             if match is not None:
                 return (
@@ -2471,8 +2471,8 @@ _GAME_NOTICE_CLOSE_THRESHOLD = 0.85
 
 
 def load_date_change_templates(template_dir: Path) -> DateChangeTemplates:
-    if getattr(template_dir, "shared_only", False) or overseas_text_enabled():
-        return DateChangeTemplates(title=None, close=None, shared_only=True)
+    if getattr(template_dir, "render_compensation", False) or overseas_text_enabled():
+        return DateChangeTemplates(title=None, close=None, render_compensation=True)
     title = template_dir / "date_change_title.png"
     close = template_dir / "date_change_close.png"
     if not (title.exists() and close.exists()):
@@ -2498,8 +2498,8 @@ def load_battle_start_confirm_templates(
 
 
 def load_login_reward_templates(template_dir: Path) -> LoginRewardTemplates:
-    if getattr(template_dir, "shared_only", False) or overseas_text_enabled():
-        return LoginRewardTemplates(title=None, close=None, shared_only=True)
+    if getattr(template_dir, "render_compensation", False) or overseas_text_enabled():
+        return LoginRewardTemplates(title=None, close=None, render_compensation=True)
     title = template_dir / "login_reward_title.png"
     close = template_dir / "login_reward_close.png"
     if not (title.exists() and close.exists()):
@@ -2732,7 +2732,7 @@ def find_date_change_close(
     prefer_white_mask: bool = False,
 ) -> Match | None:
     """「日期变更，将前往大厅。」弹窗的「点击关闭」。"""
-    if templates.shared_only:
+    if templates.render_compensation:
         return _find_shared_notice_close(
             screen, _DATE_CHANGE_TITLE_REGION, "变更日期",
             _DATE_CHANGE_CLOSE_REGION, "点击关闭",
@@ -2756,7 +2756,7 @@ def find_login_reward_close(
     prefer_white_mask: bool = False,
 ) -> Match | None:
     """「获得登录奖励」弹窗的「点击关闭」。"""
-    if templates.shared_only:
+    if templates.render_compensation:
         return _find_shared_notice_close(
             screen, _LOGIN_REWARD_TITLE_REGION, "获得登录奖励",
             _LOGIN_REWARD_CLOSE_REGION, "×点击关闭",
@@ -2839,7 +2839,7 @@ def build_global_popup_guard(
     allow_battle_start_confirm: bool,
 ) -> Epic7GlobalPopupGuard:
     """Assemble the configured native popup guard without opening a game or input channel."""
-    from auto_game_unified.games.epic7.global_popups_pc import install_pc_only_popups
+    from auto_game_unified.games.epic7.relationship_unlock import install_relationship_unlock_popup
 
     guard = (
         Epic7GlobalPopupGuard(
@@ -2965,5 +2965,5 @@ def build_global_popup_guard(
         )
     )
     # 两端共用解锁缘分等补充通知识别；模板目录按当前画像解析。
-    guard = install_pc_only_popups(guard, template_root / "global")
+    guard = install_relationship_unlock_popup(guard, template_root / "global")
     return guard

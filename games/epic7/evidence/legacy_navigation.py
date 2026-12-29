@@ -1,7 +1,7 @@
 """Visual kinds for legacy navigation, home return, and popup observations.
 
 Keys follow template fields in navigation.py and home_return.py, and asset stems
-in global_popups.py and global_popups_pc.py. Independent text and pixel checks
+in global_popups.py and relationship_unlock.py. Independent text and pixel checks
 have their own keys. Platform skins and alternate crops stay with their owning
 key. These declarations describe the evidence used by the existing readers.
 
@@ -195,7 +195,7 @@ LEGACY_NAVIGATION_KINDS: dict[str, dict[str, VisualKind]] = {
         "equipment_bag_full_message": VisualKind.TEXT,
         "equipment_bag_full_cancel": VisualKind.TEXT,
     },
-    "global_popups_pc": {
+    "relationship_unlock": {
         "relationship_unlock_title": VisualKind.TEXT,
         "relationship_unlock_ok": VisualKind.TEXT,
     },

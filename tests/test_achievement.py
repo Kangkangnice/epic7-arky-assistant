@@ -344,7 +344,7 @@ class AchievementNavigationTests(unittest.TestCase):
 
 class SharedAchievementTests(unittest.TestCase):
     def setUp(self):
-        self.root = TemplateDir(TEMPLATES, "pc", shared_only=True)
+        self.root = TemplateDir(TEMPLATES, "pc", render_compensation=True)
 
     def machine(self):
         return AchievementStateMachine(build_achievement_templates(self.root))

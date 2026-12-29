@@ -143,7 +143,6 @@ LEGACY_ROUTE_KINDS: dict[str, dict[str, VisualKind]] = {
         "support_row_numbers": VisualKind.NUMERIC,
     },
     "labyrinth_stone": {
-        "labyrinth_entry_alt": VisualKind.COMPOSITE,
     },
     "pet_adoption": {
         "confirm_question_v2": VisualKind.TEXT,

@@ -182,7 +182,7 @@ def test_real_template_root_has_no_pc_override_files():
     shared = resolve_template_dir(REAL_ROOT)
     pc = resolve_template_dir(REAL_ROOT, "pc")
 
-    # 两个后端解析到同一张共享图；PC 的 shared_only 还会拒绝显式覆盖路径。
+    # 两个后端解析到同一张共享图；PC 的 render_compensation 还会拒绝显式覆盖路径。
     assert shared / "story" / "skip.png" == pc / "story" / "skip.png"
     assert pc / "story" / "stamina_popup.png" == (
         REAL_ROOT / "story" / "stamina_popup.png"

@@ -435,8 +435,7 @@ class StoryTemplates:
     next_stage: np.ndarray
     # 弹窗关闭标签仅定位，不承担页面判据；共享素材缺失时使用原匹配中心。
     complete_close: Optional[np.ndarray] = None
-    # 战斗 FAILED 结算页判据。**PC-only，且复用月塔那张图**（同一套战败 UI，
-    # 不另存第二份）。模拟器为 None ⇒ 整条 FAILED 分支不启用，行为零改动。
+    # 战斗 FAILED 结算页判据，双端复用月塔同一张图；独立构造器允许缺图。
     # 只用于「打不过就正常收工」，不参与任何点击点。
     battle_failed: Optional[np.ndarray] = None
     threshold: float = 0.80
@@ -545,8 +544,6 @@ class StoryStateMachine:
         templates: StoryTemplates,
         initial_state: StoryState = StoryState.STAGE,
         *,
-        # Existing callers may still pass this keyword. Team configuration is shared.
-        pc_rules: bool = False,
         story_cutscene: bool = False,
     ) -> None:
         self.templates = templates

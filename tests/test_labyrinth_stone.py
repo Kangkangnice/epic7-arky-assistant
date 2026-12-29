@@ -1482,14 +1482,14 @@ def test_the_list_page_fix_is_pc_only():
 
 
 
-def test_emulator_never_registers_the_pc_alt_anchor():
-    """模拟器候选链退化成原来的单图：模板为 None、证据画像也不登记该原子。"""
-    machine = labyrinth_stone.LabyrinthStoneStateMachine(
-        resolve_template_dir(TEMPLATE_ROOT, "emulator") / "labyrinth_stone"
-    )
-
-    assert machine.templates.labyrinth_entry_alt is None
-    assert "labyrinth_entry_alt" not in machine.templates.evidence.atoms
+def test_retired_alt_anchor_is_not_registered_by_either_backend():
+    """双端只加载存在且登记的共享入口素材。"""
+    for backend in ("emulator", "pc"):
+        machine = labyrinth_stone.LabyrinthStoneStateMachine(
+            resolve_template_dir(TEMPLATE_ROOT, backend) / "labyrinth_stone"
+        )
+        assert not hasattr(machine.templates, "labyrinth_entry_alt")
+        assert "labyrinth_entry_alt" not in machine.templates.evidence.atoms
 
 
 # ---- ⑩ 入口段：迷宫列表双向查找，区域列表回顶部 ----------------------------

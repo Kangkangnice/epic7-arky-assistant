@@ -104,7 +104,7 @@ def backend(request):
 def template_root(backend):
     root = resolve_template_dir(TEMPLATES, backend)
     assert root.backend == backend
-    assert root.shared_only is (backend == "pc")
+    assert root.render_compensation is (backend == "pc")
     return root
 
 
@@ -190,7 +190,7 @@ def test_shared_pc_shop_refresh_opens_the_gate_but_still_reads_only_shared(templ
     """
     spec, machine = _shop_machine(resolve_template_dir(TEMPLATES, "pc"))
     observer = machine.observer
-    assert observer.shared_only is True
+    assert observer.render_compensation is True
     assert observer.live_transactions_verified is True
 
     assert template_reads, "template read tracking did not observe production reads"
@@ -226,7 +226,7 @@ def test_shop_real_frames_prove_row_quote_and_receipt(
     )
     if backend == "pc":
         # 2026-12-01：共享模式下货架页仍走共享判据，确认框退回完整判据后要能认出。
-        assert observer.shared_only is True
+        assert observer.render_compensation is True
         assert observer.live_transactions_verified is True
         assert popup.page is ShopPage.PURCHASE_CONFIRM
         assert popup.purchase_kind is kind
@@ -403,7 +403,7 @@ def test_hero_sss_is_skipped_or_shared_pc_fails_closed(template_root, backend):
     """共享 PC 必须在**生产装配路径**上失败关闭，而不是「先跑起来再判」。
 
     2026-12-01 复验发现旧写法是假的：它直接 ``HeroSynthStateMachine(build_hero_templates(...))``，
-    而生产入口 ``modes._build_hero_synthesis`` 当时会把 ``shared_only`` 抹成普通 ``Path``，
+    而生产入口 ``modes._build_hero_synthesis`` 当时会把 ``render_compensation`` 抹成普通 ``Path``，
     于是缺 ``rating_sss_list`` 也照样装得起来 —— 列表页上的 SSS 英雄会落到
     「按钮饱和度 ⇒ 非 SSS」被当材料合掉。现在两边必须是同一条路。
     """

@@ -243,7 +243,7 @@ def test_original_default_pc_network_observation_distinguishes_lobby():
 
 
 def test_shared_relationship_unlock_requires_title_and_ok_on_pc():
-    from auto_game_unified.games.epic7.global_popups_pc import (
+    from auto_game_unified.games.epic7.relationship_unlock import (
         find_relationship_unlock_ok,
         load_relationship_unlock_templates,
     )
@@ -3342,8 +3342,8 @@ def test_shared_notice_white_mask_is_shop_opt_in_only(monkeypatch):
 
     monkeypatch.setattr(popups_module._PopupRegionReader, "exact", exact)
     screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    date = popups_module.DateChangeTemplates(None, None, shared_only=True)
-    reward = popups_module.LoginRewardTemplates(None, None, shared_only=True)
+    date = popups_module.DateChangeTemplates(None, None, render_compensation=True)
+    reward = popups_module.LoginRewardTemplates(None, None, render_compensation=True)
     for find, template in [(popups_module.find_date_change_close, date),
                            (popups_module.find_login_reward_close, reward)]:
         flags.clear()

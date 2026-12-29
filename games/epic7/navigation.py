@@ -504,7 +504,7 @@ class NavigationTemplates:
     web_community: np.ndarray
     shop_refresh_observer: ShopRefreshObserver
     # PC 后端标记，控制明确登记的平台定位分支。
-    shared_only: bool = False
+    render_compensation: bool = False
 
 
 def _load_optional_template(path) -> Optional[np.ndarray]:
@@ -738,7 +738,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         web_activity_gate=load_template(str(navigation / "web_activity_gate.png")),
         web_community=load_template(str(navigation / "web_community.png")),
         shop_refresh_observer=build_shop_refresh_observer(template_root),
-        shared_only=bool(getattr(template_root, "shared_only", False)),
+        render_compensation=bool(getattr(template_root, "render_compensation", False)),
     )
 
 
@@ -1366,7 +1366,7 @@ class Epic7Navigator:
             screen,
             self.templates.arena_rank_reward_title,
             self.templates.arena_rank_reward_close,
-            shared_only=self.templates.shared_only,
+            render_compensation=self.templates.render_compensation,
         )
         if reward_close is not None:
             return PageObservation("arena_rank_reward_popup", reward_close.score)
@@ -1376,7 +1376,7 @@ class Epic7Navigator:
             self.templates.arena_rank_promotion_arrow,
             self.templates.arena_rank_confirm,
             ARENA_RANK_CONFIRM_THRESHOLD,
-            shared_only=self.templates.shared_only,
+            render_compensation=self.templates.render_compensation,
         )
         if rank_confirm is not None:
             return PageObservation("arena_rank_promotion", rank_confirm.score)
@@ -1611,7 +1611,7 @@ class Epic7Navigator:
                 self.templates.arena_rank_promotion_arrow,
                 self.templates.arena_rank_confirm,
                 ARENA_RANK_CONFIRM_THRESHOLD,
-                shared_only=self.templates.shared_only,
+                render_compensation=self.templates.render_compensation,
             )
             action = "确认竞技场段位提升"
         else:

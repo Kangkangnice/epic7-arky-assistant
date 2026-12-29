@@ -1366,7 +1366,7 @@ class StaminaShortageTests(unittest.TestCase):
 
 
 
-class ClearPageEndsTheBattleOnPcOnlyTests(unittest.TestCase):
+class SharedClearPageEndsTheBattleTests(unittest.TestCase):
     """第 25 层可能直接进入 CLEAR 结算，须以 result_clear 作为共享监督交接证据，不按平台分叉。该帧 card_decide 0.31、card_hint 0.27，三选一不成立；须与 FAILED 业务结局区分。"""
 
     PC_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_tower_pc"
@@ -1412,7 +1412,7 @@ class ClearPageEndsTheBattleOnPcOnlyTests(unittest.TestCase):
     def test_shared_clear_result_is_recognized_on_both_backends(self):
         for machine in (self.pc_machine(), self.emulator_machine()):
             for frame in (self.frame(self.CLEAR_FRAME), recorded_screen("result_conquered_floor")):
-                with self.subTest(backend="pc" if machine.templates.shared_only else "emulator"):
+                with self.subTest(backend="pc" if machine.templates.render_compensation else "emulator"):
                     observation = machine.observe_battle(frame, None)
                     self.assertTrue(observation.result_visible)
                     self.assertFalse(observation.battle_visible)
@@ -1439,7 +1439,7 @@ class ClearPageEndsTheBattleOnPcOnlyTests(unittest.TestCase):
     def test_shared_card_dispatch_uses_positive_clear_not_missing_card(self):
         for machine in (self.pc_machine(), self.emulator_machine()):
             for frame in (self.frame(self.CLEAR_FRAME), recorded_screen("result_conquered_floor")):
-                with self.subTest(backend="pc" if machine.templates.shared_only else "emulator"):
+                with self.subTest(backend="pc" if machine.templates.render_compensation else "emulator"):
                     machine.state = TowerState.CARD
                     before = machine.completed_cycles
                     action = machine.next_action(frame)
@@ -1488,16 +1488,15 @@ class ConqueredFloorListTests(unittest.TestCase):
             machine.is_in_state(self.frame("battle_clear_pc_20261104"), TowerState.FLOOR_LIST)
         )
 
-    def test_the_fix_is_pc_only(self):
-        """隔离铁律：模拟器没有这枚图 ⇒ 两个判断点全部短路，行为与改动前一致。"""
-        machine = self.emulator_machine()
+    def test_retired_optional_template_is_absent_in_both_shared_profiles(self):
+        """无共享终态候选时不臆断占领完成，也不能盲点选择队伍。"""
         frame = self.frame(self.CONQUERED_FRAME)
-
-        self.assertIsNone(machine.templates.floor_team_edit)
-        self.assertFalse(machine.is_in_state(frame, TowerState.FLOOR_LIST))
-        with self.assertRaises(RuntimeError) as caught:
-            machine.next_action(frame)
-        self.assertNotIn("全部占领", str(caught.exception))
+        for machine in (self.emulator_machine(), self.pc_machine()):
+            self.assertIsNone(machine.templates.floor_team_edit)
+            self.assertFalse(machine.is_in_state(frame, TowerState.FLOOR_LIST))
+            with self.assertRaises(RuntimeError) as caught:
+                machine.next_action(frame)
+            self.assertNotIn("全部占领", str(caught.exception))
 
 
 class BattleStartLandingPointIsSharedTests(unittest.TestCase):
@@ -1543,6 +1542,28 @@ class BattleStartLandingPointIsSharedTests(unittest.TestCase):
         blank = np.zeros_like(recorded_pc_screen(self.FRAMES[0]))
         with self.assertRaises(RuntimeError):
             machine.next_action(blank)
+
+
+class SharedTeamForegroundTests(unittest.TestCase):
+    """真实遮挡帧即使弹窗类型识别失败，也不能授权点底页开战或重试。"""
+
+    def test_open_and_covered_team_controls_under_both_profiles(self):
+        from unittest.mock import patch
+
+        for backend in ("emulator", "pc"):
+            with self.subTest(backend=backend), matching_backend(backend):
+                machine = TowerStateMachine(
+                    resolve_template_dir(TEMPLATES_DIR, backend), initial_state=TowerState.TEAM,
+                )
+                action = machine.next_action(recorded_screen("team"))
+                self.assertEqual("battle-start", action.name)
+                self.assertTrue(machine.action_source_visible(recorded_screen("team"), action))
+                covered = recorded_screen("battle_guide")
+                self.assertEqual("confirm-battle-guide", machine.next_action(covered).name)
+                with patch.object(machine, "_overlay_kind", return_value=None):
+                    self.assertFalse(machine.action_source_visible(covered, action))
+                    with self.assertRaises(UnrecognizedScreen):
+                        machine.next_action(covered)
 
 
 class SharedFloorTextTests(unittest.TestCase):

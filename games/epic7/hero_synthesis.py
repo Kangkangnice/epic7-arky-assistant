@@ -21,7 +21,6 @@ import numpy as np
 
 from auto_game_unified.core.frame_geometry import is_content_point, require_render_frame
 from auto_game_unified.core.matcher import load_template
-from auto_game_unified.games.epic7.template_paths import is_pc
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.route_action import RouteAction
@@ -140,8 +139,6 @@ class HeroTemplates:
     # `_locate()` 才以 AttributeError 炸出来：晚、且现场难查。
     evidence: EvidenceProfile
     threshold: float = 0.80
-    assume_non_max_rating: bool = False
-    pc: bool = False
     # 最高献身技能级别通知的可选模板；缺失仍可使用精确文字证据。
     # 标定29张正例均1.0000，1483张反例最高0.4091。
     imprint_max_level_notice: Optional[np.ndarray] = None
@@ -210,8 +207,6 @@ def build_hero_templates(template_root: Path) -> HeroTemplates:
         ),
         evidence=evidence,
         threshold=evidence.atom("filter_button").threshold,
-        assume_non_max_rating=False,
-        pc=is_pc(template_root),
         # 通过 TemplateDir 统一解析共享素材路径，不直接拼平台覆盖目录。
         imprint_max_level_notice=(
             load_template(str(notice_path))
@@ -393,12 +388,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         self._button_tl = self._BUTTON_TL
         self._dot_mask = self._DOT_MASK
         self._reddot_zone = self._REDDOT_ZONE
-        grey_template = (
-            templates.imprint_normal
-            if templates.assume_non_max_rating
-            else templates.imprint_grey
-        )
-        self._masked_grey = self._mask_dot(grey_template)
+        self._masked_grey = self._mask_dot(templates.imprint_grey)
         self._masked_normal = self._mask_dot(templates.imprint_normal)
         self._last_screen: Optional[np.ndarray] = None
         # 筛选面板一次性入场 flag：close_filter 后置 True，之后永远不再进筛选分支
@@ -1245,11 +1235,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         if self._hero_list_ready(screen):
             self._active_card_observation = self._hero_identity_fingerprint(screen)
         struct_n = self._locate_button(screen, self._masked_normal, 0.0)
-        struct_g = (
-            None
-            if self.templates.assume_non_max_rating
-            else self._locate_button(screen, self._masked_grey, 0.0)
-        )
+        struct_g = self._locate_button(screen, self._masked_grey, 0.0)
         hero_class = self._classify_current_hero(screen)
         best = max(
             (m for m in (struct_n, struct_g) if m is not None),

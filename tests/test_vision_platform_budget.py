@@ -14,10 +14,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# 平台开关的三种写法：按目录判后端、按后端是否共享素材分支、读模板包里的平台位。
+# 平台开关的三种写法：按目录判后端、按识别画像启用渲染补偿、读模板包里的平台位。
 # 第三、四种：属性读与 ``getattr`` 兜底，漏掉任何一种都等于留了后门；
-# ``pc_rules`` 是只存在于主线/竞技场构造参数里的专用开关，同样要算。
-_TOKENS = ("is_pc(", "shared_only", "templates.pc", 'self.templates, "pc"', "pc_rules")
+# 同时阻止重新引入已退役的路线端别参数 pc_rules。
+_TOKENS = ("is_pc(", "render_compensation", "shared_only", "templates.pc", 'self.templates, "pc"', "pc_rules")
 
 # ``template_paths.py`` 是开关的**定义处**，不参与预算；它会由下面第二条用例守住。
 _DEFINITION = "games/epic7/template_paths.py"
@@ -29,12 +29,8 @@ PLATFORM_BRANCH_FILES = frozenset(
         "games/epic7/evidence/hero_synthesis.py",
         "games/epic7/evidence/shop_refresh.py",
         "games/epic7/global_popups.py",
-        "games/epic7/hero_synthesis.py",
-        "games/epic7/knights_donation.py",
         "games/epic7/labyrinth_stone.py",
-        "games/epic7/modes.py",
         "games/epic7/navigation.py",
-        "games/epic7/story.py",
         "games/epic7/tower.py",
     }
 )
@@ -73,4 +69,14 @@ def test_the_budget_shrinks_when_a_switch_is_removed():
 def test_the_switch_definition_still_lives_in_one_place():
     source = (ROOT / _DEFINITION).read_text(encoding="utf-8")
     assert "def is_pc(" in source
-    assert "shared_only" in source
+    assert "render_compensation" in source
+
+
+def test_retired_platform_metadata_cannot_return():
+    """所有素材已共享，不允许旧名字再次混淆素材目录与识别画像。"""
+    retired = []
+    for base in ("games", "core"):
+        for path in (ROOT / base).rglob("*.py"):
+            if any(token in path.read_text(encoding="utf-8") for token in ("shared_only", "pc_rules", "assume_non_max_rating")):
+                retired.append(path.relative_to(ROOT).as_posix())
+    assert retired == []

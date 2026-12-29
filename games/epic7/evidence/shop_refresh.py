@@ -600,7 +600,7 @@ class ShopRefreshObserver:
     def __init__(self, profile: EvidenceProfile, template_root: Path) -> None:
         self.profile = profile
         self.template_root = template_root
-        self.shared_only = bool(getattr(template_root, "shared_only", False))
+        self.render_compensation = bool(getattr(template_root, "render_compensation", False))
         # 实跑交易验证状态独立于素材来源；购买仍须核对确认页、品类、报价与确认点。
         self.live_transactions_verified = LIVE_TRANSACTIONS_VERIFIED
         self.templates = {
@@ -855,7 +855,7 @@ class ShopRefreshObserver:
             return ShopObservation(page=ShopPage.UNKNOWN)
         # PC shared-only has no template title; white-mask OCR avoids running
         # the detector over busy animated background in both label regions.
-        fast_white = self.shared_only
+        fast_white = self.render_compensation
         title = _text_region(
             screen, REGIONS["shop_title"], "秘密商店",
             prefer_white_mask=fast_white,

@@ -154,7 +154,9 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
         "moonlight_theater", "tower", "world_boss", "knights_donation",
         "labyrinth_stone", "sanctuary", "community", "hero",
     ),
+    # Legacy path remains selectable for the deletion side of a rename.
     "games/epic7/global_popups_pc.py": ("global_popups", "global_popup_original_contracts", "shared_pc_safety_gates"),
+    "games/epic7/relationship_unlock.py": ("global_popups", "global_popup_original_contracts", "shared_pc_safety_gates"),
     "games/epic7/stamina.py": (
         "ticket_exhaustion", "story", "repeat", "arena", "world_boss", "tower",
     ),

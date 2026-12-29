@@ -12,6 +12,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from auto_game_unified.core.matcher import matching_backend
+from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 from auto_game_unified.games.epic7.evidence.story import (
     TEAM_RING_MIN_RATIO,
     TEAM_RING_REGION,
@@ -345,10 +347,12 @@ def test_rings_gone_after_placing_releases_without_asking_again(
     assert machine._team_asked == 0
 
 
-def test_pc_rules_preserve_team_placement() -> None:
-    pc_machine = StoryStateMachine(
-        build_story_templates(TEMPLATE_DIR), StoryState.TEAM, pc_rules=True
-    )
-    frame = frame_with(ring=True, slot=True, plus=True, manage=True)
-    action = pc_machine._configure_team(frame)
-    assert action is not None and action.name == "team_slot_plus"
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_shared_team_placement_on_both_backends(backend) -> None:
+    with matching_backend(backend):
+        subject = StoryStateMachine(
+            build_story_templates(resolve_template_dir(TEMPLATE_DIR, backend)), StoryState.TEAM
+        )
+        frame = frame_with(ring=True, slot=True, plus=True, manage=True)
+        action = subject._configure_team(frame)
+        assert action is not None and action.name == "team_slot_plus"

@@ -339,7 +339,7 @@ path = account_file(
 - **视觉判据走共享入口，路线自己不判后端**：判据声明放 `evidence/<route>.py`，读取走
   `core/vision_session.py` 的 `read_profile_atom` / `read_profile_group`（严格单候选 +
   会话标定），不要再用 `find_template` 直接量一遍已声明的原子。路线里不写 `is_pc(...)`、
-  不读 `templates.pc`、不加 `shared_only` 分支 —— 平台差异只允许存在于截图与输入通道。
+  不在路线业务决策中读取后端或 `render_compensation`。实测必要的布局坐标、ROI、字体与渲染补偿由公共证据画像提供，截图与输入通道由驱动适配；前景、可用态、消费保护、回执和停止条件双端一致。
   `tests/test_vision_platform_budget.py` 冻结了现存开关的文件名单，**只减不增**：
   新路线里加一个平台开关，这条用例就会红。
 - **四类各留一个代表**：白色字形、普通图标、数字、状态/颜色在

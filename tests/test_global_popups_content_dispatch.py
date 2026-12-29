@@ -14,7 +14,7 @@ from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.recognition_trace import recognition_scope
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7 import global_popups
-from auto_game_unified.games.epic7.global_popups_pc import install_pc_only_popups
+from auto_game_unified.games.epic7.relationship_unlock import install_relationship_unlock_popup
 from auto_game_unified.games.epic7.template_paths import TemplateDir
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,7 +40,7 @@ def _guard(backend: str) -> global_popups.Epic7GlobalPopupGuard:
         equipment_bag_full_templates=global_popups.load_equipment_bag_full_templates(assets),
         battle_start_confirm_templates=global_popups.load_battle_start_confirm_templates(assets),
     )
-    return install_pc_only_popups(guard, assets)
+    return install_relationship_unlock_popup(guard, assets)
 
 
 @pytest.mark.parametrize(

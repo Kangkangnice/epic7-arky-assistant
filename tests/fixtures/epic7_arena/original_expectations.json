@@ -2745,7 +2745,13 @@
       "weekly_reward_title": null
     },
     "battle": {
-      "allowed_action": null,
+      "allowed_action": [
+        "confirm-vs",
+        [
+          961,
+          993
+        ]
+      ],
       "auto_point": null,
       "auto_state": "unknown",
       "battle_visible": false,

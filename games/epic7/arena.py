@@ -78,7 +78,6 @@ from auto_game_unified.games.epic7.unknown_screen import (
     UnknownPage,
     UnknownWakeResult,
 )
-from auto_game_unified.games.epic7.template_paths import is_pc
 from auto_game_unified.games.epic7.global_popups import (
     NetworkReconnectTemplates,
     SharedNoticeCloseUnconfirmed,
@@ -164,7 +163,7 @@ def find_rank_promotion_confirm(
     threshold: float = 0.90,
     close_hint: "np.ndarray | None" = None,
     *,
-    shared_only: bool = False,
+    render_compensation: bool = False,
 ) -> Optional[Match]:
     """Locate promotion confirmation using the arrow and confirmation evidence.
     If supplied and matched, close_hint locates the overlay close control rather than
@@ -221,7 +220,7 @@ def find_rank_promotion_confirm(
         white_upper,
     )
     # 共用 HSV 掩膜低通使两张真实 PC 确认帧从 0.72/0.75 恢复到 0.94/0.96。
-    if confirm is None and (shared_only or overseas_text_enabled()):
+    if confirm is None and (render_compensation or overseas_text_enabled()):
         confirm = locate(
             confirm_template, _RANK_PROMOTION_CONFIRM_REGION,
             white_lower, white_upper, MATCH_MODE_SMOOTH,
@@ -537,11 +536,10 @@ class ArenaTemplates:
     threshold: float = 0.98
     quick_battle: QuickBattleDetector | None = None
     evidence: EvidenceProfile | None = None
-    pc: bool = False
     # 全局断网文案模板：判奖等待器用它排除「遮罩压暗红点」的误判。
     # 与全局守卫共用同一份加载器和共享模板根。
     network_templates: "NetworkReconnectTemplates | None" = None
-    shared_only: bool = False
+    render_compensation: bool = False
 
 
 def _required_network_templates_for_weekly_reward(
@@ -644,9 +642,8 @@ def build_templates(template_dir: Path) -> ArenaTemplates:
         quick_battle=load_simulator_quick_battle_detector(template_dir),
         threshold=0.98,
         evidence=evidence,
-        pc=is_pc(template_dir),
         network_templates=_required_network_templates_for_weekly_reward(template_dir),
-        shared_only=bool(getattr(template_dir, "shared_only", False)),
+        render_compensation=bool(getattr(template_dir, "render_compensation", False)),
     )
 
 
@@ -844,7 +841,7 @@ class ArenaStateMachine:
         )
         if (
             match is None
-            and (self.templates.shared_only or overseas_text_enabled())
+            and (self.templates.render_compensation or overseas_text_enabled())
             and template_name in self._PC_SHARED_SMOOTH
         ):
             match = find_template(
@@ -864,7 +861,7 @@ class ArenaStateMachine:
             "no_ticket", "purchase_cancel", "purchase_title", "quick_count_cancel", "refresh_title",
         )):
             return True
-        if not (self.templates.shared_only or overseas_text_enabled()):
+        if not (self.templates.render_compensation or overseas_text_enabled()):
             return False
         x, y, w, h = ARENA_REGIONS["purchase_cancel"]
         with trace_content_search(screen, frame_geometry.ContentSearchRegion((x, y, w, h))) as pixels:
@@ -905,7 +902,7 @@ class ArenaStateMachine:
     def _raw_ticket_cancel(self, screen: np.ndarray) -> Match | None:
         """Two foreground signals; return the cancel point in original game pixels."""
         cancel = self._locate(screen, "purchase_cancel")
-        if cancel is None and (self.templates.shared_only or overseas_text_enabled()):
+        if cancel is None and (self.templates.render_compensation or overseas_text_enabled()):
             region = ARENA_REGIONS["purchase_cancel"]
             x, y, w, h = region
             with trace_content_search(screen, frame_geometry.ContentSearchRegion(region)) as pixels:
@@ -918,7 +915,7 @@ class ArenaStateMachine:
         if cancel is None or not frame_geometry.is_content_point(cancel.center):
             return None
         title = self._locate(screen, "purchase_title")
-        if title is None and (self.templates.shared_only or overseas_text_enabled()):
+        if title is None and (self.templates.render_compensation or overseas_text_enabled()):
             title = _refresh_confirm_text(
                 screen, self.templates.purchase_title, ARENA_REGIONS["purchase_title"],
                 "购买旗帜",
@@ -1015,7 +1012,7 @@ class ArenaStateMachine:
         """
         if self._visible(screen, "quick_count_title"):
             return True
-        if not (self.templates.shared_only or overseas_text_enabled()):
+        if not (self.templates.render_compensation or overseas_text_enabled()):
             return False
         return _refresh_confirm_text(
             screen, self.templates.quick_count_title, ARENA_REGIONS["quick_count_title"],
@@ -1301,7 +1298,7 @@ class ArenaStateMachine:
             self.templates.refresh_confirm,
             self._THRESHOLDS["refresh_confirm"],
         )
-        if not (self.templates.shared_only or overseas_text_enabled()):
+        if not (self.templates.render_compensation or overseas_text_enabled()):
             return match
         if match is None:
             if self._refresh_popup_title(screen) is None or _refresh_confirm_text(
@@ -1347,7 +1344,7 @@ class ArenaStateMachine:
             self.templates.rank_confirm,
             self._THRESHOLDS["rank_promotion_arrow"],
             close_hint=self.templates.rank_close_hint if close_hint else None,
-            shared_only=self.templates.shared_only,
+            render_compensation=self.templates.render_compensation,
         )
 
     def paid_refresh_confirm(
@@ -1409,7 +1406,7 @@ class ArenaStateMachine:
                 screen, "purchase_cancel"
             )
             return popup_evidence or (
-                (self.templates.shared_only or overseas_text_enabled()) and self._ticket_popup_visible(screen)
+                self._ticket_popup_visible(screen)
             ) or (
                 self._visible(screen, "no_ticket")
                 and self._visible(screen, "friendship_ticket_offer")
@@ -1679,7 +1676,7 @@ class ArenaStateMachine:
     ) -> BattleObservation:
         """战斗观察：自动/手动控件及输入授权使用同一原图证据。"""
         ticket_popup_visible = self._ticket_popup_visible(screen)
-        if (self.templates.shared_only or overseas_text_enabled()) and not ticket_popup_visible:
+        if not ticket_popup_visible:
             rank_confirm = self._rank_promotion_match(screen)
             if rank_confirm is not None:
                 return BattleObservation(
@@ -1779,9 +1776,7 @@ class ArenaStateMachine:
             self._ticket_popup_visible(screen)
         )
         if ticket_popup:
-            if (self.templates.shared_only or overseas_text_enabled()) and (
-                self._raw_ticket_cancel(screen) is None
-            ):
+            if self._raw_ticket_cancel(screen) is None:
                 raise TicketExhausted("旗帜购买弹窗前景证据不足，停止购旗")
             if self.ticket_mode == "skystone":
                 # 右侧报价必须带选中框的独立证据；缺图、超上限、证据不全一律收工，
@@ -2165,7 +2160,7 @@ def detect_resume_state(
     快速战斗排在列表前面：等待页背景是压暗的列表（list_ready 0.9263），
     次序颠倒会把过场页接力成「可点列表」。
     """
-    if (machine.templates.shared_only or overseas_text_enabled()) and machine._ticket_popup_visible(screen):
+    if machine._ticket_popup_visible(screen):
         return None
     if machine._quick_result_visible(screen):
         return ArenaState.QUICK_RESULT, state_label(ArenaState.QUICK_RESULT)
@@ -2624,7 +2619,7 @@ class ArenaRunner(TransactionalRunnerBase):
             templates = self.machine.templates
             title = templates.quick_count_title
             cancel = templates.quick_count_cancel
-            shared_only = bool(getattr(templates, "shared_only", False)) or overseas_text_enabled()
+            render_compensation = bool(getattr(templates, "render_compensation", False)) or overseas_text_enabled()
         except AttributeError:
             return None
         if not isinstance(screen, np.ndarray):
@@ -2644,7 +2639,7 @@ class ArenaRunner(TransactionalRunnerBase):
             region=cancel_region,
             reference_size=reference_size,
         )
-        if cancel_match is None and shared_only:
+        if cancel_match is None and render_compensation:
             # PC「取消」原样约 0.78，低通再量。
             cancel_match = find_template(
                 screen,
@@ -2663,7 +2658,7 @@ class ArenaRunner(TransactionalRunnerBase):
             region=title_region,
             reference_size=reference_size,
         )
-        if title_match is None and shared_only:
+        if title_match is None and render_compensation:
             # 与 purchase_title 同类型映射：PC 文案原样过不了阈，退回精确文字。
             title_match = find_exact_text(
                 screen,
@@ -2749,7 +2744,6 @@ class ArenaRunner(TransactionalRunnerBase):
             still_visible = (
                 self.machine._ticket_popup_visible(screen)
                 if isinstance(self.machine.templates, ArenaTemplates)
-                and (self.machine.templates.shared_only or overseas_text_enabled())
                 else self._purchase_popup_cancel(screen) is not None
             )
             if not still_visible:

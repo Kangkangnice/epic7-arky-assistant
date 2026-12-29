@@ -33,16 +33,16 @@ def _capture(name):
     return screen
 
 
-def _promotion(screen, shared_only, **kwargs):
+def _promotion(screen, render_compensation, **kwargs):
     arrow = load_template(str(TEMPLATES / "global" / "arena_rank_promotion_arrow.png"))
     confirm = load_template(str(TEMPLATES / "rank_confirm.png"))
-    return arena.find_rank_promotion_confirm(screen, arrow, confirm, shared_only=shared_only, **kwargs)
+    return arena.find_rank_promotion_confirm(screen, arrow, confirm, render_compensation=render_compensation, **kwargs)
 
 
-def _reward(screen, shared_only, **kwargs):
+def _reward(screen, render_compensation, **kwargs):
     pair = global_popups.load_arena_rank_reward_templates(TEMPLATES / "navigation")
     return global_popups.find_arena_rank_reward_close(
-        screen, pair.title, pair.close, shared_only=shared_only, **kwargs,
+        screen, pair.title, pair.close, render_compensation=render_compensation, **kwargs,
     )
 
 
@@ -71,13 +71,17 @@ def test_rank_detectors_replay_same_archived_pixels(profile, kind, name, recorde
             assert reward is None
 
 
-def test_pc_reward_known_title_without_close_stops_in_both_sources():
-    raw = _capture("epic7_global/arena_rank_reward_pc_live_20261106.png").copy()
+@pytest.mark.parametrize(("profile", "name"), [
+    ("emulator", "arena_rank_reward_live_20261020.png"),
+    ("pc", "arena_rank_reward_pc_live_20261106.png"),
+])
+def test_rank_reward_known_title_without_close_blocks_both_backends(profile, name):
+    raw = _capture("epic7_global/" + name).copy()
     x, y, w, h = (860, 743, 280, 110)
     raw[y:y + h, x:x + w] = 0
-    with matching_backend("pc"):
+    with matching_backend(profile):
         with pytest.raises(global_popups.SharedNoticeCloseUnconfirmed):
-            _reward(raw, True)
+            _reward(raw, profile == "pc")
 
 
 def test_pc_promotion_rejects_grayed_out_button_in_both_sources():
@@ -113,3 +117,13 @@ def test_confirmation_requires_enabled_foreground_on_both_backends(profile, name
         strip = screen[y+17:y+41, x-45:x+45]
         strip[:] = cv2.cvtColor(cv2.cvtColor(strip, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
         assert read(screen) is None
+
+
+@pytest.mark.parametrize("profile", ["emulator", "pc"])
+def test_recognized_rank_confirmation_has_same_battle_supervisor_action(profile):
+    original = _capture("epic7_arena/rank_promotion_master.png")
+    with matching_backend(profile):
+        machine = arena.ArenaStateMachine(arena.build_templates(resolve_template_dir(TEMPLATES, profile)))
+        observation = machine.observe_battle(original, None)
+        assert observation.allowed_action == ("confirm-vs", (961, 993))
+        assert not observation.battle_visible and not observation.result_visible

@@ -15,7 +15,7 @@ from auto_game_unified.core.qqbot import APP_ID_ENV, CLIENT_SECRET_ENV, USER_OPE
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import ManualStop, SceneEvidenceUnconfirmed
 from auto_game_unified.main import RunResult
-from auto_game_unified.games.epic7 import global_popups, global_popups_pc
+from auto_game_unified.games.epic7 import global_popups, relationship_unlock
 from auto_game_unified.games.epic7 import modes as modes_module
 from auto_game_unified.games.epic7.evidence import shop_refresh as shop_refresh_evidence
 from auto_game_unified.games.epic7.modes import get_mode
@@ -326,7 +326,7 @@ class MainStoryTests(unittest.TestCase):
                         )
                     )
                     install_extension = stack.enter_context(patch.object(
-                        global_popups_pc, "install_pc_only_popups",
+                        relationship_unlock, "install_relationship_unlock_popup",
                         side_effect=lambda guard, _root: guard,
                     ))
                     navigator_type = stack.enter_context(

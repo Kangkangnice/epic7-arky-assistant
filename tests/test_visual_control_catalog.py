@@ -15,7 +15,7 @@ def test_epic7_template_fields_and_community_anchors_are_classified():
     unclassified = []
     for route, kinds in routes.items():
         unclassified.extend(f"{route}.{key}" for key, kind in kinds.items() if kind is VisualKind.NATIVE)
-        if route in ("global_popups", "global_popups_pc"):
+        if route in ("global_popups", "relationship_unlock"):
             # Those dataclasses use generic names such as title and close; the
             # catalog collects the independently named assets used by their loaders.
             continue
@@ -52,7 +52,7 @@ def test_known_controls_are_classified_using_their_actual_cues():
 
 def test_global_popup_loader_templates_are_classified():
     routes, _ = control_catalog(TEMPLATE_ROOT)
-    for route in ("global_popups", "global_popups_pc"):
+    for route in ("global_popups", "relationship_unlock"):
         source = ROOT / "games" / "epic7" / f"{route}.py"
         tree = ast.parse(source.read_text(encoding="utf-8-sig"))
         keys = {

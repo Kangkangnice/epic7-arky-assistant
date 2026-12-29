@@ -448,7 +448,8 @@ def _module(result, path, symbols):
         _routes(result, "shop_refresh labyrinth_stone pet_adoption")
     elif path == "games/epic7/modes.py":
         result.add("modes route_contract_wiring navigation_plans route_options desktop_catalog resume_contracts")
-    elif path in {"games/epic7/global_popups.py", "games/epic7/global_popups_pc.py"}:
+    elif path in {"games/epic7/global_popups.py", "games/epic7/global_popups_pc.py",
+                  "games/epic7/relationship_unlock.py"}:
         result.add("global_popups global_popup_original_contracts navigation shared_pc_safety_gates")
     elif path == "games/epic7/home_return.py":
         result.add("home_return_failure finish_at_home navigation home_return_original_contracts complete_story_popup")

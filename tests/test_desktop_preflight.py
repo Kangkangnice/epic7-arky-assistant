@@ -459,7 +459,7 @@ TEMPLATE_ROOT = Path(__file__).resolve().parents[1] / "games" / "epic7" / "templ
 def test_pc_preflight_preserves_backend_and_loads_shared_achievement():
     root = template_root_for_backend(TEMPLATE_ROOT, "pc")
     assert is_pc(root) is True
-    assert root.shared_only
+    assert root.render_compensation
     assert root / "achievement" / "claim_all.png" == TEMPLATE_ROOT / "achievement" / "claim_all.png"
     validate_route_templates("achievement", root)
 

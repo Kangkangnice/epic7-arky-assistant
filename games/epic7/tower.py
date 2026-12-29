@@ -207,7 +207,7 @@ class TowerTemplates:
     floor_team_edit: Optional[np.ndarray] = None
     evidence: EvidenceProfile | None = None
     # 已登记的视觉兼容开关；不是素材目录开关。
-    shared_only: bool = False
+    render_compensation: bool = False
 
 
 def _load_floor_team_edit(template_dir) -> Optional[np.ndarray]:
@@ -230,7 +230,7 @@ def build_tower_templates(template_dir: Path) -> TowerTemplates:
         floor_select_team=load("floor_select_team"),
         team_battle_start=load("team_battle_start"),
         prepare_title=load("prepare_title"),
-        # 与 auto_off 同一条口径：**同一个后端**（都是模拟器）才复用别人的模板。
+        # 双端共享；同一控件跨路线复用。
         battle_guide_title=load_template(
             str(template_dir.parent / "story" / "battle_guide_title.png")
         ),
@@ -241,7 +241,7 @@ def build_tower_templates(template_dir: Path) -> TowerTemplates:
         conquer_title=load("conquer_title"),
         battle_failed=load("battle_failed"),
         # ⚠️ 复用 story 的自动战斗关闭图标（与远征/主线同一个控件、同一套渲染），
-        # 不另裁一份 —— 同内容跨路线复用的前提是**同一个后端**（都是模拟器）。
+        # 不另裁一份，两端均使用共享图。
         auto_off=load_template(str(template_dir.parent / "story" / "auto_off.png")),
         stamina_popup=load_template(
             str(template_dir.parent / "story" / "stamina_popup.png")
@@ -254,7 +254,7 @@ def build_tower_templates(template_dir: Path) -> TowerTemplates:
         ),
         floor_team_edit=_load_floor_team_edit(template_dir),
         evidence=build_tower_evidence(template_dir),
-        shared_only=bool(getattr(template_dir, "shared_only", False)),
+        render_compensation=bool(getattr(template_dir, "render_compensation", False)),
     )
 
 
@@ -338,7 +338,7 @@ class TowerStateMachine:
                 key: atom.match_mode
                 for key, atom in self.templates.evidence.atoms.items()
             }
-        # 「编队」这枚图**不进证据画像**（模拟器没有它，画像必须两端都能构建），
+        # 「编队」目前无生产共享模板，保留缺图时失败关闭的终态契约。
         # 所以区域在这里补登记。⚠️ 必须 copy 再改：`_REGIONS` 是类属性，
         # 就地写会把改动漏给下一个实例（`story.complete_close` 那里就是这么缝的）。
         if self.templates.floor_team_edit is not None:
@@ -440,7 +440,7 @@ class TowerStateMachine:
                 self._THRESHOLDS.get(name, self._THRESHOLD),
             )
         # 与导航、竞技场、诊断共用 `locate_with_fallback`：先原样，再按锚点配置平滑或尺度回退。
-        if (self.templates.shared_only or overseas_text_enabled()) and name in ("prepare_title", "team_battle_start"):
+        if (self.templates.render_compensation or overseas_text_enabled()) and name in ("prepare_title", "team_battle_start"):
             # PC 的平滑图会透过弹窗命中控件，前景白描边可排除遮盖态。
             # 国服/未知模拟器保持原判据；外服复用 PC 文字补偿时同步校验前景。
             foreground = find_best_template(
@@ -460,7 +460,7 @@ class TowerStateMachine:
             mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
             text=name == "floor_select_team",
         )
-        # 双端共享标题平滑复核及文字确认；上方白描边约束仅用于 PC 渲染。
+        # 双端共享标题平滑复核及文字确认；补偿画像另有底层伪匹配约束。
         if match is not None:
             # This shared button wording also occurs on the labyrinth detail
             # page. A non-native-scale match must confirm the tower's own title.
@@ -683,6 +683,20 @@ class TowerStateMachine:
             return "stamina-shortage"
         return None
 
+    def _team_controls_foreground(self, screen: np.ndarray) -> bool:
+        """开战与重试均须确认标题、按钮在前景；不能依据后端跳过。"""
+        for name in ("prepare_title", "team_battle_start"):
+            template = getattr(self.templates, name)
+            match = self._measure_match(
+                screen, self._REGIONS[name],
+                lambda pixels, region, size, template=template: find_best_template(
+                    pixels, template, region, size, mode=MATCH_MODE_WHITE_MASK
+                ),
+            )
+            if match is None or match.score < 0.55:
+                return False
+        return True
+
     def action_source_visible(self, screen: np.ndarray, action: TowerAction) -> bool:
         if action.name == "enable-auto-battle":
             return self._locate(screen, "auto_off") is not None
@@ -702,7 +716,7 @@ class TowerStateMachine:
             # 若仍判「来源在」，主循环只会**原地重发同一次点击**
             # （`transactional_runner_base` 的重试路径不重新问状态机）⇒ `next_action`
             # 里那两条子页面分支永远轮不到执行。⇒ 子页面在场就报「来源不在」。
-            if self._overlay_kind(screen) is not None:
+            if self._overlay_kind(screen) is not None or not self._team_controls_foreground(screen):
                 return False
         return (
             action.source_state is not None
@@ -946,6 +960,8 @@ class TowerStateMachine:
                 )
             self._required(screen, "team_battle_start")
             self._required(screen, "prepare_title")
+            if not self._team_controls_foreground(screen):
+                raise UnrecognizedScreen("月塔开战控件前景未确认，已停止")
             return self._action(
                 # 双端共用固定点；PC 夹具 prepare_pc_live_20261103 / prepare_pc_live_small_20261104
                 # 按钮框 280x76，中心 (1751,1055)/(1737,1046)，固定点 (1726,1040) 均在框内。

@@ -2036,7 +2036,6 @@ class PcSupportReceiptTests(unittest.TestCase):
             "resource_support_pc_live_20261205_zero_holding", directory=PC_FIXTURES
         )
         subject = self._machine()
-        self.assertTrue(subject.templates.pc)
         self.assertIs(subject.observe_page(image), KnightsDonationState.RESOURCE_SUPPORT)
         # 先确认这帧确实读出「持有 0 / 需求 1」。
         (candidate,) = subject._support_candidates(image)

@@ -61,7 +61,7 @@ from auto_game_unified.games.epic7.shared_text import (
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
-from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
+from auto_game_unified.games.epic7.template_paths import is_template_root
 
 
 class KnightsDonationState(Enum):
@@ -300,7 +300,6 @@ class KnightsDonationTemplates:
     # 属本项目最怕的「判据没接上」那类。要动它就得显式改这里。
     digit_glyphs: dict[int, np.ndarray]
     evidence: object = None
-    pc: bool = False
 
 
 def build_knights_donation_templates(template_dir: Path) -> KnightsDonationTemplates:
@@ -329,7 +328,6 @@ def build_knights_donation_templates(template_dir: Path) -> KnightsDonationTempl
         # 退回「点完没反应就重试」那条老路。
         digit_glyphs=load_digit_glyphs(template_dir),
         evidence=build_knights_donation_evidence(template_dir),
-        pc=is_pc(template_dir),
     )
 
 

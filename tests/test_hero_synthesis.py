@@ -4262,6 +4262,32 @@ class PcVisibleRatingTests(unittest.TestCase):
         )
         self.assertIs(self.machine._classify_current_hero(partial), SafetyClass.SSS)
 
+    def test_expanded_roi_protects_left_badge_without_reading_adjacent_card(self):
+        # 受控反例：搬移真实徽章像素，验证搜索区边界，不冒充新的实机样本。
+        from auto_game_unified.core.matcher import find_best_template, MATCH_MODE_RAW
+
+        positive = live_fixture(PC_HERO_FIXTURES / "list_sss_pc_live_20261201.png")
+        ordinary = live_fixture(PC_HERO_FIXTURES / "list_same_name_non_sss_pc_live_20261201.png")
+        template = self.machine.templates.rating_sss
+        hit = find_best_template(
+            positive, template, self.machine._region("rating_sss"), (1920, 1080), mode=MATCH_MODE_RAW
+        )
+        self.assertGreaterEqual(hit.score, 0.90)
+        height, width = template.shape[:2]
+        x, y = hit.center[0] - width // 2, hit.center[1] - height // 2
+        badge = positive[y:y + height, x:x + width]
+
+        left = ordinary.copy()
+        left[y:y + height, 45:45 + width] = badge
+        self.assertIs(self.machine._classify_current_hero(left), SafetyClass.SSS)
+        narrow = find_best_template(left, template, (130, 383, 180, 130), (1920, 1080), mode=MATCH_MODE_RAW)
+        self.assertLess(narrow.score, 0.90)
+
+        adjacent = ordinary.copy()
+        adjacent[y:y + height, 500:500 + width] = badge
+        self.assertLess(self.machine._rating_score(adjacent), 0.90)
+        self.assertIs(self.machine._classify_current_hero(adjacent), SafetyClass.NON_SSS)
+
     def test_same_name_ordinary_duplicate_stays_non_sss(self):
         screen = live_fixture(PC_HERO_FIXTURES / "list_same_name_non_sss_pc_live_20261201.png")
         self.assertIs(self.machine._classify_current_hero(screen), SafetyClass.NON_SSS)

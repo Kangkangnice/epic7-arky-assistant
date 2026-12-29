@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_global"
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
 WEB = popups.load_web_network_error_templates(TEMPLATES / "navigation")
-LOGIN = popups.LoginRewardTemplates(title=None, render_compensation=True)
+LOGIN = popups.LoginRewardRecognition(render_compensation=True)
 WEB_POSITIVE = "web_network_error_live_20261007.png"
 LOGIN_POSITIVE = "login_reward_pc_live_20261103.png"
 

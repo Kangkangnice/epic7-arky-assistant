@@ -227,10 +227,10 @@ def test_overseas_maze_exact_text_uses_pc_predicate_but_retains_emulator_backend
 
 
 @pytest.mark.parametrize("fixture,loader,reader", [
-    ("date_change_pc_live_20261103.png", "load_date_change_templates", "find_date_change_close"),
-    ("login_reward_pc_live_20261103.png", "load_login_reward_templates", "find_login_reward_close"),
+    ("date_change_pc_live_20261103.png", "load_date_change_recognition", "find_date_change_close"),
+    ("login_reward_pc_live_20261103.png", "load_login_reward_recognition", "find_login_reward_close"),
 ])
-def test_named_notice_reuses_shared_title_and_close(fixture, loader, reader):
+def test_named_notice_preserves_existing_emulator_recognition_scope(fixture, loader, reader):
     from pathlib import Path
     from auto_game_unified.core import frame_geometry
     from auto_game_unified.core.vision_session import vision_execution
@@ -252,6 +252,9 @@ def test_named_notice_reuses_shared_title_and_close(fixture, loader, reader):
             loaded = getattr(global_popups, loader)(resolve_template_dir(templates, backend))
             observe = getattr(global_popups, reader)
             result[backend, overseas] = observe(screen, loaded)
+            if backend == "emulator" and not overseas:
+                assert result[backend, overseas] is None
+                continue
             assert result[backend, overseas] is not None
             assert observe(negative, loaded) is None
             hidden_close = screen.copy()
@@ -260,10 +263,10 @@ def test_named_notice_reuses_shared_title_and_close(fixture, loader, reader):
             hidden_close[y:y + height, x:x + width] = 0
             with pytest.raises(global_popups.SharedNoticeCloseUnconfirmed):
                 observe(hidden_close, loaded)
-    assert result["emulator", False] == result["emulator", True] == result["pc", False]
+    assert result["emulator", True] == result["pc", False]
 
 
-def test_native_notice_filters_shop_and_purchase_negatives_before_ocr(monkeypatch):
+def test_native_notice_does_not_start_new_ocr_path(monkeypatch):
     from pathlib import Path
     from auto_game_unified.core.vision_session import vision_execution
     from auto_game_unified.games.epic7 import global_popups as popups
@@ -276,10 +279,10 @@ def test_native_notice_filters_shop_and_purchase_negatives_before_ocr(monkeypatc
     with vision_execution("emulator"):
         matcher.configure_overseas_text(False)
         templates = resolve_template_dir(assets, "emulator")
-        date = popups.load_date_change_templates(templates)
-        login = popups.load_login_reward_templates(templates)
+        date = popups.load_date_change_recognition(templates)
+        login = popups.load_login_reward_recognition(templates)
         monkeypatch.setattr(popups._PopupRegionReader, "exact",
-                            lambda *_a, **_kw: pytest.fail("无标题候选不得启动 OCR"))
+                            lambda *_a, **_kw: pytest.fail("国服原有画像不得新增 OCR 路径"))
         for name in ("current_probe.png", "refresh_confirm_live.png",
                      "friendship_purchase_confirm_live_20261031.png"):
             screen = read_rgb_fixture(fixtures / name)

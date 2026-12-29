@@ -25,11 +25,9 @@ import pytest
 from auto_game_unified import main as main_module
 from auto_game_unified.games.epic7.modes import (
     MODE_SPECS,
-    PC_ONLY_ROUTES,
     RESUME_EXEMPT,
     get_mode,
 )
-from auto_game_unified.games.epic7.template_paths import TemplateDir
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -305,8 +303,7 @@ RESUME_WITNESSES = {
 
 def _original_frames(mode: str, names: tuple[str, ...]) -> Iterator[np.ndarray]:
     """Decode only the nominated complete RGB original frames, without resizing."""
-    suffix = "_pc" if mode in PC_ONLY_ROUTES else ""
-    group = FIXTURES / f"epic7_{mode}{suffix}"
+    group = FIXTURES / f"epic7_{mode}"
     for name in names:
         path = group / name
         raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
@@ -350,8 +347,7 @@ def test_the_registered_probe_adopts_each_witness_state(name: str):
     if name in PAUSED_ROUTES:
         pytest.skip(f"{name}: 模板已随 PC 素材清理删除，路线暂停")
     spec = MODE_SPECS[name]
-    root = TemplateDir(TEMPLATE_ROOT, "pc") if name in PC_ONLY_ROUTES else TEMPLATE_ROOT
-    machine = spec.build_machine(root, spec.default_state)
+    machine = spec.build_machine(TEMPLATE_ROOT, spec.default_state)
     witnesses = RESUME_WITNESSES[name]
     assert witnesses
     frames = _original_frames(name, tuple(filename for filename, _, _ in witnesses))

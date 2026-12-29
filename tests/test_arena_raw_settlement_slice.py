@@ -350,7 +350,6 @@ def test_original_arena_flag_offer_uses_confirmed_purchase_action(backend, fixtu
         assert current.action_target_state(raw, action) is None
         assert current.action_target_state(clean_team, action) is arena.ArenaState.TEAM
         current.ticket_mode = "skystone"
-        current.max_skystone_purchases = 0
         with pytest.raises(arena.TicketExhausted):
             current.next_action(raw)
 

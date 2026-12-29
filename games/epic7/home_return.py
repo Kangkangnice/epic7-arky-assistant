@@ -31,14 +31,13 @@ from auto_game_unified.core.matcher import (
     MATCH_MODE_WHITE_MASK,
     Match,
     load_template,
-    find_template,
     locate_with_fallback,
 )
 from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.supervisor import StableObservation
 from auto_game_unified.core.visual_geometry import hsv_fraction
-from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
+from auto_game_unified.games.epic7.shared_text import confirm_text_template
 from auto_game_unified.games.epic7.unknown_screen import LobbySpectatorWake
 from auto_game_unified.games.epic7.evidence.labyrinth_stone import (
     REGIONS as LABYRINTH_REGIONS,
@@ -112,8 +111,6 @@ class HomeReturnTemplates:
     pause_title: np.ndarray
     giveup_button: np.ndarray
     giveup_dialog_finish: np.ndarray
-    # 仅回大厅时使用骑士团路线同一共享标题；常驻守卫不关闭正常业务页。
-    knights_panel_title: np.ndarray | None = None
     # 主线完成故事等整屏通知复用 story/complete_close.png。
     # 通用关闭控件不排他，仅回大厅且身份未知时使用。
     notice_close: np.ndarray | None = None
@@ -157,7 +154,6 @@ def build_home_return_templates(
         pause_title=labyrinth_template("pause_title"),
         giveup_button=labyrinth_template("giveup_button"),
         giveup_dialog_finish=labyrinth_template("giveup_dialog_finish"),
-        knights_panel_title=load_template(str(template_root / "knights_donation" / "panel_title.png")),
         notice_close=notice_close,
     )
 
@@ -402,24 +398,6 @@ def return_home_v2(
             sleep(poll_seconds)
             continue
 
-        # 「骑士团活动」整屏页 ⇒ 点底部「✕ 点击关闭」（共享标题且同帧确认关闭文字）。
-        activity_close = _activity_close_point(screen, templates)
-        if activity_close is not None and not verifier.is_retired("关闭骑士团活动", observed):
-            runtime.log(
-                f"模式=导航 流程=v2 页面=骑士团活动 动作=点击关闭 "
-                f"置信度={activity_close.score:.3f} 坐标={activity_close.center}"
-            )
-            verifier.act(
-                "关闭骑士团活动",
-                lambda center=activity_close.center: runtime.click(
-                    center, "close-knights-activity"
-                ),
-                screen,
-            )
-            stable.reset()
-            sleep(poll_seconds)
-            continue
-
         # 未知整屏通知的关闭控件；按 is_retired 限制重复输入。
         notice = (
             _notice_close_point(screen, templates)
@@ -440,7 +418,7 @@ def return_home_v2(
             continue
 
         # ⑦ 已知前景仍在时，即使前景动作已停用，也不能点击底层四格。
-        if not any((pause_menu, finish, activity_close, notice)) and not verifier.is_retired(
+        if not any((pause_menu, finish, notice)) and not verifier.is_retired(
             "打开快捷菜单", observed
         ):
             blue_grid = _visible_quick_menu_button(
@@ -463,7 +441,7 @@ def return_home_v2(
         if (
             stop_probe is not None
             and observed == "unknown"
-            and not any((pause_menu, finish, activity_close, notice))
+            and not any((pause_menu, finish, notice))
             and not verifier.is_retired("打开快捷菜单", observed)
             and not runtime.dry_run
         ):
@@ -711,37 +689,12 @@ def _at_lobby(
     return False
 
 
-# 骑士团共享标题白字作为前景候选：已标注原帧国服 0.995~1.0，历史 PC 0.5535~0.5541；
-# 两张已知奖励覆盖帧 0.0/0.08145。阈值 0.5 仅筛候选，精确标题及关闭文字仍必须共同成立。
-_ACTIVITY_TITLE_REGION = (60, 68, 340, 110)
-_ACTIVITY_CLOSE_REGION = (820, 988, 400, 80)
-_ACTIVITY_FOREGROUND_MIN = 0.50
 # 「点击关闭」这一行字的搜索区，与主线 ``story._COMPLETE_CLOSE_REGION`` 必须一致：
 # 同一张图、同一个控件，框换了就会两边各自漂移。
 _NOTICE_CLOSE_REGION = (820, 648, 270, 140)
 # 章节完成帧0.9553；远征胜利/等级提升/首领支援奖励反例0.9528/0.9145/0.8402。
 # 仅在回大厅路径且 observed=unknown 时作为关闭位置。
 _NOTICE_CLOSE_THRESHOLD = 0.85
-
-
-def _activity_close_point(
-    screen: np.ndarray, templates: "HomeReturnTemplates",
-) -> Optional[Match]:
-    """共享前景候选 + 当前完整标题与关闭文字；只给回大厅动作使用。"""
-    if templates.knights_panel_title is None:
-        return None
-    with _home_window(screen, _ACTIVITY_TITLE_REGION) as (pixels, box, size, _origin):
-        hint = find_template(
-            pixels, templates.knights_panel_title, _ACTIVITY_FOREGROUND_MIN,
-            region=box, reference_size=size, mode=MATCH_MODE_WHITE_MASK,
-        )
-    if hint is None:
-        return None
-    title = find_exact_text(screen, _ACTIVITY_TITLE_REGION, "骑士团活动", REFERENCE_SIZE)
-    if title is None:
-        return None
-    close = find_exact_text(screen, _ACTIVITY_CLOSE_REGION, "点击关闭", REFERENCE_SIZE)
-    return Match(close.center, min(title.score, close.score)) if close is not None else None
 
 
 def _notice_close_point(

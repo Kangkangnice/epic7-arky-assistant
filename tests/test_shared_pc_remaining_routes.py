@@ -364,8 +364,7 @@ def test_knights_donation_default_support_and_weekly_receipts(
         Stage(
             "weekly_claimed",
             _frame("epic7_knights_donation", "weekly_tasks_claimed"),
-            # 前景标题与底部关闭文字同时确认后，双端均点击真实关闭控件。
-            (_click("close-knights-activity", (880, 1004, 1050, 1070)),),
+            (_back(),),
         ),
         Stage(
             "knights_after_activity",
@@ -386,7 +385,7 @@ def test_knights_donation_default_support_and_weekly_receipts(
         "打开快捷菜单", "进入骑士团",
         "open-activity", "request-support", "select-flower",
         "confirm-request", "support-one", "confirm-support",
-        "dismiss-reward", "claim-milestone", "close-knights-activity", "受控返回大厅",
+        "dismiss-reward", "claim-milestone", "受控返回大厅", "受控返回大厅",
     ]
     assert sum("完成=confirm-support" in line for line in logs) == 1
 

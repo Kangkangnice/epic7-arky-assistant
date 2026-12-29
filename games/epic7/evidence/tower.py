@@ -77,8 +77,6 @@ REGIONS = {
     "reset_confirm_title": (750, 453, 420, 70),
     # 楼层列表：右下角「选择队伍」按钮
     "floor_select_team": (1400, 898, 520, 182),
-    # 已完成楼层的「编队」白字，仅作为终态候选；须另外确认月塔标题、25层及领取结果。
-    "floor_completed_edit_label": (1400, 898, 520, 182),
     # 准备战斗：右下角「战斗开始」按钮
     "team_battle_start": (1400, 898, 520, 182),
     # 准备战斗：左上「准备战斗」标题（候选证据，与上一个同一页）
@@ -112,7 +110,6 @@ THRESHOLDS: dict[str, float] = {"auto_off": 0.85}
 # 类常量镜像证据画像），否则带假模板的用例会和真机走两个口径。
 MATCH_MODES: dict[str, str] = {
     "auto_off": MATCH_MODE_WHITE_MASK,
-    "floor_completed_edit_label": MATCH_MODE_WHITE_MASK,
     # 「FAILED」是白字压在**会呼吸的紫色光效**上：raw 在别的帧上到 0.54，
     # 白掩膜只有 0.22（本帧两种口径都是 1.0000）。
     "battle_failed": MATCH_MODE_WHITE_MASK,
@@ -123,7 +120,6 @@ _TEMPLATE_NAMES = (
     "home_enter",
     "reset_confirm_title",
     "floor_select_team",
-    "floor_completed_edit_label",
     "team_battle_start",
     "prepare_title",
     "battle_guide_title",
@@ -150,7 +146,6 @@ _VISUAL_KINDS = {
     "home_enter": VisualKind.TEXT,
     "reset_confirm_title": VisualKind.TEXT,
     "floor_select_team": VisualKind.COMPOSITE,
-    "floor_completed_edit_label": VisualKind.WHITE_GLYPH,
     "team_battle_start": VisualKind.COMPOSITE,
     "prepare_title": VisualKind.TEXT,
     "battle_guide_title": VisualKind.TEXT,

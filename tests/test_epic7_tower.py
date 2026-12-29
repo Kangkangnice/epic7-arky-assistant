@@ -956,7 +956,7 @@ class AutoOffJudgeIsBackgroundFreeTests(unittest.TestCase):
         self.assertLess(raw.score, 0.80, "原样比居然过阈了：事故前提不成立，先查夹具")
 
     def test_only_the_shared_icon_changes_ruler(self):
-        """口径按锚点声明：共享自动图标与已完成楼层标签走白掩膜。
+        """口径按锚点声明：共享自动图标走白掩膜。
 
         ⚠️ 名字列表独立写死（不遍历 `_MATCH_MODES` 自己），否则实现一改断言
         跟着改，注入违规纹丝不动。用**实例**上的那张表，因为它才是 `_locate`
@@ -976,9 +976,8 @@ class AutoOffJudgeIsBackgroundFreeTests(unittest.TestCase):
         ):
             with self.subTest(judge=name):
                 self.assertEqual("raw", modes[name])
-        for name in ("auto_off", "floor_completed_edit_label"):
-            with self.subTest(judge=name):
-                self.assertEqual("white_mask", modes[name])
+        with self.subTest(judge="auto_off"):
+            self.assertEqual("white_mask", modes["auto_off"])
 
     def test_the_diagnostics_tool_uses_the_same_ruler_as_the_route(self):
         """诊断包里的分数必须与实跑判定出自**同一把尺子**。
@@ -1457,7 +1456,7 @@ class SharedClearPageEndsTheBattleTests(unittest.TestCase):
 
 
 class ConqueredFloorListTests(unittest.TestCase):
-    """编队本身不证明终态：同帧必须明确是月塔第25层，已占领且已领奖。"""
+    """未登记的编队页面不能当作楼层列表或授权输入。"""
 
     PC_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_tower_pc"
     CONQUERED_FRAME = "floor_list_conquered_pc_20261105"
@@ -1489,27 +1488,16 @@ class ConqueredFloorListTests(unittest.TestCase):
             machine.is_in_state(self.frame("battle_clear_pc_20261104"), TowerState.FLOOR_LIST)
         )
 
-    def test_final_floor_completion_stops_in_both_shared_profiles(self):
-        from auto_game_unified.games.epic7.tower import detect_resume_point
+    def test_unrecognized_completed_floor_does_not_add_a_new_route_branch(self):
         frame = self.frame(self.CONQUERED_FRAME)
         for backend in ("emulator", "pc"):
             with matching_backend(backend):
                 machine = TowerStateMachine(
                     resolve_template_dir(TEMPLATES_DIR, backend), initial_state=TowerState.FLOOR_LIST,
                 )
-                self.assertTrue(machine.is_in_state(frame, TowerState.FLOOR_LIST))
-                resume = detect_resume_point(machine, frame)
-                self.assertEqual(TowerState.FLOOR_LIST, resume.state)
-                with self.assertRaises(FloorsConquered):
+                self.assertFalse(machine.is_in_state(frame, TowerState.FLOOR_LIST))
+                with self.assertRaises(UnrecognizedScreen):
                     machine.next_action(frame)
-
-                # 反例：原图保留「编队」，但遮去不同的终态独立证据。
-                for x, y, width, height in ((1510, 350, 400, 150), (1490, 598, 408, 160), (1500, 190, 380, 115)):
-                    incomplete = frame.copy()
-                    incomplete[y:y + height, x:x + width] = 0
-                    self.assertFalse(machine._completed_final_floor(incomplete))
-                    with self.assertRaises(UnrecognizedScreen):
-                        machine.next_action(incomplete)
 
 
 class BattleStartLandingPointIsSharedTests(unittest.TestCase):
@@ -1558,11 +1546,9 @@ class BattleStartLandingPointIsSharedTests(unittest.TestCase):
 
 
 class SharedTeamForegroundTests(unittest.TestCase):
-    """真实遮挡帧即使弹窗类型识别失败，也不能授权点底页开战或重试。"""
+    """两端保持原模拟器的队伍页及真实弹窗优先关系。"""
 
     def test_open_and_covered_team_controls_under_both_profiles(self):
-        from unittest.mock import patch
-
         for backend in ("emulator", "pc"):
             with self.subTest(backend=backend), matching_backend(backend):
                 machine = TowerStateMachine(
@@ -1573,10 +1559,7 @@ class SharedTeamForegroundTests(unittest.TestCase):
                 self.assertTrue(machine.action_source_visible(recorded_screen("team"), action))
                 covered = recorded_screen("battle_guide")
                 self.assertEqual("confirm-battle-guide", machine.next_action(covered).name)
-                with patch.object(machine, "_overlay_kind", return_value=None):
-                    self.assertFalse(machine.action_source_visible(covered, action))
-                    with self.assertRaises(UnrecognizedScreen):
-                        machine.next_action(covered)
+                self.assertFalse(machine.action_source_visible(covered, action))
 
 
 class SharedFloorTextTests(unittest.TestCase):

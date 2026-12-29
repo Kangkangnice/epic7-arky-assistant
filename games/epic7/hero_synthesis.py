@@ -139,9 +139,6 @@ class HeroTemplates:
     # `_locate()` 才以 AttributeError 炸出来：晚、且现场难查。
     evidence: EvidenceProfile
     threshold: float = 0.80
-    # 最高献身技能级别通知的可选模板；缺失仍可使用精确文字证据。
-    # 标定29张正例均1.0000，1483张反例最高0.4091。
-    imprint_max_level_notice: Optional[np.ndarray] = None
 
 
 def build_hero_templates(template_root: Path) -> HeroTemplates:
@@ -157,8 +154,6 @@ def build_hero_templates(template_root: Path) -> HeroTemplates:
     evidence = build_hero_evidence(template_root)
     # 「SSS 材料」徽记的全部候选模板统一从证据画像读取。
     sss_material = evidence.atom("sss_material")
-    # 最高献身技能级别通知：可选共享模板。
-    notice_path = hero / "imprint_max_level_notice.png"
     return HeroTemplates(
         filter_button=load_template(str(hero / "filter_button.png")),
         filter_level_label=load_template(str(hero / "filter_level_label.png")),
@@ -207,12 +202,6 @@ def build_hero_templates(template_root: Path) -> HeroTemplates:
         ),
         evidence=evidence,
         threshold=evidence.atom("filter_button").threshold,
-        # 通过 TemplateDir 统一解析共享素材路径，不直接拼平台覆盖目录。
-        imprint_max_level_notice=(
-            load_template(str(notice_path))
-            if Path(notice_path).is_file()
-            else None
-        ),
     )
 
 
@@ -328,21 +317,11 @@ class HeroSynthStateMachine(HeroVisionMixin):
     _READINESS_OBSERVATIONS = 2
     # 刻印页「既不能加料也不能合成」连续确认多少次就返回英雄列表换下一个。
     _IMPRINT_ESCAPE_OBSERVATIONS = 3
-    # 「已达最高献身技能级别，无法继续刻印记忆。」提示条的裁框与阈值。
-    # 来历：`runtime_logs/_hero_build_notice.py` 从 11-08 现场帧裁出（545x66），
-    # 正例 29 张全 **1.0000**、反例全库 1483 张最高 **0.4091** ⇒ 阈值 0.80
-    # 两侧余量各 0.20 / 0.39。**改这两个数之前先重跑那个脚本。**
+    # 最高献身提示使用同一限区精确文字，不能仅凭绿色按钮消失判断已满级。
     _MAX_LEVEL_NOTICE_REGION = (688, 958, 545, 66)
-    _MAX_LEVEL_NOTICE_THRESHOLD = 0.80
 
     def _imprint_max_level_notice_present(self, screen: np.ndarray) -> bool:
         """Read the exact maximum-imprint business conclusion in its original ROI."""
-        template = self.templates.imprint_max_level_notice
-        if template is not None and self._match_region(
-            screen, template, self._MAX_LEVEL_NOTICE_THRESHOLD,
-            self._MAX_LEVEL_NOTICE_REGION,
-        ) is not None:
-            return True
         return self._exact_text(
             screen, self._MAX_LEVEL_NOTICE_REGION,
             "已达最高献身技能级别，无法继续刻印记忆。",

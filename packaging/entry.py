@@ -82,7 +82,6 @@ def _self_check() -> int:
         template_root_for_backend,
         validate_route_templates,
     )
-    from auto_game_unified.games.epic7.modes import PC_ONLY_ROUTES
     from auto_game_unified.games.epic7.template_paths import forbidden_production_resources
 
     # 模板根直接从包目录计算，Qt 运行库作为独立检查项报告。
@@ -166,8 +165,7 @@ def _self_check() -> int:
             paused += 1
             continue
         # 仅检查产品支持的后端组合，不根据识别素材是否缺失排除路线。
-        backends = ("pc",) if route.mode in PC_ONLY_ROUTES else ("emulator", "pc")
-        for backend in backends:
+        for backend in ("emulator", "pc"):
             # 未开放的后端按产品状态登记；已开放组合缺少必需共享判据必须报错。
             if backend == "pc" and route.mode not in PC_READY_ROUTES:
                 not_released += 1

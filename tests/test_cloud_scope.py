@@ -417,7 +417,7 @@ def test_retired_route_deletion_requires_old_offline_registry_and_owned_paths():
     files = [modes, mapping, catalog, module, fixture, test]
     versions = {
         modes: ("MODE_SPECS = {'old_event': 1}\nOFFLINE_ROUTES = frozenset({'old_event'})",
-                "MODE_SPECS = {}\nOFFLINE_ROUTES = frozenset()\nPC_ONLY_ROUTES = frozenset()"),
+                "MODE_SPECS = {}\nOFFLINE_ROUTES = frozenset()"),
         mapping: ("ROUTES = {'old_event': 'old_event_runner'}", "ROUTES = {}"),
         catalog: ("PAUSED_ROUTES = frozenset({'old_event'})",
                   "PAUSED_ROUTES = frozenset()\nPC_READY_ROUTES = frozenset()"),
@@ -452,7 +452,7 @@ def test_retirement_cannot_exempt_shared_tests_or_stale_route_membership():
     files = [modes, mapping, catalog, module, test, direct_test, shared_test]
     versions = {
         modes: ("MODE_SPECS = {'old_event': 1, 'story': 1}\nOFFLINE_ROUTES = frozenset({'old_event'})",
-                "MODE_SPECS = {'story': 1}\nOFFLINE_ROUTES = frozenset()\nPC_ONLY_ROUTES = frozenset()"),
+                "MODE_SPECS = {'story': 1}\nOFFLINE_ROUTES = frozenset()"),
         mapping: ("ROUTES = {'old_event': 'old_event_runner old_event_shared',"
                   " 'story': 'story_runner old_event_shared'}",
                   "ROUTES = {'story': 'story_runner old_event_shared'}"),
@@ -474,7 +474,7 @@ def test_retirement_cannot_exempt_shared_tests_or_stale_route_membership():
     mixed = dict(versions)
     mixed[direct_test] = (versions[direct_test][0] + "\nfrom auto_game_unified.games.epic7.story import Runner", "")
     assert scope._retired_route_deletions(files, mixed.__getitem__, deleted) == {module, test}
-    for path, symbol in ((modes, "OFFLINE_ROUTES"), (modes, "PC_ONLY_ROUTES"),
+    for path, symbol in ((modes, "OFFLINE_ROUTES"),
                          (catalog, "PAUSED_ROUTES"), (catalog, "PC_READY_ROUTES")):
         invalid = dict(versions)
         old, new = invalid[path]

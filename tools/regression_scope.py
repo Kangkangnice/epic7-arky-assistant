@@ -649,7 +649,6 @@ def _retired_route_deletions(files, contents, deleted_files):
     old_offline = _literal_frozen_routes(modes_before, "OFFLINE_ROUTES")
     remaining = (
         _literal_frozen_routes(modes_after, "OFFLINE_ROUTES"),
-        _literal_frozen_routes(modes_after, "PC_ONLY_ROUTES"),
         _literal_frozen_routes(catalog_after, "PAUSED_ROUTES"),
         _literal_frozen_routes(catalog_after, "PC_READY_ROUTES"),
     )

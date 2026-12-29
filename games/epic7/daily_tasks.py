@@ -30,7 +30,6 @@ from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, R
 from auto_game_unified.games.epic7.global_popups import SharedNoticeCloseUnconfirmed
 from auto_game_unified.games.epic7.modes import (
     MODE_SPECS,
-    PC_ONLY_ROUTES,
     get_mode,
 )
 
@@ -222,8 +221,8 @@ def _arena_flag_stop(outcome: DailyOutcome) -> str:
         if "未识别到可购买的友情点报价" in reason:
             return "旗帜已用完，未识别到可用的友情点补充选项"
         return "旗帜已用完，未能补充"
-    if reason == "天空石购旗次数已达上限":
-        return "旗帜用完，天空石补充次数已达上限"
+    if reason == "天空石购旗已停用，旧设置在缺旗时停止":
+        return "旗帜用完，天空石补充已停用"
     return ""
 
 
@@ -748,18 +747,6 @@ def run_daily_tasks(
         spec = get_mode(mode)
         label = spec.label
         cycles = overrides.get(mode, spec.default_cycles)
-
-        # 平台限制按 PC_ONLY_ROUTES 声明处理，记录为当前环境不支持，不作为运行故障。
-        if window_backend != "pc" and mode in PC_ONLY_ROUTES:
-            record(
-                DailyOutcome(
-                    mode=mode,
-                    label=label,
-                    status="not_supported",
-                    detail="当前运行环境不支持此功能，已跳过",
-                )
-            )
-            continue
 
         # 段间检查：这一段之前先确保人在大厅（第一条不用 —— 开局本来就该在大厅，
         # 且第一条的 _enter_mode 自己会处理）。

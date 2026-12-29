@@ -385,8 +385,6 @@ def test_unavailable_note_agrees_with_the_plan_filter():
     用户看到的说明与运行计划互相打脸，而且这种错不会让任何测试变红。
     """
 
-    from auto_game_unified.games.epic7.modes import PC_ONLY_ROUTES
-
     PC_READY_ROUTES = catalog.PC_READY_ROUTES
 
     for route in catalog.ROUTES:
@@ -395,7 +393,7 @@ def test_unavailable_note_agrees_with_the_plan_filter():
         assert bool(on_pc) == (route.mode not in PC_READY_ROUTES), (
             f"{route.mode} 在 PC 上的说明与实际放行名单不一致"
         )
-        assert bool(on_emu) == (route.mode in PC_ONLY_ROUTES), (
+        assert not on_emu, (
             f"{route.mode} 在模拟器上的说明与实际素材名单不一致"
         )
         assert not (on_pc and on_emu) or route.mode in catalog.PAUSED_ROUTES, (
@@ -406,13 +404,11 @@ def test_unavailable_note_agrees_with_the_plan_filter():
 def test_overseas_region_note_agrees_with_the_plan_filter():
     """外服模拟器的跳过说明必须与 resolve_plan 的外服过滤同口径。"""
 
-    from auto_game_unified.games.epic7.modes import PC_ONLY_ROUTES
-
     for route in catalog.ROUTES:
         note = catalog.unavailable_note(
             route.mode, "emulator", emulator_region="overseas"
         )
-        expected = route.mode in PC_ONLY_ROUTES or route.cn_emulator_only
+        expected = route.cn_emulator_only
         assert bool(note) == expected, (
             f"{route.mode} 在外服模拟器上的说明与实际过滤不一致"
         )

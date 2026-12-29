@@ -75,13 +75,16 @@ def test_rank_detectors_replay_same_archived_pixels(profile, kind, name, recorde
     ("emulator", "arena_rank_reward_live_20261020.png"),
     ("pc", "arena_rank_reward_pc_live_20261106.png"),
 ])
-def test_rank_reward_known_title_without_close_blocks_both_backends(profile, name):
+def test_rank_reward_without_close_keeps_existing_recognition_profile(profile, name):
     raw = _capture("epic7_global/" + name).copy()
     x, y, w, h = (860, 743, 280, 110)
     raw[y:y + h, x:x + w] = 0
     with matching_backend(profile):
-        with pytest.raises(global_popups.SharedNoticeCloseUnconfirmed):
-            _reward(raw, profile == "pc")
+        if profile == "pc":
+            with pytest.raises(global_popups.SharedNoticeCloseUnconfirmed):
+                _reward(raw, True)
+        else:
+            assert _reward(raw, False) is None
 
 
 def test_pc_promotion_rejects_grayed_out_button_in_both_sources():
@@ -104,7 +107,7 @@ def test_pc_promotion_rejects_grayed_out_button_in_both_sources():
     ("emulator", "free_refresh_confirm_live_20260814.png", "free_refresh_confirm"),
     ("pc", "free_refresh_confirm_pc_live_20261107.png", "free_refresh_confirm"),
 ])
-def test_confirmation_requires_enabled_foreground_on_both_backends(profile, name, method):
+def test_confirmation_retains_existing_profile_enabled_evidence(profile, name, method):
     screen = _capture("epic7_arena/" + name)
     with matching_backend(profile):
         machine = arena.ArenaStateMachine(arena.build_templates(resolve_template_dir(TEMPLATES, profile)))
@@ -116,14 +119,21 @@ def test_confirmation_requires_enabled_foreground_on_both_backends(profile, name
         # glyph remain unchanged. This isolates authorization from recognition compensation.
         strip = screen[y+17:y+41, x-45:x+45]
         strip[:] = cv2.cvtColor(cv2.cvtColor(strip, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
-        assert read(screen) is None
+        if profile == "pc":
+            assert read(screen) is None
+        else:
+            # The native template path must not acquire the additional render-profile check.
+            assert read(screen) is not None
 
 
 @pytest.mark.parametrize("profile", ["emulator", "pc"])
-def test_recognized_rank_confirmation_has_same_battle_supervisor_action(profile):
+def test_rank_supervisor_preserves_existing_profile_transition(profile):
     original = _capture("epic7_arena/rank_promotion_master.png")
     with matching_backend(profile):
         machine = arena.ArenaStateMachine(arena.build_templates(resolve_template_dir(TEMPLATES, profile)))
         observation = machine.observe_battle(original, None)
-        assert observation.allowed_action == ("confirm-vs", (961, 993))
-        assert not observation.battle_visible and not observation.result_visible
+        if profile == "pc":
+            assert observation.allowed_action == ("confirm-vs", (961, 993))
+            assert not observation.battle_visible and not observation.result_visible
+        else:
+            assert observation.allowed_action is None or observation.allowed_action[0] != "confirm-vs"

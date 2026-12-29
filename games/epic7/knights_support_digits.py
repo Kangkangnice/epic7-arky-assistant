@@ -128,7 +128,7 @@ def _ocr_number(
                 errors += 1
                 continue
             for text, confidence, _center in lines:
-                if not math.isfinite(confidence) or confidence < OCR_MIN_CONFIDENCE:
+                if confidence < OCR_MIN_CONFIDENCE:
                     continue
                 match = re.fullmatch(pattern, text)
                 if match is None:

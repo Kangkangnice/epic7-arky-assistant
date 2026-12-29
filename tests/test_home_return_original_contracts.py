@@ -34,7 +34,6 @@ def test_home_return_original_anchors_and_foreground_replay(backend):
             for key, match in observed.items():
                 _assert_match(match, expected["anchors"][key], (name, key))
             for key, match in (
-                ("activity", home._activity_close_point(frame, templates)),
                 ("notice", home._notice_close_point(frame, templates)),
                 ("menu_visible", home._visible_quick_menu_button(frame, templates.quick_menu_button)),
             ):
@@ -48,28 +47,3 @@ def _assert_match(match, expected, label):
         assert list(actual["center"]) == expected["center"], label
         assert actual["score"] == pytest.approx(expected["score"], abs=1e-5), label
         assert actual["scale"] == pytest.approx(expected["scale"], abs=1e-6), label
-
-
-@pytest.mark.parametrize("backend", ("pc", "emulator"))
-def test_shared_knights_activity_can_close_only_foreground_during_home_return(backend):
-    with matching_backend(backend):
-        root = resolve_template_dir(TEMPLATES, backend)
-        templates = home.build_home_return_templates(root, build_navigation_templates(root))
-        positives = (
-            FIXTURES / "epic7_knights_donation" / "weekly_tasks_claimable.png",
-            FIXTURES / "epic7_knights_donation_pc" / "resource_support_pc_live_20261102.png",
-        )
-        for fixture in positives:
-            frame = np.asarray(Image.open(fixture).convert("RGB"))
-            match = home._activity_close_point(frame, templates)
-            assert match is not None
-            assert 950 <= match.center[0] <= 1000 and 1025 <= match.center[1] <= 1055
-            blocked = frame.copy()
-            blocked[988:1068, 820:1220] = 0
-            assert home._activity_close_point(blocked, templates) is None
-        for folder, name in (
-            ("epic7_knights_donation", "reward_popup.png"),
-            ("epic7_knights_donation_pc", "weekly_reward_popup_pc_live_20261204.png"),
-        ):
-            frame = np.asarray(Image.open(FIXTURES / folder / name).convert("RGB"))
-            assert home._activity_close_point(frame, templates) is None

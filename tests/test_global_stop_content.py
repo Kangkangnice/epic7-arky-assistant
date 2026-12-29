@@ -19,7 +19,7 @@ SAMPLES = (
     ("network_reconnect_pc_live_20261101.png", None),
     ("arena_rank_reward_pc_live_20261106.png", None),
 )
-DATE = popups.DateChangeTemplates(title=None, render_compensation=True)
+DATE = popups.DateChangeRecognition(render_compensation=True)
 
 
 @pytest.mark.parametrize("profile", ["pc", "emulator"])

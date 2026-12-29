@@ -65,7 +65,7 @@ from auto_game_unified.games.epic7.evidence.tower import (
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.evidence.story import TITLE_LITERALS
-from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text, locate_scoped_modal_title
+from auto_game_unified.games.epic7.shared_text import confirm_text_template, locate_scoped_modal_title
 from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.transactional_runner_base import (
     TransactionalRunnerBase,
@@ -176,7 +176,6 @@ class TowerTemplates:
     # 已征服阶段入场时出现重置确认；确认后从第 1 层开始。
     reset_confirm_title: np.ndarray
     floor_select_team: np.ndarray
-    floor_completed_edit_label: np.ndarray
     team_battle_start: np.ndarray
     prepare_title: np.ndarray
     # 「战斗指南」战力差警告的标题 —— 复用 story 的那张，不另裁（见 evidence 注释）。
@@ -212,7 +211,6 @@ def build_tower_templates(template_dir: Path) -> TowerTemplates:
         home_enter=load("home_enter"),
         reset_confirm_title=load("reset_confirm_title"),
         floor_select_team=load("floor_select_team"),
-        floor_completed_edit_label=load("floor_completed_edit_label"),
         team_battle_start=load("team_battle_start"),
         prepare_title=load("prepare_title"),
         # 双端共享；同一控件跨路线复用。
@@ -249,9 +247,6 @@ class TowerStateMachine:
     _THRESHOLD = 0.88
     _THRESHOLDS = TOWER_THRESHOLDS
     _REGIONS = TOWER_REGIONS
-    # 「编队」按钮与「选择队伍」是**同一个槽位**（PC 真机两帧实测：模板落点中心
-    # 都在 (1744,988)、右边缘一致），所以直接沿用 `floor_select_team` 的搜索区。
-    # 这不是「两个控件挤在一起」，而是同一枚按钮换了文字 ⇒ 判据天然互斥。
     # 判据 -> 比对口径。与 `_THRESHOLDS` / `_REGIONS` 同一套纪律：类常量
     # **镜像证据画像**，再由 `__init__` 用真实画像覆盖（见那里）。
     _MATCH_MODES = TOWER_MATCH_MODES
@@ -463,31 +458,11 @@ class TowerStateMachine:
             raise UnrecognizedScreen(f"月塔锚点 {name} 未识别")
         return match
 
-    def _completed_final_floor(self, screen: np.ndarray) -> bool:
-        """只有月塔第25层明确已占领并领奖，才能按全部占领收工。
-
-        已完成的普通楼层同样可能显示「编队」。不能只认这个按钮，更不能点击它。
-        先匹配低成本共享字形候选；文字证据都须来自当前原图固定区域。
-        """
-        if self._locate(screen, "floor_completed_edit_label") is None:
-            return False
-        size = self._REFERENCE_SIZE
-        return (
-            floor_list_title_visible(screen)
-            and find_exact_text(screen, (1510, 350, 400, 150), "第25层", size) is not None
-            and find_exact_text(screen, (1490, 598, 408, 160), "已占领该层", size) is not None
-            and find_exact_text(screen, (1490, 598, 408, 160), "并领取了奖励。", size) is not None
-            and find_exact_text(screen, self._REGIONS["floor_completed_edit_label"], "编队", size) is not None
-        )
-
     def is_in_state(self, screen: np.ndarray, state: TowerState) -> bool:
         if state == TowerState.HOME:
             return self._locate(screen, "home_enter") is not None
         if state == TowerState.FLOOR_LIST:
-            return (
-                self._locate(screen, "floor_select_team") is not None
-                or self._completed_final_floor(screen)
-            )
+            return self._locate(screen, "floor_select_team") is not None
         if state == TowerState.TEAM:
             return (
                 self._locate(screen, "team_battle_start") is not None
@@ -674,20 +649,6 @@ class TowerStateMachine:
             return "stamina-shortage"
         return None
 
-    def _team_controls_foreground(self, screen: np.ndarray) -> bool:
-        """开战与重试均须确认标题、按钮在前景；不能依据后端跳过。"""
-        for name in ("prepare_title", "team_battle_start"):
-            template = getattr(self.templates, name)
-            match = self._measure_match(
-                screen, self._REGIONS[name],
-                lambda pixels, region, size, template=template: find_best_template(
-                    pixels, template, region, size, mode=MATCH_MODE_WHITE_MASK
-                ),
-            )
-            if match is None or match.score < 0.55:
-                return False
-        return True
-
     def action_source_visible(self, screen: np.ndarray, action: TowerAction) -> bool:
         if action.name == "enable-auto-battle":
             return self._locate(screen, "auto_off") is not None
@@ -707,7 +668,7 @@ class TowerStateMachine:
             # 若仍判「来源在」，主循环只会**原地重发同一次点击**
             # （`transactional_runner_base` 的重试路径不重新问状态机）⇒ `next_action`
             # 里那两条子页面分支永远轮不到执行。⇒ 子页面在场就报「来源不在」。
-            if self._overlay_kind(screen) is not None or not self._team_controls_foreground(screen):
+            if self._overlay_kind(screen) is not None:
                 return False
         return (
             action.source_state is not None
@@ -916,10 +877,6 @@ class TowerStateMachine:
             )
 
         if self.state == TowerState.FLOOR_LIST:
-            if self._completed_final_floor(screen):
-                raise FloorsConquered(
-                    "月塔第25层已占领且已领取奖励，当前楼层列表为终态"
-                )
             self._required(screen, "floor_select_team")
             return self._action(
                 "select-team", self._POINT_SELECT_TEAM,
@@ -946,8 +903,6 @@ class TowerStateMachine:
                 )
             self._required(screen, "team_battle_start")
             self._required(screen, "prepare_title")
-            if not self._team_controls_foreground(screen):
-                raise UnrecognizedScreen("月塔开战控件前景未确认，已停止")
             return self._action(
                 # 双端共用固定点；PC 夹具 prepare_pc_live_20261103 / prepare_pc_live_small_20261104
                 # 按钮框 280x76，中心 (1751,1055)/(1737,1046)，固定点 (1726,1040) 均在框内。

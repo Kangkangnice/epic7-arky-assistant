@@ -54,8 +54,6 @@ def _emulator_state(route: catalog.RouteInfo) -> str:
         return "活动已结束"
     if route.paused:
         return "暂缓"
-    if route.mode in modes.PC_ONLY_ROUTES:
-        return "不可用（仅 PC）"
     return "可启动"
 
 

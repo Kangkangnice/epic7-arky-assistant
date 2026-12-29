@@ -17,7 +17,6 @@
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-import math
 import re
 from time import sleep as default_sleep
 from typing import Callable, Optional
@@ -209,7 +208,7 @@ def read_support_limit_used(
         except Exception:  # noqa: BLE001 - OCR 失败 ⇒ 这一档没有读数
             continue
         for text, confidence, _center in lines:
-            if not math.isfinite(confidence) or confidence < OCR_MIN_CONFIDENCE:
+            if confidence < OCR_MIN_CONFIDENCE:
                 continue
             match = SUPPORT_LIMIT_PATTERN.fullmatch(text)
             if match is None:

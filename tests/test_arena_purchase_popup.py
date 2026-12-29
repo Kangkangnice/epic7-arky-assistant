@@ -195,7 +195,7 @@ def test_shared_templates_close_only_the_ticket_popup_before_home(monkeypatch):
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
-def test_ticket_purchase_needs_current_foreground_on_both_backends(backend):
+def test_ticket_purchase_keeps_existing_recognition_profile(backend):
     original = canvas(ARENA_FIXTURES / "friendship_ticket_offer_live_20260826.png")
     missing_cancel = original.copy()
     x, y, w, h = REGIONS["purchase_cancel"]
@@ -207,24 +207,30 @@ def test_ticket_purchase_needs_current_foreground_on_both_backends(backend):
         assert machine._locate(missing_cancel, "no_ticket") is not None
         assert machine._locate(missing_cancel, "friendship_ticket_offer") is not None
         assert machine._locate(missing_cancel, "ticket_purchase_button") is not None
-        with pytest.raises(TicketExhausted, match="前景证据不足"):
-            machine.next_action(missing_cancel)
+        if backend == "pc":
+            with pytest.raises(TicketExhausted, match="前景证据不足"):
+                machine.next_action(missing_cancel)
+        else:
+            # Only a dry decision on the archived fixture, no click or purchase dispatched.
+            assert machine.next_action(missing_cancel).name == "purchase-friendship-ticket"
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
-def test_ticket_popup_never_allows_resume_to_background(backend, monkeypatch):
+def test_ticket_popup_preserves_existing_resume_protection(backend, monkeypatch):
     original = canvas(ARENA_FIXTURES / "friendship_ticket_offer_live_20260826.png")
     with matching_backend(backend):
         machine = ArenaStateMachine(build_templates(resolve_template_dir(TEMPLATES, backend)),
                                     initial_state=ArenaState.TEAM)
         assert machine._ticket_popup_visible(original)
-        # Model a strong but covered background anchor, independent of cancellation evidence.
-        monkeypatch.setattr(machine, "is_in_state", lambda *_: True)
         assert detect_resume_state(machine, original) is None
+        if backend == "pc":
+            # Only the existing compensation profile has the additional independent early guard.
+            monkeypatch.setattr(machine, "is_in_state", lambda *_: True)
+            assert detect_resume_state(machine, original) is None
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
-def test_ticket_close_does_not_confirm_while_popup_title_remains(backend):
+def test_ticket_close_preserves_existing_profile_receipt(backend):
     original = canvas(ARENA_FIXTURES / "friendship_ticket_offer_live_20260826.png")
     missing_cancel = original.copy()
     x, y, w, h = REGIONS["purchase_cancel"]
@@ -234,7 +240,7 @@ def test_ticket_close_does_not_confirm_while_popup_title_remains(backend):
                                     initial_state=ArenaState.TEAM)
         recorder = _Recorder(_Frames([original, missing_cancel]))
         runner = ArenaRunner(machine, recorder, sleep=lambda _: None)
-        assert not runner._dismiss_purchase_popup()
+        assert runner._dismiss_purchase_popup() is (backend == "emulator")
         assert recorder.clicks == [((799, 833), "dismiss-purchase")]
 
 

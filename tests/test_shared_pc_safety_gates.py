@@ -439,7 +439,6 @@ def test_hero_maximum_imprint_has_no_dangerous_shared_action(template_root, back
     machine = get_mode("hero_synthesis").build_machine(
         template_root, HeroSynthState.HERO_LIST.value
     )
-    assert machine.templates.imprint_max_level_notice is None
     assert machine._classify_current_hero(frame) is SafetyClass.UNKNOWN
     assert machine._imprint_max_level_notice_present(frame)
     machine.state = HeroSynthState.IMPRINT_ADD
@@ -524,22 +523,18 @@ def test_arena_skystone_flag_purchase_fails_closed(template_root):
         build_arena_templates(template_root), initial_state=ArenaState.TEAM
     )
     machine.ticket_mode = "skystone"
-    machine.max_skystone_purchases = 1
-    machine.skystone_purchase_count = 0
-    assert machine.templates.skystone_ticket_offer is None
     runtime, _replay, _clock, clicks, _backend_clicks, _swipes, _logs = _runtime(
         [_arena_frame("friendship_ticket_offer_live_20260826.png")]
     )
 
     with pytest.raises(
-        TicketExhausted, match="已开启天空石购旗，但缺少右侧报价的画面证据"
+        TicketExhausted, match="天空石购旗已停用"
     ):
         action = machine.next_action(runtime.capture())
         if action is not None:
             runtime.click(action.point, action.name)
 
     assert clicks == []
-    assert machine.skystone_purchase_count == 0
 
 
 @pytest.mark.parametrize(

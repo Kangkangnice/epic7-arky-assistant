@@ -1468,7 +1468,7 @@ def test_batch_uses_shared_segment_probe_and_keeps_countdown_inspection(monkeypa
     def fake_daily(**kwargs):
         _, navigator = kwargs["build_probe"]()
         assert navigator.templates.render_compensation is (backend == "pc")
-        runtime.set_capture_guard.assert_called_once()
+        runtime.set_capture_guard.assert_not_called()
         runtime.capture_unguarded.assert_called_once_with()
         runtime.capture.assert_not_called()
         kwargs["inspect"]()
@@ -2372,11 +2372,8 @@ def test_offline_combo_filters_paused_expired_and_cn_only_routes(monkeypatch):
     assert report.aborted_reason is None
 
 
-def test_offline_combo_marks_pc_only_route_unsupported_without_stopping_the_rest(monkeypatch):
-    """模拟某条路线受 PC 平台限制：不能把整批任务打断。"""
-    from auto_game_unified.games.epic7 import daily_tasks
-
-    monkeypatch.setattr(daily_tasks, "PC_ONLY_ROUTES", frozenset({"story"}))
+def test_emulator_runs_registered_story_and_arena_in_order():
+    """模拟器为业务基准，已有两条路线不受 PC 放行名单影响。"""
     calls = []
 
     def run_mode(**kwargs):
@@ -2389,11 +2386,8 @@ def test_offline_combo_marks_pc_only_route_unsupported_without_stopping_the_rest
         window_backend="emulator",
         run_mode=run_mode,
     )
-
-    assert calls == ["arena"]
-    assert [outcome.status for outcome in report.outcomes] == [
-        "not_supported", "completed"
-    ]
+    assert calls == ["story", "arena"]
+    assert [outcome.status for outcome in report.outcomes] == ["completed", "completed"]
     assert report.aborted_reason is None
     assert report.any_failed is False
 

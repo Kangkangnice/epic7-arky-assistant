@@ -849,7 +849,6 @@ def test_home_return_original_readers_keep_frozen_evidence(backend, path):
                           expected["anchors"][name], (path, name))
         assert home._at_lobby(capture, templates) == expected["lobby"], path
         for key, match in (
-            ("activity", home._activity_close_point(capture, templates)),
             ("notice", home._notice_close_point(capture, templates)),
             ("menu_visible", home._visible_quick_menu_button(capture, templates.quick_menu_button)),
         ):
@@ -910,7 +909,7 @@ def test_opening_resume_unknown_clicks_once_and_then_only_observes(destination, 
         TEMPLATES, build_navigation_templates(TEMPLATES)
     )
     # 单独隔离导航控件的识别，确保本用例测试的是探测权限及接力状态边界。
-    for reader in ("_locate", "_activity_close_point", "_notice_close_point", "_visible_quick_menu_button"):
+    for reader in ("_locate", "_notice_close_point", "_visible_quick_menu_button"):
         monkeypatch.setattr(home_return_module, reader, lambda *_a, **_k: None)
     monkeypatch.setattr(home_return_module, "_OBSERVATION_SECONDS", 6)
     args = dict(
@@ -972,7 +971,7 @@ def test_no_resume_authorization_keeps_normal_return_action(monkeypatch):
     templates = home_return_module.build_home_return_templates(
         TEMPLATES, build_navigation_templates(TEMPLATES)
     )
-    for reader in ("_locate", "_activity_close_point", "_notice_close_point", "_visible_quick_menu_button"):
+    for reader in ("_locate", "_notice_close_point", "_visible_quick_menu_button"):
         monkeypatch.setattr(home_return_module, reader, lambda *_a, **_k: None)
     result = home_return_module.return_home_v2(
         templates=templates,

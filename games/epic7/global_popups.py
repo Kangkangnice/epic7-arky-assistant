@@ -45,18 +45,10 @@ def _locate_text(
 
 @dataclass(frozen=True)
 class NetworkReconnectTemplates:
-    """断线文案与重试位置证据。
-
-    文案的不同外观与按钮外观不固定配对。文案模板负责识别，retry_button
-    只用于定位；OCR 兜底须同时确认文案与重试按钮文字。
-    """
+    """共享断线文案候选。精确文字兜底同时要求重试按钮。"""
 
     message: np.ndarray
     message_alt: np.ndarray | None = None
-    retry_button: np.ndarray | None = None
-    # 同一句文案的小尺寸候选；标定原尺寸 0.6882，缩至 0.97 后 0.9335。
-    # 独立候选用于覆盖字形尺度变化，缺失时不参与匹配。
-    message_reconnect: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -242,41 +234,6 @@ class WebNetworkErrorTemplates:
 
 
 @dataclass(frozen=True)
-class UncontrollableTemplates:
-    """「无法控制」剧情提示弹窗（标题居中 + 底部「✕ 点击关闭」）。
-
-    它是标准的**居中模态弹窗**（不像「骑士团活动」是整屏页面），放全局守卫是安全的。
-
-    两端共用可选标题和关闭模板；缺少必需候选时不确认关闭点。
-    """
-
-    title: np.ndarray | None
-    close: np.ndarray | None
-
-
-@dataclass(frozen=True)
-class TutorialUnlockTemplates:
-    """「轻触后解锁【XX】」教学遮罩。
-
-    这层不是普通提示框：它是**全屏模态教学层**，把底下「准备战斗」和 ESC 一起吞掉。
-
-    判据只裁黑框**左半**（蓝色左框角 +「轻触后解锁」），刻意不含角色名 —— 那是会变
-    的内容。4 张正例 0.9999~1.0000，全库 360 张反例最高 0.4323（阈 0.82）。
-    点击点两候选：右上角「跳过教学 ✕」（明确退出教学、不触发角色解锁）；找不到
-    再点黑框箭头指向的高亮图标（教学本身要求轻触的目标）。两者都定位不到就
-    **不动手**，不猜坐标。
-
-    双端共用标题和可选点击候选；缺少标题时不确认该教学层。
-    """
-
-    title: np.ndarray | None
-    skip: np.ndarray | None
-    highlight: np.ndarray | None
-    # 优先定位跳过教学控件内的 ✕；缺失时回落 skip 中心。
-    confirm: np.ndarray | None = None
-
-
-@dataclass(frozen=True)
 class TutorialSkipTemplates:
     """大厅右上角常驻的「跳过教学 ✕」（新手账号才有，老账号没有）。
 
@@ -291,18 +248,16 @@ class TutorialSkipTemplates:
 
 
 @dataclass(frozen=True)
-class DateChangeTemplates:
-    """共享标题候选，用于低成本定位；最终仍须精确标题及关闭文字。"""
+class DateChangeRecognition:
+    """日期通知的既有文字识别画像；不加载图像模板。"""
 
-    title: np.ndarray | None
     render_compensation: bool = False
 
 
 @dataclass(frozen=True)
-class LoginRewardTemplates:
-    """共享标题候选，用于低成本定位；最终仍须精确标题及关闭文字。"""
+class LoginRewardRecognition:
+    """登录奖励的既有文字识别画像；不加载图像模板。"""
 
-    title: np.ndarray | None
     render_compensation: bool = False
 
 
@@ -350,9 +305,6 @@ _MESSAGE_REGION = (700, 398, 600, 180)
 # 文案排他门槛，标定跨页最高 0.5543。
 _NETWORK_THRESHOLD = 0.88
 # 重试按钮只决定点击位置，不参与模板文案判定。
-# PC 横带布局中心可能位于文案和按钮之间，优先定位按钮。
-# 标定：三张重试按钮正例 0.9434~1.0000，364 张夹具中其余页面无 >=0.80 命中。
-_NETWORK_RETRY_BUTTON_THRESHOLD = 0.88
 # 亲密度提升弹窗是内容驱动高度的居中弹窗（有无「解锁的附加功能」会改变总高度），
 # 标题和关闭提示会随整体上下移动；只按标题文本找锚点，不再写死标题/关闭提示绝对坐标。
 # 两种布局均可依据标题定位正文区。
@@ -455,23 +407,11 @@ def load_network_reconnect_templates(
     template_dir: Path,
 ) -> NetworkReconnectTemplates:
     alt_message = template_dir / "network_disconnected_message.png"
-    retry_button = template_dir / "network_retry_button.png"
-    reconnect_message = template_dir / "network_reconnect_message.png"
     return NetworkReconnectTemplates(
         message=load_template(str(template_dir / "network_message.png")),
         message_alt=(load_template(str(alt_message)) if alt_message.exists() else None),
-        # 仅在模板配置中存在独立重试按钮时启用。
-        # 无按钮模板时，文案模板命中保留屏幕中心落点。
-        retry_button=(
-            load_template(str(retry_button)) if retry_button.exists() else None
-        ),
-        # 可选的额外断线文案模板。
-        message_reconnect=(
-            load_template(str(reconnect_message))
-            if reconnect_message.exists()
-            else None
-        ),
     )
+
 
 
 def load_intimacy_level_up_templates(
@@ -674,7 +614,7 @@ def find_network_retry(
 
     文案外观与按钮独立：交叉样本的文案、按钮得分分别为 0.9992、0.9854，
     不要求固定配对。文案模板阈值 0.88，标定跨页最高 0.5543。
-    文案模板命中后优先定位 retry_button，未命中时按现行策略返回屏幕中心；
+    共享文案原样匹配后使用已标定的重试点；
     全屏横带的中心可能位于文案与按钮之间，因此不能把中心点击等同于重试成功。
     模板文案未命中时，精确文字兜底必须同时定位「点击重试」，否则返回 None。
     """
@@ -682,21 +622,11 @@ def find_network_retry(
     for message_template in (
         templates.message,
         templates.message_alt,
-        templates.message_reconnect,
     ):
         if message_template is None:
             continue
         message = reader.template(message_template, _NETWORK_THRESHOLD, _MESSAGE_REGION)
         if message is not None:
-            if templates.retry_button is not None:
-                retry = find_template(
-                    screen,
-                    templates.retry_button,
-                    _NETWORK_RETRY_BUTTON_THRESHOLD,
-                    reference_size=_REFERENCE_SIZE,
-                )
-                if retry is not None:
-                    return Match(retry.center, message.score)
             # 确认断线文案后使用已标定的安全重试点，而非用画面尺寸推导落点。
             return Match((991, 514), message.score)
     if templates.message is None:
@@ -848,8 +778,9 @@ _GIFT_CLAIM_THRESHOLD = 0.85
 
 
 @dataclass(frozen=True)
-class GiftClaimTemplates:
-    title: np.ndarray | None
+class SharedNoticeCloseTemplate:
+    """Shared close-control candidate; each notice still requires its own exact title."""
+
     close: np.ndarray
 
 
@@ -910,36 +841,20 @@ def _find_shared_template_notice_close(
     return candidates[0]
 
 
-def load_gift_claim_templates(template_dir: Path) -> GiftClaimTemplates | None:
-    title = template_dir / "gift_claim_title.png"
-    close = template_dir / "gift_claim_close.png"
-    if not (title.exists() and close.exists()):
-        shared = _load_shared_notice_close(template_dir)
-        return GiftClaimTemplates(None, shared) if shared is not None else None
-    return GiftClaimTemplates(
-        title=load_template(str(title)),
-        close=load_template(str(close)),
-    )
+def load_gift_claim_templates(template_dir: Path) -> SharedNoticeCloseTemplate | None:
+    shared = _load_shared_notice_close(template_dir)
+    return SharedNoticeCloseTemplate(shared) if shared is not None else None
 
 
 def find_gift_claim_close(
     screen: np.ndarray,
-    templates: GiftClaimTemplates,
+    templates: SharedNoticeCloseTemplate,
 ) -> Match | None:
-    """Return the close control only when both 领取支援物品 anchors are present."""
-    if templates.title is None:
-        return _find_shared_template_notice_close(
-            screen, templates.close, _GIFT_CLAIM_TITLE_REGION, "领取支援物品",
-            _GIFT_CLAIM_CLOSE_REGION, _GIFT_CLAIM_THRESHOLD,
-        )
-    reader = _PopupRegionReader(screen)
-    title = reader.locate(templates.title, _GIFT_CLAIM_THRESHOLD, _GIFT_CLAIM_TITLE_REGION)
-    if title is None:
-        return None
-    close = reader.locate(templates.close, _GIFT_CLAIM_THRESHOLD, _GIFT_CLAIM_CLOSE_REGION)
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
+    """Confirm the exact notice title and shared close control."""
+    return _find_shared_template_notice_close(
+        screen, templates.close, _GIFT_CLAIM_TITLE_REGION, "领取支援物品",
+        _GIFT_CLAIM_CLOSE_REGION, _GIFT_CLAIM_THRESHOLD,
+    )
 
 
 # 账号 Rank 提升使用不含可变等级及行动力数字的固定标题和底部箭头。
@@ -1072,52 +987,20 @@ _SIDE_STORY_NOTICE_CLOSE_REGION = (830, 788, 320, 120)
 _SIDE_STORY_NOTICE_THRESHOLD = 0.85
 
 
-@dataclass(frozen=True)
-class SideStoryNoticeTemplates:
-    title: np.ndarray | None
-    close: np.ndarray
-
-
-def load_side_story_notice_templates(
-    template_dir: Path,
-) -> SideStoryNoticeTemplates | None:
-    title = template_dir / "side_story_notice_title.png"
-    close = template_dir / "side_story_notice_close.png"
-    if not (title.exists() and close.exists()):
-        shared = _load_shared_notice_close(template_dir)
-        return SideStoryNoticeTemplates(None, shared) if shared is not None else None
-    return SideStoryNoticeTemplates(
-        title=load_template(str(title)),
-        close=load_template(str(close)),
-    )
+def load_side_story_notice_templates(template_dir: Path) -> SharedNoticeCloseTemplate | None:
+    shared = _load_shared_notice_close(template_dir)
+    return SharedNoticeCloseTemplate(shared) if shared is not None else None
 
 
 def find_side_story_notice_close(
     screen: np.ndarray,
-    templates: SideStoryNoticeTemplates,
+    templates: SharedNoticeCloseTemplate,
 ) -> Match | None:
-    """Return the close control only when both 支线故事通知 anchors are present."""
-    if templates.title is None:
-        return _find_shared_template_notice_close(
-            screen, templates.close, _SIDE_STORY_NOTICE_TITLE_REGION, "支线故事通知",
-            _SIDE_STORY_NOTICE_CLOSE_REGION, _SIDE_STORY_NOTICE_THRESHOLD,
-            )
-    reader = _PopupRegionReader(screen)
-    title = reader.locate(
-        templates.title,
-        _SIDE_STORY_NOTICE_THRESHOLD,
-        _SIDE_STORY_NOTICE_TITLE_REGION,
+    """Confirm the exact notice title and shared close control."""
+    return _find_shared_template_notice_close(
+        screen, templates.close, _SIDE_STORY_NOTICE_TITLE_REGION, "支线故事通知",
+        _SIDE_STORY_NOTICE_CLOSE_REGION, _SIDE_STORY_NOTICE_THRESHOLD,
     )
-    if title is None:
-        return None
-    close = reader.locate(
-        templates.close,
-        _SIDE_STORY_NOTICE_THRESHOLD,
-        _SIDE_STORY_NOTICE_CLOSE_REGION,
-    )
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
 
 
 # 获得奖励通知的正文及奖励图标可变，使用固定标题与关闭双锚点。
@@ -1127,152 +1010,22 @@ _REWARD_NOTICE_CLOSE_REGION = (830, 728, 320, 120)
 _REWARD_NOTICE_THRESHOLD = 0.85
 
 
-@dataclass(frozen=True)
-class RewardNoticeTemplates:
-    title: np.ndarray | None
-    close: np.ndarray
-
-
-def load_reward_notice_templates(template_dir: Path) -> RewardNoticeTemplates | None:
-    title = template_dir / "reward_notice_title.png"
-    close = template_dir / "reward_notice_close.png"
-    if not (title.exists() and close.exists()):
-        shared = _load_shared_notice_close(template_dir)
-        return RewardNoticeTemplates(None, shared) if shared is not None else None
-    return RewardNoticeTemplates(
-        title=load_template(str(title)),
-        close=load_template(str(close)),
-    )
+def load_reward_notice_templates(template_dir: Path) -> SharedNoticeCloseTemplate | None:
+    shared = _load_shared_notice_close(template_dir)
+    return SharedNoticeCloseTemplate(shared) if shared is not None else None
 
 
 def find_reward_notice_close(
     screen: np.ndarray,
-    templates: RewardNoticeTemplates,
+    templates: SharedNoticeCloseTemplate,
 ) -> Match | None:
-    """Return the close control only when both 获得奖励 anchors are present."""
-    if templates.title is None:
-        return _find_shared_template_notice_close(
-            screen, templates.close, _REWARD_NOTICE_TITLE_REGION, "获得奖励",
-            _REWARD_NOTICE_CLOSE_REGION, _REWARD_NOTICE_THRESHOLD,
-            )
-    reader = _PopupRegionReader(screen)
-    title = reader.locate(
-        templates.title,
-        _REWARD_NOTICE_THRESHOLD,
-        _REWARD_NOTICE_TITLE_REGION,
+    """Confirm the exact notice title and shared close control."""
+    return _find_shared_template_notice_close(
+        screen, templates.close, _REWARD_NOTICE_TITLE_REGION, "获得奖励",
+        _REWARD_NOTICE_CLOSE_REGION, _REWARD_NOTICE_THRESHOLD,
     )
-    if title is None:
-        return None
-    close = reader.locate(
-        templates.close,
-        _REWARD_NOTICE_THRESHOLD,
-        _REWARD_NOTICE_CLOSE_REGION,
-    )
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
 
 
-def find_knights_signin_close(
-    screen: np.ndarray,
-    title_template: np.ndarray,
-    close_template: np.ndarray,
-) -> Match | None:
-    """Return the close anchor only when both knights-signin popup anchors exist.
-
-    这是「每天第一次进骑士团」的签到达成度奖励弹窗。它盖在骑士团主页上，
-    把底页的 ``worldboss_entry`` 锚点从 0.9890 压到 0.4477（低于 0.85 门槛），
-    所以弹窗期间页面识别必然失败 —— 必须先关掉它再识别，不能指望穿透。
-
-    两个锚点都命中才算，避免「点击关闭」这四个字在别的弹窗上撞车。
-    实测弹窗帧上双锚点都是 1.0000，弹窗关闭后标题掉到 0.1799、关闭点掉到 0.3012。
-    """
-    reader = _PopupRegionReader(screen)
-    title = reader.locate(title_template, _KNIGHTS_SIGNIN_THRESHOLD, _KNIGHTS_SIGNIN_TITLE_REGION)
-    if title is not None:
-        close = reader.locate(close_template, _KNIGHTS_SIGNIN_THRESHOLD, _KNIGHTS_SIGNIN_CLOSE_REGION)
-        if close is not None:
-            return Match(close.center, min(title.score, close.score))
-    # 双端共用精确文字兜底；两项文字证据均须成立。
-    close = reader.confirm(close_template, _KNIGHTS_SIGNIN_CLOSE_REGION, "点击关闭")
-    if close is not None and reader.exact(_KNIGHTS_SIGNIN_TITLE_REGION, "骑士团签到达成度奖励") is not None:
-        return close
-    return None
-
-
-def find_gift_support_close(
-    screen: np.ndarray,
-    title_template: np.ndarray,
-    close_template: np.ndarray,
-) -> Match | None:
-    """Return the close anchor only when both gift-support popup anchors exist.
-
-    这是「进骑士团时团员赠送的支援资源到账」弹窗（标题「领取支援物品」）。
-    它和签到弹窗一样盖在骑士团主页上，会把底页锚点压暗 ⇒ 弹窗期间页面识别必然失败，
-    必须先关掉它再识别，不能指望穿透。
-
-    两个锚点都命中才算：标题锚点排他（跨页最高 0.3240），
-    但「点击关闭」这四个字单独不排他（hero/reward_popup 上 0.9996），
-    所以必须靠标题把「点击关闭」的乱命中挡掉。
-    实测弹窗帧双锚点都是 1.0000。
-    """
-    reader = _PopupRegionReader(screen)
-    title = reader.locate(title_template, _GIFT_SUPPORT_THRESHOLD, _GIFT_SUPPORT_TITLE_REGION)
-    if title is None:
-        return None
-    close = reader.locate(close_template, _GIFT_SUPPORT_THRESHOLD, _GIFT_SUPPORT_CLOSE_REGION)
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
-
-
-def find_knights_weekly_reward_close(
-    screen: np.ndarray,
-    title_template: np.ndarray,
-    close_template: np.ndarray,
-) -> Match | None:
-    """Return the close anchor only when both weekly-reward popup anchors exist.
-
-    这是「每周一骑士团点数结算」弹窗（标题「获得每周骑士团点数奖励」）。
-    它和签到/支援弹窗一样盖在骑士团主页上，会把底页锚点压暗 ⇒ 弹窗期间页面
-    识别必然失败，必须先关掉它再识别，不能指望穿透。
-
-    两个锚点都命中才算：标题锚点排他（跨页最高 0.3376），
-    但「点击关闭」这四个字单独不排他（hero/reward_popup 上 0.9996），
-    所以必须靠标题把「点击关闭」的乱命中挡掉。实测弹窗帧双锚点都是 1.0000。
-    """
-    reader = _PopupRegionReader(screen)
-    title = reader.locate(title_template, _KNIGHTS_WEEKLY_REWARD_THRESHOLD, _KNIGHTS_WEEKLY_REWARD_TITLE_REGION)
-    if title is None:
-        return None
-    close = reader.locate(close_template, _KNIGHTS_WEEKLY_REWARD_THRESHOLD, _KNIGHTS_WEEKLY_REWARD_CLOSE_REGION)
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
-
-
-def find_worldboss_support_reward_close(
-    screen: np.ndarray,
-    title_template: np.ndarray,
-    close_template: np.ndarray,
-) -> Match | None:
-    """认「世界首领辅助队伍奖励」弹窗，命中就返回底部「点击关闭」那行灰字的中心。
-
-    这是**每天都会遇到**的一层：同僚团员借你的辅助队伍出战并拿到奖励后，进
-    「世界首领战主页」时可弹出并压暗底页，需独立识别。
-
-    为什么必须双锚点：标题排他（跨页最高 0.3320），但「点击关闭」这四个字在
-    ``reward_popup`` 上是 0.8993、``popup_spring`` / ``popup_penguin_*`` 都是 0.8991
-    —— 那是游戏里通用的一条灰字控件，**单独用会在别的领奖弹窗上乱点**。
-    """
-    reader = _PopupRegionReader(screen)
-    title = reader.locate(title_template, _WORLDBOSS_SUPPORT_THRESHOLD, _WORLDBOSS_SUPPORT_TITLE_REGION)
-    if title is None:
-        return None
-    close = reader.locate(close_template, _WORLDBOSS_SUPPORT_THRESHOLD, _WORLDBOSS_SUPPORT_CLOSE_REGION)
-    if close is None:
-        return None
-    return Match(close.center, min(title.score, close.score))
 
 
 # 未知页面恢复模块在业务页面连续未知后调用此关闭控件判据。
@@ -1336,7 +1089,7 @@ def find_arena_rank_reward_close(
         return None
     close = reader.template(close_template, _ARENA_RANK_REWARD_THRESHOLD, _ARENA_RANK_REWARD_CLOSE_REGION)
     if close is None:
-        raise SharedNoticeCloseUnconfirmed("「升级奖励」弹窗的关闭标签无法确认，已停止输入")
+        return None
     return Match(close.center, min(title.score, close.score))
 
 
@@ -1563,8 +1316,6 @@ POPUP_KINDS: frozenset[str] = frozenset(
         "network",
         "equipment_bag_full",
         "web_network_error",
-        "uncontrollable",
-        "tutorial_unlock",
         "tutorial_skip",
         "date_change",
         "battle_start_confirm",
@@ -1611,9 +1362,9 @@ class Epic7GlobalPopupGuard:
         intimacy_templates: IntimacyLevelUpTemplates | None = None,
         friendship_templates: FriendshipPointsTemplates | None = None,
         friend_request_templates: FriendRequestTemplates | None = None,
-        side_story_notice_templates: SideStoryNoticeTemplates | None = None,
-        reward_notice_templates: RewardNoticeTemplates | None = None,
-        gift_claim_templates: GiftClaimTemplates | None = None,
+        side_story_notice_templates: SharedNoticeCloseTemplate | None = None,
+        reward_notice_templates: SharedNoticeCloseTemplate | None = None,
+        gift_claim_templates: SharedNoticeCloseTemplate | None = None,
         account_rank_up_templates: AccountRankUpTemplates | None = None,
         # 账号升等与整屏 Rank 提升分别识别。
         account_level_up_templates: AccountLevelUpTemplates | None = None,
@@ -1633,14 +1384,12 @@ class Epic7GlobalPopupGuard:
         pet_gift_templates: PetGiftTemplates | None = None,
         web_network_error_templates: WebNetworkErrorTemplates | None = None,
         # 日期变更与登录奖励分别使用对应判据。
-        date_change_templates: DateChangeTemplates | None = None,
+        date_change_recognition: DateChangeRecognition | None = None,
         # 开战确认由共享守卫处理，须有当前动作授权。
         battle_start_confirm_templates: BattleStartConfirmTemplates | None = None,
-        uncontrollable_templates: UncontrollableTemplates | None = None,
-        tutorial_unlock_templates: TutorialUnlockTemplates | None = None,
         # 新手大厅跳过教学控件。
         tutorial_skip_templates: TutorialSkipTemplates | None = None,
-        login_reward_templates: LoginRewardTemplates | None = None,
+        login_reward_recognition: LoginRewardRecognition | None = None,
         # 装备背包满取消弹窗后仍须传递资源限制结果。
         equipment_bag_full_templates: "EquipmentBagFullTemplates | None" = None,
         sleep: Callable[[float], None] = default_sleep,
@@ -1672,12 +1421,10 @@ class Epic7GlobalPopupGuard:
         self.knights_growth_rank_templates = knights_growth_rank_templates
         self.pet_gift_templates = pet_gift_templates
         self.web_network_error_templates = web_network_error_templates
-        self.date_change_templates = date_change_templates
+        self.date_change_recognition = date_change_recognition
         self.battle_start_confirm_templates = battle_start_confirm_templates
-        self.uncontrollable_templates = uncontrollable_templates
-        self.tutorial_unlock_templates = tutorial_unlock_templates
         self.tutorial_skip_templates = tutorial_skip_templates
-        self.login_reward_templates = login_reward_templates
+        self.login_reward_recognition = login_reward_recognition
         self.equipment_bag_full_templates = equipment_bag_full_templates
         self.sleep = sleep
         self.now = now
@@ -1704,11 +1451,6 @@ class Epic7GlobalPopupGuard:
             frame_geometry.require_render_frame(render)
         except ValueError:
             return OriginalPopupEvidence("not_covered", reason="invalid-original-frame")
-        if self.templates.retry_button is not None:
-            # Retain the original order and rules if a custom whole-frame
-            # retry template is configured; never skip that competing guard.
-            return OriginalPopupEvidence("not_covered", "network", "whole-frame-retry-template")
-
         paired = (
             ("knights_signin", find_knights_signin_close, self.knights_signin_templates),
             ("gift_support", find_gift_support_close, self.gift_support_templates),
@@ -1724,10 +1466,10 @@ class Epic7GlobalPopupGuard:
             ("tutorial_skip", lambda: self._inspect_original_tutorial_skip(render)),
             ("battle_start_confirm", lambda: self.battle_start_confirm_templates is not None
              and find_battle_start_confirm(render, self.battle_start_confirm_templates)),
-            ("date_change", lambda: self.date_change_templates is not None
-             and find_date_change_close(render, self.date_change_templates)),
-            ("login_reward", lambda: self.login_reward_templates is not None
-             and find_login_reward_close(render, self.login_reward_templates)),
+            ("date_change", lambda: self.date_change_recognition is not None
+             and find_date_change_close(render, self.date_change_recognition)),
+            ("login_reward", lambda: self.login_reward_recognition is not None
+             and find_login_reward_close(render, self.login_reward_recognition)),
             ("intimacy", lambda: self.intimacy_templates is not None
              and find_intimacy_level_up_dismiss(render, self.intimacy_templates)),
         )
@@ -1844,8 +1586,6 @@ class Epic7GlobalPopupGuard:
         这四类之外的通知不在此分支检查，不能把它当成其他路线的完整守卫。
         """
         frame_geometry.require_render_frame(screen)
-        if self.templates.retry_button is not None:
-            raise ValueError("custom network retry not supported by this popup guard")
         match = find_network_retry(screen, self.templates)
         if match is not None:
             return (
@@ -1867,9 +1607,9 @@ class Epic7GlobalPopupGuard:
                     "web_network_error_failed",
                     f"网页「网络错误」右上角的 X 点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
-        if self.date_change_templates is not None:
+        if self.date_change_recognition is not None:
             with capture_part("date_change"):
-                match = find_date_change_close(screen, self.date_change_templates, prefer_white_mask=True)
+                match = find_date_change_close(screen, self.date_change_recognition, prefer_white_mask=True)
             if match is not None:
                 return (
                     match,
@@ -1878,9 +1618,9 @@ class Epic7GlobalPopupGuard:
                     "date_change_failed",
                     f"「日期变更」弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
-        if self.login_reward_templates is not None:
+        if self.login_reward_recognition is not None:
             with capture_part("login_reward"):
-                match = find_login_reward_close(screen, self.login_reward_templates, prefer_white_mask=True)
+                match = find_login_reward_close(screen, self.login_reward_recognition, prefer_white_mask=True)
             if match is not None:
                 return (
                     match,
@@ -1912,8 +1652,6 @@ class Epic7GlobalPopupGuard:
         if light:
             return self._find_light_popup(screen)
         frame_geometry.require_render_frame(screen)
-        if self.templates.retry_button is not None:
-            raise ValueError("custom network retry not supported by this popup guard")
         match = find_network_retry(screen, self.templates)
         if match is not None:
             return (
@@ -1947,28 +1685,6 @@ class Epic7GlobalPopupGuard:
                     "web_network_error_failed",
                     f"网页「网络错误」右上角的 X 点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
-        # 日期变更优先于登录奖励；居中模态剧情窗也由共享守卫处理。
-        if self.uncontrollable_templates is not None:
-            match = find_uncontrollable_close(screen, self.uncontrollable_templates)
-            if match is not None:
-                return (
-                    match,
-                    "uncontrollable",
-                    "dismiss-uncontrollable",
-                    "uncontrollable_failed",
-                    f"「无法控制」弹窗底部「点击关闭」点了{_MAX_POPUP_CLICKS}次仍未关掉",
-                )
-        # 解锁教学遮罩可能覆盖准备战斗及返回输入；360张反例最高0.4323。
-        if self.tutorial_unlock_templates is not None:
-            match = find_tutorial_unlock_skip(screen, self.tutorial_unlock_templates)
-            if match is not None:
-                return (
-                    match,
-                    "tutorial_unlock",
-                    "dismiss-tutorial-unlock",
-                    "tutorial_unlock_failed",
-                    f"「轻触后解锁」教学遮罩点了{_MAX_POPUP_CLICKS}次仍未消失",
-                )
         # 跳过教学控件覆盖快捷菜单位置，须先关闭再进入菜单。
         if self.tutorial_skip_templates is not None:
             point = find_tutorial_skip_point(screen, self.tutorial_skip_templates)
@@ -1983,7 +1699,7 @@ class Epic7GlobalPopupGuard:
         # ⚠️「骑士团活动」页**不能**放在这里：骑士团捐赠路线正常流程就会切到
         # 「每周任务」标签（实测 22:33:42 `open-weekly-tab` 之后就在那一页），
         # 守卫每帧都点在 capture 层跑 ⇒ 一进那页就被踢出去，路线直接失败。
-        # 只在回大厅时由 home_return 的共享前景判据关闭。
+        # 返回大厅沿用通用导航，不让常驻守卫关闭正常业务页。
         if allow_battle_start and self.battle_start_confirm_templates is not None:
             match = find_battle_start_confirm(
                 screen, self.battle_start_confirm_templates,
@@ -1996,9 +1712,9 @@ class Epic7GlobalPopupGuard:
                     "battle_start_confirm_failed",
                     f"「战斗开始」确认弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
-        if self.date_change_templates is not None:
+        if self.date_change_recognition is not None:
             with capture_part("date_change"):
-                match = find_date_change_close(screen, self.date_change_templates)
+                match = find_date_change_close(screen, self.date_change_recognition)
             if match is not None:
                 return (
                     match,
@@ -2007,9 +1723,9 @@ class Epic7GlobalPopupGuard:
                     "date_change_failed",
                     f"「日期变更」弹窗点击{_MAX_POPUP_CLICKS}次后仍未消失",
                 )
-        if self.login_reward_templates is not None:
+        if self.login_reward_recognition is not None:
             with capture_part("login_reward"):
-                match = find_login_reward_close(screen, self.login_reward_templates)
+                match = find_login_reward_close(screen, self.login_reward_recognition)
             if match is not None:
                 return (
                     match,
@@ -2303,9 +2019,6 @@ class Epic7GlobalPopupGuard:
         # 守卫**不认它、也不点它**（点「不再显示」= 替用户白打一场）。
         window_open = bool(getattr(runtime, "battle_entry_committed", False))
         allow_battle_start = window_open
-        if self.templates.retry_button is not None:
-            # No unsupported whole-image fallback can silently become a miss.
-            raise SceneEvidenceUnconfirmed("原图弹窗尚不支持当前整图关闭判据，未发出输入")
         # 只有秘密商店 Runner 设置轻量标志；首次商店抓帧消耗完整检查标志。
         # 离店、异常或其他路线默认使用原公共完整守卫。
         light = bool(getattr(runtime, "popup_guard_light", False))
@@ -2418,20 +2131,9 @@ class Epic7GlobalPopupGuard:
 # 364张夹具标定标题负例最高0.5517/0.5703，门槛0.82。
 # 不使用屏幕中心猜测关闭点，避免点中奖励格子。
 
-# PC 实机日期变更及登录奖励使用原图标题与关闭双锚点。
+# 已登记文字识别画像的日期变更与登录奖励使用限区文字双证据。
 _DATE_CHANGE_TITLE_REGION = (800, 268, 400, 120)
-# 「无法控制」剧情弹窗：标题居中（实测 bbox 872,175 约 190x48），关闭在弹窗底部
-# —— 与「骑士团活动」那颗「点击关闭」是同一个控件（实测都命中 (933,1082) 92x21）。
-_UNCONTROLLABLE_TITLE_REGION = (820, 98, 340, 110)
-_UNCONTROLLABLE_CLOSE_REGION = (820, 988, 400, 80)
-# 教学遮罩三锚点标定 bbox：黑框(880,810,260,170)，
-# 跳过教学(1605,50,315,100)，高亮图标(1050,975,160,140)。
-_TUTORIAL_TITLE_REGION = (850, 728, 620, 230)
 _TUTORIAL_SKIP_REGION = (1580, 0, 340, 128)
-_TUTORIAL_HIGHLIGHT_REGION = (1020, 898, 240, 182)
-# 高亮框有呼吸动画：4 张正例 0.7894~1.0000，全库反例最高 0.6148。
-# 它**只定位点击点、不参与判据**，所以给 0.70；判据仍是 title 的 0.82。
-_TUTORIAL_HIGHLIGHT_THRESHOLD = 0.70
 _DATE_CHANGE_CLOSE_REGION = (800, 668, 400, 110)
 _LOGIN_REWARD_TITLE_REGION = (760, 138, 480, 120)
 _LOGIN_REWARD_CLOSE_REGION = (860, 988, 280, 90)
@@ -2444,10 +2146,8 @@ _GAME_NOTICE_TITLE_THRESHOLD = 0.82
 _GAME_NOTICE_CLOSE_THRESHOLD = 0.85
 
 
-def load_date_change_templates(template_dir: Path) -> DateChangeTemplates:
-    title = template_dir / "date_change_title.png"
-    return DateChangeTemplates(
-        title=load_template(str(title)) if title.exists() else None,
+def load_date_change_recognition(template_dir: Path) -> DateChangeRecognition:
+    return DateChangeRecognition(
         render_compensation=render_compensation_enabled(bool(getattr(template_dir, "render_compensation", False))),
     )
 
@@ -2466,10 +2166,8 @@ def load_battle_start_confirm_templates(
     )
 
 
-def load_login_reward_templates(template_dir: Path) -> LoginRewardTemplates:
-    title = template_dir / "login_reward_title.png"
-    return LoginRewardTemplates(
-        title=load_template(str(title)) if title.exists() else None,
+def load_login_reward_recognition(template_dir: Path) -> LoginRewardRecognition:
+    return LoginRewardRecognition(
         render_compensation=render_compensation_enabled(bool(getattr(template_dir, "render_compensation", False))),
     )
 
@@ -2490,49 +2188,6 @@ def _find_titled_popup_close(
     if close is None:
         return None
     return Match(close.center, min(title.score, close.score))
-
-
-def load_uncontrollable_templates(template_dir: Path) -> UncontrollableTemplates:
-    title = template_dir / "uncontrollable_title.png"
-    close = template_dir / "uncontrollable_close.png"
-    if not (title.exists() and close.exists()):
-        return UncontrollableTemplates(title=None, close=None)
-    return UncontrollableTemplates(
-        title=load_template(str(title)),
-        close=load_template(str(close)),
-    )
-
-
-def find_uncontrollable_close(
-    screen: np.ndarray,
-    templates: UncontrollableTemplates,
-) -> Match | None:
-    """「无法控制」弹窗底部「✕ 点击关闭」；标题不成立就不动手。"""
-    if templates.title is None or templates.close is None:
-        return None
-    return _find_titled_popup_close(
-        screen,
-        templates.title,
-        templates.close,
-        _UNCONTROLLABLE_TITLE_REGION,
-        _UNCONTROLLABLE_CLOSE_REGION,
-    )
-
-
-def load_tutorial_unlock_templates(template_dir: Path) -> TutorialUnlockTemplates:
-    """双端共用可选教学模板，缺少标题时不装配该候选。"""
-    title = template_dir / "tutorial_unlock_title.png"
-    skip = template_dir / "tutorial_skip_button.png"
-    highlight = template_dir / "tutorial_highlight_icon.png"
-    if not title.exists():
-        return TutorialUnlockTemplates(title=None, skip=None, highlight=None)
-    confirm = template_dir / "tutorial_skip_confirm.png"
-    return TutorialUnlockTemplates(
-        title=load_template(str(title)),
-        skip=load_template(str(skip)) if skip.exists() else None,
-        highlight=load_template(str(highlight)) if highlight.exists() else None,
-        confirm=load_template(str(confirm)) if confirm.exists() else None,
-    )
 
 
 def load_tutorial_skip_templates(template_dir: Path) -> TutorialSkipTemplates:
@@ -2578,58 +2233,6 @@ def find_tutorial_skip_point(
     return Match(confirm.center, min(button.score, confirm.score))
 
 
-def find_tutorial_unlock_skip(
-    screen: np.ndarray,
-    templates: TutorialUnlockTemplates,
-) -> Match | None:
-    """认出「轻触后解锁」遮罩 ⇒ 返回可点的关闭点；认不出 / 定位不到 ⇒ None。
-
-    判据只有 ``title`` 一颗（黑框左半，排他）。``skip`` / ``highlight`` **只决定点哪**：
-    优先点右上角「跳过教学 ✕」，找不到再点黑框箭头指向的高亮图标。两个都定位
-    不到就保守不动手 —— 绝不退回猜出来的坐标。
-    """
-    if templates.title is None:
-        return None
-    reader = _PopupRegionReader(screen)
-    region = _TUTORIAL_SKIP_REGION
-    title = reader.locate(
-        templates.title,
-        _GAME_NOTICE_TITLE_THRESHOLD,
-        _TUTORIAL_TITLE_REGION,
-    )
-    if title is None:
-        return None
-    if templates.skip is not None:
-        skip = reader.template(
-            templates.skip,
-            _GAME_NOTICE_CLOSE_THRESHOLD,
-            region,
-        )
-        if skip is not None:
-            # 优先定位 ✕，文字区域只会展开/收起说明；缺失时回落中心。
-            if templates.confirm is not None:
-                confirm = reader.template(
-                    templates.confirm,
-                    _GAME_NOTICE_CLOSE_THRESHOLD,
-                    region,
-                )
-                if confirm is not None:
-                    return Match(
-                        confirm.center,
-                        min(title.score, skip.score, confirm.score),
-                    )
-            return Match(skip.center, min(title.score, skip.score))
-    if templates.highlight is not None:
-        highlight = reader.template(
-            templates.highlight,
-            _TUTORIAL_HIGHLIGHT_THRESHOLD,
-            _TUTORIAL_HIGHLIGHT_REGION,
-        )
-        if highlight is not None:
-            return Match(highlight.center, min(title.score, highlight.score))
-    return None
-
-
 class SharedNoticeCloseUnconfirmed(RuntimeError):
     """A foreground notice has no confirmed close target."""
 
@@ -2662,31 +2265,14 @@ def find_season_commission_close(
     )
 
 
-def _notice_title_candidate(
-    screen: np.ndarray, template: np.ndarray | None,
-    region: tuple[int, int, int, int], *, render_compensation: bool,
-) -> bool:
-    # 国服/未知模拟器避免每帧 OCR：先以共享标题字形筛候选。已登记补偿画像保留原精确文字
-    # 兜底。208 张历史原帧标定：日期/登录正例各 1.0、最高反例 0.337/0.321。
-    # 候选通不过仅表示未定位；候选通过也不能直接授权关闭。
-    if render_compensation:
-        return True
-    return template is not None and _PopupRegionReader(screen).template(
-        template, _GAME_NOTICE_TITLE_THRESHOLD, region, mode=MATCH_MODE_WHITE_MASK,
-    ) is not None
-
-
 def find_date_change_close(
     screen: np.ndarray,
-    templates: DateChangeTemplates,
+    templates: DateChangeRecognition,
     *,
     prefer_white_mask: bool = False,
 ) -> Match | None:
     """「日期变更，将前往大厅。」弹窗的「点击关闭」。"""
-    if not _notice_title_candidate(
-        screen, templates.title, _DATE_CHANGE_TITLE_REGION,
-        render_compensation=templates.render_compensation,
-    ):
+    if not templates.render_compensation:
         return None
     return _find_shared_notice_close(
         screen, _DATE_CHANGE_TITLE_REGION, "变更日期",
@@ -2697,15 +2283,12 @@ def find_date_change_close(
 
 def find_login_reward_close(
     screen: np.ndarray,
-    templates: LoginRewardTemplates,
+    templates: LoginRewardRecognition,
     *,
     prefer_white_mask: bool = False,
 ) -> Match | None:
     """「获得登录奖励」弹窗的「点击关闭」。"""
-    if not _notice_title_candidate(
-        screen, templates.title, _LOGIN_REWARD_TITLE_REGION,
-        render_compensation=templates.render_compensation,
-    ):
+    if not templates.render_compensation:
         return None
     return _find_shared_notice_close(
         screen, _LOGIN_REWARD_TITLE_REGION, "获得登录奖励",
@@ -2870,7 +2453,7 @@ def build_global_popup_guard(
                 template_root / "navigation"
             ),
             # 日期变更可能切回大厅；登录奖励需显式关闭，按可用证据装配守卫。
-            date_change_templates=load_date_change_templates(
+            date_change_recognition=load_date_change_recognition(
                 template_root / "global"
             ),
             # 开战确认仅在已承诺开战的授权窗口处理，不由普通导航授权。
@@ -2879,23 +2462,14 @@ def build_global_popup_guard(
                 if allow_battle_start_confirm
                 else None
             ),
-            # 「无法控制」剧情弹窗（主线关卡入口页会弹出，整页盖住）。
-            uncontrollable_templates=load_uncontrollable_templates(
-                template_root / "global"
-            ),
-            # 「轻触后解锁」教学遮罩（主线 Episode 4 第 11 关；吞点击也吞 ESC）。
-            tutorial_unlock_templates=load_tutorial_unlock_templates(
-                template_root / "global"
-            ),
             # 新手账号大厅右上角的「跳过教学 ✕」（把快捷菜单蓝四格顶掉的那块）。
             tutorial_skip_templates=load_tutorial_skip_templates(
                 template_root / "global"
             ),
-            login_reward_templates=load_login_reward_templates(
+            login_reward_recognition=load_login_reward_recognition(
                 template_root / "global"
             ),
-            # 「装备背包已满」：PC 用「确认」、模拟器用「取消」，两套图齐了。
-            # 文案区与关闭点区取两平台的并集，业务动作一致（关掉即按资源耗尽收工）。
+            # 「装备背包已满」共用现有文案、取消控件；未定位到关闭点不得猜测输入。
             equipment_bag_full_templates=load_equipment_bag_full_templates(
                 template_root / "global"
             ),

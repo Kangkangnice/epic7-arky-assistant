@@ -77,12 +77,6 @@ from auto_game_unified.games.epic7.global_popups import (
     Epic7GlobalPopupGuard,
     SharedNoticeCloseUnconfirmed,
     build_global_popup_guard,
-    load_arena_rank_reward_templates,
-    load_date_change_templates,
-    load_knights_signin_templates,
-    load_login_reward_templates,
-    load_network_reconnect_templates,
-    load_smith_upgrade_templates,
 )
 
 
@@ -912,19 +906,7 @@ def _build_daily_probe(
     production_root = ROOT / "games" / "epic7" / "templates"
     validate_production_resources(production_root)
     template_root = resolve_template_dir(production_root, window_backend)
-    # 段间返回大厅复用同一组受控通知；具体视觉候选按实际画像装配。
-    # 此探针没有开战/购买/选奖励的业务授权。
-    global_root = template_root / "global"
-    navigation_root = template_root / "navigation"
-    guard = Epic7GlobalPopupGuard(
-        load_network_reconnect_templates(global_root),
-        smith_upgrade_templates=load_smith_upgrade_templates(global_root),
-        date_change_templates=load_date_change_templates(global_root),
-        login_reward_templates=load_login_reward_templates(global_root),
-        knights_signin_templates=load_knights_signin_templates(navigation_root),
-        arena_rank_reward_templates=load_arena_rank_reward_templates(navigation_root),
-    )
-    runtime.set_capture_guard(guard)
+    # 段间探针沿用模拟器的公共导航，不装配独立的弹窗动作授权。
     navigator = Epic7Navigator(
         build_navigation_templates(template_root),
         runtime,

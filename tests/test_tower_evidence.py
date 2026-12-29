@@ -57,7 +57,6 @@ def test_declared_white_glyph_and_raw_match_modes():
     profile = build_tower_evidence(TEMPLATES)
 
     assert profile.atom("auto_off").match_mode == "white_mask"
-    assert profile.atom("floor_completed_edit_label").match_mode == "white_mask"
     # 跨路线共享：三处（主线 / 远征 / 月塔）画的是同一个控件，所以复用同一张图。
     assert profile.atom("auto_off").template_path == "../story/auto_off.png"
     # 0.85 是在**新口径**上重扫全库定的，不是把旧口径的 0.80 搬过来：

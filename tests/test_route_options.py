@@ -269,18 +269,14 @@ class OptionRoutingTests(unittest.TestCase):
         from pathlib import Path
 
         from auto_game_unified.core.runtime import Runtime
-        from auto_game_unified.games.epic7.modes import MODE_SPECS, PC_ONLY_ROUTES
-        from auto_game_unified.games.epic7.template_paths import TemplateDir
+        from auto_game_unified.games.epic7.modes import MODE_SPECS
 
         root = Path(__file__).resolve().parents[1]
         templates = root / "games" / "epic7" / "templates"
         for mode in ROUTE_OPTIONS:
             spec = MODE_SPECS[mode]
             with self.subTest(mode=mode):
-                template_root = (
-                    TemplateDir(templates, "pc") if mode in PC_ONLY_ROUTES else templates
-                )
-                machine = spec.build_machine(template_root, spec.default_state)
+                machine = spec.build_machine(templates, spec.default_state)
                 runtime = Runtime(
                     lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                     lambda point: None,
@@ -293,28 +289,15 @@ class OptionRoutingTests(unittest.TestCase):
 
 
 class OptionalOfferEvidenceTests(unittest.TestCase):
-    def test_missing_offer_templates_never_produce_a_click(self):
-        """缺画面证据时，两个付费判据都不作数，不会落到猜测点击。"""
-        from dataclasses import replace
+    def test_unknown_paid_refresh_offer_never_produces_a_click(self):
         from pathlib import Path
-
         import numpy as np
-
-        from auto_game_unified.games.epic7.arena import (
-            ArenaStateMachine,
-            build_templates,
-            find_skystone_offer,
-        )
+        from auto_game_unified.games.epic7.arena import ArenaStateMachine, build_templates
 
         root = Path(__file__).resolve().parents[1]
-        templates = build_templates(root / "games" / "epic7" / "templates")
-        machine = ArenaStateMachine(
-            replace(templates, skystone_ticket_offer=None)
-        )
+        machine = ArenaStateMachine(build_templates(root / "games" / "epic7" / "templates"))
         screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
         self.assertIsNone(machine.paid_refresh_confirm(screen))
-        self.assertIsNone(machine.skystone_offer_selected(screen))
-        self.assertIsNone(find_skystone_offer(screen, None))
 
 
 if __name__ == "__main__":

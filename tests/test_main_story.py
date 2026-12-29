@@ -107,20 +107,18 @@ class MainStoryTests(unittest.TestCase):
                 # 「变更日期」「获得登录奖励」（2026-11-03 接，第 18/19 类）：
                 # 游戏按时间自己弹的两条，主线 18:00 那次超时与 18:01 那次回首页失败
                 # 分别是它们。
-                date_change_templates = object()
+                date_change_recognition = object()
                 # 2026-11-29：队伍页点「开始战斗」后新增的确认弹窗（第 27 类）。
                 # 归守卫而不是某条路线的一页 —— 所有战斗路线当天第一次开打都会撞上。
                 battle_start_confirm_templates = object()
-                login_reward_templates = object()
+                login_reward_recognition = object()
                 # 2026-11-05/06 接的两类（第 20/21 类）：
                 #   「骑士团活动」整屏页 —— PC 上 ESC 关不掉 ⇒ 回首页失败 ⇒ 整链中止。
                 #     注意它虽然挂在守卫的 kwargs 里，但 `_find_popup` 里**不注册**
                 #     （骑士团捐赠正常流程会进那页，注册会被踢出去）；实际用它的是
                 #     `home_return` 的 ⑦.5。这里只是构造参数，别以为它在这里生效。
                 #   「无法控制」剧情弹窗 —— 标准居中模态框，放守卫里安全。
-                uncontrollable_templates = object()
                 # 2026-11-06 第 22 类：「轻触后解锁」教学遮罩（吞点击也吞 ESC）。
-                tutorial_unlock_templates = object()
                 # 2026-11-06 第 23 类：新手账号大厅右上角「跳过教学 ✕」（顶掉快捷菜单）。
                 tutorial_skip_templates = object()
                 # 2026-11-17 第 24 类：「装备背包已满」（模拟器缺图 ⇒ 这里用哨兵对象）。
@@ -219,8 +217,8 @@ class MainStoryTests(unittest.TestCase):
                         # 同一条规矩：patch 与写死的 kwargs 断言必须同进同出。
                         patch.object(
                             global_popups,
-                            "load_date_change_templates",
-                            return_value=date_change_templates,
+                            "load_date_change_recognition",
+                            return_value=date_change_recognition,
                         )
                     )
                     stack.enter_context(
@@ -233,8 +231,8 @@ class MainStoryTests(unittest.TestCase):
                     stack.enter_context(
                         patch.object(
                             global_popups,
-                            "load_login_reward_templates",
-                            return_value=login_reward_templates,
+                            "load_login_reward_recognition",
+                            return_value=login_reward_recognition,
                         )
                     )
                     stack.enter_context(
@@ -304,13 +302,7 @@ class MainStoryTests(unittest.TestCase):
                                 return_value=account_level_up_templates
                             ),
                             # 2026-11-05/06 第 20/21 类。
-                            load_uncontrollable_templates=unittest.mock.MagicMock(
-                                return_value=uncontrollable_templates
-                            ),
                             # 2026-11-06 第 22 类。
-                            load_tutorial_unlock_templates=unittest.mock.MagicMock(
-                                return_value=tutorial_unlock_templates
-                            ),
                             # 2026-11-06 第 23 类。
                             load_tutorial_skip_templates=unittest.mock.MagicMock(
                                 return_value=tutorial_skip_templates
@@ -369,9 +361,9 @@ class MainStoryTests(unittest.TestCase):
                     knights_weekly_reward_templates=knights_weekly_reward_templates,
                     pet_gift_templates=pet_gift_templates,
                     web_network_error_templates=web_network_error_templates,
-                    date_change_templates=date_change_templates,
+                    date_change_recognition=date_change_recognition,
                     battle_start_confirm_templates=battle_start_confirm_templates,
-                    login_reward_templates=login_reward_templates,
+                    login_reward_recognition=login_reward_recognition,
                     worldboss_support_reward_templates=(
                         worldboss_support_reward_templates
                     ),
@@ -387,9 +379,6 @@ class MainStoryTests(unittest.TestCase):
                     gift_claim_templates=gift_claim_templates,
                     account_rank_up_templates=account_rank_up_templates,
                     account_level_up_templates=account_level_up_templates,
-                    # 2026-11-05/06 第 20/21 类，与上面 patch.multiple 同进同出。
-                    uncontrollable_templates=uncontrollable_templates,
-                    tutorial_unlock_templates=tutorial_unlock_templates,
                     tutorial_skip_templates=tutorial_skip_templates,
                     equipment_bag_full_templates=equipment_bag_full_templates,
                 )

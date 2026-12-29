@@ -98,9 +98,6 @@ ROUTE_CONTROL_KINDS: dict[str, dict[str, VisualKind]] = {
     },
     "arena": {
         "npc_battle_label": VisualKind.TEXT,
-        "rank_close_hint": VisualKind.TEXT,
-        "skystone_ticket_offer": VisualKind.COMPOSITE,
-        "vs_confirm": VisualKind.COMPOSITE,
         "opponent_points": VisualKind.NUMERIC,
         "opponent_portrait": VisualKind.ICON,
     },
@@ -109,7 +106,6 @@ ROUTE_CONTROL_KINDS: dict[str, dict[str, VisualKind]] = {
         "poster_embark_enabled": VisualKind.STATE,
     },
     "hero_synthesis": {
-        "imprint_max_level_notice": VisualKind.TEXT,
     },
     "hero_vision": {
         "imprint_button_saturation": VisualKind.STATE,

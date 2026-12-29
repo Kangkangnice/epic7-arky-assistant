@@ -18,7 +18,6 @@ from auto_game_unified.core.pc_window import (
 from auto_game_unified.desktop import session
 from auto_game_unified.desktop.catalog import (
     BACKENDS,
-    PC_ONLY_ROUTES,
     PC_READY_ROUTES,
     ROUTES,
     route_by_name,
@@ -292,9 +291,7 @@ class DesktopController:
                 )
                 if not plan:
                     raise RuntimeError(reason + "需改选其它路线。")
-            # 真实的仅 PC 产品功能登记；当前为空，素材和识别问题不得作为登记理由。
-            unsupported = [mode for mode, _ in plan if mode in PC_ONLY_ROUTES]
-            reason = "该路线当前仅在 PC 客户端提供"
+            return plan, ()
 
         skipped = tuple(unsupported)
         runnable = tuple((mode, cycles) for mode, cycles in plan if mode not in skipped)

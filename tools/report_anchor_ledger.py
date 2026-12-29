@@ -153,26 +153,12 @@ NAV_ALIASES = {
 }
 # 弹窗族共用同一档阈值（global_popups.py 里声明的常量名）。
 CODE_ALIASES = {
-    "date_change_title": "_GAME_NOTICE_TITLE_THRESHOLD",
-    "login_reward_title": "_GAME_NOTICE_TITLE_THRESHOLD",
-    "knights_activity_title": "_GAME_NOTICE_TITLE_THRESHOLD",
-    "uncontrollable_title": "_GAME_NOTICE_TITLE_THRESHOLD",
-    "tutorial_unlock_title": "_GAME_NOTICE_TITLE_THRESHOLD",
     "relationship_unlock_title": "_GAME_NOTICE_TITLE_THRESHOLD",
     "relationship_unlock_ok": "_GAME_NOTICE_TITLE_THRESHOLD",
-    "date_change_close": "_GAME_NOTICE_CLOSE_THRESHOLD",
-    "login_reward_close": "_GAME_NOTICE_CLOSE_THRESHOLD",
-    "knights_activity_close": "_GAME_NOTICE_CLOSE_THRESHOLD",
-    "uncontrollable_close": "_GAME_NOTICE_CLOSE_THRESHOLD",
     "tutorial_skip_button": "_GAME_NOTICE_CLOSE_THRESHOLD",
     "tutorial_skip_confirm": "_GAME_NOTICE_CLOSE_THRESHOLD",
     "network_disconnected_message": "_NETWORK_THRESHOLD",
     "network_message": "_NETWORK_THRESHOLD",
-    "network_reconnect_message": "_NETWORK_THRESHOLD",
-    "network_retry_button": "_NETWORK_RETRY_BUTTON_THRESHOLD",
-    "tutorial_highlight_icon": "_TUTORIAL_HIGHLIGHT_THRESHOLD",
-    "gift_claim_title": "_GIFT_CLAIM_THRESHOLD",
-    "gift_claim_close": "_GIFT_CLAIM_THRESHOLD",
 }
 # 直接写在调用点、没有模块级常量的阈值（抄自源码，附行号）。
 INLINE_THRESHOLDS = {
@@ -181,8 +167,6 @@ INLINE_THRESHOLDS = {
 }
 # pc/ 根下、共享同名图不存在、只能按源码判定归属的几张（其余都能由共享图反查）。
 ROUTE_FALLBACK = {
-    "arena_vs_confirm": "arena",
-    "rank_close_hint": "arena",
 }
 
 

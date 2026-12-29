@@ -334,21 +334,18 @@ class AchievementStateMachine:
         green = claim_all_green_ratio(screen)
         if green is None:
             raise UnrecognizedScreen("成就页「全部领取」颜色判据未知，不能跳过当前分类")
-        # 绿色占比低不等于按钮已灰：遮挡或缺失同样可能没有绿色。
-        # 双端先确认控件存在，再按颜色区分可领与已领；定位失败不得推进。
-        match = self._locate(screen, "claim_all")
-        if match is None:
-            raise RuntimeError("成就页「全部领取」未能定位，等待可领或灰态证据")
         if green >= CLAIM_ALL_GREEN_MIN:
-            self._claims += 1
-            return RouteAction(
-                "claim-all",
-                match.center,
-                source_page="成就页",
-                target_pages=("获得成就奖励", "成就页"),
-                in_page_evidence=f"全部领取可点（绿色占比 {green:.3f}）",
-                reason=f"当前分类还有成就可领（绿色占比 {green:.3f}）",
-            )
+            match = self._locate(screen, "claim_all")
+            if match is not None:
+                self._claims += 1
+                return RouteAction(
+                    "claim-all",
+                    match.center,
+                    source_page="成就页",
+                    target_pages=("获得成就奖励", "成就页"),
+                    in_page_evidence=f"全部领取可点（绿色占比 {green:.3f}）",
+                    reason=f"当前分类还有成就可领（绿色占比 {green:.3f}）",
+                )
 
         # ② 效果升级：按钮出现就说明有档位没领
         effect = self._locate(screen, "effect_upgrade")

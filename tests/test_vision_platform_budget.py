@@ -91,15 +91,16 @@ PROFILE_READ_SITES = {
         "ArenaStateMachine._locate_window", "ArenaStateMachine._has_overlay",
         "ArenaStateMachine._raw_ticket_cancel", "ArenaStateMachine._quick_count_title_visible",
         "ArenaStateMachine.free_refresh_confirm", "ArenaStateMachine._rank_promotion_match",
-        "ArenaRunner._quick_count_cancel",
-    },  # 字形/文本/前景候选表示；购买、启用态与接力均不得由画像授权。
-    "daily_tasks.py": {"run_daily_tasks"},  # 唯一产品能力登记，不代表路线素材。
+        "ArenaStateMachine.action_source_visible", "ArenaStateMachine.observe_battle",
+        "ArenaStateMachine.next_action", "detect_resume_state",
+        "ArenaRunner._dismiss_purchase_popup", "ArenaRunner._quick_count_cancel",
+    },  # 既有国服/补偿画像差异；禁止扩大国服购买或开战规则，详细证据见竞技场手册。
     "evidence/hero_synthesis.py": {"build_hero_evidence"},  # 有实证的 SSS ROI。
     "evidence/knights_donation.py": {"build_knights_donation_evidence"},  # 外服标题近失的独立按钮见证。
     "evidence/shop_refresh.py": {"ShopRefreshObserver.__init__", "ShopRefreshObserver._observe_shared_shop"},
     "global_popups.py": {
-        "load_arena_rank_reward_templates", "load_date_change_templates",
-        "load_login_reward_templates", "find_arena_rank_reward_close",
+        "load_arena_rank_reward_templates", "load_date_change_recognition",
+        "load_login_reward_recognition", "find_arena_rank_reward_close",
         "find_date_change_close", "find_login_reward_close",
         "Epic7GlobalPopupGuard.inspect_original", "Epic7GlobalPopupGuard._find_popup",
     },  # 通知文字与候选筛选，无独立业务授权。

@@ -1,5 +1,4 @@
 """Actual popup classifier replay without any action or Runtime."""
-from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
 
@@ -30,8 +29,8 @@ def _guard(profile):
         equipment_bag_full_templates=popups.load_equipment_bag_full_templates(g),
         web_network_error_templates=popups.load_web_network_error_templates(n),
         worldboss_support_reward_templates=popups.load_worldboss_support_reward_templates(n),
-        date_change_templates=popups.load_date_change_templates(pc),
-        login_reward_templates=popups.load_login_reward_templates(pc),
+        date_change_recognition=popups.load_date_change_recognition(pc),
+        login_reward_recognition=popups.load_login_reward_recognition(pc),
         arena_rank_reward_templates=popups.load_arena_rank_reward_templates(n),
     )
 
@@ -105,10 +104,6 @@ def test_original_foreground_guard_unsafe_title_and_uncovered_modes():
             "unsafe", "date_change", "close-not-confirmed",
         )
     assert guard.inspect_original(screen[:-1]).reason == "invalid-original-frame"
-    guard.templates = replace(guard.templates, retry_button=guard.templates.message)
-    assert guard.inspect_original(raw) == popups.OriginalPopupEvidence(
-        "not_covered", "network", "whole-frame-retry-template",
-    )
 
 
 @pytest.mark.parametrize("second_is_popup", [False, True])

@@ -13,11 +13,11 @@ from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
 from auto_game_unified.desktop.catalog import ROUTES
 from auto_game_unified.desktop.controller import DesktopController
 from auto_game_unified.games.epic7 import navigation
-from auto_game_unified.games.epic7.modes import MODE_SPECS, PC_ONLY_ROUTES
+from auto_game_unified.games.epic7.modes import MODE_SPECS
 
 
 TEMPLATE_ROOT = (entry.ROOT / "games" / "epic7" / "templates").resolve()
-SHARED_ROUTES = sorted(set(MODE_SPECS) - PC_ONLY_ROUTES - {
+SHARED_ROUTES = sorted(set(MODE_SPECS) - {
     "community",  # The game exposes this workflow in the emulator only.
 })
 

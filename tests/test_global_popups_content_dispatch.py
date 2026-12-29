@@ -1,6 +1,5 @@
 """The production popup dispatch reads bounded controls without a full canvas."""
 
-from dataclasses import replace
 import json
 from pathlib import Path
 from unittest.mock import Mock
@@ -80,16 +79,6 @@ def test_bound_dispatch_does_not_inherit_battle_start_permission() -> None:
     guard = _guard("emulator")
     assert guard._find_popup(raw, allow_battle_start=True)[1] == "battle_start_confirm"
     assert guard._find_popup(raw, allow_battle_start=False)[1] is None
-
-
-def test_unsupported_custom_network_retry_fails_closed():
-    raw = _screen("equipment_bag_full_dismissed_emulator_live_20261118.png")
-    guard = _guard("emulator")
-    assert guard._find_popup(raw)[0] is None
-    assert guard.templates.message is not None
-    guard.templates = replace(guard.templates, retry_button=guard.templates.message)
-    with pytest.raises(ValueError, match="custom network retry not supported"):
-        guard._find_popup(raw)
 
 
 def test_runtime_guard_binds_each_retry_to_its_own_frame(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -199,8 +188,7 @@ def test_original_guard_bag_full_clicks_content_point_once():
     ]
 
 
-@pytest.mark.parametrize("failure", ["wrong_size_recap", "custom"])
-def test_original_guard_rejects_unsupported_capture_or_roi_without_input(failure):
+def test_original_guard_rejects_unsupported_capture_or_roi_without_input():
     from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
 
     original = _screen("tutorial_skip_pc_live_20261106.png")
@@ -210,8 +198,6 @@ def test_original_guard_rejects_unsupported_capture_or_roi_without_input(failure
     guard = _guard("pc")
     guard.sleep = lambda _: None
     runtime.set_capture_guard(guard)
-    if failure == "custom":
-        guard.templates = replace(guard.templates, retry_button=guard.templates.message)
     with matching_backend("pc"), pytest.raises(SceneEvidenceUnconfirmed):
         runtime.capture()
     assert points == []

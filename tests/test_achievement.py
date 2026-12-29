@@ -397,8 +397,8 @@ class SharedAchievementTests(unittest.TestCase):
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
-@pytest.mark.parametrize("fixture", ["page_effect_button_pc_live_20261108", "page_grey_pc_live_20261108"])
-def test_unconfirmed_claim_button_cannot_skip_current_category(backend, fixture):
+@pytest.mark.parametrize(("fixture", "expected"), [("page_effect_button_pc_live_20261108", "claim-effect-upgrade"), ("page_grey_pc_live_20261108", "switch-class")])
+def test_unconfirmed_claim_button_preserves_original_emulator_priority(backend, fixture, expected):
     with matching_backend(backend):
         screen = load(fixture)
         machine = AchievementStateMachine(
@@ -409,9 +409,9 @@ def test_unconfirmed_claim_button_cannot_skip_current_category(backend, fixture)
             machine, "_locate",
             side_effect=lambda img, name: None if name == "claim_all" else locate(img, name),
         ):
-            with pytest.raises(RuntimeError, match="全部领取"):
-                machine.next_action(screen)
-        assert machine._claims == machine._switches == machine._effects == machine.completed_cycles == 0
+            assert machine.next_action(screen).name == expected
+        assert machine._claims == machine._switches == machine.completed_cycles == 0
+        assert machine._effects == (1 if expected == "claim-effect-upgrade" else 0)
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])

@@ -126,7 +126,6 @@ def test_shared_pc_vs_confirmation_requires_foreground_arrow_and_enabled_button(
     machine = _shared_pc_machine(monkeypatch, ArenaState.BATTLE)
     # 同一生产双锚点检测器的真实晋级页。PC VS 原页缺可信原图，不能裁旧桌面伪造。
     screen = _screen("rank_promotion_pc_live_20261103.png")
-    assert machine.templates.vs_confirm is None
 
     observation = machine.observe_battle(screen, None)
     assert observation.allowed_action is not None

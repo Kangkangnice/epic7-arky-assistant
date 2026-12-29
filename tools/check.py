@@ -154,7 +154,9 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
         "moonlight_theater", "tower", "world_boss", "knights_donation",
         "labyrinth_stone", "sanctuary", "community", "hero",
     ),
+    # Legacy path remains selectable for the deletion side of a rename.
     "games/epic7/global_popups_pc.py": ("global_popups", "global_popup_original_contracts", "shared_pc_safety_gates"),
+    "games/epic7/relationship_unlock.py": ("global_popups", "global_popup_original_contracts", "shared_pc_safety_gates"),
     "games/epic7/stamina.py": (
         "ticket_exhaustion", "story", "repeat", "arena", "world_boss", "tower",
     ),
@@ -165,7 +167,8 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     # 选项声明的文案由任务中心那份「已确认文案」表逐字核对；只按 stem 匹配会漏掉它，
     # 增删选项时本地门禁全绿而 PR 的全量回归失败。
     "games/epic7/route_options.py": ("route_options", "task_center"),
-    "desktop_qt/update_dialog.py": ("update_dialog", "update_install", "update_entry", "desktop_qt_arky"),
+    "desktop/update_install.py": ("update_install", "update_dialog", "update_entry", "update_packaging", "update_gate"),
+    "desktop_qt/update_dialog.py": ("update_dialog", "update_install", "update_entry", "update_gate", "desktop_qt_arky"),
     "desktop_qt/floating.py": ("run_progress", "ui_copy_style"),
     "desktop/controller.py": ("desktop_controller", "desktop_session", "desktop_worker", "desktop_preflight", "desktop_qt_arky"),
     "desktop/preflight.py": ("emulator_adb", "desktop_preflight", "pc_live_precondition", "desktop_controller", "desktop_qt_arky", "pc_window", "pc_window_background"),
@@ -242,7 +245,13 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     ),
     "games/epic7/finish_home.py": ("finish_at_home", "home_return_failure"),
     "games/epic7/activity_column.py": ("community",),
-    "core/matcher.py": ("matcher", "scaled_template_matching"),
+    "core/matcher.py": ("matcher", "scaled_template_matching", "vision_backend_scope", "vision_platform_budget",
+                        "arena", "global_popups", "labyrinth_stone", "tower"),
+    "core/glyph_matching.py": ("world_boss",),
+    "games/epic7/evidence/route_control_catalog.py": ("visual_control_catalog", "navigation", "template_paths"),
+    "games/epic7/evidence/navigation_control_catalog.py": ("visual_control_catalog", "navigation", "template_paths"),
+    "games/epic7/evidence/legacy_controls.py": ("visual_control_catalog", "navigation", "template_paths"),
+    "games/epic7/evidence/legacy_navigation.py": ("visual_control_catalog", "navigation", "template_paths"),
     "core/battle_supervisor.py": ("battle_supervisor", "battle_safety_invariants"),
     "packaging/build.py": ("packaging",),
     "packaging/entry.py": ("packaging", "unicode_paths"),

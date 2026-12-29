@@ -1,7 +1,7 @@
-"""Visual kinds for legacy navigation, home return, and popup observations.
+"""Visual kinds for current navigation, home return, and popup observations.
 
 Keys follow template fields in navigation.py and home_return.py, and asset stems
-in global_popups.py and global_popups_pc.py. Independent text and pixel checks
+in global_popups.py and relationship_unlock.py. Independent text and pixel checks
 have their own keys. Platform skins and alternate crops stay with their owning
 key. These declarations describe the evidence used by the existing readers.
 
@@ -10,8 +10,6 @@ or card artwork. STATE includes explicit selected/unselected skins and color
 checks. WHITE_GLYPH identifies a battle control like the pause bars. A button
 frame around a label can still be TEXT.
 
-The unreferenced navigation/lobby_side_story_locked.png and archived
-global/network_{retry,disconnected_retry}.png have no live declaration here.
 The arena portrait catalog (hero_match.py) and the world boss digits under
 templates/world_boss/digits/ feed independent readers. They are resource sets,
 and the attempt counter inside the world boss team button is part of its crop.
@@ -20,7 +18,7 @@ and the attempt counter inside the world boss team button is part of its crop.
 from auto_game_unified.core.visual_evidence import VisualKind
 
 
-LEGACY_NAVIGATION_KINDS: dict[str, dict[str, VisualKind]] = {
+NAVIGATION_CONTROL_KINDS: dict[str, dict[str, VisualKind]] = {
     "navigation": {
         "arena_rank_promotion_arrow": VisualKind.ICON,
         "arena_rank_confirm": VisualKind.TEXT,
@@ -125,15 +123,11 @@ LEGACY_NAVIGATION_KINDS: dict[str, dict[str, VisualKind]] = {
         "pause_title": VisualKind.TEXT,
         "giveup_button": VisualKind.TEXT,
         "giveup_dialog_finish": VisualKind.TEXT,
-        "knights_activity_title": VisualKind.TEXT,
-        "knights_activity_close": VisualKind.TEXT,
         "notice_close": VisualKind.TEXT,
     },
     "global_popups": {
         "network_message": VisualKind.TEXT,
         "network_disconnected_message": VisualKind.TEXT,
-        "network_reconnect_message": VisualKind.TEXT,
-        "network_retry_button": VisualKind.COMPOSITE,  # Historical crop contains 点击重试 + chevron.
         "network_retry_text": VisualKind.TEXT,  # Exact-text fallback in find_network_retry.
         "intimacy_level_up_title": VisualKind.TEXT,
         "intimacy_level_up_dismiss": VisualKind.COMPOSITE,
@@ -164,38 +158,22 @@ LEGACY_NAVIGATION_KINDS: dict[str, dict[str, VisualKind]] = {
         "pet_gift_badge": VisualKind.ICON,
         "web_network_message": VisualKind.TEXT,
         "web_error_close": VisualKind.ICON,  # X in a circle.
-        "gift_claim_title": VisualKind.TEXT,
-        "gift_claim_close": VisualKind.TEXT,
         "account_rank_up_title": VisualKind.TEXT,
         "account_rank_up_close": VisualKind.ICON,  # Standalone downward chevron.
         "account_level_up_title": VisualKind.TEXT,
         "account_level_up_close": VisualKind.COMPOSITE,  # 点击关闭 + downward chevron.
         "smith_upgrade_title": VisualKind.TEXT,
         "smith_upgrade_close": VisualKind.COMPOSITE,  # × 与「轻触后关闭」。
-        "side_story_notice_title": VisualKind.TEXT,
-        "side_story_notice_close": VisualKind.TEXT,
-        "reward_notice_title": VisualKind.TEXT,
-        "reward_notice_close": VisualKind.TEXT,
-        "date_change_title": VisualKind.TEXT,
-        "date_change_close": VisualKind.TEXT,
         "battle_start_confirm_title": VisualKind.TEXT,
         "battle_start_confirm_never_again": VisualKind.TEXT,
-        "login_reward_title": VisualKind.TEXT,
-        "login_reward_close": VisualKind.TEXT,
-        "uncontrollable_title": VisualKind.TEXT,
-        "uncontrollable_close": VisualKind.TEXT,
-        "tutorial_unlock_title": VisualKind.COMPOSITE,  # Blue instruction-box corner + 轻触后解锁.
         "tutorial_skip_button": VisualKind.TEXT,  # Shared crop has the label; the X has its own key.
         "tutorial_skip_confirm": VisualKind.ICON,
-        "tutorial_highlight_icon": VisualKind.STATE,  # Historical crop includes the cyan focus frame.
-        "knights_activity_title": VisualKind.TEXT,
-        "knights_activity_close": VisualKind.TEXT,
         "season_commission_title": VisualKind.TEXT,  # Exact-text-only notice.
         "season_commission_close": VisualKind.TEXT,
         "equipment_bag_full_message": VisualKind.TEXT,
         "equipment_bag_full_cancel": VisualKind.TEXT,
     },
-    "global_popups_pc": {
+    "relationship_unlock": {
         "relationship_unlock_title": VisualKind.TEXT,
         "relationship_unlock_ok": VisualKind.TEXT,
     },

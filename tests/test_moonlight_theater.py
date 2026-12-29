@@ -1461,7 +1461,7 @@ def pc_load(name: str) -> np.ndarray:
 
 
 def pc_machine(state: MoonlightState = MoonlightState.ENTRY) -> MoonlightStateMachine:
-    """PC 后端专用：真模板 + PC 覆盖图。"""
+    """历史 PC 原帧对应的识别画像；仍使用共享模板。"""
     return MoonlightStateMachine(
         build_moonlight_templates(TemplateDir(TEMPLATES, "pc")),
         initial_state=state,

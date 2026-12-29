@@ -124,7 +124,7 @@ tab_resource_support 0.8195~1.0000、tab_weekly_tasks 0.8464~1.0000）；
 - 决策只使用 milestone 搜索区；weekly_tab 与 dot_present() 保留供回归。
 
 正向档位标定来自同一模拟器分辨率的500、1500分两帧；七档及双端覆盖
-不由这两张样本推定，缺口见现行 TODO 与路线手册。
+不由这两张样本推定，缺口见路线手册及关联 Issue。
 
 ## 实拍回归
 

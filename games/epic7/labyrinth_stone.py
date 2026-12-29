@@ -35,7 +35,7 @@ from auto_game_unified.core.matcher import (
     find_best_template,
     load_template,
     locate_with_fallback,
-    overseas_text_enabled,
+    render_compensation_enabled,
     scan_repeated_with_fallback,
 )
 from auto_game_unified.core.recognition_trace import trace_content_search
@@ -83,7 +83,7 @@ from auto_game_unified.games.epic7.shared_text import (
     confirm_text_template, find_exact_content_text, find_exact_text,
 )
 from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
-from auto_game_unified.games.epic7.template_paths import is_pc, is_template_root
+from auto_game_unified.games.epic7.template_paths import is_template_root
 
 
 class LabyrinthMapTitleUnconfirmed(SceneEvidenceUnconfirmed):
@@ -312,14 +312,12 @@ class LabyrinthStoneAction(RouteAction):
 class LabyrinthStoneTemplates:
     labyrinth_card: np.ndarray
     labyrinth_entry: np.ndarray
-    # PC 迷宫列表卡片的另一外观；模拟器不装配此候选。
-    labyrinth_entry_alt: np.ndarray | None
     # 列表页固定的「进行中的迷宫」标题栏：条目滚出视口后仍能认出这一页。
     labyrinth_list_header: np.ndarray
     select_team_button: np.ndarray
     region_row1_label: np.ndarray
     region_selected_box: np.ndarray
-    # PC 专属：图只放在 ``labyrinth_stone/pc/``，模拟器载入为 None。
+    # 双端共用的战斗开始按钮。
     battle_start_button: np.ndarray
     skip_button: np.ndarray
     morale_smiley: np.ndarray
@@ -358,18 +356,13 @@ class LabyrinthStoneTemplates:
     pause_icon: np.ndarray
     quick_menu_button: np.ndarray
     evidence: object = None
-    # PC 专属判据仅在 pc 为真时启用。
-    pc: bool = False
-    shared_only: bool = False
+    # 已登记的视觉兼容分支。
+    render_compensation: bool = False
 
 
 def build_labyrinth_stone_templates(template_dir: Path) -> LabyrinthStoneTemplates:
     def load(name: str) -> np.ndarray:
         return load_template(str(template_dir / f"{name}.png"))
-
-    def load_optional(name: str) -> np.ndarray | None:
-        path = template_dir / f"{name}.png"
-        return load_template(str(path)) if Path(path).is_file() else None
 
     def load_shared(name: str) -> np.ndarray:
         """秘密商店里同款商品的图标，跨目录借用（同 tower.py 借 story/auto_off.png）。"""
@@ -378,8 +371,6 @@ def build_labyrinth_stone_templates(template_dir: Path) -> LabyrinthStoneTemplat
     return LabyrinthStoneTemplates(
         labyrinth_card=load("labyrinth_card"),
         labyrinth_entry=load("labyrinth_entry"),
-        # 备选画法：用 `load_optional` —— 模拟器没有这张图，必须拿到 None 而不是抛错。
-        labyrinth_entry_alt=load_optional("labyrinth_entry_alt"),
         labyrinth_list_header=load("labyrinth_list_header"),
         select_team_button=load("select_team_button"),
         region_row1_label=load("region_row1_label"),
@@ -421,8 +412,7 @@ def build_labyrinth_stone_templates(template_dir: Path) -> LabyrinthStoneTemplat
         pause_icon=load("pause_icon"),
         quick_menu_button=load("quick_menu_button"),
         evidence=build_labyrinth_stone_evidence(template_dir),
-        pc=is_pc(template_dir),
-        shared_only=bool(getattr(template_dir, "shared_only", False)),
+        render_compensation=bool(getattr(template_dir, "render_compensation", False)),
     )
 
 
@@ -515,7 +505,6 @@ class LabyrinthStoneStateMachine:
         self.blocked_reason = ""
         self._confirmed_page = ""
         # 迷宫列表点的是哪一颗候选（主图 / PC 备选），写进动作依据便于复盘。
-        self._last_entry_candidate = ""
 
     # ---- 视觉判据 ----
 
@@ -545,7 +534,7 @@ class LabyrinthStoneStateMachine:
                 name, pixels, template, atom.threshold, region=region,
                 reference_size=size, mode=atom.match_mode, text=atom.text_fallback,
             )
-        if match is None and (self.templates.shared_only or overseas_text_enabled()) and name in SHARED_TEXT_ANCHORS:
+        if match is None and render_compensation_enabled(self.templates.render_compensation) and name in SHARED_TEXT_ANCHORS:
             box, literal = SHARED_TEXT_ANCHORS[name]
             with self._search_window(screen, box) as (pixels, region, size):
                 match = confirm_text_template(pixels, template, region, literal, size)
@@ -600,30 +589,6 @@ class LabyrinthStoneStateMachine:
                 "已停止，未点击目标控件"
             )
         return match
-
-    def _locate_any(self, screen: np.ndarray, names: tuple[str, ...]) -> Optional[Match]:
-        """同组候选里分最高的一颗；未装配的候选跳过。找不到返回 None。"""
-        best: Optional[Match] = None
-        best_name = ""
-        for name in names:
-            if getattr(self.templates, name, None) is None:
-                continue
-            match = self._locate(screen, name)
-            if match is not None and (best is None or match.score > best.score):
-                best, best_name = match, name
-        if best is not None:
-            self._last_entry_candidate = best_name
-        return best
-
-    def _required_any(self, screen: np.ndarray, names: tuple[str, ...]) -> Match:
-        """页面 any_of 与点击定位使用同一组候选；未装配的候选跳过。"""
-        best = self._locate_any(screen, names)
-        if best is None:
-            raise UnrecognizedScreen(
-                f"迷宫强化石画面[{state_label(self.state)}]未识别到所需控件："
-                f"{'/'.join(names)}；已停止，未点击目标控件"
-            )
-        return best
 
     def observe_page(self, screen: np.ndarray) -> Optional[LabyrinthStoneState]:
         profile = self.templates.evidence
@@ -845,7 +810,7 @@ class LabyrinthStoneStateMachine:
         page = state_label(LabyrinthStoneState.LABYRINTH_LIST)
         # 页面判据是 any_of(labyrinth_entry, labyrinth_list_header)。
         # 目标不在当前视口时，以列表标题栏确认页面，先向列表头再向尾部查找。
-        entry = self._locate_any(screen, ("labyrinth_entry", "labyrinth_entry_alt"))
+        entry = self._locate(screen, "labyrinth_entry")
         if entry is None:
             if self.list_scrolls < MAX_LIST_SCROLLS:
                 header = self._locate(screen, "labyrinth_list_header")
@@ -866,7 +831,7 @@ class LabyrinthStoneStateMachine:
             point=entry.center,
             source_page=page,
             target_pages=(state_label(LabyrinthStoneState.LABYRINTH_DETAIL),),
-            reason=f"迷宫列表里的「混乱的提雷尔城」（候选={self._last_entry_candidate} "
+            reason=f"迷宫列表里的「混乱的提雷尔城」（候选=labyrinth_entry "
             f"分数={entry.score:.4f} 中心={entry.center}）",
         )
 

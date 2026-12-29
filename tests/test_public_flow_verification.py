@@ -219,12 +219,12 @@ class StanceContentTests(unittest.TestCase):
             and isinstance(node.func.value, ast.Name)
             and node.func.value.id == "verifier"
         )
-        # 六个点击入口：酒馆、快捷菜单、放弃战斗、结束、骑士团活动及整屏提示。
-        # 后两项需模板存在；静态调用仍须全部经过验收。
+        # 现行五个点击入口均须经过验收；已退役的骑士团活动整屏专用关闭不再授权。
+        # 在名称层面检查所有真实动作，避免只按数量判断安全。
         self.assertEqual(
-            6,
+            5,
             calls["act"],
-            f"应当有 6 处点击经过验收，实际 {calls['act']} 处（少一处就是丢了眼睛）",
+            f"现行5处点击必须全部经过验收，实际 {calls['act']} 处",
         )
         # 2 处 ESC：局内 / 兜底
         self.assertEqual(
@@ -232,7 +232,7 @@ class StanceContentTests(unittest.TestCase):
             calls["press_esc"],
             f"应当有 2 处 ESC 经过验收，实际 {calls['press_esc']} 处",
         )
-        # 六个原点击入口与原停用闸门继续一一对应；首任务中心探测是一次性
+        # 现行五个点击入口与停用闸门一一对应；首任务中心探测是一次性
         # 独立输入，复用「打开快捷菜单」停用作为额外否决，不能替代任何原闸门。
         verifier_calls = [
             node
@@ -245,6 +245,13 @@ class StanceContentTests(unittest.TestCase):
         act_names = collections.Counter(
             ast.literal_eval(node.args[0])
             for node in verifier_calls if node.func.attr == "act"
+        )
+        self.assertEqual(
+            collections.Counter({
+                "点酒馆": 1, "打开快捷菜单": 1, "放弃战斗": 1,
+                "结束（放弃战斗）": 1, "关闭整屏提示": 1,
+            }),
+            act_names,
         )
         retired_names = collections.Counter(
             ast.literal_eval(node.args[0])

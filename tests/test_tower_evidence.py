@@ -49,8 +49,8 @@ def test_tower_profile_uses_current_templates_and_regions():
     assert profile.page("tower.card").required == ("card_decide", "card_hint")
 
 
-def test_only_the_shared_auto_off_judge_changes_its_match_mode():
-    """`auto_off` 是本画像里**唯一**换比对口径的锚点，阈值也按新口径重定过。
+def test_declared_white_glyph_and_raw_match_modes():
+    """白掩膜按具体锚点声明；不可全局改匹配口径。
 
     ⚠️ 名字与数字都独立写死，不遍历画像自己 —— 否则实现一改断言跟着改。
     """
@@ -122,7 +122,7 @@ def test_tower_profile_reports_required_template_missing_from_empty_directory(tm
         ), name
 
 
-# ── PC 客户端（2026-11-03 补 ``tower/pc/card_decide.png``）────────────────────
+## 历史 PC 客户端原帧回放（共享模板）────────────────────
 #
 # ⚠️ PC 帧单独放一个目录（``tests/fixtures/epic7_tower_pc/``），**不混进**
 # ``epic7_tower/``。那套夹具是**模拟器基线**，两条护栏会把「同一页的另一个平台

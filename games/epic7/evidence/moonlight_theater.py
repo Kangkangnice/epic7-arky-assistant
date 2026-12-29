@@ -15,7 +15,7 @@ CLEAR 共享支线白掩膜模板（阈0.80），不复用支线继续箭头的�
 返回箭头紧裁47×57（中心56,48）；白掩膜排除覆盖层，标定随 MATCH_MODES。
 奖励关闭共享 sanctuary/popup_close.png（0.9829），导航复用支线入口。
 海报变化比较中间卡片局部，而非整帧相等，见 THEATER_POSTER_REGION。
-不同背景、血量和队伍的覆盖不由有限夹具推定；缺口见现行 TODO。
+不同背景、血量和队伍的覆盖不由有限夹具推定；缺口见路线手册及关联 Issue。
 """
 
 from dataclasses import dataclass

@@ -29,9 +29,9 @@ python -m auto_game_unified.tools.doc_review --scenario new-route
 
 按读取器实际使用的视觉判据声明 `visual_kind`。类别包括文字、图标、白色字形、数值、状态和复合证据。仅凭文字定位的「确认」归文字，裁图同时使用文字和右箭头的结算按钮归复合，确认按钮是否可点的亮度检查归状态。复用现有控件时沿用原分类并指向原判据。
 
-`match_mode` 管模板比对方式，`text_fallback` 管 PC 文字回退授权。两项随相应的回放结果维护。带文字的复合模板也可以在核对前景页和反例后使用文字佐证。
+`match_mode` 管模板比对方式，`text_fallback` 声明公共文字回退资格（按已登记渲染画像选择方法，不是操作授权）。两项随相应的回放结果维护。带文字的复合模板也可以在核对前景页和反例后使用文字佐证。
 
-运行 `python tools/visual_control_catalog.py` 查看逐路线清单。现有独立读取器在 `evidence/legacy_controls.py` 和 `evidence/legacy_navigation.py` 归类。头像库和数字字形库分别供身份读取器和数值读取器使用，每套字图库按它对应的读取项登记。
+运行 `python tools/visual_control_catalog.py` 查看逐路线清单。现有独立读取器在 `evidence/route_control_catalog.py` 和 `evidence/navigation_control_catalog.py` 归类。头像库和数字字形库分别供身份读取器和数值读取器使用，每套字图库按它对应的读取项登记。
 
 新增或迁移文字标题、按钮时，在证据清单声明文字类型、预期文案、搜索区和所在页面。沿用 `shared_text.py` 的前景文字读取或模板加文字佐证。通用结算栏可沿用已验证的模板。按钮授权需要当前前景页、对应控件及启用态；同名按钮被遮挡时按前景弹窗处理。页内变化也要声明目标状态，例如「全部开启」变成「确认」后才允许关闭奖励窗。
 
@@ -339,7 +339,7 @@ path = account_file(
 - **视觉判据走共享入口，路线自己不判后端**：判据声明放 `evidence/<route>.py`，读取走
   `core/vision_session.py` 的 `read_profile_atom` / `read_profile_group`（严格单候选 +
   会话标定），不要再用 `find_template` 直接量一遍已声明的原子。路线里不写 `is_pc(...)`、
-  不读 `templates.pc`、不加 `shared_only` 分支 —— 平台差异只允许存在于截图与输入通道。
+  不在路线业务决策中读取后端或 `render_compensation`。实测必要的布局坐标、ROI、字体与渲染补偿由公共证据画像提供，截图与输入通道由驱动适配；前景、可用态、消费保护、回执和停止条件双端一致。
   `tests/test_vision_platform_budget.py` 冻结了现存开关的文件名单，**只减不增**：
   新路线里加一个平台开关，这条用例就会红。
 - **四类各留一个代表**：白色字形、普通图标、数字、状态/颜色在

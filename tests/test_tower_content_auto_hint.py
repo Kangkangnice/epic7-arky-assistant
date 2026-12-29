@@ -1,5 +1,4 @@
 """Validate Tower's readonly native auto-off hint, never dispatching it."""
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -78,16 +77,6 @@ def test_real_manual_layout_without_auto_off_and_real_auto_layout_cannot_nominat
         assert machine.observe_battle_content(render) is kind
         assert machine._locate(archive, "auto_off") is None
         assert machine.inspect_content_auto_hint(render, foreground_guard=guard) is None
-
-
-def test_unimplemented_foreground_guard_policy_suppresses_candidate(configured):
-    machine, guard = configured
-    guard = global_popups.Epic7GlobalPopupGuard(
-        replace(guard.templates, retry_button=machine.templates.auto_off),
-    )
-    original = dark()
-    assert guard.inspect_original(original).reason == "whole-frame-retry-template"
-    assert machine.inspect_content_auto_hint(original, foreground_guard=guard) is None
 
 
 @pytest.mark.parametrize("name", ["battle_failed", "result", "card", "battle_guide"])

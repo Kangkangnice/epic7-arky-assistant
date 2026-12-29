@@ -459,7 +459,7 @@ TEMPLATE_ROOT = Path(__file__).resolve().parents[1] / "games" / "epic7" / "templ
 def test_pc_preflight_preserves_backend_and_loads_shared_achievement():
     root = template_root_for_backend(TEMPLATE_ROOT, "pc")
     assert is_pc(root) is True
-    assert root.shared_only
+    assert root.render_compensation
     assert root / "achievement" / "claim_all.png" == TEMPLATE_ROOT / "achievement" / "claim_all.png"
     validate_route_templates("achievement", root)
 
@@ -471,8 +471,11 @@ def test_emulator_preflight_template_root_loads_achievement_too():
     validate_route_templates("achievement", root)  # 不抛 = 共享层 5 张图都在
 
 
-def test_emulator_preflight_template_root_stays_plain_path():
-    assert template_root_for_backend(TEMPLATE_ROOT, "emulator") == TEMPLATE_ROOT
+def test_emulator_preflight_template_root_is_the_shared_profile():
+    root = template_root_for_backend(TEMPLATE_ROOT, "emulator")
+    assert root == TEMPLATE_ROOT
+    assert root.backend == "emulator"
+    assert not root.render_compensation
 
 
 def test_emulator_start_validation_only_checks_routes_that_will_run(tmp_path, monkeypatch):

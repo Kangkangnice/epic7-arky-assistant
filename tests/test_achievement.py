@@ -11,8 +11,10 @@ import unittest
 from unittest import mock
 
 import numpy as np
+import pytest
 
 from auto_game_unified.core.frame_geometry import RENDER_SIZE, require_render_frame
+from auto_game_unified.core.matcher import matching_backend
 
 from auto_game_unified.games.epic7.achievement import (
     AchievementState,
@@ -28,7 +30,7 @@ from auto_game_unified.games.epic7.evidence.achievement import (
     class_dots,
     selected_class_index,
 )
-from auto_game_unified.games.epic7.template_paths import TemplateDir
+from auto_game_unified.games.epic7.template_paths import TemplateDir, resolve_template_dir
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -342,7 +344,7 @@ class AchievementNavigationTests(unittest.TestCase):
 
 class SharedAchievementTests(unittest.TestCase):
     def setUp(self):
-        self.root = TemplateDir(TEMPLATES, "pc", shared_only=True)
+        self.root = TemplateDir(TEMPLATES, "pc")
 
     def machine(self):
         return AchievementStateMachine(build_achievement_templates(self.root))
@@ -374,20 +376,6 @@ class SharedAchievementTests(unittest.TestCase):
             machine.next_action(screen)
         self.assertEqual(machine.completed_cycles, 0)
 
-    def test_shared_pc_unconfirmed_claim_button_cannot_skip_current_category(self):
-        screen = load("page_effect_button_pc_live_20261108")
-        machine = self.machine()
-        locate = machine._locate
-        with mock.patch.object(
-            machine, "_locate",
-            side_effect=lambda img, name: None if name == "claim_all" else locate(img, name),
-        ):
-            with self.assertRaisesRegex(RuntimeError, "全部领取"):
-                machine.next_action(screen)
-        self.assertEqual(machine._switches, 0)
-        self.assertEqual(machine._effects, 0)
-        self.assertEqual(machine.completed_cycles, 0)
-
     def test_shared_pc_normal_entry_recognises_lobby_menu_and_achievement(self):
         from types import SimpleNamespace
 
@@ -406,6 +394,37 @@ class SharedAchievementTests(unittest.TestCase):
             screen = load(f"{fixture}_pc_live_20261108")
             self.assertEqual(navigator.observe(screen).name, page)
             self.assertIsNotNone(navigator._locate(screen, anchor))
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize(("fixture", "expected"), [("page_effect_button_pc_live_20261108", "claim-effect-upgrade"), ("page_grey_pc_live_20261108", "switch-class")])
+def test_unconfirmed_claim_button_preserves_original_emulator_priority(backend, fixture, expected):
+    with matching_backend(backend):
+        screen = load(fixture)
+        machine = AchievementStateMachine(
+            build_achievement_templates(resolve_template_dir(TEMPLATES, backend))
+        )
+        locate = machine._locate
+        with mock.patch.object(
+            machine, "_locate",
+            side_effect=lambda img, name: None if name == "claim_all" else locate(img, name),
+        ):
+            assert machine.next_action(screen).name == expected
+        assert machine._claims == machine._switches == machine.completed_cycles == 0
+        assert machine._effects == (1 if expected == "claim-effect-upgrade" else 0)
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize(("fixture", "expected"), [
+    ("page_effect_button_pc_live_20261108", "claim-all"),
+    ("page_grey_pc_live_20261108", "switch-class"),
+])
+def test_confirmed_claim_state_keeps_shared_priority(backend, fixture, expected):
+    with matching_backend(backend):
+        machine = AchievementStateMachine(
+            build_achievement_templates(resolve_template_dir(TEMPLATES, backend))
+        )
+        assert machine.next_action(load(fixture)).name == expected
 
 
 if __name__ == "__main__":

@@ -30,7 +30,6 @@ from auto_game_unified.core.runtime import ManualStop, PurchaseReceiptUnclear, R
 from auto_game_unified.games.epic7.global_popups import SharedNoticeCloseUnconfirmed
 from auto_game_unified.games.epic7.modes import (
     MODE_SPECS,
-    PC_ONLY_ROUTES,
     get_mode,
 )
 
@@ -171,8 +170,8 @@ class DailyOutcome:
 
     @property
     def ok(self) -> bool:
-        # ``not_supported`` = 「这条路线当前后端没有素材，本轮按设计跳过」。
-        # 它不是失败：既没跑、也没出错，只是素材边界（见 ``PC_ONLY_ROUTES``）。
+        # ``not_supported`` 是旧结果协议中的产品限制状态，保留展示/通知口径；
+        # 现行路线准入在任务执行前完成，该状态不分配业务权限。
         # ⚠️ 与 ``skipped`` 刻意分开：后者专指「上一段回不到首页，为避免连锁失败
         # 而放弃剩余任务」，那**是**一次失败（``ok`` 必须为 False）。
         return self.status in {"completed", "resource", "stopped", "not_supported"}
@@ -222,8 +221,8 @@ def _arena_flag_stop(outcome: DailyOutcome) -> str:
         if "未识别到可购买的友情点报价" in reason:
             return "旗帜已用完，未识别到可用的友情点补充选项"
         return "旗帜已用完，未能补充"
-    if reason == "天空石购旗次数已达上限":
-        return "旗帜用完，天空石补充次数已达上限"
+    if reason == "天空石购旗已停用，旧设置在缺旗时停止":
+        return "旗帜用完，天空石补充已停用"
     return ""
 
 
@@ -748,18 +747,6 @@ def run_daily_tasks(
         spec = get_mode(mode)
         label = spec.label
         cycles = overrides.get(mode, spec.default_cycles)
-
-        # 平台限制按 PC_ONLY_ROUTES 声明处理，记录为当前环境不支持，不作为运行故障。
-        if window_backend != "pc" and mode in PC_ONLY_ROUTES:
-            record(
-                DailyOutcome(
-                    mode=mode,
-                    label=label,
-                    status="not_supported",
-                    detail="当前运行环境未提供此路线所需资源，已跳过",
-                )
-            )
-            continue
 
         # 段间检查：这一段之前先确保人在大厅（第一条不用 —— 开局本来就该在大厅，
         # 且第一条的 _enter_mode 自己会处理）。

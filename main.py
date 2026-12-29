@@ -77,12 +77,6 @@ from auto_game_unified.games.epic7.global_popups import (
     Epic7GlobalPopupGuard,
     SharedNoticeCloseUnconfirmed,
     build_global_popup_guard,
-    load_arena_rank_reward_templates,
-    load_date_change_templates,
-    load_knights_signin_templates,
-    load_login_reward_templates,
-    load_network_reconnect_templates,
-    load_smith_upgrade_templates,
 )
 
 
@@ -912,18 +906,7 @@ def _build_daily_probe(
     production_root = ROOT / "games" / "epic7" / "templates"
     validate_production_resources(production_root)
     template_root = resolve_template_dir(production_root, window_backend)
-    if window_backend == "pc":
-        global_root = template_root / "global"
-        navigation_root = template_root / "navigation"
-        guard = Epic7GlobalPopupGuard(
-            load_network_reconnect_templates(global_root),
-            smith_upgrade_templates=load_smith_upgrade_templates(global_root),
-            date_change_templates=load_date_change_templates(global_root),
-            login_reward_templates=load_login_reward_templates(global_root),
-            knights_signin_templates=load_knights_signin_templates(navigation_root),
-            arena_rank_reward_templates=load_arena_rank_reward_templates(navigation_root),
-        )
-        runtime.set_capture_guard(guard)
+    # 段间探针沿用模拟器的公共导航，不装配独立的弹窗动作授权。
     navigator = Epic7Navigator(
         build_navigation_templates(template_root),
         runtime,
@@ -951,7 +934,7 @@ def _build_daily_probe_reading_account(
         window_backend=window_backend, stop_file=stop_file, sleep=sleep,
     )
     try:
-        screen = runtime.capture_unguarded() if window_backend == "pc" else runtime.capture()
+        screen = runtime.capture_unguarded()
         owner = (read_account(screen) or {}) if navigator.observe(screen).name == "lobby" else {}
     except Exception:  # noqa: BLE001 —— 读账号失败不该让整轮开不起来
         owner = {}
@@ -1008,11 +991,7 @@ def inspect_side_story_countdown(
         window_backend=window_backend, stop_file=stop_file, sleep=sleep,
     )
     # 复用入口检查帧读取账号；未知保持空值，不沿用上次账号。
-    entry_frame = (
-        probe_runtime.capture_unguarded()
-        if respect_interval or window_backend == "pc"
-        else probe_runtime.capture()
-    )
+    entry_frame = probe_runtime.capture_unguarded()
     owner = (read_account(entry_frame) or {}) if navigator.observe(entry_frame).name == "lobby" else {}
     owner_name = str(owner.get("name", "") or "")
     owner_rank = str(owner.get("rank", "") or "")

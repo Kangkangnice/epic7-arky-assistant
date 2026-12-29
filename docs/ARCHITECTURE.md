@@ -116,7 +116,7 @@ auto_game_unified/
 | --- | --- |
 | 运行平台 | Windows x64；PC 客户端与安卓模拟器共用 Python 业务层。尚无原生安卓执行端。 |
 | 图形界面 | PySide6 / PySide6-Fluent-Widgets，入口 `desktop_qt/`；控制器和 Worker 位于 `desktop/`。 |
-| 图像与文字 | NumPy、OpenCV、Pillow；OCR 由 `core/vision_ocr.py` 管理 RapidOCR ONNX Runtime 实例，`core/vision_numbers.py` 负责分数和百分比的区域映射与读取，业务条件由路线判断。Unicode 路径统一使用 `core/image_io.py`。 |
+| 图像与文字 | NumPy、OpenCV、Pillow；OCR 由 `core/vision_ocr.py` 管理 RapidOCR ONNX Runtime 实例，`core/vision_numbers.py` 负责分数和百分比的区域映射与读取，`core/glyph_matching.py` 提供与路线无关的原图数字字形算子；业务条件由路线判断。Unicode 路径统一使用 `core/image_io.py`。 |
 | 平台 I/O | 模拟器采用 ADB 设备发现、screencap 与输入；PC 后台通过 WGC 读取窗口帧，只投递窗口输入消息；遇到不支持的动作停止。前台模式读取可见客户区并使用系统输入。 |
 
 模拟器发现规则由 `core/emulator_rules.py` 统一维护；文件名和相对目录线索参考 [MaaFramework Windows 发现源码](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/MaaToolkit/AdbDevice/AdbDeviceWin32Finder.cpp) 及项目既有进程清单，独立实现。候选只代表发现线索，雷电、MuMu、蓝叠、夜神、逍遥、AVD、Androws 的实机支持仍以验收记录为准。发现优先使用 PATH，再通过 Windows 标准进程快照筛选已知程序名、查询候选实际路径，失败回退完整旧进程枚举，之后继续匹配厂商布局及有界安装根搜索；版本验证通过才进入标准连接。Windows 自动检测在共享服务没有设备时优先调用 MaaFramework 的设备发现与连接，显式配置和已有设备不触发全局发现。框架连接的端口仍需核实本机归属，并检查其他候选有无第二个游戏实例。仅未发现游戏时，从实际运行的厂商前端查询管理器和活动配置，以现存回环监听与进程身份核对候选；已知进程监听作为有界兜底，确切归属冲突不降级。默认不重建共享 ADB 服务，候选过多或有连接超时且最终设备列表无法确认其状态时安全阻止，所有已确认候选沿用原 ADB 命令有界超时并完整尝试。后续仍需通过游戏包名、有效进程查询、实例唯一性和画面检查。已确认连接的复检优先合并同一别名的只读身份查询，保留全部在线别名核验与异常完整发现；使用 adbutils 的现有服务通信，检测专用 socket 等待上限 3 秒，异常保留原 CLI，旧服务缺少会话编号时，仅在能锁定持续连接和启动身份的情况下允许在同一连接中执行受保护的截图与输入。详见[环境兼容性与验收边界](ENVIRONMENT_COMPATIBILITY.md)。
@@ -150,6 +150,8 @@ auto_game_unified/
 - `Epic7Navigator` 只负责大厅恢复和进入模式，不处理模式内部业务。
 
 这些职责不能混在一起。点击成功不等于页面已经变化；内部状态只能在目标页面得到确认后继续。
+
+跨端业务以已验证的模拟器流程（含有证据的外服画像）为唯一来源。PC 仅适配原图取帧、窗口与输入、坐标及有证据的渲染表示，不复制业务流程。模拟器已有而 PC 缺失的能力先核实共享映射；仅 PC 存在且没有模拟器对应的业务分支退役，两端均无消费方的候选、字段、模板和历史说明删除。旧跨端分支治理不为历史 PC 功能新增生产素材，不将某个视觉画像的额外识别证据扩为所有模拟器共同行为；新增真实模拟器业务按独立需求验收。真实资源安全边界保持有效。
 
 `core` 持有公共窗口、匹配和证据类型，供游戏层、命令行和桌面组装。游戏层在
 `games/epic7/evidence/` 声明业务锚点；旧 `evidence/common.py` 保留已有导入路径。
@@ -246,7 +248,7 @@ auto_game_unified/
 ## 全局弹窗守卫
 
 `global_popups.py` 的 `Epic7GlobalPopupGuard` 在各模式轮询间隙统一处理全局弹窗，一次安装全模式共享。
-现行类别和优先级以 `_find_popup()` 的分支为准；解锁缘分扩展由 `install_pc_only_popups()` 安装，现行双端共用，函数名保留兼容。
+现行类别和优先级以 `_find_popup()` 的分支为准；解锁缘分扩展由 `install_relationship_unlock_popup()` 安装，双端共用。
 守卫仅处理横屏画面，竖屏社区由独立判页逻辑处理。
 导航判页复用已知弹窗的原图局部读取；首领战队伍文字兜底与圣域主页判据也保留原有搜索窗口，只读取对应游戏内容和必要的局部空白。带非零边缘的历史截图仍使用原路径。当前路线的整图兼容边界尚未移除。
 

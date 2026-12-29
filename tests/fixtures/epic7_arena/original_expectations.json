@@ -7407,7 +7407,14 @@
       "list_ready": null,
       "no_ticket": null,
       "purchase_cancel": null,
-      "purchase_title": null,
+      "purchase_title": {
+        "center": [
+          1004,
+          246
+        ],
+        "scale": 1.01,
+        "score": 0.916589081287384
+      },
       "quick_count_cancel": null,
       "quick_count_title": null,
       "quick_exhausted_badge": null,

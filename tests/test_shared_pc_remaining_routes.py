@@ -380,6 +380,7 @@ def test_knights_donation_default_support_and_weekly_receipts(
     assert result.completed_cycles == 1
     assert result.resource_exhausted is False
     assert result.note and "支援与每周任务巡检结束" in result.note
+    assert result.closeout_warning is None
     assert [action for _, action in observed] == [
         "打开快捷菜单", "进入骑士团",
         "open-activity", "request-support", "select-flower",

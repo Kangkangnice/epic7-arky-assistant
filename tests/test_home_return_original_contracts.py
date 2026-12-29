@@ -34,7 +34,6 @@ def test_home_return_original_anchors_and_foreground_replay(backend):
             for key, match in observed.items():
                 _assert_match(match, expected["anchors"][key], (name, key))
             for key, match in (
-                ("activity", home._activity_close_point(frame, templates)),
                 ("notice", home._notice_close_point(frame, templates)),
                 ("menu_visible", home._visible_quick_menu_button(frame, templates.quick_menu_button)),
             ):

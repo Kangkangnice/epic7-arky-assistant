@@ -117,7 +117,7 @@ def test_original_roadblock_uses_existing_page_and_measured_action(templates, gr
     elif page == "arena_rank_promotion":
         expected = navigation.find_rank_promotion_confirm(
             frame, templates.arena_rank_promotion_arrow, templates.arena_rank_confirm,
-            navigation.ARENA_RANK_CONFIRM_THRESHOLD, shared_only=templates.shared_only,
+            navigation.ARENA_RANK_CONFIRM_THRESHOLD, render_compensation=templates.render_compensation,
         )
     elif page == "story_playing":
         expected = navigation.find_story_skip_button(frame, templates.story_skip, nav._story_thresholds["skip"])

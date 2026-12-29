@@ -1389,11 +1389,10 @@ class NpcTabTests(unittest.TestCase):
                 self.assertTrue(machine._npc_fallback)
                 self.assertFalse(machine._player_preferences_active(fixture(frame)))
 
-    def test_missing_npc_title_still_requires_positive_tab_evidence(self):
-        """原图页签亮条独立确证 NPC；没有标题模板也不把 NPC 当成玩家。"""
+    def test_npc_requires_positive_tab_evidence(self):
+        """原图页签亮条独立确证 NPC；证据不足不把 NPC 当成玩家。"""
         templates = build_templates(TEMPLATES)
-        without = replace(templates, npc_title=None)
-        machine = ArenaStateMachine(without)
+        machine = ArenaStateMachine(templates)
         screen = fixture("npc_list")
 
         self.assertEqual("npc", machine._confirmed_opponent_tab(screen))
@@ -1409,7 +1408,7 @@ class NpcTabTests(unittest.TestCase):
         # replacement genuine frame. Neither tab can then authorize a choice.
         ambiguous = screen.copy()
         ambiguous[268:383, 1501:1515] = 0
-        machine = ArenaStateMachine(without)
+        machine = ArenaStateMachine(templates)
         self.assertIsNone(machine._confirmed_opponent_tab(ambiguous))
         self.assertFalse(machine._player_preferences_active(ambiguous))
         with self.assertRaises(SceneEvidenceUnconfirmed):

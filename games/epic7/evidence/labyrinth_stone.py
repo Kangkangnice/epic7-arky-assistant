@@ -45,9 +45,6 @@ REGIONS = {
     "labyrinth_card": (150, 238, 1770, 140),
     # 迷宫列表右栏的「混乱的提雷尔城」条目文字。
     "labyrinth_entry": (1400, 138, 520, 940),
-    # PC 列表卡片另一外观；原候选0.7138、另一候选1.0000（阈0.85）。
-    # 仅 PC 画像装配该候选，页面 any_of 与定位一致。
-    "labyrinth_entry_alt": (1400, 138, 520, 940),
     # 列表右栏顶部固定的「进行中的迷宫」标题栏。条目标题会被滚出视口，
     # 这一行跟着面板走、不随列表滚动 ⇒ 它是「列表页还在」的唯一排他证据。
     # 模板只裁六个字（不含「：N」）：进行中的迷宫数量按玩家进度变化。
@@ -148,7 +145,6 @@ THRESHOLDS = {key: DEFAULT_THRESHOLD for key in REGIONS}
 # 「混乱的提雷尔城」这串字在迷宫详情页右上角也有（那页已被 select_team_button 先认走），
 # 抬到 0.85 让两页这层更干净。
 THRESHOLDS["labyrinth_entry"] = 0.85
-THRESHOLDS["labyrinth_entry_alt"] = 0.85
 
 # 列表卡片的条目在右栏约 y=480；详情页右上角 y≈203 也会显示同名标题。
 SHARED_TEXT_ANCHORS = {
@@ -160,11 +156,7 @@ SHARED_TEXT_ANCHORS = {
     "buy_dialog_cancel": (REGIONS["buy_dialog_cancel"], "取消"),
 }
 
-# 额外入口候选只声明搜索区域，没有独立的共享模板。
-_NO_SHARED_TEMPLATE = frozenset({"labyrinth_entry_alt"})
-_TEMPLATE_PATHS = {
-    key: f"{key}.png" for key in REGIONS if key not in _NO_SHARED_TEMPLATE
-}
+_TEMPLATE_PATHS = {key: f"{key}.png" for key in REGIONS}
 # 这三张不是本路线的图，是**同一个商品**在秘密商店里的那份（不另存第二份，会漂移）。
 # 运行时由 ``build_labyrinth_stone_templates`` 从 shop_refresh/ 载入；这里把路径写对，
 # 全库审计工具（report_scale_margin / audit_scale_fallback）才找得到它们。

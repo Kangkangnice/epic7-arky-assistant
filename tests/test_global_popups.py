@@ -28,7 +28,6 @@ from auto_game_unified.games.epic7.global_popups import (
     find_account_rank_up_close,
     find_pet_gift_badge,
     find_tutorial_skip_point,
-    find_tutorial_unlock_skip,
     find_web_network_error_close,
     find_worldboss_support_reward_close,
     load_arena_rank_reward_templates,
@@ -49,7 +48,6 @@ from auto_game_unified.games.epic7.global_popups import (
     load_account_rank_up_templates,
     load_pet_gift_templates,
     load_tutorial_skip_templates,
-    load_tutorial_unlock_templates,
     load_web_network_error_templates,
     load_worldboss_support_reward_templates,
 )
@@ -243,7 +241,7 @@ def test_original_default_pc_network_observation_distinguishes_lobby():
 
 
 def test_shared_relationship_unlock_requires_title_and_ok_on_pc():
-    from auto_game_unified.games.epic7.global_popups_pc import (
+    from auto_game_unified.games.epic7.relationship_unlock import (
         find_relationship_unlock_ok,
         load_relationship_unlock_templates,
     )
@@ -1457,15 +1455,19 @@ PC_NAVIGATION_TEMPLATES = TemplateDir(NAVIGATION_TEMPLATES, "pc")
 
 
 
-def test_shared_arena_rank_reward_templates_do_not_fire_on_the_pc_frame():
-    """隔离铁律：模拟器口径仍解析到共享图，这颗 PC 帧上判据原样不成立。"""
+def test_rank_reward_other_rendering_can_abstain_but_cannot_supply_wrong_close():
+    """原样画像可弃权；若以后能识别同一真实通知，不应要求它故意拒绝。"""
     popup = _global_screen("arena_rank_reward_pc_live_20261106.png")
     templates = load_arena_rank_reward_templates(NAVIGATION_TEMPLATES)
-
-    assert (
-        find_arena_rank_reward_close(popup, templates.title, templates.close)
-        is None
+    native = load_arena_rank_reward_templates(resolve_template_dir(NAVIGATION_TEMPLATES, "pc"))
+    expected = find_arena_rank_reward_close(
+        popup, native.title, native.close, render_compensation=True,
     )
+    assert expected is not None
+    result = find_arena_rank_reward_close(popup, templates.title, templates.close)
+    if result is not None:
+        assert abs(result.center[0] - expected.center[0]) <= 12
+        assert abs(result.center[1] - expected.center[1]) <= 12
 
 
 def test_pc_arena_rank_reward_still_requires_both_anchors():
@@ -1540,12 +1542,8 @@ def test_arena_rank_reward_popup_requires_title_and_close_anchor():
         )
         is None
     )
-    assert (
-        find_arena_rank_reward_close(
-            without_close, templates.title, templates.close
-        )
-        is None
-    )
+    assert find_arena_rank_reward_close(without_close, templates.title, templates.close) is None
+
 
 
 def test_arena_rank_reward_close_alone_is_not_exclusive():
@@ -1903,26 +1901,6 @@ def test_guard_dismisses_the_knights_growth_rank_popup():
 
 
 
-# 轻触后解锁教学遮罩。
-
-
-
-
-def test_tutorial_unlock_does_not_fire_on_other_global_popups():
-    """排他回归：别的全局弹窗 / 正常页面不许被认成这层教学遮罩。"""
-    pc_templates = load_tutorial_unlock_templates(TemplateDir(TEMPLATES, "pc"))
-    for name in (
-        "arena_rank_reward_live_20261020.png",
-        "date_change_pc_live_20261103.png",
-        "login_reward_pc_live_20261103.png",
-        "network_reconnect.png",
-        "friendship_points_pc_20260830.png",
-    ):
-        assert find_tutorial_unlock_skip(load_screen(name), pc_templates) is None, name
-
-
-
-
 # 新手教学期间常驻的跳过教学控件。
 
 
@@ -1947,8 +1925,7 @@ def test_tutorial_skip_does_not_fire_on_other_pages():
     """排他回归：别的弹窗 / 普通页面不许被认成「跳过教学」。"""
     pc_templates = load_tutorial_skip_templates(TemplateDir(TEMPLATES, "pc"))
     for name in (
-        # ⚠️「轻触后解锁」那层遮罩**自己也带着同一个 ✕**（上面那条 `tutorial_unlock`
-        #    守卫点的就是它），所以它不算这条判据的误判，不放进排他列表。
+        # 带有效跳过教学控件的画面不属于此排他列表。
         "arena_rank_reward_live_20261020.png",
         "date_change_pc_live_20261103.png",
         "login_reward_pc_live_20261103.png",
@@ -2887,7 +2864,7 @@ _SHARED_NOTICE_CASES = (
 def test_deleted_notice_overlay_uses_shared_close_and_exact_title(backend, key, filename, center):
     root = resolve_template_dir(TEMPLATES.parent, backend) / "global"
     templates = getattr(popups_module, f"load_{key}_templates")(root)
-    assert templates is not None and templates.title is None
+    assert templates is not None
     frame = load_screen(filename)
     recognize = getattr(popups_module, f"find_{key}_close")
     match = recognize(frame, templates)
@@ -3156,8 +3133,8 @@ def test_original_pet_gift_badge_does_not_supply_a_click():
 @pytest.mark.parametrize(
     ("fixture", "expected_popup", "option", "loader"),
     [
-        ("date_change_pc_live_20261103.png", "date_change", "date_change_templates", "load_date_change_templates"),
-        ("login_reward_pc_live_20261103.png", "login_reward", "login_reward_templates", "load_login_reward_templates"),
+        ("date_change_pc_live_20261103.png", "date_change", "date_change_recognition", "load_date_change_recognition"),
+        ("login_reward_pc_live_20261103.png", "login_reward", "login_reward_recognition", "load_login_reward_recognition"),
     ],
 )
 def test_production_shared_notice_reads_complete_original_regions(
@@ -3216,7 +3193,7 @@ def test_production_content_date_notice_with_unreadable_close_still_blocks():
     templates = resolve_template_dir(TEMPLATES, "pc")
     guard = Epic7GlobalPopupGuard(
         load_network_reconnect_templates(templates),
-        date_change_templates=popups_module.load_date_change_templates(templates),
+        date_change_recognition=popups_module.load_date_change_recognition(templates),
     )
     with matching_backend("pc"), pytest.raises(popups_module.SharedNoticeCloseUnconfirmed, match="关闭标签"):
         guard._find_popup(screen)
@@ -3256,8 +3233,8 @@ def test_shop_guard_timing_counts_only_the_checks_actually_reached():
     root = resolve_template_dir(TEMPLATES.parent, "pc") / "global"
     guard = Epic7GlobalPopupGuard(
         load_network_reconnect_templates(root),
-        date_change_templates=popups_module.load_date_change_templates(root),
-        login_reward_templates=popups_module.load_login_reward_templates(root),
+        date_change_recognition=popups_module.load_date_change_recognition(root),
+        login_reward_recognition=popups_module.load_login_reward_recognition(root),
         weekly_rank_select_templates=load_weekly_rank_select_templates(NAVIGATION_TEMPLATES),
     )
     costs = CaptureTiming()
@@ -3272,8 +3249,8 @@ def test_shop_light_guard_only_runs_always_possible_popups():
     root = resolve_template_dir(TEMPLATES.parent, "pc") / "global"
     guard = Epic7GlobalPopupGuard(
         load_network_reconnect_templates(root),
-        date_change_templates=popups_module.load_date_change_templates(root),
-        login_reward_templates=popups_module.load_login_reward_templates(root),
+        date_change_recognition=popups_module.load_date_change_recognition(root),
+        login_reward_recognition=popups_module.load_login_reward_recognition(root),
         weekly_rank_select_templates=load_weekly_rank_select_templates(NAVIGATION_TEMPLATES),
         friendship_templates=load_friendship_points_templates(TEMPLATES),
     )
@@ -3342,8 +3319,8 @@ def test_shared_notice_white_mask_is_shop_opt_in_only(monkeypatch):
 
     monkeypatch.setattr(popups_module._PopupRegionReader, "exact", exact)
     screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    date = popups_module.DateChangeTemplates(None, None, shared_only=True)
-    reward = popups_module.LoginRewardTemplates(None, None, shared_only=True)
+    date = popups_module.DateChangeRecognition(render_compensation=True)
+    reward = popups_module.LoginRewardRecognition(render_compensation=True)
     for find, template in [(popups_module.find_date_change_close, date),
                            (popups_module.find_login_reward_close, reward)]:
         flags.clear()

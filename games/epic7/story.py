@@ -435,8 +435,7 @@ class StoryTemplates:
     next_stage: np.ndarray
     # 弹窗关闭标签仅定位，不承担页面判据；共享素材缺失时使用原匹配中心。
     complete_close: Optional[np.ndarray] = None
-    # 战斗 FAILED 结算页判据。**PC-only，且复用月塔那张图**（同一套战败 UI，
-    # 不另存第二份）。模拟器为 None ⇒ 整条 FAILED 分支不启用，行为零改动。
+    # 战斗 FAILED 结算页判据，双端复用月塔同一张图；独立构造器允许缺图。
     # 只用于「打不过就正常收工」，不参与任何点击点。
     battle_failed: Optional[np.ndarray] = None
     threshold: float = 0.80
@@ -445,19 +444,6 @@ class StoryTemplates:
     stamina_confirm: Optional[np.ndarray] = None
     quick_battle: QuickBattleDetector | None = None
     evidence: EvidenceProfile | None = None
-
-
-def _load_prepare_battle_updated(template_dir) -> tuple[np.ndarray, ...]:
-    """「准备战斗」按钮：主图必载，PC 的第二套渲染图存在才追加为候选。
-
-    放在 ``pc/`` 子目录里，模拟器解析到的是共享路径下不存在的同名文件，
-    ``is_file()`` 为假时只使用主图。
-    """
-    primary = load_template(str(template_dir / "prepare_battle_updated.png"))
-    alt = template_dir / "prepare_battle_updated_alt.png"
-    if not Path(alt).is_file():
-        return (primary,)
-    return (primary, load_template(str(alt)))
 
 
 def _load_complete_close(template_dir) -> Optional[np.ndarray]:
@@ -485,7 +471,7 @@ def _load_battle_failed(template_dir) -> Optional[np.ndarray]:
 
 
 def build_story_templates(template_dir: Path) -> StoryTemplates:
-    """主线模板。阈值只有模拟器基线一套；平台差异收敛到图片。"""
+    """主线模板。双端共享证据与阈值；实际渲染差异由公共匹配策略处理。"""
     evidence = build_story_evidence(template_dir)
     return StoryTemplates(
         battle_guide_title=load_template(str(template_dir / "battle_guide_title.png")),
@@ -494,7 +480,7 @@ def build_story_templates(template_dir: Path) -> StoryTemplates:
         ),
         watch_story=load_template(str(template_dir / "watch_story.png")),
         prepare_battle=load_template(str(template_dir / "prepare_battle.png")),
-        prepare_battle_updated=_load_prepare_battle_updated(template_dir),
+        prepare_battle_updated=(load_template(str(template_dir / "prepare_battle_updated.png")),),
         select_team=load_template(str(template_dir / "select_team.png")),
         start_mission=load_template(str(template_dir / "start_mission.png")),
         start_mission_updated=load_template(
@@ -548,8 +534,6 @@ class StoryStateMachine:
         templates: StoryTemplates,
         initial_state: StoryState = StoryState.STAGE,
         *,
-        # Existing callers may still pass this keyword. Team configuration is shared.
-        pc_rules: bool = False,
         story_cutscene: bool = False,
     ) -> None:
         self.templates = templates
@@ -571,7 +555,7 @@ class StoryStateMachine:
             }
         # 「点击关闭」是**纯点击目标**，不是证据原子（不参与判据），所以不能从
         # evidence 里取它的搜索区，要单独登记。
-        # 只有载入 PC 专用模板才复制并追加这个搜索区；模拟器保留共享搜索区。
+        # 两端按共享的可选点击目标登记搜索区。
         if templates.complete_close is not None:
             self._REGIONS = dict(self._REGIONS)
             self._REGIONS["complete_close"] = self._COMPLETE_CLOSE_REGION

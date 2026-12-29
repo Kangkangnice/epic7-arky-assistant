@@ -13,6 +13,7 @@ import shutil
 import stat
 import sys
 import tempfile
+from threading import Event
 from time import monotonic
 from typing import Callable
 from urllib.parse import urlsplit
@@ -56,6 +57,15 @@ _RESERVED_NAMES = frozenset(
 
 class UpdateError(RuntimeError):
     """An update cannot safely proceed."""
+
+
+class UpdateCancelled(UpdateError):
+    """The user stopped preparation before the update helper was started."""
+
+
+def _check_cancel(cancel: Event | None) -> None:
+    if cancel is not None and cancel.is_set():
+        raise UpdateCancelled("用户已取消更新。")
 
 
 @dataclass(frozen=True)
@@ -213,9 +223,24 @@ def release_from_payload(payload: object, current: str) -> Release | None:
     )
 
 
-def fetch_release(current: str) -> Release | None:
-    with _open(API) as response:
-        data = response.read(4 * 1024**2 + 1)
+def fetch_release(current: str, *, cancel: Event | None = None) -> Release | None:
+    _check_cancel(cancel)
+    data = bytearray()
+    limit = 4 * 1024**2 + 1
+    try:
+        with _open(API) as response:
+            read = getattr(response, "read1", response.read)
+            while len(data) < limit:
+                _check_cancel(cancel)
+                chunk = read(min(1024**2, limit - len(data)))
+                _check_cancel(cancel)
+                if not chunk:
+                    break
+                data.extend(chunk)
+    except (OSError, HTTPException, UpdateError):
+        _check_cancel(cancel)
+        raise
+    _check_cancel(cancel)
     if len(data) > 4 * 1024**2:
         raise UpdateError("版本响应过大。")
     return release_from_payload(json.loads(data), current)
@@ -233,27 +258,37 @@ def _download_source(
     url: str,
     opener,
     deadline: float | None = None,
+    cancel: Event | None = None,
 ) -> None:
     digest = hashlib.sha256()
     received = 0
     created = False
     try:
+        _check_cancel(cancel)
         try:
             response = opener(url)
+        except UpdateCancelled:
+            raise
         except (OSError, HTTPException, UpdateError) as error:
+            _check_cancel(cancel)
             raise _SourceFailure("无法连接更新下载源。") from error
         with response, dest.open("xb") as out:
             created = True
-            # HTTPResponse.read1 bounds each read to one underlying buffered read.
-            # Use it for the mirror so even a trickling response has a total time budget.
-            read = response.read if deadline is None else getattr(response, "read1", response.read)
+            # A read1 returns after one buffered read rather than waiting for
+            # the full chunk, allowing cancellation between incoming data.
+            read = getattr(response, "read1", response.read)
             while True:
+                _check_cancel(cancel)
                 if deadline is not None and monotonic() >= deadline:
                     raise _SourceFailure("CNB 下载超时。")
                 try:
                     chunk = read(1024**2)
+                except UpdateCancelled:
+                    raise
                 except (OSError, HTTPException, UpdateError) as error:
+                    _check_cancel(cancel)
                     raise _SourceFailure("更新下载中断。") from error
+                _check_cancel(cancel)
                 if deadline is not None and monotonic() >= deadline:
                     raise _SourceFailure("CNB 下载超时。")
                 if not chunk:
@@ -264,6 +299,7 @@ def _download_source(
                 digest.update(chunk)
                 out.write(chunk)
                 progress(received, release.size)
+        _check_cancel(cancel)
         if received != release.size or digest.hexdigest() != release.sha256:
             raise _SourceFailure("更新包大小或 SHA256 不匹配。")
     except BaseException:
@@ -273,9 +309,11 @@ def _download_source(
 
 
 def download(
-    release: Release, dest: Path, progress: Callable[[int, int], None], *, opener=None
+    release: Release, dest: Path, progress: Callable[[int, int], None], *,
+    opener=None, cancel: Event | None = None,
 ) -> None:
-    """CNB first, then original GitHub asset; verify both against GitHub metadata."""
+    """CNB first, GitHub fallback only on source failure; user cancellation never retries."""
+    _check_cancel(cancel)
     if dest.exists():
         raise UpdateError("下载目标已存在。")
     mirror_url = _cnb_url(release)
@@ -283,10 +321,14 @@ def download(
         _download_source(
             release, dest, progress, url=mirror_url,
             opener=opener or _open_cnb, deadline=monotonic() + CNB_TRANSFER_SECONDS,
+            cancel=cancel,
         )
     except _SourceFailure:
+        _check_cancel(cancel)
         progress(0, release.size)
-        _download_source(release, dest, progress, url=release.url, opener=opener or _open)
+        _download_source(
+            release, dest, progress, url=release.url, opener=opener or _open, cancel=cancel,
+        )
 
 
 def _parts(name: str) -> tuple[str, ...]:
@@ -305,8 +347,9 @@ def _parts(name: str) -> tuple[str, ...]:
     return parts
 
 
-def unpack(archive: Path, destination: Path) -> Path:
+def unpack(archive: Path, destination: Path, *, cancel: Event | None = None) -> Path:
     """Only extract the one expected top-level directory; reject aliases and links."""
+    _check_cancel(cancel)
     try:
         with zipfile.ZipFile(archive) as z:
             infos = z.infolist()
@@ -317,6 +360,7 @@ def unpack(archive: Path, destination: Path) -> Path:
             spellings: dict[tuple[str, ...], tuple[str, ...]] = {}
             entries = []
             for info in infos:
+                _check_cancel(cancel)
                 p = _parts(info.filename)
                 kind = stat.S_IFMT(info.external_attr >> 16)
                 if p[0] != "ArkyAssistant" or kind not in (0, stat.S_IFREG, stat.S_IFDIR) or info.flag_bits & 1:
@@ -332,6 +376,7 @@ def unpack(archive: Path, destination: Path) -> Path:
                 kinds[folded] = info.is_dir()
                 entries.append((info, p))
             for _, p in entries:
+                _check_cancel(cancel)
                 f = tuple(s.casefold() for s in p)
                 if any(kinds.get(f[:i]) is False for i in range(1, len(f))):
                     raise UpdateError("更新包文件与目录冲突。")
@@ -340,6 +385,7 @@ def unpack(archive: Path, destination: Path) -> Path:
             total_written = 0
             open_member = z.open  # ZIP members are always binary streams.
             for info, p in entries:
+                _check_cancel(cancel)
                 target = destination.joinpath(*p)
                 if info.is_dir():
                     target.mkdir(parents=True, exist_ok=True)
@@ -347,12 +393,14 @@ def unpack(archive: Path, destination: Path) -> Path:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with open_member(info) as source, target.open("xb") as out:
                     while chunk := source.read(1024**2):
+                        _check_cancel(cancel)
                         total_written += len(chunk)
                         if total_written > MAX_UNPACKED:
                             raise UpdateError("更新包解压体积超过限制。")
                         out.write(chunk)
     except zipfile.BadZipFile as error:
         raise UpdateError("更新包不是有效的 ZIP 文件。") from error
+    _check_cancel(cancel)
     return destination / "ArkyAssistant"
 
 
@@ -482,19 +530,25 @@ def prepare(
     executable: Path,
     data: Path,
     progress: Callable[[int, int], None],
+    *,
+    cancel: Event | None = None,
 ) -> Path:
+    _check_cancel(cancel)
     root = executable.absolute().parent
     if executable.name != EXE or root == root.parent or root.resolve() != root:
         raise UpdateError("当前程序目录不适合自动替换。")
     if data.resolve().is_relative_to(root.resolve()):
         raise UpdateError("用户数据位于程序目录内，不能自动更新。")
     verify_install(root, current)
+    _check_cancel(cancel)
     work = Path(tempfile.mkdtemp(prefix=".arky-update-", dir=root.parent))
     try:
         archive = work / "download.zip"
-        download(release, archive, progress)
-        candidate = unpack(archive, work / "stage")
+        download(release, archive, progress, cancel=cancel)
+        candidate = unpack(archive, work / "stage", cancel=cancel)
+        _check_cancel(cancel)
         verify_install(candidate, release.version)
+        _check_cancel(cancel)
         archive.unlink()
         # 用当前已安装（已被本机信任、已跑过）的更新器执行替换；新包里的更新器
         # 会在这次安装完成后随新目录就位，下次生效。
@@ -507,7 +561,13 @@ def prepare(
             "pid": os.getpid(),
         }
         (work / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        _check_cancel(cancel)
         return work
+    except UpdateCancelled:
+        # The worker owns all temporary files until cancellation has completed.
+        # Report cleanup problems instead of claiming they were deleted.
+        shutil.rmtree(work)
+        raise
     except BaseException:
         shutil.rmtree(work, ignore_errors=True)
         raise

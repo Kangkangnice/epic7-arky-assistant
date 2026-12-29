@@ -111,9 +111,6 @@ class HomeReturnTemplates:
     pause_title: np.ndarray
     giveup_button: np.ndarray
     giveup_dialog_finish: np.ndarray
-    # 骑士团活动为整屏业务页，PC 上 ESC 可能无效；仅收尾处理，不能由常驻守卫关闭。
-    knights_activity_title: np.ndarray | None = None
-    knights_activity_close: np.ndarray | None = None
     # 主线完成故事等整屏通知复用 story/complete_close.png。
     # 通用关闭控件不排他，仅回大厅且身份未知时使用。
     notice_close: np.ndarray | None = None
@@ -137,11 +134,6 @@ def build_home_return_templates(
     def labyrinth_template(key: str) -> np.ndarray:
         return load_template(str(labyrinth / f"{key}.png"))
 
-    def global_optional(key: str):
-        """加载 global 下可选模板；文件缺失返回 None。"""
-        path = template_root / "global" / f"{key}.png"
-        return load_template(str(path)) if path.is_file() else None
-
     # 「点击关闭」与主线共用同一张图：主线那边是 ``complete`` 动作的落点，
     # 这里只用于回家路上关掉挡路的章节完成弹窗。
     notice_close_path = template_root / "story" / "complete_close.png"
@@ -162,8 +154,6 @@ def build_home_return_templates(
         pause_title=labyrinth_template("pause_title"),
         giveup_button=labyrinth_template("giveup_button"),
         giveup_dialog_finish=labyrinth_template("giveup_dialog_finish"),
-        knights_activity_title=global_optional("knights_activity_title"),
-        knights_activity_close=global_optional("knights_activity_close"),
         notice_close=notice_close,
     )
 
@@ -408,24 +398,6 @@ def return_home_v2(
             sleep(poll_seconds)
             continue
 
-        # 「骑士团活动」整屏页 ⇒ 点底部「✕ 点击关闭」（PC 专属，模拟器整段跳过）。
-        activity_close = _activity_close_point(screen, templates)
-        if activity_close is not None and not verifier.is_retired("关闭骑士团活动", observed):
-            runtime.log(
-                f"模式=导航 流程=v2 页面=骑士团活动 动作=点击关闭 "
-                f"置信度={activity_close.score:.3f} 坐标={activity_close.center}"
-            )
-            verifier.act(
-                "关闭骑士团活动",
-                lambda center=activity_close.center: runtime.click(
-                    center, "close-knights-activity"
-                ),
-                screen,
-            )
-            stable.reset()
-            sleep(poll_seconds)
-            continue
-
         # 未知整屏通知的关闭控件；按 is_retired 限制重复输入。
         notice = (
             _notice_close_point(screen, templates)
@@ -446,7 +418,7 @@ def return_home_v2(
             continue
 
         # ⑦ 已知前景仍在时，即使前景动作已停用，也不能点击底层四格。
-        if not any((pause_menu, finish, activity_close, notice)) and not verifier.is_retired(
+        if not any((pause_menu, finish, notice)) and not verifier.is_retired(
             "打开快捷菜单", observed
         ):
             blue_grid = _visible_quick_menu_button(
@@ -469,7 +441,7 @@ def return_home_v2(
         if (
             stop_probe is not None
             and observed == "unknown"
-            and not any((pause_menu, finish, activity_close, notice))
+            and not any((pause_menu, finish, notice))
             and not verifier.is_retired("打开快捷菜单", observed)
             and not runtime.dry_run
         ):
@@ -717,43 +689,12 @@ def _at_lobby(
     return False
 
 
-# 「骑士团活动」整屏页（PC 专属）。区域照那两张图的实测包围盒留余量：
-# 标题 bbox (103,152) 215x42；「点击关闭」bbox (933,1082) 92x21。
-_ACTIVITY_TITLE_REGION = (60, 68, 340, 110)
-_ACTIVITY_CLOSE_REGION = (820, 988, 400, 80)
-_ACTIVITY_TITLE_THRESHOLD = 0.82
-_ACTIVITY_CLOSE_THRESHOLD = 0.85
 # 「点击关闭」这一行字的搜索区，与主线 ``story._COMPLETE_CLOSE_REGION`` 必须一致：
 # 同一张图、同一个控件，框换了就会两边各自漂移。
 _NOTICE_CLOSE_REGION = (820, 648, 270, 140)
 # 章节完成帧0.9553；远征胜利/等级提升/首领支援奖励反例0.9528/0.9145/0.8402。
 # 仅在回大厅路径且 observed=unknown 时作为关闭位置。
 _NOTICE_CLOSE_THRESHOLD = 0.85
-
-
-def _activity_close_point(
-    screen: np.ndarray, templates: "HomeReturnTemplates",
-) -> Optional[Match]:
-    """「骑士团活动」页底部「点击关闭」。
-
-    两张模板任一缺失时返回 None，跳过该识别。
-    标题不成立 ⇒ 也返回 None —— **不许**只凭「有个关闭按钮」就点。
-    """
-    if (
-        templates.knights_activity_title is None
-        or templates.knights_activity_close is None
-    ):
-        return None
-    title = _home_match(
-        screen, templates.knights_activity_title, "knights_activity_title",
-        _ACTIVITY_TITLE_REGION, _ACTIVITY_TITLE_THRESHOLD,
-    )
-    if title is None:
-        return None
-    return _home_match(
-        screen, templates.knights_activity_close, "knights_activity_close",
-        _ACTIVITY_CLOSE_REGION, _ACTIVITY_CLOSE_THRESHOLD,
-    )
 
 
 def _notice_close_point(

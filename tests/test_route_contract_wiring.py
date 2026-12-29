@@ -19,8 +19,7 @@ DECLARED_ROUTES = {
     # 第一批
     "arena": ("list", frozenset({"weekly_rank_start", "weekly_rank_select",
                                  "arena_rank_reward", "battle_record", "network"})),
-    "story": ("stage", frozenset({"uncontrollable", "tutorial_unlock",
-                                  "friend_request", "side_story_notice",
+    "story": ("stage", frozenset({"friend_request", "side_story_notice",
                                   "reward_notice", "network"})),
     "hero_synthesis": ("hero_list", frozenset({"reward_notice", "network"})),
     # 第二批

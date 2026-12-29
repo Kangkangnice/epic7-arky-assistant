@@ -400,7 +400,7 @@ class NavigationTemplates:
     story_skip: np.ndarray
     story_skip_confirm: np.ndarray
     story_ready: np.ndarray
-    # 「准备战斗」按钮换皮版；PC 还有第二套渲染，见 _load_navigation_candidates。
+    # 「准备战斗」按钮的共享真实外观。
     story_ready_updated: tuple[np.ndarray, ...]
     arena_ready: np.ndarray
     expedition_battle_title: np.ndarray
@@ -423,7 +423,7 @@ class NavigationTemplates:
     # 大厅「支线故事」四字的白字紧模板：入口整块（含 New Substory 角标）换皮时
     # 原样不过阈，用它自己的白字口径补一次。只裁文字、不含会变的角标。
     lobby_side_story_text_white: np.ndarray
-    # 「特别的时间之书」按钮；PC 两套渲染互为候选，见 _load_navigation_candidates。
+    # 「特别的时间之书」按钮使用共享素材。
     side_story_special_book: tuple[np.ndarray, ...]
     special_book_episode: np.ndarray
     episode_adventure: np.ndarray
@@ -504,31 +504,7 @@ class NavigationTemplates:
     web_community: np.ndarray
     shop_refresh_observer: ShopRefreshObserver
     # PC 后端标记，控制明确登记的平台定位分支。
-    shared_only: bool = False
-
-
-def _load_optional_template(path) -> Optional[np.ndarray]:
-    """PC 专属图：文件存在才加载，模拟器回落路径上没有这张图时为 None。"""
-    return load_template(str(path)) if Path(path).is_file() else None
-
-
-def _load_navigation_candidates(directory, basename: str) -> tuple[np.ndarray, ...]:
-    """主图必载；``<basename>_alt.png`` 存在才追加为第二候选（缺失不报错）。
-
-    两种用途，机制同一条：
-
-    * PC 专用候选位于 ``pc/``；模拟器缺少该候选时只加载主图。
-      标定互比分数：特别的时间之书 0.7720，准备战斗 0.8515。
-    * 跨端共享的另一种真实外观与主图并列；登记前须排除抓图通道差异。
-
-    ⚠️ 这里**不做存在性 fail-closed**：alt 是「另一种长相」，不是判据本体，
-    缺了顶多少一档长相，主图照旧工作。主图缺失仍由 ``load_template`` 抛错。
-    """
-    primary = load_template(str(directory / f"{basename}.png"))
-    alt = directory / f"{basename}_alt.png"
-    if not Path(alt).is_file():
-        return (primary,)
-    return (primary, load_template(str(alt)))
+    render_compensation: bool = False
 
 
 def build_navigation_templates(template_root: Path) -> NavigationTemplates:
@@ -618,9 +594,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
             str(template_root / "story" / "skip_confirm.png")
         ),
         story_ready=load_template(str(template_root / "story" / "prepare_battle.png")),
-        story_ready_updated=_load_navigation_candidates(
-            template_root / "story", "prepare_battle_updated"
-        ),
+        story_ready_updated=(load_template(str(template_root / "story" / "prepare_battle_updated.png")),),
         arena_ready=load_template(str(template_root / "list_ready.png")),
         expedition_battle_title=load_template(
             str(navigation / "expedition_battle_title.png")
@@ -650,9 +624,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         lobby_side_story_text_white=load_template(
             str(navigation / "lobby_side_story_text_white.png")
         ),
-        side_story_special_book=_load_navigation_candidates(
-            navigation, "side_story_special_book"
-        ),
+        side_story_special_book=(load_template(str(navigation / "side_story_special_book.png")),),
         special_book_episode=load_template(
             str(navigation / "special_book_episode.png")
         ),
@@ -742,7 +714,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         web_activity_gate=load_template(str(navigation / "web_activity_gate.png")),
         web_community=load_template(str(navigation / "web_community.png")),
         shop_refresh_observer=build_shop_refresh_observer(template_root),
-        shared_only=bool(getattr(template_root, "shared_only", False)),
+        render_compensation=bool(getattr(template_root, "render_compensation", False)),
     )
 
 
@@ -899,14 +871,14 @@ class Epic7Navigator:
         # 是因为「判据缺失」是配置故障，应该在启动时立刻暴露。
         self._assert_anchor_templates(templates)
         self.runtime = runtime
-        # 平台差异只在最上游注入一次（``main`` 传进来的模板根已经会按平台挑图）。
+        # main 传入共享模板根及后端元数据；模板文件不按平台选择。
         # 不传就用模块级默认根 —— 测试替身与离线脚本走这条路。
         self._template_root = (
             resolve_template_dir(TEMPLATE_ROOT)
             if template_root is None
             else template_root
         )
-        # 只有模拟器基线一套阈值；平台差异收敛到图片（templates/**/pc/*.png）。
+        # 两端共用阈值；必要的识别补偿由公共匹配层处理。
         self._story_thresholds = STORY_THRESHOLDS
         self._arena_thresholds = ARENA_THRESHOLDS
         self.sleep = sleep
@@ -1370,7 +1342,7 @@ class Epic7Navigator:
             screen,
             self.templates.arena_rank_reward_title,
             self.templates.arena_rank_reward_close,
-            shared_only=self.templates.shared_only,
+            render_compensation=self.templates.render_compensation,
         )
         if reward_close is not None:
             return PageObservation("arena_rank_reward_popup", reward_close.score)
@@ -1380,7 +1352,7 @@ class Epic7Navigator:
             self.templates.arena_rank_promotion_arrow,
             self.templates.arena_rank_confirm,
             ARENA_RANK_CONFIRM_THRESHOLD,
-            shared_only=self.templates.shared_only,
+            render_compensation=self.templates.render_compensation,
         )
         if rank_confirm is not None:
             return PageObservation("arena_rank_promotion", rank_confirm.score)
@@ -1615,7 +1587,7 @@ class Epic7Navigator:
                 self.templates.arena_rank_promotion_arrow,
                 self.templates.arena_rank_confirm,
                 ARENA_RANK_CONFIRM_THRESHOLD,
-                shared_only=self.templates.shared_only,
+                render_compensation=self.templates.render_compensation,
             )
             action = "确认竞技场段位提升"
         else:

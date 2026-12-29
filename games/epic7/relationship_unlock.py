@@ -1,6 +1,6 @@
 """「解锁缘分」全局弹窗扩展（包装 ``_find_popup`` 的轻量方案，双端通用）。
 
-当前双端都由 main.py 安装 ``install_pc_only_popups``（保留既有函数名）。
+双端由公共弹窗守卫安装 ``install_relationship_unlock_popup``。
 包装 ``Epic7GlobalPopupGuard._find_popup``，复用连续两帧确认、点击预算、间隔、熔断、
 诊断与异常机制。双端使用同一模板路径；PC 完整帧保留在测试夹具。
 标题与 OK 必须同时命中，缺失则不发动作。
@@ -49,7 +49,7 @@ class RelationshipUnlockTemplates:
 
 
 def load_relationship_unlock_templates(template_dir) -> RelationshipUnlockTemplates:
-    """按传入目录策略加载；正常双端共享图，允许覆盖的离线 PC 目录可选 pc/ 图。"""
+    """从传入共享目录加载；缺少任一必要候选时不装配。"""
     title = template_dir / "relationship_unlock_title.png"
     ok = template_dir / "relationship_unlock_ok.png"
     if not (title.exists() and ok.exists()):
@@ -82,7 +82,7 @@ def find_relationship_unlock_ok(
     return Match(ok.center, min(title.score, ok.score))
 
 
-def install_pc_only_popups(
+def install_relationship_unlock_popup(
     guard: "Epic7GlobalPopupGuard",
     template_dir,
 ) -> "Epic7GlobalPopupGuard":
@@ -99,12 +99,12 @@ def install_pc_only_popups(
     if templates.title is None:
         return guard
     # 防重入：同一实例重复安装会套出多层闭包（虽然 main.py 只调一次）。
-    if getattr(guard, "_pc_only_popups_installed", False):
+    if getattr(guard, "_relationship_unlock_popup_installed", False):
         return guard
 
     original_find_popup = guard._find_popup
 
-    def _find_popup_with_pc_only(screen: np.ndarray, **kwargs):
+    def _find_popup_with_relationship_unlock(screen: np.ndarray, **kwargs):
         match = find_relationship_unlock_ok(screen, templates)
         if match is not None:
             return (
@@ -118,6 +118,6 @@ def install_pc_only_popups(
         # 包装层不能替它做决定（漏传会让守卫按默认值放行或直接 TypeError）。
         return original_find_popup(screen, **kwargs)
 
-    guard._find_popup = _find_popup_with_pc_only
-    guard._pc_only_popups_installed = True
+    guard._find_popup = _find_popup_with_relationship_unlock
+    guard._relationship_unlock_popup_installed = True
     return guard

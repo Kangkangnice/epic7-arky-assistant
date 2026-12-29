@@ -98,7 +98,6 @@ from auto_game_unified.games.epic7.navigation_plan import (
     NavigationStep,
 )
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
-from auto_game_unified.games.epic7.template_paths import is_pc
 from auto_game_unified.games.epic7.knights_donation import (
     KNIGHTS_GUILD_HOME_PAGE,
     KnightsDonationRunner,
@@ -272,7 +271,6 @@ def _build_story(
     return StoryStateMachine(
         build_story_templates(template_root / "story"),
         initial_state=StoryState(state),
-        pc_rules=is_pc(template_root),
         story_cutscene=True,
     )
 
@@ -567,7 +565,6 @@ def _arena_runner_options(
         "refresh_mode": values["refresh_mode"],
         "max_gold_refreshes": values["max_gold_refreshes"],
         "ticket_mode": values["ticket_mode"],
-        "max_skystone_purchases": values["max_skystone_purchases"],
         "opponent_source": values["opponent_source"],
         "opponent_preference": values["opponent_preference"],
         "quick_battle": values["quick_battle"] == "yes",
@@ -827,7 +824,7 @@ MODE_SPECS = {
         ),
         # 终点见 route_finish_points.md 表第 2 行：每轮结算后状态机回到 stage
         # 再进下一关，跑满 max_cycles 就停在关卡入口（story.py 轮次记账处）。
-        # 覆盖层见 docs/maintenance/story.md：无法控制 / 教学解锁 / 给予协助的朋友
+        # 覆盖层见 docs/maintenance/story.md：给予协助的朋友
         # / 支线故事通知 / 获得奖励，外加断网；行动力不足是路线自己的两段式判据，
         # 不属全局弹窗类别，不在这里重复声明。
         contract=RouteContract(
@@ -836,8 +833,6 @@ MODE_SPECS = {
             finish_at_home=True,
             overlays=frozenset(
                 {
-                    "uncontrollable",
-                    "tutorial_unlock",
                     "friend_request",
                     "side_story_notice",
                     "reward_notice",
@@ -2037,10 +2032,6 @@ def _assert_route_contract_declared() -> None:
                 "规矩见 docs/ROUTE_CONTRACT.md。"
             )
 
-
-# PC_ONLY_ROUTES 表示模拟器侧缺少该路线资源，供编排和界面选择阶段使用。
-# 当前路线的开放与实际验收另以 catalog、STATUS 和 TODO 为准。
-PC_ONLY_ROUTES: frozenset[str] = frozenset()
 
 # OFFLINE_ROUTES：暂时停用的路线。任务中心、命令行模式选项与现状页不再展示，也不进入打包模板自检；
 # 实现、回归与维护手册保留；正式退役则从路线注册及专属文件移除。

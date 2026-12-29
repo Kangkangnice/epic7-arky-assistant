@@ -1,5 +1,4 @@
 """The production network guard's text and retry point on archived frames."""
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -31,7 +30,6 @@ def test_network_archives_keep_the_same_retry_point(profile, name, expected):
     screen = read_rgb_fixture(FIXTURES / name)
     frame_geometry.require_render_frame(screen)
     templates = popups.load_network_reconnect_templates(resolve_template_dir(TEMPLATES, profile))
-    assert templates.retry_button is None  # The production repository uses shared resources only.
     with matching_backend(profile):
         candidate = popups.find_network_retry(screen, templates)
         if expected == "center":
@@ -52,17 +50,3 @@ def test_network_ocr_path_will_not_turn_missing_retry_text_into_center_fallback(
         assert popups.find_network_retry(screen, templates) is not None
         screen[598:738, 700:1220] = 0
         assert popups.find_network_retry(screen, templates) is None
-
-
-def test_native_path_does_not_silently_skip_an_optional_whole_frame_template():
-    screen = read_rgb_fixture(FIXTURES / "network_reconnect.png")
-    frame_geometry.require_render_frame(screen)
-    shared = popups.load_network_reconnect_templates(TEMPLATES)
-    custom = replace(shared, retry_button=shared.message)
-    # The direct detector takes a physical whole-frame template; the configured
-    # guard independently rejects this unsupported custom asset before dispatch.
-    match = popups.find_network_retry(screen, custom)
-    assert match is not None and frame_geometry.is_content_point(match.center)
-    guard = popups.Epic7GlobalPopupGuard(custom)
-    with pytest.raises(ValueError, match="custom network retry not supported"):
-        guard._find_popup(screen)

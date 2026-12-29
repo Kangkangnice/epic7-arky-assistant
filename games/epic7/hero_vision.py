@@ -303,8 +303,6 @@ class HeroVisionMixin:
 
         非命中不单独授权合成；安全三态分类由 _classify_current_hero 处理。
         """
-        if self.templates.assume_non_max_rating:
-            return False
         if self._locate(screen, "rating_sss") is not None:
             return True
         # 未命中共享徽章；本方法不提供独立列表页候选。
@@ -317,8 +315,6 @@ class HeroVisionMixin:
         return self._is_max_rating(self._last_screen)
 
     def _classify_current_hero(self, screen: np.ndarray) -> SafetyClass:
-        if self.templates.assume_non_max_rating:
-            return SafetyClass.NON_SSS
         # SSS 阈值通过即保护；未知或非有限分数不操作。
         # 未达到 SSS 阈值时，非 SSS 仍需英雄信息页及按钮饱和度证据。
         # 共享徽章标定：模拟器 SSS 0.9999，双端普通英雄 0.36~0.37。
@@ -886,11 +882,7 @@ class HeroVisionMixin:
     def _hero_list_ready(self, screen: np.ndarray) -> bool:
         """确认返回动画已结束，避免把刻印页过渡帧当成英雄列表。"""
         struct_n = self._locate_button(screen, self._masked_normal, 0.0)
-        struct_g = (
-            None
-            if self.templates.assume_non_max_rating
-            else self._locate_button(screen, self._masked_grey, 0.0)
-        )
+        struct_g = self._locate_button(screen, self._masked_grey, 0.0)
         best = max(
             (m for m in (struct_n, struct_g) if m is not None),
             key=lambda m: m.score,

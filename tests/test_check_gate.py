@@ -300,14 +300,14 @@ class TestLayerSelection(unittest.TestCase):
             "tests/fixtures/epic7_world_boss/knights_home.png": "global_popup_original_contracts",
             "tests/fixtures/epic7_navigation/lobby_animated_updated.png": "global_popup_original_contracts",
             "tests/fixtures/epic7_story/team_quick_battle_live_20260918.png": "global_popup_original_contracts",
-            "games/epic7/global_popups_pc.py": "global_popup_original_contracts",
+            "games/epic7/relationship_unlock.py": "global_popup_original_contracts",
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
                 local, _, warnings = check_module.plan_tests([path], tests)
                 remote = select([path], contents=(
-                    lambda _: ("def install_pc_only_popups():\n    pass\n",
-                               "def install_pc_only_popups():\n    return None\n")
+                    lambda _: ("def install_relationship_unlock_popup():\n    pass\n",
+                               "def install_relationship_unlock_popup():\n    return None\n")
                 ) if path.endswith(".py") else None)
                 self.assertIn(f"test_{expected}.py", local)
                 self.assertIn(expected, remote.tests)

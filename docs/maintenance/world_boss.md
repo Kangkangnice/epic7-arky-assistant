@@ -74,3 +74,5 @@ flowchart TD
 ### 源码与回归
 
 [games/epic7/evidence/world_boss.py](../../games/epic7/evidence/world_boss.py) · [games/epic7/world_boss.py](../../games/epic7/world_boss.py) · [tests/test_world_boss_evidence.py](../../tests/test_world_boss_evidence.py) · [tests/test_world_boss_resume.py](../../tests/test_world_boss_resume.py) · [tests/test_world_boss_runner.py](../../tests/test_world_boss_runner.py)
+
+选择队伍剩余次数使用本路线实际仍保留的 0/1/2 字模与 [公共字形算子](../../core/glyph_matching.py)（18×24 画像），与骑士团已退役的整串数字字模无关。字模及安全停止依据不随运行端改变。

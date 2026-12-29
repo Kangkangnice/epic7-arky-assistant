@@ -35,7 +35,6 @@ class OptionDeclarationTests(unittest.TestCase):
                 "refresh_mode": "free",
                 "max_gold_refreshes": 0,
                 "ticket_mode": "friendship",
-                "max_skystone_purchases": 0,
             },
             defaults_for("arena"),
         )
@@ -72,7 +71,7 @@ class OptionDeclarationTests(unittest.TestCase):
         )
         self.assertEqual("free", values["refresh_mode"])
         self.assertEqual(0, values["max_gold_refreshes"])
-        self.assertEqual(0, values["max_skystone_purchases"])
+        self.assertNotIn("max_skystone_purchases", values)
 
     def test_dependency_disabled_resets_count(self):
         values = clean("arena", {"refresh_mode": "free", "max_gold_refreshes": 5})
@@ -90,7 +89,7 @@ class OptionDeclarationTests(unittest.TestCase):
                 if option.kind != "count":
                     continue
                 with self.subTest(mode=mode, key=option.key):
-                    exceptions = {"hours": 99, "max_gold_refreshes": 30, "max_skystone_purchases": 10}
+                    exceptions = {"hours": 99, "max_gold_refreshes": 30}
                     if option.key in exceptions:
                         self.assertEqual(exceptions.get(option.key, 99), option.maximum)
                         continue
@@ -106,7 +105,7 @@ class OptionDeclarationTests(unittest.TestCase):
         self.assertNotIn("max_skystone_purchases", ordinary)
         legacy = clean("arena", {"ticket_mode": "skystone", "max_skystone_purchases": 10})
         self.assertEqual("skystone", legacy["ticket_mode"])
-        self.assertEqual(0, legacy["max_skystone_purchases"])
+        self.assertNotIn("max_skystone_purchases", legacy)
         legacy_keys = {option.key for option in options_for_ui("arena", legacy)}
         self.assertIn("ticket_mode", legacy_keys)
         self.assertNotIn("max_skystone_purchases", legacy_keys)
@@ -269,18 +268,14 @@ class OptionRoutingTests(unittest.TestCase):
         from pathlib import Path
 
         from auto_game_unified.core.runtime import Runtime
-        from auto_game_unified.games.epic7.modes import MODE_SPECS, PC_ONLY_ROUTES
-        from auto_game_unified.games.epic7.template_paths import TemplateDir
+        from auto_game_unified.games.epic7.modes import MODE_SPECS
 
         root = Path(__file__).resolve().parents[1]
         templates = root / "games" / "epic7" / "templates"
         for mode in ROUTE_OPTIONS:
             spec = MODE_SPECS[mode]
             with self.subTest(mode=mode):
-                template_root = (
-                    TemplateDir(templates, "pc") if mode in PC_ONLY_ROUTES else templates
-                )
-                machine = spec.build_machine(template_root, spec.default_state)
+                machine = spec.build_machine(templates, spec.default_state)
                 runtime = Runtime(
                     lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                     lambda point: None,
@@ -293,28 +288,15 @@ class OptionRoutingTests(unittest.TestCase):
 
 
 class OptionalOfferEvidenceTests(unittest.TestCase):
-    def test_missing_offer_templates_never_produce_a_click(self):
-        """缺画面证据时，两个付费判据都不作数，不会落到猜测点击。"""
-        from dataclasses import replace
+    def test_unknown_paid_refresh_offer_never_produces_a_click(self):
         from pathlib import Path
-
         import numpy as np
-
-        from auto_game_unified.games.epic7.arena import (
-            ArenaStateMachine,
-            build_templates,
-            find_skystone_offer,
-        )
+        from auto_game_unified.games.epic7.arena import ArenaStateMachine, build_templates
 
         root = Path(__file__).resolve().parents[1]
-        templates = build_templates(root / "games" / "epic7" / "templates")
-        machine = ArenaStateMachine(
-            replace(templates, refresh_gold=None, skystone_ticket_offer=None)
-        )
+        machine = ArenaStateMachine(build_templates(root / "games" / "epic7" / "templates"))
         screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
         self.assertIsNone(machine.paid_refresh_confirm(screen))
-        self.assertIsNone(machine.skystone_offer_selected(screen))
-        self.assertIsNone(find_skystone_offer(screen, None))
 
 
 if __name__ == "__main__":

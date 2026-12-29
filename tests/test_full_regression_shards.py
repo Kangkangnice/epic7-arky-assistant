@@ -85,6 +85,11 @@ def test_real_pytest_shards_include_selected_skips_and_reject_failures(tmp_path,
     for index in range(1, 5):
         assert shards.run(index, reports / f"shard-{index}.json") == 0
     assert shards.verify(reports, KEY, REVISION) == 8
+    for index in range(1, 5):
+        record = json.loads((reports / f"shard-{index}.json").read_text(encoding="utf-8"))
+        paths = {node.split("::", 1)[0] for node in record["nodeids"]}
+        assert set(record["file_seconds"]) == paths
+        assert all(seconds >= 0 for seconds in record["file_seconds"].values())
     for index in range(4):
         (tests / f"test_example_{index}.py").unlink()
         (tests / f"test_new_failure_{index}.py").write_text(

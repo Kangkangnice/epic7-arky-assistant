@@ -23,7 +23,6 @@ def test_invalid_original_frame_is_neither_measured_nor_used(monkeypatch, shape,
     frame = np.zeros(shape, dtype=dtype)
     assert evidence.find_dot(frame, "milestone") is None
     assert knights_donation.read_support_limit_used(frame) is None
-    assert knights_support_digits.read_row_numbers(frame, (1681, 517), {}) == knights_support_digits.RowNumbers(None, None)
     assert knights_support_digits.read_row_numbers_ocr(frame, (1681, 517)) == knights_support_digits.RowNumbers(None, None)
 
 

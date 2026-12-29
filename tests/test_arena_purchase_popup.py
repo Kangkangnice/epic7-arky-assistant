@@ -32,6 +32,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.matcher import configure_overseas_text, matching_backend, overseas_text_scope
 from auto_game_unified.games.epic7.arena import (
     Action,
     ArenaRunner,
@@ -40,6 +41,7 @@ from auto_game_unified.games.epic7.arena import (
     TicketExhausted,
     build_templates,
     detect_resume_point,
+    detect_resume_state,
 )
 from auto_game_unified.games.epic7.evidence.arena import REGIONS
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
@@ -139,7 +141,7 @@ def make_runner(frames: _Frames) -> tuple[ArenaRunner, _Recorder]:
 )
 def test_shared_templates_keep_pc_ticket_popup_in_front(monkeypatch, fixture, offer_confirmed):
     root = resolve_template_dir(TEMPLATES, "pc")
-    assert root.shared_only
+    assert root.render_compensation
     machine = ArenaStateMachine(build_templates(root), initial_state=ArenaState.TEAM)
     screen = canvas(ARENA_FIXTURES / fixture)
     purchase = Action(
@@ -190,6 +192,72 @@ def test_shared_templates_close_only_the_ticket_popup_before_home(monkeypatch):
     runner = ArenaRunner(machine, recorder, sleep=lambda _: None)
     assert runner._dismiss_purchase_popup()
     assert recorder.clicks == [((798, 833), "dismiss-purchase")]
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_ticket_purchase_uses_original_emulator_rule(backend):
+    original = canvas(ARENA_FIXTURES / "friendship_ticket_offer_live_20260826.png")
+    missing_cancel = original.copy()
+    x, y, w, h = REGIONS["purchase_cancel"]
+    missing_cancel[y:y+h, x:x+w] = 0
+    with matching_backend(backend):
+        machine = ArenaStateMachine(build_templates(resolve_template_dir(TEMPLATES, backend)),
+                                    initial_state=ArenaState.TEAM)
+        assert machine.next_action(original).name == "purchase-friendship-ticket"
+        assert machine._locate(missing_cancel, "no_ticket") is not None
+        assert machine._locate(missing_cancel, "friendship_ticket_offer") is not None
+        assert machine._locate(missing_cancel, "ticket_purchase_button") is not None
+        # The original emulator rule requires the offer and purchase control, not a separate platform guard.
+        # This is only a decision on a controlled archived image; no game input is dispatched.
+        assert machine.next_action(missing_cancel).name == "purchase-friendship-ticket"
+
+
+@pytest.mark.parametrize(("backend", "overseas"), [("pc", False), ("emulator", True)])
+def test_mapped_ticket_title_blocks_underlying_battle_when_cancel_is_obscured(backend, overseas):
+    """Existing purchase-title evidence must veto the underlying battle action."""
+    original = canvas(ARENA_FIXTURES / "ticket_purchase_popup_pc_live_20261101.png")
+    with matching_backend(backend), overseas_text_scope():
+        configure_overseas_text(overseas)
+        machine = ArenaStateMachine(build_templates(resolve_template_dir(TEMPLATES, backend)),
+                                    initial_state=ArenaState.TEAM)
+        assert machine._locate(original, "purchase_title") is not None
+        assert machine.next_action(original).name == "purchase-friendship-ticket"
+        # Only obscure the Cancel ROI; keep the real popup title and underlying battle artwork.
+        x, y, w, h = REGIONS["purchase_cancel"]
+        masked = original.copy()
+        masked[y:y+h, x:x+w] = 0
+        assert machine._locate(masked, "purchase_title") is not None
+        assert machine._has_overlay(masked)
+        assert detect_resume_state(machine, masked) is None
+        from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+        with pytest.raises(UnrecognizedScreen):
+            machine.next_action(masked)
+        assert machine.observe_battle(masked, None).allowed_action is None
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_ticket_popup_preserves_existing_resume_protection(backend):
+    original = canvas(ARENA_FIXTURES / "friendship_ticket_offer_live_20260826.png")
+    with matching_backend(backend):
+        machine = ArenaStateMachine(build_templates(resolve_template_dir(TEMPLATES, backend)),
+                                    initial_state=ArenaState.TEAM)
+        assert machine._ticket_popup_visible(original)
+        assert detect_resume_state(machine, original) is None
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_ticket_close_uses_original_emulator_receipt(backend):
+    original = canvas(ARENA_FIXTURES / "friendship_ticket_offer_live_20260826.png")
+    missing_cancel = original.copy()
+    x, y, w, h = REGIONS["purchase_cancel"]
+    missing_cancel[y:y+h, x:x+w] = 0
+    with matching_backend(backend):
+        machine = ArenaStateMachine(build_templates(resolve_template_dir(TEMPLATES, backend)),
+                                    initial_state=ArenaState.TEAM)
+        recorder = _Recorder(_Frames([original, missing_cancel]))
+        runner = ArenaRunner(machine, recorder, sleep=lambda _: None)
+        assert runner._dismiss_purchase_popup() is True
+        assert recorder.clicks == [((799, 833), "dismiss-purchase")]
 
 
 class PurchasePopupDismissTests(unittest.TestCase):

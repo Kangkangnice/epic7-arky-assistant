@@ -6,7 +6,7 @@
 - 弹窗优先于底页（覆盖时底页标题/按钮标定 0.9999/0.9987）。
 - 全部领取亮灰形状交叉匹配 0.96~1.00，须以绿色占比区分（亮 0.2643、灰 0）。
 - 升级剧情复用主线 skip / skip_confirm（标定 0.7464/0.9200）。
-- 双端共享模板，文字兜底按现有兼容路径执行；平台验收以 STATUS/TODO 为准。
+- 双端共享模板，文字兜底按现有兼容路径执行；平台验收以 docs/STATUS.md 为准。
 
 业务手册见 docs/maintenance/achievement.md。
 """
@@ -44,7 +44,6 @@ from auto_game_unified.games.epic7.story import (
     find_story_skip_button,
     find_story_skip_confirm,
 )
-from auto_game_unified.games.epic7.template_paths import is_pc
 from auto_game_unified.games.epic7.unknown_screen import UnknownPage, UnrecognizedScreen
 
 REFERENCE_SIZE = frame_geometry.RENDER_SIZE
@@ -81,8 +80,6 @@ class AchievementTemplates:
     story_skip: np.ndarray
     story_skip_confirm: np.ndarray
     evidence: EvidenceProfile
-    pc: bool = False
-    shared_only: bool = False
 
 
 def build_achievement_templates(template_root: Path) -> AchievementTemplates:
@@ -104,8 +101,6 @@ def build_achievement_templates(template_root: Path) -> AchievementTemplates:
         story_skip=load_template(str(story / "skip.png")),
         story_skip_confirm=load_template(str(story / "skip_confirm.png")),
         evidence=evidence,
-        pc=is_pc(template_root),
-        shared_only=bool(getattr(template_root, "shared_only", False)),
     )
 
 
@@ -339,11 +334,9 @@ class AchievementStateMachine:
         green = claim_all_green_ratio(screen)
         if green is None:
             raise UnrecognizedScreen("成就页「全部领取」颜色判据未知，不能跳过当前分类")
-        if green >= CLAIM_ALL_GREEN_MIN or self.templates.shared_only:
+        if green >= CLAIM_ALL_GREEN_MIN:
             match = self._locate(screen, "claim_all")
-            if match is None and self.templates.shared_only:
-                raise RuntimeError("成就页「全部领取」未能定位，等待可领或灰态证据")
-            if green >= CLAIM_ALL_GREEN_MIN and match is not None:
+            if match is not None:
                 self._claims += 1
                 return RouteAction(
                     "claim-all",

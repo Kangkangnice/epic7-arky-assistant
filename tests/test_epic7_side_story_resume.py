@@ -1,4 +1,4 @@
-"""支线故事开局接力：落点判定 + **顺序陷阱** + 接线 + PC 期次主页中间层。
+"""支线故事开局接力：落点判定、顺序和接线；活动期次主页不得接管普通支线。
 
 用户 2026-10-31 的要求：有活动的时候大厅那颗入口会被活动顶替，导航进不去 ⇒
 他会自己把故事点进去、停在准备战斗之类的地方再启动，路线要能从那里接着跑。
@@ -7,10 +7,7 @@
 接力会跳过状态机、直接把这一局交给战斗监督」。解法不是改那个判据（会影响 14 条路线），
 而是**把场景页排在局内判据之前** —— 本文件第二条用例专门钉这件事。
 
-2026-11-06 补「期次主页」：PC 的「快速入场」比模拟器多一层中间页，12:59 真机
-在这一页 `UnrecognizedScreen` 干等 60 秒超时，而且它也不在接力落点里。
-下面 `SideStoryEventHomeResumeTests` 用 **PC 模板根**造状态机（`pc_machine()`），
-因为这两颗判据图只放 `templates/side_story/pc/`，模拟器侧必须是空元组。
+历史活动期次主页保留为反例；普通支线路线不得自动进入限时活动。
 """
 
 from pathlib import Path
@@ -22,7 +19,6 @@ from auto_game_unified.games.epic7.battle_controls import battle_scene_visible
 from auto_game_unified.games.epic7.modes import MODE_SPECS, RESUME_EXEMPT
 from auto_game_unified.games.epic7.side_story import detect_resume_point
 from auto_game_unified.games.epic7.story import StoryState
-from auto_game_unified.games.epic7.template_paths import TemplateDir
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 from auto_game_unified.tests.fixture_images import read_rgb_fixture as _load
 
@@ -43,18 +39,6 @@ def machine():
     """模拟器：普通 `Path` 就是模拟器口径（`template_paths.is_pc` 明确认这一条）。"""
     spec = MODE_SPECS["side_story"]
     return spec.build_machine(TEMPLATE_ROOT, spec.default_state)
-
-
-def pc_machine():
-    """PC 模板根：只有它才会把 `templates/side_story/pc/*.png` 解析进来。
-
-    ⚠️ 光调 `matcher.set_active_backend("pc")` 没用 —— 决定「去哪个目录取图」的是
-    `TemplateDir` 上的 backend，不是匹配器那个全局量。
-    """
-    spec = MODE_SPECS["side_story"]
-    return spec.build_machine(
-        TemplateDir(TEMPLATE_ROOT, "pc"), spec.default_state
-    )
 
 
 class SideStoryResumePointTests(unittest.TestCase):
@@ -143,34 +127,20 @@ class SideStoryResumePointTests(unittest.TestCase):
 
 
 class SideStoryEventHomeResumeTests(unittest.TestCase):
-    """PC 独有的一层中间页：期次主页（「故事 / 奖励 / PV」）。
+    """历史活动期次主页不属于普通支线；两端均不得接力或盲点。"""
 
-    2026-11-06 12:58 真机日志：`enter_quick_entry` 点完预期落
-    `Episode详情/关卡地图`，实际落到这里，14 个旧原子全 `None` ⇒
-    12:59 干等 60 秒 `timeout_stage`。补齐后它既是接力落点、也要有运行期动作。
-    """
+    def test_event_page_is_never_treated_as_a_normal_side_story(self):
+        from auto_game_unified.core.matcher import matching_backend
+        from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+        from auto_game_unified.games.epic7.side_story import build_side_story_machine
 
-
-
-
-    def test_the_anchors_are_pc_only_and_the_emulator_behaves_as_before(self):
-        """模拟器侧两张图都缺席 ⇒ 原子空元组 ⇒ 判据与动作整体不启用。
-
-        这是 PC/模拟器隔离铁律的直接检验：不是「模拟器上分数低一点」，
-        而是压根没有这个原子。
-        """
         screen = frame("event_home")
-        probe = machine()
-
-        self.assertEqual((), probe.side.event_home_reward)
-        self.assertEqual((), probe.side.event_home_pv)
-        self.assertIsNone(probe._locate(screen, "event_home_reward"))
-        self.assertIsNone(probe._locate(screen, "event_home_pv"))
-        self.assertIsNone(detect_resume_point(probe, screen))
-        with self.assertRaises(UnrecognizedScreen):
-            probe.next_action(screen)
-
-
+        for backend in ("emulator", "pc"):
+            with matching_backend(backend):
+                probe = build_side_story_machine(resolve_template_dir(TEMPLATE_ROOT, backend) / "side_story")
+                self.assertIsNone(detect_resume_point(probe, screen))
+                with self.assertRaises(UnrecognizedScreen):
+                    probe.next_action(screen)
 
 
 class SideStoryResumeWiringTests(unittest.TestCase):

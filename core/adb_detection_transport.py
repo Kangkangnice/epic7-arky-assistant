@@ -1,10 +1,11 @@
-"""Read-only environment probes over the existing ADB server (adbutils 2.12.0)."""
+"""Read-only emulator detection with MaaFramework and ADB compatibility transports."""
 from __future__ import annotations
 
 import os
 import re
 import socket
 import subprocess
+import sys
 from pathlib import Path
 from time import perf_counter
 from typing import Callable, TYPE_CHECKING
@@ -13,6 +14,7 @@ from .environment_trace import note
 
 if TYPE_CHECKING:
     from adbutils import AdbClient, AdbDevice
+    from maa.controller import AdbController
     from .maa_discovery import Candidates
 
 # Match only the explicitly supported read-only queries. Mutating commands and
@@ -98,6 +100,9 @@ class DetectionRunner:
             "ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_ADB_SERVER_PORT", "ANDROID_ADB_SERVER_HOST",
         ))
         self._maa = {(d.adb_path, d.address): d for d in candidates} if port is None and not self._disabled else {}
+        self._native_shell = (sys.platform == "win32" and port is None and not self._disabled
+                              and not os.environ.get("MAAFW_BINARY_PATH"))
+        self._controllers: dict[tuple[Path, str], AdbController] = {}
         self._client: AdbClient | None = None
         self._devices: dict[str, AdbDevice | None] = {}
 
@@ -118,6 +123,32 @@ class DetectionRunner:
         command = _read_only_shell(args)
         started = perf_counter()
         if command is not None and not self._disabled and adb.is_file():
+            kind = ("shell confirmed alias" if command.startswith("echo " + CONFIRMED_MARKER)
+                    else "shell foreground activity" if command == FOREGROUND_QUERY
+                    else "shell boot identity" if command == BOOT_QUERY
+                    else "shell pidof" if command.startswith("pidof ") else "shell wm density")
+            if self._native_shell:
+                from .maa_discovery import read_only_controller
+                key = (adb, args[1])
+                try:
+                    if key not in self._controllers:
+                        info = self._maa.get(key)
+                        extras = info.config.get("extras", {}) if info else {}
+                        self._controllers[key] = read_only_controller(adb, args[1], extras)
+                    job = self._controllers[key].post_shell(command, int(min(timeout or 3.0, 3.0) * 1000)).wait()
+                    output = (job.get() or "").encode() if job.succeeded else b""
+                    if output.strip():
+                        note("adb_command_result", command=kind, transport="maafw",
+                             duration_ms=round((perf_counter()-started)*1000), returncode=0,
+                             stdout_bytes=len(output))
+                        return subprocess.CompletedProcess(args, 0, output, b"")
+                    # A failed or empty job lacks a separate stderr and exit code. Only
+                    # replay an allowlisted read to distinguish absence from failure.
+                    note("adb_detection_transport", transport="maa_read_failed", command=kind)
+                except (ImportError, OSError, RuntimeError, ValueError) as error:
+                    self._native_shell = False
+                    note("adb_detection_transport", transport="maa_unavailable", exception_type=type(error).__name__)
+                started = perf_counter()
             try:
                 if self._client is None:
                     self._client = _existing_client(self._port)
@@ -128,10 +159,6 @@ class DetectionRunner:
                 device = self._devices[args[1]]
                 if device is not None:
                     result = device.shell2(command, timeout=min(timeout or 3.0, 3.0), encoding=None, v2=True)
-                    kind = ("shell confirmed alias" if command.startswith("echo " + CONFIRMED_MARKER)
-                            else "shell foreground activity" if command == FOREGROUND_QUERY
-                            else "shell boot identity" if command == BOOT_QUERY
-                            else "shell pidof" if command.startswith("pidof ") else "shell wm density")
                     note("adb_command_result", command=kind, transport="adbutils",
                          duration_ms=round((perf_counter()-started)*1000), returncode=result.returncode,
                          stdout_bytes=len(result.stdout or b""), stderr_bytes=len(result.stderr or b""))

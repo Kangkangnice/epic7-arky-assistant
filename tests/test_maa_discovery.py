@@ -11,8 +11,9 @@ from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_e
 
 
 def _device(tool, address):
-    return maa.MaaDevice(tool, address, "private-device-name", 64, 2**64 - 1,
-                         {"extras": {"mumu": {"index": 0, "path": str(tool.parent)}}})
+    from maa.toolkit import AdbDevice
+    return AdbDevice("private-device-name", tool, address, 64, 2**64 - 1,
+                     {"extras": {"mumu": {"index": 0, "path": str(tool.parent)}}})
 
 
 def _finder_output(monkeypatch, rows):
@@ -96,6 +97,7 @@ def test_framework_path_and_endpoint_reach_real_game_identity_check(tmp_path, mo
         state["connected"] = True
         return True, ""
     monkeypatch.setattr(maa, "connect", connect)
+    monkeypatch.setattr(maa, "read_only_controller", lambda *_: (_ for _ in ()).throw(OSError()))
     from auto_game_unified.core import adb_detection_transport
     monkeypatch.setattr(adb_detection_transport, "_existing_client", lambda _: None)
 
@@ -245,7 +247,7 @@ def test_framework_no_candidates_restores_connected_device_detection(tmp_path, m
 def test_emulator_serial_is_not_a_tcp_port(monkeypatch, tmp_path, state, code):
     adb = tmp_path / "adb.exe"
     serial = "emulator-5554"
-    monkeypatch.setattr(emulator_adb, "_local_emulator_ports", lambda *_: [])
+    monkeypatch.setattr(emulator_adb, "_local_emulator_ports", lambda *_: pytest.fail("serial is not a port"))
     def run(path, args):
         if args == ["devices"]:
             output = f"{serial} {state}".encode() if state != "missing" else b""
@@ -367,6 +369,7 @@ def test_native_connection_requires_fresh_device_and_identity(tmp_path, monkeypa
         return subprocess.CompletedProcess(args, 0, output.encode(), b"")
 
     monkeypatch.setattr(maa, "connect", connect)
+    monkeypatch.setattr(maa, "read_only_controller", lambda *_: (_ for _ in ()).throw(OSError()))
     monkeypatch.setattr(window, "_run", run)
     if code:
         with pytest.raises(emulator_adb.ProbeError) as caught:
@@ -375,6 +378,55 @@ def test_native_connection_requires_fresh_device_and_identity(tmp_path, monkeypa
     else:
         assert window.Epic7Window(connection=AdbConnection()).connection.serial == serial
     assert attempted
+
+
+def test_mumu_toolkit_config_replaces_manager_lookup_but_checks_owner(tmp_path, monkeypatch):
+    from auto_game_unified.tests.test_emulator_discovery import _listener, _process, _snapshot
+    root = tmp_path / "MuMu"
+    adb = root / "nx_main" / "adb.exe"
+    adb.parent.mkdir(parents=True)
+    adb.touch()
+    exe = root / "nx_device" / "15.0" / "shell" / "MuMuNxDevice.exe"
+    config = {"extras": {"mumu": {"enable": True, "index": 0, "path": str(root)}}}
+    from maa.toolkit import AdbDevice
+    target = AdbDevice("MuMu", adb, "127.0.0.1:16384", 64, 1, config)
+    monkeypatch.setattr(emulator_adb, "reported_ports", lambda *_: pytest.fail("duplicate vendor lookup"))
+    for path, expected in [(exe, [16384]), (tmp_path / exe.name, [])]:
+        _snapshot(monkeypatch, [_process(1, "MuMuNxMain.exe", adb.parent / "MuMuNxMain.exe"),
+                                _process(2, "engine.exe", path)], [_listener(2, 16384)])
+        assert emulator_adb._local_emulator_ports(adb, (target,)) == expected
+
+
+def test_maa_shell_handles_environment_reads_without_cli_or_socket(tmp_path, monkeypatch):
+    from auto_game_unified.core import adb_detection_transport as transport
+    from maa import controller
+
+    adb = tmp_path / "adb.exe"
+    adb.touch()
+    serial = "emulator-5554"
+    calls = []
+    def shell(cmd, timeout):
+        calls.append((cmd, timeout))
+        return SimpleNamespace(wait=lambda: SimpleNamespace(succeeded=True, get=lambda: "result"))
+    monkeypatch.setattr(controller, "AdbController", lambda *a, **kw: SimpleNamespace(post_shell=shell))
+    monkeypatch.setattr(transport, "_existing_client", lambda *_: pytest.fail("unexpected socket call"))
+    runner = transport.DetectionRunner(lambda *_: pytest.fail("unexpected CLI call"), candidates=(_device(adb, serial),))
+    for command in (transport.FOREGROUND_QUERY, "pidof com.stove.epic7.google", transport.BOOT_QUERY, "wm density"):
+        assert runner(adb, ["-s", serial, "shell", command]).stdout == b"result"
+        assert calls[-1] == (command, 3000)
+
+
+def test_maa_empty_pid_output_needs_explicit_status(tmp_path, monkeypatch):
+    from auto_game_unified.core import adb_detection_transport as transport
+    adb = tmp_path / "adb.exe"
+    adb.touch()
+    serial = "emulator-5554"
+    empty = SimpleNamespace(wait=lambda: SimpleNamespace(succeeded=True, get=lambda: ""))
+    monkeypatch.setattr(maa, "read_only_controller", lambda *_: SimpleNamespace(post_shell=lambda *_: empty))
+    monkeypatch.setattr(transport, "_existing_client", lambda _: None)
+    denied = subprocess.CompletedProcess([], 1, b"", b"Permission denied")
+    runner = transport.DetectionRunner(lambda *_: denied, candidates=(_device(adb, serial),))
+    assert runner(adb, ["-s", serial, "shell", "pidof", "com.stove.epic7.google"]) is denied
 
 
 def test_connector_uses_read_only_controller_and_keeps_identity_private(tmp_path, monkeypatch, capsys):
@@ -389,7 +441,7 @@ def test_connector_uses_read_only_controller_and_keeps_identity_private(tmp_path
 
     class Controller:
         def __init__(self, path, address, **kwargs):
-            assert (path, address) == (str(device.adb_path), device.address)
+            assert (path, address) == (device.adb_path, device.address)
             assert kwargs["screencap_methods"] == kwargs["input_methods"] == 0
             assert kwargs["config"]["extras"] == device.config["extras"]
             assert kwargs["config"]["command"]["KillServer"] == ["{ADB}", "version"]

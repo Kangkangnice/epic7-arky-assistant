@@ -36,7 +36,7 @@ from .adb_raw_frame import RawFrameError, decode_opaque_rgba_bgr
 from .capture_timing import capture_part
 from .data_paths import data_root
 from .environment_trace import ProbeError, device_alias, note
-from .emulator_discovery import androws_adb_paths, androws_install_roots, reported_ports, windows_process_snapshot
+from .emulator_discovery import ReportedPort, androws_adb_paths, androws_install_roots, reported_ports, windows_process_snapshot
 from .emulator_rules import (
     RULESET_VERSION, adb_paths_for_process, discovery_executable_names, discovery_families,
     listener_process_names, rule_for_process,
@@ -650,9 +650,31 @@ def _local_emulator_ports(
     if not processes and not owners and not maa_candidates:
         return []
 
-    # Query running frontend installations regardless of backend process names.
-    # An official manager may identify a live owner outside its own installation.
-    evidence = reported_ports(processes) if processes and adb is not None and adb.is_file() else {}
+    # Toolkit already queried MuMuManager. Use its installation evidence once,
+    # retaining manager discovery only for installations it did not describe.
+    evidence: dict[str, set[ReportedPort]] = {}
+    for candidate in maa_candidates:
+        extras = candidate.config.get("extras")
+        mumu = extras.get("mumu") if isinstance(extras, dict) else None
+        if not isinstance(mumu, dict) or not is_loopback_serial(candidate.address):
+            continue
+        tool = candidate.adb_path.parent
+        root = tool.parent
+        if (tool.name.casefold() not in {"nx_main", "shell"} or root == root.parent
+                or not isinstance(mumu.get("path"), str) or Path(mumu["path"]) != root):
+            continue
+        family = "mumu_nx" if tool.name.casefold() == "nx_main" else "mumu_legacy"
+        port = int(candidate.address.split(":")[1])
+        evidence.setdefault(family, set()).add(ReportedPort(port, install_root=root))
+        if family in processes:
+            remaining = {exe for exe in processes[family] if not exe.is_relative_to(root)}
+            if remaining:
+                processes[family] = remaining
+            else:
+                del processes[family]
+    if processes and adb is not None and adb.is_file():
+        for family, endpoints in reported_ports(processes).items():
+            evidence.setdefault(family, set()).update(endpoints)
     try:
         listeners = psutil.net_connections(kind="tcp4")
     except (OSError, psutil.Error) as error:
@@ -847,7 +869,7 @@ def discover_game_device(
     verified_serials = None
     reported = {d.address for d in maa_candidates or ()}
     if maa_candidates:
-        verified_ports = _local_emulator_ports(adb, maa_candidates)
+        verified_ports = _local_emulator_ports(adb, maa_candidates) if any(map(is_loopback_serial, reported)) else []
         verified_serials = {f"127.0.0.1:{port}" for port in verified_ports}
         verified_serials.update(d.address for d in maa_candidates if d.address.startswith("emulator-"))
         for candidate in maa_candidates:

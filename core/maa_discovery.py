@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
@@ -11,24 +10,17 @@ import subprocess
 import sys
 from tempfile import TemporaryFile
 from time import perf_counter
+from typing import TYPE_CHECKING
 
 from .adb_connection import is_loopback_serial
 from .adb_detection_transport import BOOT_QUERY, _existing_client
 from .emulator_rules import discovery_executable_names
 from .environment_trace import device_alias, note
 
+if TYPE_CHECKING:
+    from maa.toolkit import AdbDevice
 
-@dataclass(frozen=True)
-class MaaDevice:
-    adb_path: Path
-    address: str
-    name: str
-    screencap_methods: int
-    input_methods: int
-    config: dict = field(repr=False)
-
-
-Candidates = tuple[MaaDevice, ...]
+Candidates = tuple["AdbDevice", ...]
 
 
 def verify_installation() -> str:
@@ -55,22 +47,31 @@ def run_finder() -> int:
     return 0
 
 
-def run_connector() -> int:
-    """Only the parent selects a verified TCP endpoint. No capture or input helpers."""
+def read_only_controller(adb: Path, address: str, extras: dict):
     from maa.controller import AdbController
-    from .emulator_adb import _boot_identity_digest
+    from maa.define import LoggingLevelEnum
+    from maa.tasker import Tasker
 
     verify_installation()
+    if not Tasker.set_stdout_level(LoggingLevelEnum.Off) or not Tasker.set_log_dir(""):
+        raise RuntimeError("无法关闭原生诊断日志")
+    return AdbController(adb, address, screencap_methods=0, input_methods=0, config={
+        "extras": extras,
+        "command": {"KillServer": ["{ADB}", "version"],
+                    "UUID": ["{ADB}", "-s", "{ADB_SERIAL}", "get-serialno"]},
+    })
+
+
+def run_connector() -> int:
+    """Only the parent selects a verified TCP endpoint. No capture or input helpers."""
+    from .emulator_adb import _boot_identity_digest
+
     path, address, extras = json.load(sys.stdin)
     adb = Path(path)
     if (not adb.is_absolute() or str(adb).startswith("\\\\") or adb.name.casefold() not in discovery_executable_names("")
             or not is_loopback_serial(address) or int(address.split(":")[1]) == 5037):
         raise ValueError("invalid local endpoint")
-    controller = AdbController(path, address, screencap_methods=0, input_methods=0, config={
-        "extras": extras,
-        "command": {"KillServer": ["{ADB}", "version"],
-                    "UUID": ["{ADB}", "-s", "{ADB_SERIAL}", "get-serialno"]},
-    })
+    controller = read_only_controller(adb, address, extras)
     connected = controller.post_connection().wait().succeeded
     boot = ""
     if connected:
@@ -98,7 +99,7 @@ def _invoke(mode: str, timeout: int, data: bytes | None = None) -> subprocess.Co
         return result
 
 
-def connect(device: MaaDevice) -> tuple[bool, str]:
+def connect(device: AdbDevice) -> tuple[bool, str]:
     started = perf_counter()
     request = json.dumps([str(device.adb_path), device.address, device.config.get("extras", {})]).encode()
     result = _invoke("--maa-connect", 20, request)
@@ -125,7 +126,9 @@ def scan() -> Candidates:
         rows = json.loads(result.stdout)
         if not isinstance(rows, list):
             raise ValueError("invalid Maa discovery result")
-        candidates: dict[tuple[Path, str], MaaDevice] = {}
+        from maa.toolkit import AdbDevice
+
+        candidates: dict[tuple[Path, str], AdbDevice] = {}
         rejected: Counter[str] = Counter()
         duplicates = 0
         for row in rows:
@@ -158,12 +161,12 @@ def scan() -> Candidates:
             if key in candidates:
                 duplicates += 1
                 continue
-            candidates[key] = MaaDevice(key[0], address, name, caps, inputs, config)
+            candidates[key] = AdbDevice(name, key[0], address, caps, inputs, config)
         note("maa_discovery", raw_count=len(rows), count=len(candidates),
              duplicates=duplicates, rejected=dict(rejected),
              duration_ms=round((perf_counter() - started) * 1000))
         return tuple(candidates.values())
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError) as error:
+    except (ImportError, OSError, subprocess.SubprocessError, ValueError, TypeError) as error:
         note("maa_discovery_failed", exception_type=type(error).__name__)
         return ()
 

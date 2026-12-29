@@ -29,27 +29,6 @@ from auto_game_unified.desktop.update_check import (
 NOW = datetime(2026, 10, 19, 23, 0, 0)
 
 
-class FakeResponse:
-    def __init__(self, payload: bytes) -> None:
-        self._payload = payload
-
-    def read(self) -> bytes:
-        return self._payload
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_exc):
-        return False
-
-
-def fake_opener(payload: dict | None, *, error: Exception | None = None):
-    def opener(_request, **_kwargs):
-        if error is not None:
-            raise error
-        return FakeResponse(json.dumps(payload).encode("utf-8"))
-
-    return opener
 
 
 def release(tag: str = "v0.2.0", url: str = "https://example.test/v0.2.0"):
@@ -221,60 +200,22 @@ def test_it_does_not_write_into_an_unwritable_root(tmp_path):
 # --------------------------------------------------------------------------
 
 
-def test_fetch_reads_the_tag_and_the_page():
-    opener = fake_opener(
-        {"tag_name": "v0.2.0", "html_url": "https://example.test/release"}
-    )
-
-    assert fetch_latest_release(opener=opener) == (
-        "v0.2.0",
-        "https://example.test/release",
-    )
-
-
-def test_fetch_ignores_asset_names_so_renaming_the_zip_is_safe():
-    """附件名从 portable-win64 换成 win-x64 后，版本提示仍只看 tag 与页面。"""
-    expected = ("v0.2.0", "https://example.test/release")
-    payloads = [
-        {
-            "tag_name": "v0.2.0",
-            "html_url": "https://example.test/release",
-            "assets": [
-                {"name": "ArkyAssistant-0.1.0-portable-win64.zip"},
-                {"name": "ArkyAssistant-v0.2.0-win-x64.zip"},
-                {"name": "SHA256SUMS.txt"},
-            ],
-        },
-        {"tag_name": "v0.2.0", "html_url": "https://example.test/release", "assets": []},
-    ]
-
-    for payload in payloads:
-        assert fetch_latest_release(opener=fake_opener(payload)) == expected
+@pytest.mark.parametrize("source", ["cnb", "github"])
+def test_fetch_uses_shared_release_discovery(monkeypatch, source):
+    from auto_game_unified.desktop.update_install import Release, CNB_RELEASES_PAGE
+    base = CNB_RELEASES_PAGE if source == "cnb" else update_check.RELEASES_PAGE.removesuffix("/latest")
+    monkeypatch.setattr(update_check, "discover_release", lambda: Release(
+        "v0.2.0","0.2.0","notes","https://github.com/example.zip",3,"abc",source
+    ))
+    assert fetch_latest_release() == ("v0.2.0", base + "/tag/v0.2.0")
 
 
-def test_fetch_falls_back_to_the_releases_page_for_a_bad_url():
-    opener = fake_opener({"tag_name": "v0.2.0", "html_url": "javascript:alert(1)"})
-
-    assert fetch_latest_release(opener=opener) == (
-        "v0.2.0",
-        update_check.RELEASES_PAGE,
-    )
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [{}, {"tag_name": ""}, {"tag_name": 3}, ["v0.2.0"]],
-)
-def test_fetch_rejects_payloads_without_a_usable_tag(payload):
-    assert fetch_latest_release(opener=fake_opener(payload)) is None
-
-
-@pytest.mark.parametrize(
-    "error", [OSError("网络不可用"), ValueError("不是 JSON"), TimeoutError("超时")]
-)
-def test_fetch_swallows_every_kind_of_failure(error):
-    assert fetch_latest_release(opener=fake_opener(None, error=error)) is None
-
+@pytest.mark.parametrize("error", [OSError("网络不可用"), ValueError("不是 JSON"), TimeoutError("超时")])
+def test_fetch_swallows_every_kind_of_failure(monkeypatch, error):
+    def fail():
+        raise error
+    monkeypatch.setattr(update_check, "discover_release", fail)
+    assert fetch_latest_release() is None
 
 
 # --------------------------------------------------------------------------

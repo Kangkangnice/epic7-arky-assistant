@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 from pathlib import Path
 import stat
 import subprocess
@@ -521,19 +522,56 @@ def test_cnb_fallback_on_untrusted_redirect(tmp_path):
     assert dest.read_bytes() == b"abc"
 
 
-def test_release_lookup_never_uses_mirror_metadata(monkeypatch):
-    import json
+def _manifest(payload):
+    return json.dumps({"schema": 1, "repository": u.REPO, "release": payload}).encode("utf-8")
+
+
+def test_cnb_metadata_and_download_work_without_github(tmp_path, monkeypatch):
     calls = []
-    payload = release_payload()
-    payload["assets"][0]["digest"] = None
-    def opener(url):
+    def cnb(url):
         calls.append(url)
-        return io.BytesIO(json.dumps(payload).encode("utf-8"))
-    monkeypatch.setattr(u, "_open", opener)
-    monkeypatch.setattr(u, "_open_cnb", lambda _: pytest.fail("CNB metadata is untrusted"))
-    with pytest.raises(u.UpdateError):
-        u.fetch_release("0.1.2")
-    assert calls == [u.API]
+        return io.BytesIO(_manifest(release_payload()) if url == u.CNB_MANIFEST_URL else b"abc")
+    monkeypatch.setattr(u, "_open_cnb", cnb)
+    monkeypatch.setattr(u, "_open", lambda _: pytest.fail("GitHub must not be required"))
+    release = u.fetch_release("0.1.2")
+    assert release.source == "cnb"
+    u.download(release, tmp_path / "update.zip", lambda *_: None)
+    assert calls == [u.CNB_MANIFEST_URL, cnb_release_url(release)]
+    assert (tmp_path / "update.zip").read_bytes() == b"abc"
+
+
+@pytest.mark.parametrize("invalid", [b"{}", b"not json", b'{"schema":1,"repository":"wrong"}',
+                                    TimeoutError(), OSError("offline")])
+def test_cnb_metadata_failure_falls_back_to_github(monkeypatch, invalid):
+    calls = []
+    def cnb(url):
+        calls.append(url)
+        if isinstance(invalid, Exception):
+            raise invalid
+        return io.BytesIO(invalid)
+    def github(url):
+        calls.append(url)
+        return io.BytesIO(json.dumps(release_payload()).encode("utf-8"))
+    monkeypatch.setattr(u, "_open_cnb", cnb)
+    monkeypatch.setattr(u, "_open", github)
+    assert u.fetch_release("0.1.2").source == "github"
+    assert calls == [u.CNB_MANIFEST_URL, u.API]
+
+
+@pytest.mark.parametrize("field,value",[("digest",None),("size",0),("browser_download_url","https://evil.example/x")])
+def test_invalid_cnb_asset_is_never_used(monkeypatch, field, value):
+    p = release_payload()
+    p["assets"][0][field] = value
+    monkeypatch.setattr(u, "_open_cnb", lambda _: io.BytesIO(_manifest(p)))
+    monkeypatch.setattr(u, "_open", lambda _: io.BytesIO(json.dumps(release_payload()).encode("utf-8")))
+    assert u.fetch_release("0.1.2").source == "github"
+
+
+def test_cnb_same_version_does_not_downgrade_or_query_github(monkeypatch):
+    monkeypatch.setattr(u, "_open_cnb", lambda _: io.BytesIO(_manifest(release_payload())))
+    monkeypatch.setattr(u, "_open", lambda _: pytest.fail("GitHub not required"))
+    assert u.fetch_release("0.1.3") is None
+    assert u.fetch_release("0.1.4") is None
 
 
 def test_unsafe_release_url_cannot_generate_cnb_request(tmp_path):
@@ -545,12 +583,14 @@ def test_unsafe_release_url_cannot_generate_cnb_request(tmp_path):
                    opener=lambda _: pytest.fail("invalid metadata must not download"))
 
 
-def test_github_lookup_failure_does_not_try_unsigned_mirror_metadata(monkeypatch):
+def test_both_metadata_sources_fail_with_stage_and_rate_limit(monkeypatch):
     def github(_):
+        raise HTTPError(u.API, 403, "rate limit exceeded", {}, None)
+    def cnb(_):
         raise TimeoutError()
     monkeypatch.setattr(u, "_open", github)
-    monkeypatch.setattr(u, "_open_cnb", lambda _: pytest.fail("mirror metadata is untrusted"))
-    with pytest.raises(TimeoutError):
+    monkeypatch.setattr(u, "_open_cnb", cnb)
+    with pytest.raises(u.UpdateError, match="国内版本查询失败.*超时.*GitHub 版本查询失败.*403"):
         u.fetch_release("0.1.2")
 
 
@@ -754,7 +794,8 @@ def test_cancel_version_check_closes_response(monkeypatch):
             return b"{"
 
     response = CancelStream()
-    monkeypatch.setattr(u, "_open", lambda _: response)
+    monkeypatch.setattr(u, "_open_cnb", lambda _: response)
+    monkeypatch.setattr(u, "_open", lambda _: pytest.fail("cancelled"))
     with pytest.raises(u.UpdateCancelled):
         u.fetch_release("0.1.2", cancel=cancel)
     assert response.closed

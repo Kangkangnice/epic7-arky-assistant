@@ -9,6 +9,7 @@ const tagPattern=/^v(\d+\.\d+\.\d+)(?:-[0-9A-Za-z][0-9A-Za-z.-]{0,63})?$/;
 const ghHosts=new Set(["github.com","release-assets.githubusercontent.com","objects.githubusercontent.com"]);
 const cnbHosts=new Set(["cnb.cool","asset.cnb.cool"]);
 const MAX=2*1024**3;
+const MANIFEST_NAME="arky-update-manifest.json";
 function safeURL(value, allowed) {
   const u=new URL(value);
   if(u.protocol!=="https:"||u.username||u.password||u.port||!allowed(u.hostname))throw Error("Unexpected URL host or scheme");
@@ -23,6 +24,15 @@ function select(tag, release){
   const a=assets[0],url="https://github.com/"+GITHUB+"/releases/download/"+encodeURIComponent(tag)+"/"+filename;
   if(a.name!==filename||a.state!=="uploaded"||a.browser_download_url!==url||!Number.isSafeInteger(a.size)||a.size<=0||a.size>MAX||!/^sha256:[0-9a-f]{64}$/.test(a.digest))throw Error("Invalid GitHub release identity");
   return {filename,url,size:a.size,sha:a.digest.slice(7)};
+}
+function manifestFor(release,a){
+  const bytes=Buffer.from(JSON.stringify({schema:1,repository:GITHUB,release:{
+    tag_name:release.tag_name,draft:false,prerelease:false,
+    body:typeof release.body==="string"?release.body.slice(0,100000):"",
+    assets:[{name:a.filename,state:"uploaded",browser_download_url:a.url,size:a.size,digest:"sha256:"+a.sha}]
+  }})+"\n","utf8");
+  if(bytes.length>1024*1024)throw Error("Release manifest exceeds client limit");
+  return {filename:MANIFEST_NAME,size:bytes.length,sha:createHash("sha256").update(bytes).digest("hex"),bytes};
 }
 async function download(fetcher,url,hosts,a,path){
   let r;
@@ -48,7 +58,8 @@ async function sync({tag,slug=CNB,token,fetcher=fetch,checkOnly=false,promoteLat
     if(r.status!==200)throw Error("GitHub metadata unavailable");
     return r.json();
   };
-  const a=select(tag,await getGH("tags/"+encodeURIComponent(tag)));
+  const official=await getGH("tags/"+encodeURIComponent(tag));
+  const a=select(tag,official), manifest=manifestFor(official,a);
   const isLatest=(await getGH("latest")).tag_name===tag;
   let work;
   try{
@@ -72,7 +83,8 @@ async function sync({tag,slug=CNB,token,fetcher=fetch,checkOnly=false,promoteLat
     }
     if(rel?.tag_name!==tag||typeof rel.id!=="string"||!rel.id||rel.prerelease!==false||typeof rel.draft!=="boolean")throw Error("Unexpected CNB release identity");
     const releasePath=base+"/"+encodeURIComponent(rel.id);
-    const mirrored="https://cnb.cool/"+slug+"/-/releases/download/"+encodeURIComponent(tag)+"/"+a.filename;
+    const assetURL=filename=>"https://cnb.cool/"+slug+"/-/releases/download/"+encodeURIComponent(tag)+"/"+filename;
+    const mirrored=assetURL(a.filename);
     const promote=async()=>{
       // Only promote after anonymous bytes match, and only if GitHub still says this exact tag is latest.
       if(promoteLatest && isLatest && (await getGH("latest")).tag_name===tag){
@@ -81,30 +93,40 @@ async function sync({tag,slug=CNB,token,fetcher=fetch,checkOnly=false,promoteLat
     };
     if(!rel.draft){
       await verify(mirrored,a);
-      await promote();
+      // Prior releases are immutable: a historical ZIP without a manifest remains
+      // a valid manual download and updater clients fall back to GitHub.
+      if(rel.assets?.some(asset=>asset.name===manifest.filename)){
+        await verify(assetURL(manifest.filename),manifest);
+        await promote();
+      }
       return {status:"already-published-and-verified",url:mirrored};
     }
     // Draft resumes only when no attachment exists. Never overwrite a previous asset.
     if(!Array.isArray(rel.assets))rel=await api("GET",releasePath);
     if(!Array.isArray(rel.assets)||rel.assets.length!==0)throw Error("Existing draft attachment requires manual reconciliation; no overwrite");
-    const urls=await api("POST",releasePath+"/asset-upload-url",{asset_name:a.filename,size:a.size,overwrite:false,ttl:0});
-    const upload=safeURL(urls.upload_url,h=>h==="asset.cnb.cool"||h==="api.cnb.cool"||h.endsWith(".cnb.cool")||h.endsWith(".myqcloud.com"));
-    const confirm=safeURL(new URL(urls.verify_url,API),h=>h==="api.cnb.cool");
-    if(!confirm.pathname.startsWith(releasePath+"/asset-upload-confirmation/"))throw Error("Unexpected verification URL");
-    // Presigned URL needs no API Bearer token (NekoFin verified implementation).
-    const stream=createReadStream(work.path);
-    try{
-      const put=await fetcher(upload.href,{method:"PUT",body:stream,duplex:"half",redirect:"error",headers:{"Content-Type":"application/octet-stream","Content-Length":String(a.size)},signal:AbortSignal.timeout(15*60*1000)});
-      if(!put.ok)throw Error("CNB upload failed");
-      await put.body?.cancel();
-    }finally{stream.destroy();}
-    confirm.searchParams.set("ttl","0");
-    await api("POST",confirm.href);
+    const uploadAsset=async(asset,body)=>{
+      const urls=await api("POST",releasePath+"/asset-upload-url",{asset_name:asset.filename,size:asset.size,overwrite:false,ttl:0});
+      const upload=safeURL(urls.upload_url,h=>h==="asset.cnb.cool"||h==="api.cnb.cool"||h.endsWith(".cnb.cool")||h.endsWith(".myqcloud.com"));
+      const confirm=safeURL(new URL(urls.verify_url,API),h=>h==="api.cnb.cool");
+      if(!confirm.pathname.startsWith(releasePath+"/asset-upload-confirmation/"))throw Error("Unexpected verification URL");
+      try{
+        const put=await fetcher(upload.href,{method:"PUT",body,duplex:"half",redirect:"error",headers:{"Content-Type":"application/octet-stream","Content-Length":String(asset.size)},signal:AbortSignal.timeout(15*60*1000)});
+        if(!put.ok)throw Error("CNB upload failed");
+        await put.body?.cancel();
+      }finally{body.destroy?.();}
+      confirm.searchParams.set("ttl","0");
+      await api("POST",confirm.href);
+    };
+    await uploadAsset(a,createReadStream(work.path));
+    await uploadAsset(manifest,manifest.bytes);
     rel=await api("GET",releasePath);
-    if(rel.tag_name!==tag||rel.draft!==true||rel.assets?.length!==1||rel.assets[0].name!==a.filename||rel.assets[0].size!==a.size)throw Error("CNB draft attachment metadata mismatch");
+    if(rel.tag_name!==tag||rel.draft!==true||rel.assets?.length!==2||
+      ![a,manifest].every(expected=>rel.assets.filter(asset=>asset.name===expected.filename&&asset.size===expected.size).length===1))
+      throw Error("CNB draft attachment metadata mismatch");
     // First publish without Latest; expose links only after verified public bytes.
     await api("PATCH",releasePath,{draft:false,prerelease:false,make_latest:"false"});
     await verify(mirrored,a);
+    await verify(assetURL(manifest.filename),manifest);
     await promote();
     return {status:"published-and-verified",url:mirrored,isLatestAtStart:isLatest};
   }finally{await work?.cleanup?.();}
@@ -123,4 +145,4 @@ async function run(){
   console.log(JSON.stringify(result));
 }
 if(process.env.ARKY_CNB_RUN==="true"&&process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(()=>{console.error("Mirror failed; inspect exact tag and draft without overwriting. Sensitive response omitted.");process.exitCode=1;});
-export {GITHUB,CNB,ghHosts,safeURL,select,download,sync};
+export {GITHUB,CNB,ghHosts,safeURL,select,download,sync,manifestFor};

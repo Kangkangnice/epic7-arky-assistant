@@ -1,7 +1,7 @@
 ---
 topic: cnb-release-mirror
 when: 维护者准备同步 GitHub 正式发行包至 CNB 或排查镜像同步故障时
-last_verified: 2026-12-27
+last_verified: 2026-12-29
 review_when: CNB 计费或 API、发布权限、工作流触发方式、发行附件命名或验证边界变化
 ---
 
@@ -9,7 +9,7 @@ review_when: CNB 计费或 API、发布权限、工作流触发方式、发行�
 
 ## 范围
 
-GitHub 仍是唯一正式发布源。CNB 社区版公开仓库 `Kangkangnice/epic7-arky-assistant` 仅复制同一个正式 Windows x64 ZIP，不重新打包、不修改代码源、不修改 GitHub Release、用户手册或客户端更新机制。
+GitHub 是正式构建与发布源；项目自己的 CNB 社区版公开仓库 `Kangkangnice/epic7-arky-assistant` 是可信国内发行镜像，复制同一正式 Windows x64 ZIP 及对应版本清单，不重新打包、不修改 GitHub Release。客户端只访问这两个官方源，不需要玩家的帐号、令牌或 VPN。
 
 CNB 免费对象存储配额为顶级组织共享的 100 GiB；当前定价未列下载流量计费。保持免费社区版且不绑定腾讯云预算，不自动调用购买/绑预算接口。定价可变，维护者检查配额与政策。详见 [腾讯云计费](https://cloud.tencent.com/document/product/1785/116265) 和 [协议](https://docs.cnb.cool/zh/saas/terms.html)。
 
@@ -21,15 +21,15 @@ CNB 免费对象存储配额为顶级组织共享的 100 GiB；当前定价未�
 
 ## 每次发版
 
-`.github/workflows/cnb-release-mirror.yml` 在正式 Release 的 `published` 事件后执行；草稿和 prerelease 不同步。GitHub REST 确认准确 tag 与唯一上传的 ZIP，校验官方 SHA-256 和文件大小，再创建 CNB 草稿、预签名直传（不将 API Token 发往对象存储）、确认附件元数据。公开准确 tag 后不带账户凭据再次完整下载并核验大小及 SHA-256。验收通过且 GitHub 仍将该 tag 视为最新正式版才提升 CNB Latest。
+`.github/workflows/cnb-release-mirror.yml` 在正式 Release 的 `published` 事件后执行；草稿和 prerelease 不同步。GitHub REST 确认准确 tag 与唯一上传的 ZIP，校验官方 SHA-256 和文件大小，再创建 CNB 草稿、预签名直传（不将 API Token 发往对象存储）、确认 ZIP 和 `arky-update-manifest.json` 两份附件。清单来自已核验的 GitHub 正式发行信息，包含项目、tag、发行说明、ZIP 名称、大小、SHA-256；依赖官方 CNB 仓库和 HTTPS 信任，不另引入签名密钥。公开准确 tag 后，不带账户凭据再次完整下载两份附件并核验大小及 SHA-256。两者验收通过且 GitHub 仍将该 tag 视为最新正式版才提升 CNB Latest。
 
-现有正式同 tag 附件只做公开下载复核，不覆盖。现有未发布草稿含附件则停止，避免模糊重试。上传或发布响应不确定时先查看准确 tag，不盲目覆盖。若镜像失败，GitHub 发布保持成功；不要公布未经完整验收的 CNB 链接，保留 GitHub、百度网盘入口。未发布草稿可作为修复材料，脚本不自动删除。
+现有正式同 tag 附件只做公开下载复核，不覆盖。没有版本清单的历史发行仍可手动下载，客户端查询回退 GitHub，不追溯修改历史正式包。现有未发布草稿含附件则停止，避免模糊重试。上传或发布响应不确定时先查看准确 tag，不盲目覆盖。若镜像失败，GitHub 发布保持成功；不要公布未经完整验收的 CNB 链接，保留 GitHub、百度网盘入口。未发布草稿可作为修复材料，脚本不自动删除。
 
 若未来发布器改用 GitHub Actions 的默认 `GITHUB_TOKEN` 创建 Release，GitHub 刻意不触发后续同仓库工作流；必须在发布器内直接调用此脚本/复用同步 job，或显式 workflow_dispatch，不能假定 `published` 事件总会触发。旧 tag 中尚未有本工作流的版本亦使用手工触发。
 
 手工在 Actions → CNB release mirror → Run workflow，选择 main，填写**完整** GitHub tag（包括同版补发后缀），默认 check_only=true，只下载核验官方 ZIP，不调用 CNB；明确关闭 check_only 才写入。手工补发不自动提升 Latest，以免历史版誤替换新版。
 
-当前独立接入阶段不修改客户端、GitHub Release 正文或者公开手册。真实 CNB 上传与匿名校验成功、国内网络可用性确认后，再单独评估下载入口和更新器。
+客户端启动提醒与手动检查共用版本查询：先访问 CNB 的固定 Latest 清单地址，缺失、网络异常、非法格式等则查询 GitHub API。两源均失败时手动检查显示对应来源和阶段；启动提示不阻断程序。正式 ZIP 仍检查大小、SHA256、候选包及现有安装保护，失败回退 GitHub 下载。旧版客户端仍使用旧的版本查询；无法访问 GitHub 的旧用户需要先手动升级一次。CNB Latest 清单尚未随首次新发行发布前，不应宣称完成真实国内更新验收。
 
 ## 验证
 

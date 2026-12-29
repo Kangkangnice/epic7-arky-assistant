@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 from ctypes import wintypes
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -96,7 +97,7 @@ def exercise(
     download = updater.download
     with patch.object(
         updater, "download",
-        side_effect=lambda *args: download(*args, opener=lambda _: new_zip.open("rb")),
+        side_effect=partial(download, opener=lambda _: new_zip.open("rb")),
     ):
         work = updater.prepare(release, old, root / updater.EXE, user_data, lambda *_: None)
 

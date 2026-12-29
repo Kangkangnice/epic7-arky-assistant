@@ -364,8 +364,7 @@ def test_original_guard_selection_follows_canonical_replays():
     assert {
         "source_match_trial", "source_ladder_combination", "research_full_tests",
         "default_raw_cutover_gate::test_default_labyrinth_purchase_scroll_and_return_in_original_pixels",
-        "labyrinth_stone::test_runner_records_real_swipes_and_requires_verified_shop_bottom",
-        "shared_pc_business_replay::test_labyrinth_default_entry_from_team_with_verified_title",
+        "labyrinth_stone", "shared_pc_business_replay", "shared_pc_remaining_routes",
     } <= source_reuse.tests
 
 

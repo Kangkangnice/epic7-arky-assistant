@@ -105,6 +105,11 @@ def test_scoped_source_is_exact_and_restores_explicit_resolver(fresh):
     assert qualified_source_node(node)
     assert qualified_source_node("auto_game_unified/" + node)
     assert not qualified_source_node(node.replace("[none]", "[unknown]"))
+    assert not qualified_source_node(node.replace("[none]", "[once]"))
+    assert qualified_source_node("tests/test_shared_pc_business_replay.py::"
+                                 "test_arena_default_battle_to_result_receipt[pc]")
+    assert not qualified_source_node("tests/test_shared_pc_remaining_routes.py::"
+                                     "test_world_boss_resume_last_attempt_exhaustion_receipt[pc]")
     assert not qualified_source_node("tests/test_matcher.py::test_match_cache")
     with scoped_source_match(node, "off"):
         assert matcher._SOURCE_MATCH_RESOLVER.get() is None

@@ -9,13 +9,15 @@
 from __future__ import annotations
 
 from time import sleep as default_sleep
-from typing import Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 import cv2
 import numpy as np
 
 from auto_game_unified.core.frame_geometry import PORTRAIT_SIZE
-from auto_game_unified.core.window import Epic7Window
+
+if TYPE_CHECKING:
+    from auto_game_unified.core.window import Epic7Window
 
 # 方向切换后的**有界等待**：旋转是带动画的，点完「游戏社区」后窗口要一两秒才竖过来。
 # 每次轮询 0.25 秒；默认最多等 20 秒（实测切换在 3 秒内完成，留足余量）。
@@ -49,7 +51,10 @@ class PortraitChannel:
         adb_timeout: float = 20.0,
         orientation_timeout: float = _DEFAULT_ORIENTATION_TIMEOUT,
     ) -> None:
-        self._window = window if window is not None else Epic7Window()
+        if window is None:
+            from auto_game_unified.core.window import Epic7Window
+            window = Epic7Window()
+        self._window = window
         self._sleep = sleep
         self._adb_timeout = adb_timeout
         self._orientation_timeout = orientation_timeout

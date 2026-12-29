@@ -46,7 +46,6 @@ from auto_game_unified.core.runtime import (
     Runtime,
 )
 from auto_game_unified.core.supervisor import DEFAULT_ACTION_RETRY_SECONDS
-from auto_game_unified.core.window import Epic7Window
 from auto_game_unified.games.epic7 import community_pages as pages
 from auto_game_unified.games.epic7.community_numbers import Readout, read_pair
 from auto_game_unified.games.epic7.evidence.community_entry import locate_original_web_community
@@ -2614,6 +2613,7 @@ class CommunityRunner(ModeRunnerBase):
             )
             return
         window = self._landscape_window()
+        from auto_game_unified.core.window import Epic7Window
         if window is not None and not isinstance(window, Epic7Window):
             # 不拦的后果是**静默点错客户端**：`PortraitChannel` 会去操作别的窗口，
             # 画面看着没问题，点的是别人。

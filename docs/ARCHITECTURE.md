@@ -114,7 +114,7 @@ auto_game_unified/
 
 | 层级 | 现行实现与权威配置 |
 | --- | --- |
-| 运行平台 | Windows x64；PC 客户端与安卓模拟器共用 Python 业务层。尚无原生安卓执行端。 |
+| 运行平台 | Windows x64；PC 客户端与安卓模拟器共用 Python 业务层。[安卓 Dev](../android/README.md) 仅用于独立游戏屏和无消耗公共导航验证，手机支持待实机验收。 |
 | 图形界面 | PySide6 / PySide6-Fluent-Widgets，入口 `desktop_qt/`；控制器和 Worker 位于 `desktop/`。 |
 | 图像与文字 | NumPy、OpenCV、Pillow；OCR 由 `core/vision_ocr.py` 管理 RapidOCR ONNX Runtime 实例，`core/vision_numbers.py` 负责分数和百分比的区域映射与读取，`core/glyph_matching.py` 提供与路线无关的原图数字字形算子；业务条件由路线判断。Unicode 路径统一使用 `core/image_io.py`。 |
 | 平台 I/O | 模拟器采用 ADB 设备发现、screencap 与输入；PC 后台通过 WGC 读取窗口帧，只投递窗口输入消息；遇到不支持的动作停止。前台模式读取可见客户区并使用系统输入。 |

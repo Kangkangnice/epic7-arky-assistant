@@ -38,6 +38,7 @@ from .data_paths import data_root
 from .environment_trace import ProbeError, device_alias, note
 from .emulator_discovery import androws_adb_paths, androws_install_roots, reported_ports, windows_process_snapshot
 from .emulator_rules import (
+    SHOP_ADB_RAW_TRIAL_ENV as SHOP_ADB_RAW_TRIAL_ENV,
     RULESET_VERSION, adb_paths_for_process, discovery_executable_names, discovery_families,
     listener_process_names, rule_for_process,
 )
@@ -97,8 +98,6 @@ _CAPTURE_RETRY_SECONDS = 0.12
 CAPTURE_FAILURE_FILENAME = "emulator-capture-failure.bin"
 _CAPTURE_FAILURE_LIMIT = 16 * 1024 * 1024
 _RAW_TRIAL_TIMEOUT = 3.0
-# 秘密商店实跑默认直接无损 Raw；0 显式关闭。其他模拟器路线仍用公共 PNG。
-SHOP_ADB_RAW_TRIAL_ENV = "EPIC7_SHOP_ADB_RAW_TRIAL"
 
 class _ShopBindingOptions(TypedDict, total=False):
     shop_trial: bool

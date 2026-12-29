@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 import math
-from typing import Iterator, NotRequired, Protocol, TypedDict
+from typing import Iterator, Protocol, TypedDict
 from weakref import ReferenceType, ref
 
 import numpy as np
@@ -33,7 +33,7 @@ class MatchMeasurement(Protocol):
     def center(self) -> tuple[int, int]: ...
 
 
-class RecognitionEvent(TypedDict):
+class _Measurement(TypedDict):
     name: str
     method: str
     threshold: float | None
@@ -43,9 +43,12 @@ class RecognitionEvent(TypedDict):
     region: tuple[int, int, int, int] | None
     result: str
     frame: int | None
-    details: NotRequired[dict[str, object]]
-    coordinate_space: NotRequired[str]
-    frame_size: NotRequired[tuple[int, int]]
+
+
+class RecognitionEvent(_Measurement, total=False):
+    details: dict[str, object]
+    coordinate_space: str
+    frame_size: tuple[int, int]
 
 
 class RecognitionTrace:

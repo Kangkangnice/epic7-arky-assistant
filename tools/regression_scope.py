@@ -89,7 +89,10 @@ ORIGINAL_REPLAY_GUARDS = (
     "shared_pc_business_replay::test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns "
     "shared_pc_daily_combo::test_real_daily_combo_waits_for_lobby_before_next_route "
     "shared_pc_remaining_routes::test_moonlight_theater_default_free_ticket_watch_and_reward_receipt "
-    "shared_pc_scenarios::test_achievement_business_completion_offline_replay"
+    "shared_pc_scenarios::test_achievement_business_completion_offline_replay "
+    "arena_raw_settlement_slice::test_original_arena_existing_battle_or_quick_settlement "
+    "shared_pc_remaining_routes::test_world_boss_resume_last_attempt_exhaustion_receipt "
+    "shared_pc_remaining_routes::test_hero_synthesis_original_scan_and_receipt"
 )
 FILES = {
     ".gitignore": "check_gate governance_selfcheck telemetry_poc",

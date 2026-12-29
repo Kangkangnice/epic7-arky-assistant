@@ -166,6 +166,12 @@ FILES = {
     "tools/probe_pc_wgc.py": "pc_window pc_window_background pc_capture_wgc window_capture",
     "requirements-build.txt": PACK,
     "tests/fixture_images.py": "fixture_images unicode_paths default_raw_cutover_gate " + ORIGINAL_REPLAY_GUARDS,
+    "tests/source_match_trial.py": (
+        "source_match_trial source_ladder_combination research_full_tests "
+        "default_raw_cutover_gate::test_default_labyrinth_purchase_scroll_and_return_in_original_pixels "
+        "labyrinth_stone::test_runner_records_real_swipes_and_requires_verified_shop_bottom "
+        "shared_pc_business_replay::test_labyrinth_default_entry_from_team_with_verified_title"
+    ),
     "core/telemetry_poc.py": "telemetry_poc daily_tasks desktop_worker desktop_qt_arky",
     "core/consent_state.py": "onboarding telemetry_poc daily_tasks desktop_worker desktop_qt_arky v65_desktop_window core_dependencies",
     "core/run_events.py": "run_progress runtime desktop_worker v65_run_strip v65_desktop_window",

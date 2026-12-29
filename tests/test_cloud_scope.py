@@ -359,6 +359,14 @@ def test_original_guard_selection_follows_canonical_replays():
         assert f"def {test_name}(" in (
             scope.check.PACKAGE_DIR / "tests" / f"test_{filename}.py"
         ).read_text(encoding="utf-8")
+    source_reuse = scope.select(["tests/source_match_trial.py"])
+    assert not source_reuse.unknown
+    assert {
+        "source_match_trial", "source_ladder_combination", "research_full_tests",
+        "default_raw_cutover_gate::test_default_labyrinth_purchase_scroll_and_return_in_original_pixels",
+        "labyrinth_stone::test_runner_records_real_swipes_and_requires_verified_shop_bottom",
+        "shared_pc_business_replay::test_labyrinth_default_entry_from_team_with_verified_title",
+    } <= source_reuse.tests
 
 
 def test_test_file_and_known_route_are_both_included():

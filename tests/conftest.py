@@ -136,18 +136,9 @@ def _isolate_account_env(monkeypatch):
 def _isolate_matcher_backend():
     """每个用例都从「未经声明」的干净状态开始，把后端开关污染锁在用例内部。
 
-    ``core/matcher.py::ACTIVE_BACKEND`` 是**进程级**开关：生产由
-    ``main.py::run_mode()`` 在启动时按 ``window_backend`` 声明一次，单进程只服务
-    一个后端。但集成用例（``test_main_story.py`` 等）会直接调 ``run_mode()``，
-    默认 ``window_backend="emulator"`` 就把这个全局量留在 ``"emulator"`` 上；
-    排在后面的 PC 专属用例（月塔扫尺寸兜底那两条）依赖默认 ``"pc"``，于是
-    **单跑全绿、全量挂两条**。实测复现：``test_main_story.py +
-    test_tower_evidence.py`` ⇒ 2 failed；中间夹一个会把开关重置回 ``"pc"`` 的
-    ``test_matcher.py`` ⇒ 全绿 —— 典型的顺序依赖。
-
-    所以每个用例前后都拨回默认 ``"pc"``（用例内部仍然可以随意调
-    ``set_active_backend()`` 验证两种后端）。生产代码不受影响：本文件只在
-    pytest 进程里加载。
+    生产使用 matching_backend 上下文隔离识别画像；旧独立回放仍可声明
+    ACTIVE_BACKEND 默认值。每个测试前后恢复该默认值，避免用例间污染。
+    这不是端别业务授权，实际应用的执行上下文由公共层管理。
     """
     matcher.set_active_backend("pc")
     try:

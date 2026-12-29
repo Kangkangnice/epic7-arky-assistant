@@ -8,7 +8,7 @@ next_step: 实机跑一轮骑士团捐赠与圣域收菜，确认「认不全就
 
 # 交接单：逐行控件的身份判据上收公共层 + 三条路线接线
 
-> 评估结论与实测依据写在 `docs/wip/2026-12-08-row-identity-proposal.md` 第十节，
+> 评估结论与实测依据写在 [已完成的方案评审历史记录](https://github.com/Kangkangnice/epic7-arky-assistant/blob/476553855f98733b483fa5c82bbc8e7145b6154f/docs/wip/2026-12-08-row-identity-proposal.md)第十节，
 > 机制边界写在 `docs/decisions/0009-universal-vision-contract.md` 的 2026-12-08 补记。
 > 本文件只留**没有结案**的部分。
 
@@ -42,7 +42,7 @@ next_step: 实机跑一轮骑士团捐赠与圣域收菜，确认「认不全就
 | `docs/decisions/0009-universal-vision-contract.md` | 新增 2026-12-08 补记：`probe_threshold` 是候选召回门槛不是验收门槛；位置永远来自模板；调用方必须先确认页面；`unconfirmed` 不得当成「这行没控件」；与 `confirm_text_template(repeated=True)` 并存。 |
 | `docs/maintenance/{knights_donation,sanctuary,pet_adoption}.md` | 各自写明身份判据、候选门槛的实测依据与余量。 |
 | 历史研究边界 | 当时记录实机复核、门槛标定、骑士团噪声扫描、商品名证据与读字开销预算；不作为当前开发任务。 |
-| `docs/wip/2026-12-08-row-identity-proposal.md` | 状态改为 `evaluated`，新增第十节评估结论；更正两处事实错误（`repeated` 分支并非零调用；迷宫购买按钮没有「已售」文案）。 |
+| 方案评审历史记录 | 状态改为 `evaluated`，新增第十节评估结论；更正两处事实错误（`repeated` 分支并非零调用；迷宫购买按钮没有「已售」文案）。 |
 
 ## 三、没做完的是什么
 

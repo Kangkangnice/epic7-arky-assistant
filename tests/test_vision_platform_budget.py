@@ -19,8 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # 同时阻止重新引入已退役的路线端别参数 pc_rules。
 _TOKENS = ("is_pc(", "render_compensation", "shared_only", "templates.pc", 'self.templates, "pc"', "pc_rules")
 
-# ``template_paths.py`` 是开关的**定义处**，不参与预算；它会由下面第二条用例守住。
+# 共享素材画像与公共补偿选择器是定义处，不计入路线文件预算。
 _DEFINITION = "games/epic7/template_paths.py"
+_POLICY_DEFINITION = "core/matcher.py"
 
 # 只减不增。每一条都对应一条还没收掉的平台分支，理由见各自的源码注释。
 PLATFORM_BRANCH_FILES = frozenset(
@@ -41,7 +42,7 @@ def _files_with_platform_switches() -> set[str]:
     for base in ("games", "core"):
         for path in (ROOT / base).rglob("*.py"):
             relative = path.relative_to(ROOT).as_posix()
-            if relative == _DEFINITION or "__pycache__" in relative:
+            if relative in (_DEFINITION, _POLICY_DEFINITION) or "__pycache__" in relative:
                 continue
             source = path.read_text(encoding="utf-8")
             if any(token in source for token in _TOKENS):
@@ -70,6 +71,7 @@ def test_the_switch_definition_still_lives_in_one_place():
     source = (ROOT / _DEFINITION).read_text(encoding="utf-8")
     assert "def is_pc(" in source
     assert "render_compensation" in source
+    assert "def render_compensation_enabled(" in (ROOT / _POLICY_DEFINITION).read_text(encoding="utf-8")
 
 
 def test_retired_platform_metadata_cannot_return():
@@ -137,7 +139,7 @@ def test_platform_profile_reads_stay_inside_reviewed_sites():
 
         def visit_Call(self, node):
             name = getattr(node.func, "id", getattr(node.func, "attr", ""))
-            if name in ("overseas_text_enabled", "is_pc", "active_backend", "text_fallback_scales") or (
+            if name in ("overseas_text_enabled", "is_pc", "active_backend", "text_fallback_scales", "render_compensation_enabled") or (
                 name == "getattr" and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant)
                 and node.args[1].value in ("backend", "render_compensation")
             ):

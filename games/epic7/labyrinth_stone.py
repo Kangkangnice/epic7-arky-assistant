@@ -35,7 +35,7 @@ from auto_game_unified.core.matcher import (
     find_best_template,
     load_template,
     locate_with_fallback,
-    overseas_text_enabled,
+    render_compensation_enabled,
     scan_repeated_with_fallback,
 )
 from auto_game_unified.core.recognition_trace import trace_content_search
@@ -535,7 +535,7 @@ class LabyrinthStoneStateMachine:
                 name, pixels, template, atom.threshold, region=region,
                 reference_size=size, mode=atom.match_mode, text=atom.text_fallback,
             )
-        if match is None and (self.templates.render_compensation or overseas_text_enabled()) and name in SHARED_TEXT_ANCHORS:
+        if match is None and render_compensation_enabled(self.templates.render_compensation) and name in SHARED_TEXT_ANCHORS:
             box, literal = SHARED_TEXT_ANCHORS[name]
             with self._search_window(screen, box) as (pixels, region, size):
                 match = confirm_text_template(pixels, template, region, literal, size)

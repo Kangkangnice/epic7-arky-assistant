@@ -71,8 +71,13 @@ def overseas_text_enabled() -> bool:
     return active_backend() == "emulator" and _OVERSEAS_TEXT_SCOPE.get() is True
 
 
+def render_compensation_enabled(profile_enabled: bool) -> bool:
+    """选择已登记的图像渲染补偿；不能用作业务许可或输入后端判定。"""
+    return profile_enabled or overseas_text_enabled()
+
+
 def text_fallback_scales() -> tuple[float, ...]:
-    if active_backend() == "pc" or overseas_text_enabled():
+    if render_compensation_enabled(active_backend() == "pc"):
         return TEXT_FALLBACK_SCALES
     return ()
 

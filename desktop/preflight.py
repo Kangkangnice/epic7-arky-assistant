@@ -177,12 +177,10 @@ def preflight_failure_hint(
 
 def template_root_for_backend(
     template_root: Path, window_backend: str
-) -> Path | TemplateDir:
-    """复检和实跑使用同一共享素材策略，PC 保留后端身份。"""
+) -> TemplateDir:
+    """复检与实跑两端使用同一共享素材解析和基准识别画像。"""
     validate_production_resources(Path(template_root))
-    if window_backend == "pc":
-        return resolve_template_dir(template_root, window_backend)
-    return template_root
+    return resolve_template_dir(template_root, window_backend)
 
 
 def _probe_templates(mode: str, template_root: Path) -> None:

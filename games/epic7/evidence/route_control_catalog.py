@@ -1,9 +1,9 @@
-"""Visual categories for route readers that do not use an EvidenceProfile atom."""
+"""Visual categories for current route readers outside EvidenceProfile atoms."""
 
 from auto_game_unified.core.visual_evidence import VisualKind
 
 
-LEGACY_ROUTE_KINDS: dict[str, dict[str, VisualKind]] = {
+ROUTE_CONTROL_KINDS: dict[str, dict[str, VisualKind]] = {
     "craft_equipment": {
         "qty_1_selected": VisualKind.STATE,
         "qty_10_unselected": VisualKind.STATE,

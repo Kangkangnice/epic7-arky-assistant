@@ -1441,11 +1441,7 @@ class TemplateTests(unittest.TestCase):
 
 class FilterObservationTests(unittest.TestCase):
     def test_current_hero_threshold_policy(self):
-        """英雄合成门槛只有模拟器基线一档。
-
-        以前这里还对比一份「PC 专用」证据档案（filter 类锚点整体放低 0.10）。
-        那套放宽是拿模拟器图认 PC 画面的止痛药；平台差异现在由
-        ``templates/hero/pc/*.png`` 承担，所以只剩这一档。
+        """英雄合成门槛双端一致；图像差异只通过共享证据和已登记布局映射处理。
         """
         profile = build_hero_evidence(TEMPLATES)
 

@@ -26,7 +26,7 @@ from auto_game_unified.core.matcher import (
     find_template,
     load_template,
     locate_with_fallback,
-    overseas_text_enabled,
+    render_compensation_enabled,
 )
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
@@ -220,7 +220,7 @@ def find_rank_promotion_confirm(
         white_upper,
     )
     # 共用 HSV 掩膜低通使两张真实 PC 确认帧从 0.72/0.75 恢复到 0.94/0.96。
-    if confirm is None and (render_compensation or overseas_text_enabled()):
+    if confirm is None and render_compensation_enabled(render_compensation):
         confirm = locate(
             confirm_template, _RANK_PROMOTION_CONFIRM_REGION,
             white_lower, white_upper, MATCH_MODE_SMOOTH,
@@ -825,7 +825,7 @@ class ArenaStateMachine:
         )
         if (
             match is None
-            and (self.templates.render_compensation or overseas_text_enabled())
+            and render_compensation_enabled(self.templates.render_compensation)
             and template_name in self._PC_SHARED_SMOOTH
         ):
             match = find_template(
@@ -845,7 +845,7 @@ class ArenaStateMachine:
             "no_ticket", "purchase_cancel", "purchase_title", "quick_count_cancel", "refresh_title",
         )):
             return True
-        if not (self.templates.render_compensation or overseas_text_enabled()):
+        if not render_compensation_enabled(self.templates.render_compensation):
             return False
         x, y, w, h = ARENA_REGIONS["purchase_cancel"]
         with trace_content_search(screen, frame_geometry.ContentSearchRegion((x, y, w, h))) as pixels:
@@ -886,7 +886,7 @@ class ArenaStateMachine:
     def _raw_ticket_cancel(self, screen: np.ndarray) -> Match | None:
         """Two foreground signals; return the cancel point in original game pixels."""
         cancel = self._locate(screen, "purchase_cancel")
-        if cancel is None and (self.templates.render_compensation or overseas_text_enabled()):
+        if cancel is None and render_compensation_enabled(self.templates.render_compensation):
             region = ARENA_REGIONS["purchase_cancel"]
             x, y, w, h = region
             with trace_content_search(screen, frame_geometry.ContentSearchRegion(region)) as pixels:
@@ -899,7 +899,7 @@ class ArenaStateMachine:
         if cancel is None or not frame_geometry.is_content_point(cancel.center):
             return None
         title = self._locate(screen, "purchase_title")
-        if title is None and (self.templates.render_compensation or overseas_text_enabled()):
+        if title is None and render_compensation_enabled(self.templates.render_compensation):
             title = _refresh_confirm_text(
                 screen, self.templates.purchase_title, ARENA_REGIONS["purchase_title"],
                 "购买旗帜",
@@ -996,7 +996,7 @@ class ArenaStateMachine:
         """
         if self._visible(screen, "quick_count_title"):
             return True
-        if not (self.templates.render_compensation or overseas_text_enabled()):
+        if not render_compensation_enabled(self.templates.render_compensation):
             return False
         return _refresh_confirm_text(
             screen, self.templates.quick_count_title, ARENA_REGIONS["quick_count_title"],
@@ -1282,7 +1282,7 @@ class ArenaStateMachine:
             self.templates.refresh_confirm,
             self._THRESHOLDS["refresh_confirm"],
         )
-        if not (self.templates.render_compensation or overseas_text_enabled()):
+        if not render_compensation_enabled(self.templates.render_compensation):
             return match
         if match is None:
             if self._refresh_popup_title(screen) is None or _refresh_confirm_text(
@@ -2603,7 +2603,7 @@ class ArenaRunner(TransactionalRunnerBase):
             templates = self.machine.templates
             title = templates.quick_count_title
             cancel = templates.quick_count_cancel
-            render_compensation = bool(getattr(templates, "render_compensation", False)) or overseas_text_enabled()
+            render_compensation = render_compensation_enabled(bool(getattr(templates, "render_compensation", False)))
         except AttributeError:
             return None
         if not isinstance(screen, np.ndarray):

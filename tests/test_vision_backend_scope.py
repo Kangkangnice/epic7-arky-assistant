@@ -68,8 +68,11 @@ def test_overseas_profile_is_scoped_and_does_not_change_backend(monkeypatch):
     assert not matcher.overseas_text_enabled()
     with vision_execution("emulator"):
         assert matcher.text_fallback_scales() == ()
+        assert not matcher.render_compensation_enabled(False)
+        assert matcher.render_compensation_enabled(True)
         matcher.configure_overseas_text(True)
         assert matcher.active_backend() == "emulator"
+        assert matcher.render_compensation_enabled(False)
         assert matcher.text_fallback_scales() == matcher.TEXT_FALLBACK_SCALES
         with pytest.raises(RuntimeError), vision_execution("emulator"):
             assert not matcher.overseas_text_enabled()

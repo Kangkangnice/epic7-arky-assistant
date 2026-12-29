@@ -10,7 +10,7 @@ from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.capture_timing import capture_part
 from auto_game_unified.core.matcher import (
     MATCH_MODE_RAW, MATCH_MODE_SMOOTH, MATCH_MODE_WHITE_MASK, SCALE_FALLBACK_STEPS, Match,
-    find_template, load_template, locate_with_fallback, overseas_text_enabled, scan_unique_template,
+    find_template, load_template, locate_with_fallback, render_compensation_enabled, scan_unique_template,
 )
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
 from auto_game_unified.core.recognition_trace import (
@@ -1323,7 +1323,7 @@ def find_arena_rank_reward_close(
     （`reward_popup.png` 一类领奖弹窗），单锚点会在它们上面乱点。
     """
     reader = _PopupRegionReader(screen)
-    if render_compensation or overseas_text_enabled():
+    if render_compensation_enabled(render_compensation):
         title = reader.confirm(title_template, _ARENA_RANK_REWARD_TITLE_REGION, "升级奖励")
         if title is None:
             return None
@@ -2448,7 +2448,7 @@ def load_date_change_templates(template_dir: Path) -> DateChangeTemplates:
     title = template_dir / "date_change_title.png"
     return DateChangeTemplates(
         title=load_template(str(title)) if title.exists() else None,
-        render_compensation=bool(getattr(template_dir, "render_compensation", False)) or overseas_text_enabled(),
+        render_compensation=render_compensation_enabled(bool(getattr(template_dir, "render_compensation", False))),
     )
 
 
@@ -2470,7 +2470,7 @@ def load_login_reward_templates(template_dir: Path) -> LoginRewardTemplates:
     title = template_dir / "login_reward_title.png"
     return LoginRewardTemplates(
         title=load_template(str(title)) if title.exists() else None,
-        render_compensation=bool(getattr(template_dir, "render_compensation", False)) or overseas_text_enabled(),
+        render_compensation=render_compensation_enabled(bool(getattr(template_dir, "render_compensation", False))),
     )
 
 

@@ -23,14 +23,22 @@ class TemplateDir:
 
     __slots__ = ("_base", "_backend", "_render_compensation")
 
-    def __init__(self, base, backend: str = "emulator", *, render_compensation: bool = False) -> None:
+    def __init__(self, base, backend: str = "emulator") -> None:
         # 防止 base 已经是 TemplateDir 时 ``Path(base)`` 触发未初始化的 __getattr__。
         source = base.base if isinstance(base, TemplateDir) else base
         self._base = Path(source)
+        parts = tuple(part.casefold() for part in self._base.parts)
+        # 直接把旧覆盖目录当根也不能绕开共享路径规则；不限制项目上层目录名。
+        template_index = max((i for i, part in enumerate(parts) if part == "templates"), default=-1)
+        if self._base.name.casefold() == PC_SUBDIR or (
+            template_index >= 0 and PC_SUBDIR in parts[template_index + 1:]
+        ):
+            raise FileNotFoundError(f"PC 覆盖目录禁止作为共享素材根：{self._base}")
+        if backend not in ("emulator", "pc"):
+            raise ValueError(f"未知视觉画像：{backend}")
         self._backend = backend
-        self._render_compensation = render_compensation or (
-            isinstance(base, TemplateDir) and base.render_compensation
-        )
+        # 同一后端只有一个基准画像；外服补偿由已核验的运行上下文统一选择。
+        self._render_compensation = backend == "pc"
 
     @property
     def base(self) -> Path:
@@ -52,7 +60,7 @@ class TemplateDir:
         if PC_SUBDIR in (part.casefold() for part in relative.parts):
             raise FileNotFoundError(f"PC 覆盖图禁止用于共享运行素材：{target}")
         if target.is_dir():
-            return TemplateDir(target, self._backend, render_compensation=self._render_compensation)
+            return TemplateDir(target, self._backend)
         return target
 
     def __getattr__(self, item: str):
@@ -62,7 +70,7 @@ class TemplateDir:
         value = getattr(self._base, item)
         # Cross-route lookups must preserve backend metadata and shared-path rules.
         if item == "parent":
-            return TemplateDir(value, self._backend, render_compensation=self._render_compensation)
+            return TemplateDir(value, self._backend)
         return value
 
     def __fspath__(self) -> str:
@@ -114,7 +122,7 @@ def is_pc(template_dir) -> bool:
 
 def resolve_template_dir(base, backend: str = "emulator") -> TemplateDir:
     """两端使用同一素材根；PC 画像启用渲染补偿，业务授权不随画像改变。"""
-    return TemplateDir(base, backend, render_compensation=backend == "pc")
+    return TemplateDir(base, backend)
 
 
 def resolve_template(base, relative_path: str, backend: str = "emulator") -> Path:

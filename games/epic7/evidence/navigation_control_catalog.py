@@ -1,4 +1,4 @@
-"""Visual kinds for legacy navigation, home return, and popup observations.
+"""Visual kinds for current navigation, home return, and popup observations.
 
 Keys follow template fields in navigation.py and home_return.py, and asset stems
 in global_popups.py and relationship_unlock.py. Independent text and pixel checks
@@ -10,8 +10,6 @@ or card artwork. STATE includes explicit selected/unselected skins and color
 checks. WHITE_GLYPH identifies a battle control like the pause bars. A button
 frame around a label can still be TEXT.
 
-The unreferenced navigation/lobby_side_story_locked.png and archived
-global/network_{retry,disconnected_retry}.png have no live declaration here.
 The arena portrait catalog (hero_match.py) and the world boss digits under
 templates/world_boss/digits/ feed independent readers. They are resource sets,
 and the attempt counter inside the world boss team button is part of its crop.
@@ -20,7 +18,7 @@ and the attempt counter inside the world boss team button is part of its crop.
 from auto_game_unified.core.visual_evidence import VisualKind
 
 
-LEGACY_NAVIGATION_KINDS: dict[str, dict[str, VisualKind]] = {
+NAVIGATION_CONTROL_KINDS: dict[str, dict[str, VisualKind]] = {
     "navigation": {
         "arena_rank_promotion_arrow": VisualKind.ICON,
         "arena_rank_confirm": VisualKind.TEXT,

@@ -31,7 +31,7 @@ python -m auto_game_unified.tools.doc_review --scenario new-route
 
 `match_mode` 管模板比对方式，`text_fallback` 声明公共文字回退资格（按已登记渲染画像选择方法，不是操作授权）。两项随相应的回放结果维护。带文字的复合模板也可以在核对前景页和反例后使用文字佐证。
 
-运行 `python tools/visual_control_catalog.py` 查看逐路线清单。现有独立读取器在 `evidence/legacy_controls.py` 和 `evidence/legacy_navigation.py` 归类。头像库和数字字形库分别供身份读取器和数值读取器使用，每套字图库按它对应的读取项登记。
+运行 `python tools/visual_control_catalog.py` 查看逐路线清单。现有独立读取器在 `evidence/route_control_catalog.py` 和 `evidence/navigation_control_catalog.py` 归类。头像库和数字字形库分别供身份读取器和数值读取器使用，每套字图库按它对应的读取项登记。
 
 新增或迁移文字标题、按钮时，在证据清单声明文字类型、预期文案、搜索区和所在页面。沿用 `shared_text.py` 的前景文字读取或模板加文字佐证。通用结算栏可沿用已验证的模板。按钮授权需要当前前景页、对应控件及启用态；同名按钮被遮挡时按前景弹窗处理。页内变化也要声明目标状态，例如「全部开启」变成「确认」后才允许关闭奖励窗。
 

@@ -612,8 +612,7 @@ class MainStoryTests(unittest.TestCase):
         window.set_event_sink.assert_called_once_with(runtime.log)
         self.assertIn("调整前=1280x720", output.getvalue())
         self.assertIn("调整后=1920x1080", output.getvalue())
-        # 文案 2026-09-28 改过：PC 现在可以往 templates/<路线>/pc/ 放专属图，
-        # 不再是「一律用共享模拟器模板」。
+        # 当前两端只使用共享素材；PC 标识仅用于窗口及渲染画像。
         self.assertIn(
             "模板来源=templates", output.getvalue()
         )
@@ -641,8 +640,7 @@ class MainStoryTests(unittest.TestCase):
         build_machine.assert_called_once()
         template_root = build_machine.call_args.args[0]
         self.assertEqual("templates", template_root.name)
-        # 平台差异只在「模板根」这一个对象里：跑 PC 时它会自动去
-        # ``templates/**/pc/`` 找专属图，找不到就退回模拟器图。工厂不再收平台参数。
+        # 模板根始终共享；元数据标识 PC 渲染画像，不再按端选择图像目录。
         self.assertEqual("pc", template_root.backend)
 
     def test_parser_accepts_internal_stop_file(self):

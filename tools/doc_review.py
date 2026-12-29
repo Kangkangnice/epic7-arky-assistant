@@ -117,6 +117,11 @@ DOC_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("games/epic7/arena_points.py", (
         "docs/maintenance/arena.md",
     )),
+    ("core/glyph_matching.py", (
+        "docs/ARCHITECTURE.md",
+        "docs/maintenance/world_boss.md",
+        "docs/SAFETY_MATRIX.md",
+    )),
     ("games/epic7/community_numbers.py", (
         "docs/maintenance/community_checkin.md",
         "docs/SAFETY_MATRIX.md",

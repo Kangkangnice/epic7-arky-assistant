@@ -35,7 +35,7 @@ from auto_game_unified.core.matcher import (
     find_template,
     load_template,
     locate_with_fallback,
-    overseas_text_enabled,
+    render_compensation_enabled,
 )
 from auto_game_unified.core.recognition_trace import trace_content_search
 from auto_game_unified.core.recovery import RecoveryGate
@@ -417,7 +417,7 @@ class TowerStateMachine:
                 self._THRESHOLDS.get(name, self._THRESHOLD),
             )
         # 与导航、竞技场、诊断共用 `locate_with_fallback`：先原样，再按锚点配置平滑或尺度回退。
-        if (self.templates.render_compensation or overseas_text_enabled()) and name in ("prepare_title", "team_battle_start"):
+        if render_compensation_enabled(self.templates.render_compensation) and name in ("prepare_title", "team_battle_start"):
             # PC 的平滑图会透过弹窗命中控件，前景白描边可排除遮盖态。
             # 国服/未知模拟器保持原判据；外服复用 PC 文字补偿时同步校验前景。
             foreground = find_best_template(

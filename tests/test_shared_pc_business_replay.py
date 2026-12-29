@@ -1325,7 +1325,10 @@ def _replay_knights_donation(monkeypatch, tmp_path, backend):
         stage("support_limit_full", "open-weekly-tab", (230, 388, 280, 438)),
         stage("weekly_tasks_claimable", "claim-milestone", (1090, 248, 1130, 284)),
     ) + (
-        Stage("weekly_tasks_claimed", _frame(group, "weekly_tasks_claimed"), (_back("受控返回大厅"),)),
+        Stage(
+            "weekly_tasks_claimed", _frame(group, "weekly_tasks_claimed"),
+            (_click("close-knights-activity", (880, 1004, 1050, 1070)),),
+        ),
         Stage("guild_after_close", _frame(group, "guild_home_no_dot"), (_back("受控返回大厅"),)),
         Stage("closeout_lobby", native_lobby()),
     )

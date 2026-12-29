@@ -297,7 +297,7 @@ def test_pc_foreground_request_does_not_silently_change_channels(pc):
     game._user32.SendInput.assert_not_called()
 
 
-@pytest.mark.skipif(os.name == "nt" or not shutil.which("sha256sum"), reason="POSIX shell harness")
+@pytest.mark.skipif(os.name != "nt" and not shutil.which("sha256sum"), reason="POSIX shell harness")
 @pytest.mark.parametrize("action", ["read", "tap", "back", "swipe"])
 def test_adb_generated_remote_guard_checks_boot_window_session_and_foreground_before_input(adb, tmp_path, action):
     window, calls, _ = adb
@@ -312,7 +312,12 @@ def test_adb_generated_remote_guard_checks_boot_window_session_and_foreground_be
     assert "pidof" not in script
     boot = tmp_path / "boot"
     boot.write_bytes(BOOT + b"\n")
-    script = script.replace("/proc/sys/kernel/random/boot_id", str(boot), 1)
+    script = script.replace("/proc/sys/kernel/random/boot_id", "./boot", 1)
+    shell = Path("/bin/sh")
+    if os.name == "nt":
+        shell = Path(shutil.which("git")).parent.parent / "usr" / "bin" / "sh.exe"
+    assert shell.is_file(), "Windows 下需要 Git for Windows 自带的 sh"
+    script = 'PATH="$PWD:/usr/bin:/bin"; ' + script
     for name, content in {
         "pidof": 'exit 99',
         "dumpsys": (
@@ -326,6 +331,7 @@ def test_adb_generated_remote_guard_checks_boot_window_session_and_foreground_be
             'printf "    mDisplayId=%s mSession=Session{%s %s:u0a10178} mClient=test\n" '
             '"$TEST_WINDOW_DISPLAY" "$TEST_SESSION" "$TEST_OWNER_PID"; '
             'printf "    mOwnerUid=10178 package=%s appop=NONE\n" "$TEST_OWNER_PKG"; fi; '
+            'elif [ -n "$TEST_VIEWPORT" ]; then printf "%s\\n" "$TEST_VIEWPORT"; '
             'else printf "Viewport INTERNAL: displayId=0, uniqueId=local:%s, port=0, orientation=%s, " "$TEST_PHYSICAL" "$TEST_ROTATION"; '
             'printf "logicalFrame=[0, 0, 1920, 1080], physicalFrame=[0, 0, 1920, 1080], deviceSize=[1920, 1080]\n"; fi'
         ),
@@ -338,15 +344,15 @@ def test_adb_generated_remote_guard_checks_boot_window_session_and_foreground_be
 
     def run(pid="4321", focus=GAME_PACKAGES[0], display="0", rotation="0", multi="0", physical="518",
             session="a11", win="ab12", keep_window="1", owner_pkg=GAME_PACKAGES[0],
-            window_display="0"):
+            window_display="0", viewport=""):
         return subprocess.run(
-            ["/bin/sh", "-c", script],
-            env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            [shell, "-c", script], cwd=tmp_path,
+            env={**os.environ,
                  "TEST_OWNER_PID": pid, "TEST_FOCUS": focus, "TEST_DISPLAY": display,
                  "TEST_ROTATION": rotation, "TEST_MULTI": multi, "TEST_PHYSICAL": physical,
                  "TEST_SESSION": session, "TEST_WIN": win, "TEST_KEEP_WINDOW": keep_window,
                  "TEST_OWNER_PKG": owner_pkg,
-                 "TEST_WINDOW_DISPLAY": window_display},
+                 "TEST_WINDOW_DISPLAY": window_display, "TEST_VIEWPORT": viewport},
             capture_output=True, text=True, check=False,
         )
 
@@ -370,6 +376,13 @@ def test_adb_generated_remote_guard_checks_boot_window_session_and_foreground_be
         assert (rejected.returncode, rejected.stdout) == (code, f"ARKY_GUARD_{code}\n")
     if action == "read":
         assert (good.returncode, good.stdout) == (0, "518|a11:4321:u0a10178\nSIM_PNG")
+        compact = ("Viewport INTERNAL:displayId=0,uniqueId=local:518,port=0,orientation=0,"
+                   "logicalFrame=[0,0,1920,1080],physicalFrame=[0,0,1920,1080],deviceSize=[1920,1080]")
+        result = run(viewport=compact)
+        assert (result.returncode, result.stdout) == (0, good.stdout)
+        for invalid in (compact.replace("physicalFrame=[0,0,1920", "physicalFrame=[0,0,1280"),
+                        compact + "\n" + compact.replace("INTERNAL", "EXTERNAL")):
+            assert run(viewport=invalid).stdout == "ARKY_GUARD_45\n"
         # The first read learns the actual owner, independent of discovery order.
         new = run(pid="9876", session="b22")
         assert (new.returncode, new.stdout) == (0, "518|b22:9876:u0a10178\nSIM_PNG")
@@ -386,11 +399,13 @@ def test_adb_generated_remote_guard_checks_boot_window_session_and_foreground_be
     assert (good.returncode, good.stdout) == (0, expected)
     changed_window = run(win="cd34")
     assert (changed_window.returncode, changed_window.stdout) == (0, expected)
+    for rotation in ("1", "3"):
+        rotated = run(rotation=rotation)
+        assert (rotated.returncode, rotated.stdout) == (0, expected)
     for kwargs, code in (({"pid": "8765"}, 46), ({"session": "b22"}, 46),
                          ({"keep_window": "0"}, 46), ({"owner_pkg": "com.other"}, 46),
                          ({"focus": "com.example.other"}, 44), ({"display": "2"}, 44),
-                         ({"multi": "1"}, 44), ({"rotation": "2"}, 45), ({"physical": "519"}, 45),
-                         ({"rotation": "1"}, 45), ({"rotation": "3"}, 45)):
+                         ({"multi": "1"}, 44), ({"rotation": "2"}, 45), ({"physical": "519"}, 45)):
         rejected = run(**kwargs)
         assert (rejected.returncode, rejected.stdout) == (code, f"ARKY_GUARD_{code}\n")
     boot.write_bytes(b"aaaaaaaa-9be6-4332-a53b-829be93e2ec5\n")

@@ -423,7 +423,9 @@ def reported_ports(processes: Mapping[str, set[Path]]) -> dict[str, set[Reported
             tools: list[Path] = []
             for executable in sorted(executables)[:4]:
                 if family == "ldplayer":
-                    tools.extend((executable.parent / "ldconsole.exe", executable.parent.parent / "ldconsole.exe"))
+                    for directory in (executable.parent, executable.parent.parent):
+                        manager = directory / "ldconsole.exe"
+                        tools.append(manager if manager.is_file() else directory / "dnconsole.exe")
                 else:
                     tools.extend(Path(os.path.abspath(candidate.parent / "MuMuManager.exe"))
                                  for candidate in adb_paths_for_process(executable))

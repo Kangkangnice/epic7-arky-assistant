@@ -83,3 +83,5 @@ flowchart TD
 ### 源码与回归
 
 [core/matcher.py](../../core/matcher.py) · [core/supervisor.py](../../core/supervisor.py) · [games/epic7/evidence/tower.py](../../games/epic7/evidence/tower.py) · [games/epic7/stamina.py](../../games/epic7/stamina.py) · [games/epic7/tower.py](../../games/epic7/tower.py) · [tests/test_epic7_tower.py](../../tests/test_epic7_tower.py) · [tests/test_tower_evidence.py](../../tests/test_tower_evidence.py) · [tests/test_tower_resume.py](../../tests/test_tower_resume.py)
+
+楼层列表的「编队」不是全部占领的充分条件。仅在当前原图同时确认欧多马顿塔、第25层、「已占领该层」「并领取了奖励。」及编队文字时安全结束；任何独立条件缺失均不据此结算或点击。共享字形候选来自原始历史帧 `floor_list_conquered_pc_20261105.png` 的 (1618,955)-(1694,1004)，两端回放通过，实际另一端终态仍需现场证据。

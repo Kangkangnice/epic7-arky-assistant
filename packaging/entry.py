@@ -165,12 +165,10 @@ def _self_check() -> int:
         if route.mode in PAUSED_ROUTES or route.mode in OFFLINE_ROUTES:
             paused += 1
             continue
-        # 仅检查路线声明允许的后端组合，PC 专属路线不检查模拟器。
+        # 仅检查产品支持的后端组合，不根据识别素材是否缺失排除路线。
         backends = ("pc",) if route.mode in PC_ONLY_ROUTES else ("emulator", "pc")
         for backend in backends:
-            # PC 没放行的路线同理：界面会拦住、命令行也不该这么跑，
-            # 装配期失败关闭是**设计**（例如英雄合成缺满 SSS 判据图）。
-            # 把它记成产物缺图，会让真正的缺图淹没在已知状态里。
+            # 未开放的后端按产品状态登记；已开放组合缺少必需共享判据必须报错。
             if backend == "pc" and route.mode not in PC_READY_ROUTES:
                 not_released += 1
                 continue

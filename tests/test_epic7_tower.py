@@ -171,7 +171,7 @@ def real_machine(state: TowerState = TowerState.HOME) -> TowerStateMachine:
 
 
 def pc_machine_at(state: TowerState = TowerState.HOME) -> TowerStateMachine:
-    """PC 后端专用：真模板 + PC 覆盖图，PC 专属的新增分支从这里才生效。"""
+    """使用 PC 识别画像装配共享模板，回放真实 PC 原帧。"""
     return TowerStateMachine(
         build_tower_templates(TemplateDir(TEMPLATES_DIR, "pc")),
         initial_state=state,
@@ -956,7 +956,7 @@ class AutoOffJudgeIsBackgroundFreeTests(unittest.TestCase):
         self.assertLess(raw.score, 0.80, "原样比居然过阈了：事故前提不成立，先查夹具")
 
     def test_only_the_shared_icon_changes_ruler(self):
-        """口径是**逐锚点**声明的：只有这个跨路线共享的图标走白掩膜。
+        """口径按锚点声明：共享自动图标与已完成楼层标签走白掩膜。
 
         ⚠️ 名字列表独立写死（不遍历 `_MATCH_MODES` 自己），否则实现一改断言
         跟着改，注入违规纹丝不动。用**实例**上的那张表，因为它才是 `_locate`
@@ -976,8 +976,9 @@ class AutoOffJudgeIsBackgroundFreeTests(unittest.TestCase):
         ):
             with self.subTest(judge=name):
                 self.assertEqual("raw", modes[name])
-        with self.subTest(judge="auto_off"):
-            self.assertEqual("white_mask", modes["auto_off"])
+        for name in ("auto_off", "floor_completed_edit_label"):
+            with self.subTest(judge=name):
+                self.assertEqual("white_mask", modes[name])
 
     def test_the_diagnostics_tool_uses_the_same_ruler_as_the_route(self):
         """诊断包里的分数必须与实跑判定出自**同一把尺子**。
@@ -1456,7 +1457,7 @@ class SharedClearPageEndsTheBattleTests(unittest.TestCase):
 
 
 class ConqueredFloorListTests(unittest.TestCase):
-    """全部占领后楼层列表显示编队；floor_select_team 在该帧 0.5897（阈 0.88），floor_team_edit 是同一按钮文字变体，中心 (1744,1040)、尺寸 280×76。须识别楼层列表并区分完成态。"""
+    """编队本身不证明终态：同帧必须明确是月塔第25层，已占领且已领奖。"""
 
     PC_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_tower_pc"
     CONQUERED_FRAME = "floor_list_conquered_pc_20261105"
@@ -1488,15 +1489,27 @@ class ConqueredFloorListTests(unittest.TestCase):
             machine.is_in_state(self.frame("battle_clear_pc_20261104"), TowerState.FLOOR_LIST)
         )
 
-    def test_retired_optional_template_is_absent_in_both_shared_profiles(self):
-        """无共享终态候选时不臆断占领完成，也不能盲点选择队伍。"""
+    def test_final_floor_completion_stops_in_both_shared_profiles(self):
+        from auto_game_unified.games.epic7.tower import detect_resume_point
         frame = self.frame(self.CONQUERED_FRAME)
-        for machine in (self.emulator_machine(), self.pc_machine()):
-            self.assertIsNone(machine.templates.floor_team_edit)
-            self.assertFalse(machine.is_in_state(frame, TowerState.FLOOR_LIST))
-            with self.assertRaises(RuntimeError) as caught:
-                machine.next_action(frame)
-            self.assertNotIn("全部占领", str(caught.exception))
+        for backend in ("emulator", "pc"):
+            with matching_backend(backend):
+                machine = TowerStateMachine(
+                    resolve_template_dir(TEMPLATES_DIR, backend), initial_state=TowerState.FLOOR_LIST,
+                )
+                self.assertTrue(machine.is_in_state(frame, TowerState.FLOOR_LIST))
+                resume = detect_resume_point(machine, frame)
+                self.assertEqual(TowerState.FLOOR_LIST, resume.state)
+                with self.assertRaises(FloorsConquered):
+                    machine.next_action(frame)
+
+                # 反例：原图保留「编队」，但遮去不同的终态独立证据。
+                for x, y, width, height in ((1510, 350, 400, 150), (1490, 598, 408, 160), (1500, 190, 380, 115)):
+                    incomplete = frame.copy()
+                    incomplete[y:y + height, x:x + width] = 0
+                    self.assertFalse(machine._completed_final_floor(incomplete))
+                    with self.assertRaises(UnrecognizedScreen):
+                        machine.next_action(incomplete)
 
 
 class BattleStartLandingPointIsSharedTests(unittest.TestCase):

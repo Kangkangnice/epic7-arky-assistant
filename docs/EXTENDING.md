@@ -29,7 +29,7 @@ python -m auto_game_unified.tools.doc_review --scenario new-route
 
 按读取器实际使用的视觉判据声明 `visual_kind`。类别包括文字、图标、白色字形、数值、状态和复合证据。仅凭文字定位的「确认」归文字，裁图同时使用文字和右箭头的结算按钮归复合，确认按钮是否可点的亮度检查归状态。复用现有控件时沿用原分类并指向原判据。
 
-`match_mode` 管模板比对方式，`text_fallback` 管 PC 文字回退授权。两项随相应的回放结果维护。带文字的复合模板也可以在核对前景页和反例后使用文字佐证。
+`match_mode` 管模板比对方式，`text_fallback` 声明公共文字回退资格（按已登记渲染画像选择方法，不是操作授权）。两项随相应的回放结果维护。带文字的复合模板也可以在核对前景页和反例后使用文字佐证。
 
 运行 `python tools/visual_control_catalog.py` 查看逐路线清单。现有独立读取器在 `evidence/legacy_controls.py` 和 `evidence/legacy_navigation.py` 归类。头像库和数字字形库分别供身份读取器和数值读取器使用，每套字图库按它对应的读取项登记。
 

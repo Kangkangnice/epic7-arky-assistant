@@ -23,7 +23,6 @@ def test_invalid_original_frame_is_neither_measured_nor_used(monkeypatch, shape,
     frame = np.zeros(shape, dtype=dtype)
     assert evidence.find_dot(frame, "milestone") is None
     assert knights_donation.read_support_limit_used(frame) is None
-    assert knights_support_digits.read_row_numbers(frame, (1681, 517), {}) == knights_support_digits.RowNumbers(None, None)
     assert knights_support_digits.read_row_numbers_ocr(frame, (1681, 517)) == knights_support_digits.RowNumbers(None, None)
 
 
@@ -57,3 +56,10 @@ def test_support_limit_reader_uses_original_pixel_region(monkeypatch):
     calls.clear()
     assert knights_donation.read_support_limit_used(frame, region=(1900, 1030, 40, 20)) is None
     assert not calls
+
+
+@pytest.mark.parametrize("confidence", (float("nan"), float("inf"), float("-inf"), 0.69))
+def test_support_limit_requires_finite_confidence(monkeypatch, confidence):
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    monkeypatch.setattr(knights_donation, "_read_region", lambda *_: [("0/200", confidence, (0, 0))])
+    assert knights_donation.read_support_limit_used(frame) is None

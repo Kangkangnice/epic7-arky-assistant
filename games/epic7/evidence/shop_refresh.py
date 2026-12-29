@@ -609,14 +609,6 @@ class ShopRefreshObserver:
         }
         # 售罄标记 `0/1` 只按黄色掩膜比对（见 `yellow_mask` 的注释），模板侧同样预处理一次。
         self._sold_template_mask = yellow_mask(self.templates["sold_out_0_of_1_current"])
-        # 可选备选购买按钮模板；未提供时仅使用共享主图。生产根目录为 templates/。
-        # 按行渲染差异标定：同帧主图 0.9013/0.6718，备选图 0.5227/1.0000；
-        # 另一样本主图 0.4195、备选 0.9715 @ (1729,842)，仅作候选差异依据。
-        # 当前仓库未提供备选图，不因此放宽购买确认或按钮判据。
-        buy_alt_path = template_root / "shop_refresh" / "buy_button_alt.png"
-        self._buy_alt = (
-            load_template(str(buy_alt_path)) if buy_alt_path.is_file() else None
-        )
         # 同一帧会被反复扫描（观察器等待时按轮询重看同一张画面），而 `_target_peaks`
         # 是本模块最重的一步。缓存只留**最近一帧**的派生结果，理由见 `_target_peaks`。
         self._peaks_key: tuple[int, int, bytes] | None = None
@@ -740,26 +732,12 @@ class ShopRefreshObserver:
             region[2],
             190,
         )
-        best = None
-        for template in self._buy_candidates():
-            match = _match_region(
-                screen,
-                template,
-                region=row_region,
-                mode=MATCH_MODE_WHITE_MASK,
-            )
-            if match is not None and (best is None or match.score > best.score):
-                best = match
-        if best is None or best.score < ROW_BUY_WHITE_THRESHOLD:
+        match = _match_region(
+            screen, self.templates["buy_button"], region=row_region, mode=MATCH_MODE_WHITE_MASK,
+        )
+        if match is None or match.score < ROW_BUY_WHITE_THRESHOLD:
             return None
-        return best.center if same_shop_row(item_y, best.center[1]) else None
-
-    def _buy_candidates(self) -> tuple[np.ndarray, ...]:
-        """「购买」按钮的候选图：主图 + PC 备选（模拟器没有备选，就只有主图）。"""
-        primary = self.templates["buy_button"]
-        if self._buy_alt is None:
-            return (primary,)
-        return (primary, self._buy_alt)
+        return match.center if same_shop_row(item_y, match.center[1]) else None
 
     def _sold_for_row(self, screen: np.ndarray, item_y: int) -> bool:
         atom = self.profile.atom("sold_out_0_of_1_current")

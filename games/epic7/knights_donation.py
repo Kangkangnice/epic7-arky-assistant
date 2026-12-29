@@ -17,6 +17,7 @@
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+import math
 import re
 from time import sleep as default_sleep
 from typing import Callable, Optional
@@ -28,7 +29,6 @@ from auto_game_unified.core.matcher import (
     MATCH_MODE_SMOOTH,
     Match,
     scan_repeated_templates,
-    find_template,
     load_template,
     locate_with_fallback,
 )
@@ -48,7 +48,6 @@ from auto_game_unified.games.epic7.knights_support_digits import (
     OCR_MIN_CONFIDENCE,
     OCR_SCALES,
     RowNumbers,
-    load_digit_glyphs,
     read_row_numbers_ocr,
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint, observe_page_probe
@@ -175,23 +174,8 @@ def request_button_relative_v(
     return relative_value_ratio(screen, region, REFERENCE_SIZE, percentile=99.9)
 
 
-# 满额整串模板供回归使用；主流程以 `read_support_limit_used` 的已用点数判定。
-# 模板正例：`runtime_diagnostics/epic7_knights_donation/20260925_213803_468044_knights_support-one_stuck.png`。
-# 字形裁框标定：原图 x 1244..1350、y 147..169。
-SUPPORT_LIMIT_BOX = (1242, 145, 110, 27)
-# 搜索区：套住右上角那一整行、不越到别的区域（左侧的进度图标留在框外，
-# 图标在不同帧里会变颜色，把它包进来只会平白多一个变量）。
+# 支援上限文字区域（右上角已用点数 N/200），排除左侧图标。
 SUPPORT_LIMIT_REGION = (1150, 123, 280, 70)
-#
-# 阈值 0.90 由**全库实测**定（``runtime_logs/_kd_limit_build_assets.py``，
-# 257 张基准尺寸夹具）：
-# - 正例（``support_limit_full``，200/200）：**1.0000**
-# - 最高干扰：**0.8167** —— ``support_page_short_material``（同页但是 **90/200**）；
-#   同页 30/200 的四张 0.7792~0.7895（整串与「200/200」共享 ``0/200`` 尾巴，
-#   所以同页干扰天然就高，这也是不能把阈值往 0.85 以下放的原因）
-# - 其它路线最高只有 **0.2720**（英雄页的转送按钮）
-# ⇒ 阈值 0.90：对「没满」余量 0.083、对正例余量 0.10。**改它之前重跑那个探针。**
-SUPPORT_LIMIT_FULL_THRESHOLD = 0.90
 
 # 读取已用 N/200；9 张夹具 OCR 置信度 0.74~0.86（见回归）。
 # N > 170 时结束支援；170 再支援一次 +30 恰好达上限。
@@ -225,7 +209,7 @@ def read_support_limit_used(
         except Exception:  # noqa: BLE001 - OCR 失败 ⇒ 这一档没有读数
             continue
         for text, confidence, _center in lines:
-            if confidence < OCR_MIN_CONFIDENCE:
+            if not math.isfinite(confidence) or confidence < OCR_MIN_CONFIDENCE:
                 continue
             match = SUPPORT_LIMIT_PATTERN.fullmatch(text)
             if match is None:
@@ -236,29 +220,6 @@ def read_support_limit_used(
             if best is None or confidence > best[0]:
                 best = (confidence, value)
     return None if best is None else best[1]
-
-
-def support_limit_full(
-    screen: np.ndarray,
-    template: np.ndarray,
-    *,
-    region: tuple[int, int, int, int] = SUPPORT_LIMIT_REGION,
-    reference_size: tuple[int, int] = REFERENCE_SIZE,
-) -> Optional[Match]:
-    """右上角「今日支援上限」是不是已经满了（整串 ``200/200`` 命中）。命中返回 Match。
-
-    认不出/读不到（框被弹窗盖住、页面淡入到看不见字、分辨率不符）⇒ 返回 ``None``
-    = **当作没满**，照旧去点支援按钮。这个方向是刻意选的：判成「已满」会跳过整个
-    支援环节，而这一天的支援机会不可能补回来；判成「没满」最坏也就是退回今天的行为
-    （点不动 ⇒ 4 次之后 ``support_closed`` 兜底）。
-    """
-    return find_template(
-        screen,
-        template,
-        SUPPORT_LIMIT_FULL_THRESHOLD,
-        region=region,
-        reference_size=reference_size,
-    )
 
 
 def state_label(state: KnightsDonationState) -> str:
@@ -293,12 +254,6 @@ class KnightsDonationTemplates:
     reward_title: np.ndarray
     support_confirm_title: np.ndarray
     support_confirm_button: np.ndarray
-    # 满额整串外观供回归；主流程使用 `read_support_limit_used`。
-    support_limit_full: np.ndarray
-    # 数字字模（0~5），前置判据「材料不足就跳过」用；见 ``knights_support_digits.py``。
-    # ⚠️ 刻意**不给默认值**：字模是判据的一部分，漏了就失去支援授权所需的证据，
-    # 属本项目最怕的「判据没接上」那类。要动它就得显式改这里。
-    digit_glyphs: dict[int, np.ndarray]
     evidence: object = None
 
 
@@ -323,10 +278,6 @@ def build_knights_donation_templates(template_dir: Path) -> KnightsDonationTempl
         reward_title=load("reward_title"),
         support_confirm_title=load("support_confirm_title"),
         support_confirm_button=load("support_confirm_button"),
-        support_limit_full=load("support_limit_full"),
-        # 缺任何一个数字字模都会在这里直接抛错 —— 宁可加载不动，也不要安静地
-        # 退回「点完没反应就重试」那条老路。
-        digit_glyphs=load_digit_glyphs(template_dir),
         evidence=build_knights_donation_evidence(template_dir),
     )
 
@@ -789,7 +740,7 @@ class KnightsDonationStateMachine:
 
     def _row_numbers(self, screen: np.ndarray, button_center: tuple[int, int]) -> RowNumbers:
         """双端共用 OCR 读取同行持有量与需求。
-        无法读取的字段为 None；digit_glyphs 仅供回归。
+        无法读取的字段为 None；生产路径只使用共同 OCR。
         """
         frame_geometry.require_render_frame(screen)
         if not frame_geometry.is_content_point(button_center):

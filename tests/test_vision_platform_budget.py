@@ -80,3 +80,83 @@ def test_retired_platform_metadata_cannot_return():
             if any(token in path.read_text(encoding="utf-8") for token in ("shared_only", "pc_rules", "assume_non_max_rating")):
                 retired.append(path.relative_to(ROOT).as_posix())
     assert retired == []
+
+# 比文件级名单更细：唯一允许的端别读取位置。新增分歧先审查它究竟是图像映射、产品范围
+# 还是业务授权；已知文件内藏一条新业务分支同样会报错。
+PROFILE_READ_SITES = {
+    "arena.py": {
+        "build_templates", "find_rank_promotion_confirm",
+        "ArenaStateMachine._locate_window", "ArenaStateMachine._has_overlay",
+        "ArenaStateMachine._raw_ticket_cancel", "ArenaStateMachine._quick_count_title_visible",
+        "ArenaStateMachine.free_refresh_confirm", "ArenaStateMachine._rank_promotion_match",
+        "ArenaRunner._quick_count_cancel",
+    },  # 字形/文本/前景候选表示；购买、启用态与接力均不得由画像授权。
+    "daily_tasks.py": {"run_daily_tasks"},  # 唯一产品能力登记，不代表路线素材。
+    "evidence/hero_synthesis.py": {"build_hero_evidence"},  # 有实证的 SSS ROI。
+    "evidence/knights_donation.py": {"build_knights_donation_evidence"},  # 外服标题近失的独立按钮见证。
+    "evidence/shop_refresh.py": {"ShopRefreshObserver.__init__", "ShopRefreshObserver._observe_shared_shop"},
+    "global_popups.py": {
+        "load_arena_rank_reward_templates", "load_date_change_templates",
+        "load_login_reward_templates", "find_arena_rank_reward_close",
+        "find_date_change_close", "find_login_reward_close",
+        "Epic7GlobalPopupGuard.inspect_original", "Epic7GlobalPopupGuard._find_popup",
+    },  # 通知文字与候选筛选，无独立业务授权。
+    "labyrinth_stone.py": {"build_labyrinth_stone_templates", "LabyrinthStoneStateMachine._locate"},
+    "navigation.py": {
+        "build_navigation_templates", "Epic7Navigator._observe_page", "Epic7Navigator._dismiss_global_popup",
+    },  # 传递相同视觉候选给公共通知识别。
+    "shared_text.py": {"confirm_scoped_modal_title"},
+    "tower.py": {"build_tower_templates", "TowerStateMachine._locate_window"},
+}
+
+
+def test_platform_profile_reads_stay_inside_reviewed_sites():
+    import ast
+
+    class Reads(ast.NodeVisitor):
+        def __init__(self):
+            self.stack = []
+            self.sites = set()
+
+        def visit_ClassDef(self, node):
+            self.stack.append(node.name)
+            self.generic_visit(node)
+            self.stack.pop()
+
+        def visit_FunctionDef(self, node):
+            self.stack.append(node.name)
+            self.generic_visit(node)
+            self.stack.pop()
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_Attribute(self, node):
+            if node.attr in ("render_compensation", "backend") and isinstance(node.ctx, ast.Load):
+                self.sites.add(".".join(self.stack))
+            self.generic_visit(node)
+
+        def visit_Call(self, node):
+            name = getattr(node.func, "id", getattr(node.func, "attr", ""))
+            if name in ("overseas_text_enabled", "is_pc", "active_backend", "text_fallback_scales") or (
+                name == "getattr" and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in ("backend", "render_compensation")
+            ):
+                self.sites.add(".".join(self.stack))
+            self.generic_visit(node)
+
+        def visit_Compare(self, node):
+            if any(isinstance(value, ast.Constant) and value.value in ("pc", "emulator")
+                   for value in (node.left, *node.comparators)):
+                self.sites.add(".".join(self.stack))
+            self.generic_visit(node)
+
+    base = ROOT / "games" / "epic7"
+    found = {}
+    for path in base.rglob("*.py"):
+        if path.name == "template_paths.py":
+            continue
+        visitor = Reads()
+        visitor.visit(ast.parse(path.read_text(encoding="utf-8-sig")))
+        if visitor.sites:
+            found[path.relative_to(base).as_posix()] = visitor.sites
+    assert found == PROFILE_READ_SITES, "端别读取位置发生变化：核实映射职责及业务授权后才允许调整名单"

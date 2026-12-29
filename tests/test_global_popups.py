@@ -1457,15 +1457,19 @@ PC_NAVIGATION_TEMPLATES = TemplateDir(NAVIGATION_TEMPLATES, "pc")
 
 
 
-def test_shared_arena_rank_reward_templates_do_not_fire_on_the_pc_frame():
-    """隔离铁律：模拟器口径仍解析到共享图，这颗 PC 帧上判据原样不成立。"""
+def test_rank_reward_other_rendering_can_abstain_but_cannot_supply_wrong_close():
+    """原样画像可弃权；若以后能识别同一真实通知，不应要求它故意拒绝。"""
     popup = _global_screen("arena_rank_reward_pc_live_20261106.png")
     templates = load_arena_rank_reward_templates(NAVIGATION_TEMPLATES)
-
-    assert (
-        find_arena_rank_reward_close(popup, templates.title, templates.close)
-        is None
+    native = load_arena_rank_reward_templates(resolve_template_dir(NAVIGATION_TEMPLATES, "pc"))
+    expected = find_arena_rank_reward_close(
+        popup, native.title, native.close, render_compensation=True,
     )
+    assert expected is not None
+    result = find_arena_rank_reward_close(popup, templates.title, templates.close)
+    if result is not None:
+        assert abs(result.center[0] - expected.center[0]) <= 12
+        assert abs(result.center[1] - expected.center[1]) <= 12
 
 
 def test_pc_arena_rank_reward_still_requires_both_anchors():
@@ -1540,12 +1544,9 @@ def test_arena_rank_reward_popup_requires_title_and_close_anchor():
         )
         is None
     )
-    assert (
-        find_arena_rank_reward_close(
-            without_close, templates.title, templates.close
-        )
-        is None
-    )
+    with pytest.raises(popups_module.SharedNoticeCloseUnconfirmed, match="关闭标签"):
+        find_arena_rank_reward_close(without_close, templates.title, templates.close)
+
 
 
 def test_arena_rank_reward_close_alone_is_not_exclusive():
@@ -3342,8 +3343,8 @@ def test_shared_notice_white_mask_is_shop_opt_in_only(monkeypatch):
 
     monkeypatch.setattr(popups_module._PopupRegionReader, "exact", exact)
     screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    date = popups_module.DateChangeTemplates(None, None, render_compensation=True)
-    reward = popups_module.LoginRewardTemplates(None, None, render_compensation=True)
+    date = popups_module.DateChangeTemplates(None, render_compensation=True)
+    reward = popups_module.LoginRewardTemplates(None, render_compensation=True)
     for find, template in [(popups_module.find_date_change_close, date),
                            (popups_module.find_login_reward_close, reward)]:
         flags.clear()

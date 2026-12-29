@@ -51,7 +51,6 @@ from auto_game_unified.games.epic7.knights_donation import (
     MAX_SUPPORT_SCROLLS,
     REQUEST_BUTTON_ALIVE_RATIO,
     REWARD_DISMISS_DY,
-    SUPPORT_LIMIT_FULL_THRESHOLD,
     SUPPORT_ROW_SKIP_TOLERANCE,
     KnightsDonationAction,
     KnightsDonationRunner,
@@ -60,7 +59,7 @@ from auto_game_unified.games.epic7.knights_donation import (
     build_knights_donation_templates,
     request_button_relative_v,
     state_label,
-    support_limit_full,
+    read_support_limit_used,
 )
 from auto_game_unified.games.epic7.knights_support_digits import (
     HOLDINGS_DX,
@@ -88,7 +87,7 @@ SUP_TWO = "support_page_two_buttons"
 SUP_SHORT = "support_page_short_material"
 # 2026-09-25 21:38 实跑的**诊断帧原样**：右上角「今日支援上限 200/200」已满，
 # 而列表里的绿按钮**照样是绿的**（点它什么都不发生）。两个用途：
-#   ① 「上限满了」这条**画面判据**（``support_limit_full``）的正例、模板来源；
+#   ① 上限满了的真实页面，供 OCR 数字与收尾回归；
 #   ② 同页 30/200 / 90/200 那几张是它的反向对照 —— 整串匹配必须分得开，
 #      否则误判成「满了」会白丢一整天的支援机会。
 SUP_FULL = "support_limit_full"
@@ -1838,41 +1837,16 @@ class KnightsDonationClosedSupportTests(unittest.TestCase):
 
 
 class KnightsDonationSupportLimitTests(unittest.TestCase):
-    """右上角「今日支援上限 200/200」—— 2026-09-26 补的**画面判据**。
-
-    以前「上限满了」只能靠 ``support-one`` 连点 4 次推不动**倒推**，日志里写的是
-    猜测（"多半是今日支援上限已满"）。代价是：一天里第二次跑捐赠又要白点 4 次、
-    再恢复导航一次才得出同一结论；而且「没推进」也可能是别的原因，却一律记成「上限满了」。
-    现在直接读数字：整串 ``200/200`` 命中 = 满了。
-    """
+    """已用支援点数以共享 OCR 识别；不是固定 200/200 形状猜测。"""
 
     def test_the_full_frame_is_recognised_as_capped(self):
-        subject = machine()
-
-        match = support_limit_full(screen(SUP_FULL), subject.templates.support_limit_full)
-
-        self.assertIsNotNone(match, "200/200 那一帧必须认得出")
-        self.assertGreater(match.score, SUPPORT_LIMIT_FULL_THRESHOLD)
-        self.assertLessEqual(abs(match.center[0] - 1297), 3)
-        self.assertLessEqual(abs(match.center[1] - 158), 3)
+        self.assertEqual(200, read_support_limit_used(screen(SUP_FULL)))
 
     def test_the_uncapped_frames_are_never_read_as_capped(self):
-        """⚠️ 反向守门，这条最要紧：同页 30/200、90/200 **不许**判成「满了」。
-
-        误判的代价是**白丢当天整个支援环节**（补不回来）；而整串与 200/200 共享
-        ``0/200`` 尾巴，所以同页这几张的干扰天然就高（实测最高 0.8167）——
-        阈值 0.90 正是为它们定的，改阈值前先重跑
-        ``runtime_logs/_kd_limit_build_assets.py``。
-        """
-
-        subject = machine()
-
         for name in (SUP, SUP_SCROLLED, SUP_TWO, SUP_SHORT, SCONF):
             with self.subTest(fixture=name):
-                self.assertIsNone(
-                    support_limit_full(screen(name), subject.templates.support_limit_full),
-                    f"{name} 的上限不是 200/200，不该判成已满",
-                )
+                used = read_support_limit_used(screen(name))
+                self.assertNotEqual(200, used)
 
     def test_a_capped_page_goes_straight_to_the_weekly_tab(self):
         """接线：站在这张 200/200 的帧上 ⇒ 一个支援按钮都不点，直接切每周任务。

@@ -115,8 +115,7 @@ PC_READY_ROUTES: frozenset[str] = frozenset(
         "activity_story",
         "achievement",
         "hero_synthesis",
-        # 与模拟器同批放行：两端都还没有实机验收，先在界面上可启动，
-        # 验收状态仍以 STATUS 与 TODO 为准。
+        # 与模拟器同批开放启动；真实验收范围看 STATUS 与关联 Issue。
         "blacksmith",
     }
 )

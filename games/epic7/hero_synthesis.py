@@ -383,7 +383,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         self.completed_cycles = 0
         self.filter_verified = False
         self.prev_card_grey = False
-        # 结构匹配下限只有模拟器基线一套；平台差异收敛到图片。
+        # 结构匹配下限共享；不同布局仅由证据搜索区映射处理。
         self._button_struct_min = self._BUTTON_STRUCT_MIN
         self._button_tl = self._BUTTON_TL
         self._dot_mask = self._DOT_MASK

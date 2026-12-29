@@ -114,6 +114,7 @@ LEGACY_NAVIGATION_KINDS: dict[str, dict[str, VisualKind]] = {
         "web_community": VisualKind.TEXT,
     },
     "home_return": {
+        "knights_panel_title": VisualKind.TEXT,
         "lobby_story": VisualKind.COMPOSITE,
         "lobby_story_tight_white": VisualKind.TEXT,
         "lobby_arena": VisualKind.TEXT,
@@ -125,8 +126,6 @@ LEGACY_NAVIGATION_KINDS: dict[str, dict[str, VisualKind]] = {
         "pause_title": VisualKind.TEXT,
         "giveup_button": VisualKind.TEXT,
         "giveup_dialog_finish": VisualKind.TEXT,
-        "knights_activity_title": VisualKind.TEXT,
-        "knights_activity_close": VisualKind.TEXT,
         "notice_close": VisualKind.TEXT,
     },
     "global_popups": {
@@ -177,19 +176,15 @@ LEGACY_NAVIGATION_KINDS: dict[str, dict[str, VisualKind]] = {
         "reward_notice_title": VisualKind.TEXT,
         "reward_notice_close": VisualKind.TEXT,
         "date_change_title": VisualKind.TEXT,
-        "date_change_close": VisualKind.TEXT,
         "battle_start_confirm_title": VisualKind.TEXT,
         "battle_start_confirm_never_again": VisualKind.TEXT,
         "login_reward_title": VisualKind.TEXT,
-        "login_reward_close": VisualKind.TEXT,
         "uncontrollable_title": VisualKind.TEXT,
         "uncontrollable_close": VisualKind.TEXT,
         "tutorial_unlock_title": VisualKind.COMPOSITE,  # Blue instruction-box corner + 轻触后解锁.
         "tutorial_skip_button": VisualKind.TEXT,  # Shared crop has the label; the X has its own key.
         "tutorial_skip_confirm": VisualKind.ICON,
         "tutorial_highlight_icon": VisualKind.STATE,  # Historical crop includes the cyan focus frame.
-        "knights_activity_title": VisualKind.TEXT,
-        "knights_activity_close": VisualKind.TEXT,
         "season_commission_title": VisualKind.TEXT,  # Exact-text-only notice.
         "season_commission_close": VisualKind.TEXT,
         "equipment_bag_full_message": VisualKind.TEXT,

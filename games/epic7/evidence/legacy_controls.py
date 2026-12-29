@@ -49,8 +49,6 @@ LEGACY_ROUTE_KINDS: dict[str, dict[str, VisualKind]] = {
         "boss_select_team": VisualKind.COMPOSITE,
         "boss_select_helper": VisualKind.TEXT,
         "tier_check": VisualKind.ICON,
-        "event_home_reward": VisualKind.COMPOSITE,
-        "event_home_pv": VisualKind.COMPOSITE,
         "scene_next_arrow": VisualKind.ICON,
         "map_cursor": VisualKind.ICON,
         "map_changed": VisualKind.STATE,
@@ -99,10 +97,8 @@ LEGACY_ROUTE_KINDS: dict[str, dict[str, VisualKind]] = {
         "server_rank": VisualKind.COMPOSITE,
     },
     "arena": {
-        "npc_title": VisualKind.TEXT,
         "npc_battle_label": VisualKind.TEXT,
         "rank_close_hint": VisualKind.TEXT,
-        "refresh_gold": VisualKind.COMPOSITE,
         "skystone_ticket_offer": VisualKind.COMPOSITE,
         "vs_confirm": VisualKind.COMPOSITE,
         "opponent_points": VisualKind.NUMERIC,
@@ -139,7 +135,6 @@ LEGACY_ROUTE_KINDS: dict[str, dict[str, VisualKind]] = {
         "filter_state": VisualKind.COMPOSITE,
     },
     "knights_donation": {
-        "support_limit_full": VisualKind.NUMERIC,  # Fixed 200/200 daily-cap reading.
         "support_row_numbers": VisualKind.NUMERIC,
     },
     "labyrinth_stone": {
@@ -156,7 +151,6 @@ LEGACY_ROUTE_KINDS: dict[str, dict[str, VisualKind]] = {
         "start_mission_team": VisualKind.TEXT,
     },
     "tower": {
-        "floor_team_edit": VisualKind.TEXT,
     },
     "world_boss": {
         "battle_skip": VisualKind.COMPOSITE,
@@ -183,7 +177,6 @@ ALIASES = {
         "quick_button": ("arena", "quick_battle_button"),
         "quick_switch": ("arena", "quick_battle_switch"),
     },
-    "shop_refresh": {"buy_button_alt": ("shop_refresh", "buy_button")},
     # 迷宫流浪商人与秘密商店共用同一个售罄 0/1 模板，不重复登记分类。
     "labyrinth_stone": {
         "sold_out_0_of_1_current": ("shop_refresh", "sold_out_0_of_1_current")

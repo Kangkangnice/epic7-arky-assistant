@@ -65,7 +65,7 @@ from auto_game_unified.games.epic7.evidence.tower import (
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.evidence.story import TITLE_LITERALS
-from auto_game_unified.games.epic7.shared_text import confirm_text_template, locate_scoped_modal_title
+from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text, locate_scoped_modal_title
 from auto_game_unified.games.epic7.template_paths import is_template_root
 from auto_game_unified.games.epic7.transactional_runner_base import (
     TransactionalRunnerBase,
@@ -176,6 +176,7 @@ class TowerTemplates:
     # 已征服阶段入场时出现重置确认；确认后从第 1 层开始。
     reset_confirm_title: np.ndarray
     floor_select_team: np.ndarray
+    floor_completed_edit_label: np.ndarray
     team_battle_start: np.ndarray
     prepare_title: np.ndarray
     # 「战斗指南」战力差警告的标题 —— 复用 story 的那张，不另裁（见 evidence 注释）。
@@ -197,26 +198,9 @@ class TowerTemplates:
     stamina_popup: np.ndarray
     stamina_material: np.ndarray
     stamina_confirm: np.ndarray
-    # 楼层列表右下角「编队」的共享可选证据：存在才载入。
-    #
-    # 语义：月塔一层的按钮平时是「选择队伍」，本阶段 25 层全部占领后同一槽位
-    # 换成「编队」（不能再挑战，只能改队伍）。⇒ 它是一个**终态判据**，
-    # 不是普通业务锚点。
-    #
-    # 缺失时两端均不使用该可选候选；仍按现行终态的其他证据确认。
-    floor_team_edit: Optional[np.ndarray] = None
     evidence: EvidenceProfile | None = None
     # 已登记的视觉兼容开关；不是素材目录开关。
     render_compensation: bool = False
-
-
-def _load_floor_team_edit(template_dir) -> Optional[np.ndarray]:
-    """「编队」按钮：读取共享可选模板，缺失时两端均返回 None。
-    """
-    candidate = template_dir / "floor_team_edit.png"
-    if not Path(candidate).is_file():
-        return None
-    return load_template(str(candidate))
 
 
 def build_tower_templates(template_dir: Path) -> TowerTemplates:
@@ -228,6 +212,7 @@ def build_tower_templates(template_dir: Path) -> TowerTemplates:
         home_enter=load("home_enter"),
         reset_confirm_title=load("reset_confirm_title"),
         floor_select_team=load("floor_select_team"),
+        floor_completed_edit_label=load("floor_completed_edit_label"),
         team_battle_start=load("team_battle_start"),
         prepare_title=load("prepare_title"),
         # 双端共享；同一控件跨路线复用。
@@ -252,7 +237,6 @@ def build_tower_templates(template_dir: Path) -> TowerTemplates:
         stamina_confirm=load_template(
             str(template_dir.parent / "story" / "stamina_confirm.png")
         ),
-        floor_team_edit=_load_floor_team_edit(template_dir),
         evidence=build_tower_evidence(template_dir),
         render_compensation=bool(getattr(template_dir, "render_compensation", False)),
     )
@@ -268,7 +252,6 @@ class TowerStateMachine:
     # 「编队」按钮与「选择队伍」是**同一个槽位**（PC 真机两帧实测：模板落点中心
     # 都在 (1744,988)、右边缘一致），所以直接沿用 `floor_select_team` 的搜索区。
     # 这不是「两个控件挤在一起」，而是同一枚按钮换了文字 ⇒ 判据天然互斥。
-    _FLOOR_TEAM_EDIT_REGION = TOWER_REGIONS["floor_select_team"]
     # 判据 -> 比对口径。与 `_THRESHOLDS` / `_REGIONS` 同一套纪律：类常量
     # **镜像证据画像**，再由 `__init__` 用真实画像覆盖（见那里）。
     _MATCH_MODES = TOWER_MATCH_MODES
@@ -338,12 +321,6 @@ class TowerStateMachine:
                 key: atom.match_mode
                 for key, atom in self.templates.evidence.atoms.items()
             }
-        # 「编队」目前无生产共享模板，保留缺图时失败关闭的终态契约。
-        # 所以区域在这里补登记。⚠️ 必须 copy 再改：`_REGIONS` 是类属性，
-        # 就地写会把改动漏给下一个实例（`story.complete_close` 那里就是这么缝的）。
-        if self.templates.floor_team_edit is not None:
-            self._REGIONS = dict(self._REGIONS)
-            self._REGIONS["floor_team_edit"] = self._FLOOR_TEAM_EDIT_REGION
         self.completed_cycles = 0
         # 本层「中间卡是否已点过」—— CARD -> CARD_CONFIRM 的一次性闸门。
         self.card_picked = False
@@ -486,16 +463,30 @@ class TowerStateMachine:
             raise UnrecognizedScreen(f"月塔锚点 {name} 未识别")
         return match
 
+    def _completed_final_floor(self, screen: np.ndarray) -> bool:
+        """只有月塔第25层明确已占领并领奖，才能按全部占领收工。
+
+        已完成的普通楼层同样可能显示「编队」。不能只认这个按钮，更不能点击它。
+        先匹配低成本共享字形候选；文字证据都须来自当前原图固定区域。
+        """
+        if self._locate(screen, "floor_completed_edit_label") is None:
+            return False
+        size = self._REFERENCE_SIZE
+        return (
+            floor_list_title_visible(screen)
+            and find_exact_text(screen, (1510, 350, 400, 150), "第25层", size) is not None
+            and find_exact_text(screen, (1490, 598, 408, 160), "已占领该层", size) is not None
+            and find_exact_text(screen, (1490, 598, 408, 160), "并领取了奖励。", size) is not None
+            and find_exact_text(screen, self._REGIONS["floor_completed_edit_label"], "编队", size) is not None
+        )
+
     def is_in_state(self, screen: np.ndarray, state: TowerState) -> bool:
         if state == TowerState.HOME:
             return self._locate(screen, "home_enter") is not None
         if state == TowerState.FLOOR_LIST:
-            # 全部占领后同槽位变为「编队」；两种均属楼层列表，仅「选择队伍」可继续。
-            if self._locate(screen, "floor_select_team") is not None:
-                return True
             return (
-                self.templates.floor_team_edit is not None
-                and self._locate(screen, "floor_team_edit") is not None
+                self._locate(screen, "floor_select_team") is not None
+                or self._completed_final_floor(screen)
             )
         if state == TowerState.TEAM:
             return (
@@ -925,14 +916,9 @@ class TowerStateMachine:
             )
 
         if self.state == TowerState.FLOOR_LIST:
-            # 「编队」代表本阶段全部占领，优先走 FloorsConquered 正常收尾。
-            # 与「选择队伍」同槽位：中心 (1744,988)、280x76；文字不同，交叉分 0.5897（阈值 0.88）。
-            if (
-                self.templates.floor_team_edit is not None
-                and self._locate(screen, "floor_team_edit") is not None
-            ):
+            if self._completed_final_floor(screen):
                 raise FloorsConquered(
-                    "月塔本阶段 25 层已全部占领（楼层列表按钮为「编队」，无可打的层）"
+                    "月塔第25层已占领且已领取奖励，当前楼层列表为终态"
                 )
             self._required(screen, "floor_select_team")
             return self._action(

@@ -171,8 +171,8 @@ class DailyOutcome:
 
     @property
     def ok(self) -> bool:
-        # ``not_supported`` = 「这条路线当前后端没有素材，本轮按设计跳过」。
-        # 它不是失败：既没跑、也没出错，只是素材边界（见 ``PC_ONLY_ROUTES``）。
+        # ``not_supported`` = 「当前运行环境不提供该产品功能，本轮按设计跳过」。
+        # 它不是失败：既没跑、也没出错，只是明确的产品运行范围限制。
         # ⚠️ 与 ``skipped`` 刻意分开：后者专指「上一段回不到首页，为避免连锁失败
         # 而放弃剩余任务」，那**是**一次失败（``ok`` 必须为 False）。
         return self.status in {"completed", "resource", "stopped", "not_supported"}
@@ -756,7 +756,7 @@ def run_daily_tasks(
                     mode=mode,
                     label=label,
                     status="not_supported",
-                    detail="当前运行环境未提供此路线所需资源，已跳过",
+                    detail="当前运行环境不支持此功能，已跳过",
                 )
             )
             continue

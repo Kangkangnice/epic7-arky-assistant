@@ -576,6 +576,10 @@ class _ReplayRuntime:
             return self.frames.pop(0)
         return self.frames[0]
 
+    def capture_unguarded(self):
+        """只读探针返回同一脚本帧，不执行守卫或任何输入。"""
+        return self.capture()
+
     def click(self, point, action=""):
         assert 0 <= point[0] < 1920 and 0 <= point[1] < 1080
         self.clicks.append(point)

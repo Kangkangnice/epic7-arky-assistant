@@ -101,7 +101,7 @@ HELD_OUT_MODULE = "craft_equipment"
 
 
 def test_a_held_out_route_declares_no_platform_parameter_or_branch():
-    """静态：这条路线里不许出现平台开关（有开关就等于有 PC 专用路径）。"""
+    """静态：这条路线不允许本地选择端别补偿；由公共识别画像控制。"""
     source = (ROOT / "games/epic7" / f"{HELD_OUT_MODULE}.py").read_text(encoding="utf-8")
     for token in ("is_pc", "render_compensation", "templates.pc"):
         assert token not in source, f"{HELD_OUT_MODULE}.py 里出现了平台开关：{token}"

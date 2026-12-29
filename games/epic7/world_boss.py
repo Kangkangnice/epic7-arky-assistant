@@ -76,7 +76,7 @@ from auto_game_unified.games.epic7.shared_text import (
     find_foreground_white_text,
 )
 from auto_game_unified.games.epic7.knights_donation import KNIGHTS_GUILD_HOME_PAGE
-from auto_game_unified.games.epic7.knights_support_digits import (
+from auto_game_unified.core.glyph_matching import (
     glyph_boxes,
     glyph_score,
     normalize_glyph,

@@ -527,11 +527,6 @@ class ArenaTemplates:
     vs_confirm: "np.ndarray | None" = None
     # 可选关闭提示用于定位升级奖励上层控件，避免点到底层确认按钮。
     rank_close_hint: "np.ndarray | None" = None
-    # NPC 页标题可选；缺图时不确认 NPC 页身份。
-    npc_title: "np.ndarray | None" = None
-    # 付费报价字段仅作装配兼容，不参与当前金币刷新判据。
-    # 当前判据使用共享标题、免费报价反例与可用绿键。
-    refresh_gold: "np.ndarray | None" = None
     skystone_ticket_offer: "np.ndarray | None" = None
     threshold: float = 0.98
     quick_battle: QuickBattleDetector | None = None
@@ -575,11 +570,6 @@ def build_templates(template_dir: Path) -> ArenaTemplates:
         rank_promotion_arrow=load_template(
             str(template_dir / "global" / "arena_rank_promotion_arrow.png")
         ),
-        npc_title=(
-            load_template(str(template_dir / "arena_npc_title.png"))
-            if (template_dir / "arena_npc_title.png").is_file()
-            else None
-        ),
         list_ready=load_template(str(template_dir / "list_ready.png")),
         challenge=load_template(str(template_dir / "challenge.png")),
         battle_start=load_template(str(template_dir / "battle_start.png")),
@@ -594,13 +584,7 @@ def build_templates(template_dir: Path) -> ArenaTemplates:
         refresh_title=load_template(str(template_dir / "arena_refresh_title.png")),
         refresh_free=load_template(str(template_dir / "arena_refresh_free.png")),
         refresh_confirm=load_template(str(template_dir / "arena_refresh_confirm.png")),
-        # 两张新报价图是**可选素材**：没采到就不加载，对应付费动作直接不执行。
-        # 这样默认路径一字不变，也不会出现「认不出还硬点」的情况。
-        refresh_gold=(
-            load_template(str(template_dir / "arena_refresh_gold.png"))
-            if (template_dir / "arena_refresh_gold.png").is_file()
-            else None
-        ),
+        # 付费购旗报价仍必须有明确证据；无共享候选时按安全分支拒绝。
         skystone_ticket_offer=(
             load_template(str(template_dir / "skystone_ticket_offer.png"))
             if (template_dir / "skystone_ticket_offer.png").is_file()

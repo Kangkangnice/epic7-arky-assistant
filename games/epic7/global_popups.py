@@ -9,7 +9,7 @@ import numpy as np
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.capture_timing import capture_part
 from auto_game_unified.core.matcher import (
-    MATCH_MODE_RAW, MATCH_MODE_SMOOTH, SCALE_FALLBACK_STEPS, Match,
+    MATCH_MODE_RAW, MATCH_MODE_SMOOTH, MATCH_MODE_WHITE_MASK, SCALE_FALLBACK_STEPS, Match,
     find_template, load_template, locate_with_fallback, overseas_text_enabled, scan_unique_template,
 )
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
@@ -80,7 +80,6 @@ class FriendRequestTemplates:
 class KnightsSigninTemplates:
     title: np.ndarray
     close: np.ndarray
-    render_compensation: bool = False
 
 
 @dataclass(frozen=True)
@@ -292,36 +291,18 @@ class TutorialSkipTemplates:
 
 
 @dataclass(frozen=True)
-class KnightsActivityTemplates:
-    """「骑士团活动」页：左上标题 + 底部「✕ 点击关闭」。
-
-    骑士团活动是整屏页面，PC 客户端退出需定位关闭控件。
-
-    两端共用可选标题和关闭候选；任一缺失时不确认该页。
-    """
-
-    title: np.ndarray | None
-    close: np.ndarray | None
-
-
-@dataclass(frozen=True)
 class DateChangeTemplates:
-    """「日期变更，将前往大厅。」弹窗：标题排他 + 底部「点击关闭」定位。
-
-    PC 与已识别外服使用限区文字判据；其他视觉画像按共享模板是否可用装配。
-    """
+    """共享标题候选，用于低成本定位；最终仍须精确标题及关闭文字。"""
 
     title: np.ndarray | None
-    close: np.ndarray | None
     render_compensation: bool = False
 
 
 @dataclass(frozen=True)
 class LoginRewardTemplates:
-    """「获得登录奖励」弹窗：标题排他 + 底部「点击关闭」定位。字段口径同上。"""
+    """共享标题候选，用于低成本定位；最终仍须精确标题及关闭文字。"""
 
     title: np.ndarray | None
-    close: np.ndarray | None
     render_compensation: bool = False
 
 
@@ -525,7 +506,6 @@ def load_knights_signin_templates(
     return KnightsSigninTemplates(
         title=load_template(str(template_dir / "knights_signin_title.png")),
         close=load_template(str(template_dir / "knights_signin_close.png")),
-        render_compensation=bool(getattr(template_dir, "render_compensation", False)),
     )
 
 
@@ -1656,7 +1636,6 @@ class Epic7GlobalPopupGuard:
         date_change_templates: DateChangeTemplates | None = None,
         # 开战确认由共享守卫处理，须有当前动作授权。
         battle_start_confirm_templates: BattleStartConfirmTemplates | None = None,
-        knights_activity_templates: KnightsActivityTemplates | None = None,
         uncontrollable_templates: UncontrollableTemplates | None = None,
         tutorial_unlock_templates: TutorialUnlockTemplates | None = None,
         # 新手大厅跳过教学控件。
@@ -1695,7 +1674,6 @@ class Epic7GlobalPopupGuard:
         self.web_network_error_templates = web_network_error_templates
         self.date_change_templates = date_change_templates
         self.battle_start_confirm_templates = battle_start_confirm_templates
-        self.knights_activity_templates = knights_activity_templates
         self.uncontrollable_templates = uncontrollable_templates
         self.tutorial_unlock_templates = tutorial_unlock_templates
         self.tutorial_skip_templates = tutorial_skip_templates
@@ -2005,7 +1983,7 @@ class Epic7GlobalPopupGuard:
         # ⚠️「骑士团活动」页**不能**放在这里：骑士团捐赠路线正常流程就会切到
         # 「每周任务」标签（实测 22:33:42 `open-weekly-tab` 之后就在那一页），
         # 守卫每帧都点在 capture 层跑 ⇒ 一进那页就被踢出去，路线直接失败。
-        # 它只在「回首页」这个场景需要 —— 见 `home_return.find_knights_activity_close`。
+        # 只在回大厅时由 home_return 的共享前景判据关闭。
         if allow_battle_start and self.battle_start_confirm_templates is not None:
             match = find_battle_start_confirm(
                 screen, self.battle_start_confirm_templates,
@@ -2442,10 +2420,6 @@ class Epic7GlobalPopupGuard:
 
 # PC 实机日期变更及登录奖励使用原图标题与关闭双锚点。
 _DATE_CHANGE_TITLE_REGION = (800, 268, 400, 120)
-# 「骑士团活动」页：标题在左上角（实测 bbox 103,152 215x42），关闭在底部中间偏右
-# （实测 bbox 933,1082 92x21）。两个区域都留了一圈余量。
-_KNIGHTS_ACTIVITY_TITLE_REGION = (60, 68, 340, 110)
-_KNIGHTS_ACTIVITY_CLOSE_REGION = (820, 988, 400, 80)
 # 「无法控制」剧情弹窗：标题居中（实测 bbox 872,175 约 190x48），关闭在弹窗底部
 # —— 与「骑士团活动」那颗「点击关闭」是同一个控件（实测都命中 (933,1082) 92x21）。
 _UNCONTROLLABLE_TITLE_REGION = (820, 98, 340, 110)
@@ -2471,15 +2445,10 @@ _GAME_NOTICE_CLOSE_THRESHOLD = 0.85
 
 
 def load_date_change_templates(template_dir: Path) -> DateChangeTemplates:
-    if getattr(template_dir, "render_compensation", False) or overseas_text_enabled():
-        return DateChangeTemplates(title=None, close=None, render_compensation=True)
     title = template_dir / "date_change_title.png"
-    close = template_dir / "date_change_close.png"
-    if not (title.exists() and close.exists()):
-        return DateChangeTemplates(title=None, close=None)
     return DateChangeTemplates(
-        title=load_template(str(title)),
-        close=load_template(str(close)),
+        title=load_template(str(title)) if title.exists() else None,
+        render_compensation=bool(getattr(template_dir, "render_compensation", False)) or overseas_text_enabled(),
     )
 
 
@@ -2498,15 +2467,10 @@ def load_battle_start_confirm_templates(
 
 
 def load_login_reward_templates(template_dir: Path) -> LoginRewardTemplates:
-    if getattr(template_dir, "render_compensation", False) or overseas_text_enabled():
-        return LoginRewardTemplates(title=None, close=None, render_compensation=True)
     title = template_dir / "login_reward_title.png"
-    close = template_dir / "login_reward_close.png"
-    if not (title.exists() and close.exists()):
-        return LoginRewardTemplates(title=None, close=None)
     return LoginRewardTemplates(
-        title=load_template(str(title)),
-        close=load_template(str(close)),
+        title=load_template(str(title)) if title.exists() else None,
+        render_compensation=bool(getattr(template_dir, "render_compensation", False)) or overseas_text_enabled(),
     )
 
 
@@ -2666,33 +2630,6 @@ def find_tutorial_unlock_skip(
     return None
 
 
-def load_knights_activity_templates(template_dir: Path) -> KnightsActivityTemplates:
-    title = template_dir / "knights_activity_title.png"
-    close = template_dir / "knights_activity_close.png"
-    if not (title.exists() and close.exists()):
-        return KnightsActivityTemplates(title=None, close=None)
-    return KnightsActivityTemplates(
-        title=load_template(str(title)),
-        close=load_template(str(close)),
-    )
-
-
-def find_knights_activity_close(
-    screen: np.ndarray,
-    templates: KnightsActivityTemplates,
-) -> Match | None:
-    """「骑士团活动」页底部的「✕ 点击关闭」；标题不成立就不动手。"""
-    if templates.title is None or templates.close is None:
-        return None
-    return _find_titled_popup_close(
-        screen,
-        templates.title,
-        templates.close,
-        _KNIGHTS_ACTIVITY_TITLE_REGION,
-        _KNIGHTS_ACTIVITY_CLOSE_REGION,
-    )
-
-
 class SharedNoticeCloseUnconfirmed(RuntimeError):
     """A foreground notice has no confirmed close target."""
 
@@ -2725,6 +2662,20 @@ def find_season_commission_close(
     )
 
 
+def _notice_title_candidate(
+    screen: np.ndarray, template: np.ndarray | None,
+    region: tuple[int, int, int, int], *, render_compensation: bool,
+) -> bool:
+    # 国服/未知模拟器避免每帧 OCR：先以共享标题字形筛候选。已登记补偿画像保留原精确文字
+    # 兜底。208 张历史原帧标定：日期/登录正例各 1.0、最高反例 0.337/0.321。
+    # 候选通不过仅表示未定位；候选通过也不能直接授权关闭。
+    if render_compensation:
+        return True
+    return template is not None and _PopupRegionReader(screen).template(
+        template, _GAME_NOTICE_TITLE_THRESHOLD, region, mode=MATCH_MODE_WHITE_MASK,
+    ) is not None
+
+
 def find_date_change_close(
     screen: np.ndarray,
     templates: DateChangeTemplates,
@@ -2732,20 +2683,15 @@ def find_date_change_close(
     prefer_white_mask: bool = False,
 ) -> Match | None:
     """「日期变更，将前往大厅。」弹窗的「点击关闭」。"""
-    if templates.render_compensation:
-        return _find_shared_notice_close(
-            screen, _DATE_CHANGE_TITLE_REGION, "变更日期",
-            _DATE_CHANGE_CLOSE_REGION, "点击关闭",
-            prefer_white_mask=prefer_white_mask,
-        )
-    if templates.title is None or templates.close is None:
+    if not _notice_title_candidate(
+        screen, templates.title, _DATE_CHANGE_TITLE_REGION,
+        render_compensation=templates.render_compensation,
+    ):
         return None
-    return _find_titled_popup_close(
-        screen,
-        templates.title,
-        templates.close,
-        _DATE_CHANGE_TITLE_REGION,
-        _DATE_CHANGE_CLOSE_REGION,
+    return _find_shared_notice_close(
+        screen, _DATE_CHANGE_TITLE_REGION, "变更日期",
+        _DATE_CHANGE_CLOSE_REGION, "点击关闭",
+        prefer_white_mask=prefer_white_mask,
     )
 
 
@@ -2756,20 +2702,15 @@ def find_login_reward_close(
     prefer_white_mask: bool = False,
 ) -> Match | None:
     """「获得登录奖励」弹窗的「点击关闭」。"""
-    if templates.render_compensation:
-        return _find_shared_notice_close(
-            screen, _LOGIN_REWARD_TITLE_REGION, "获得登录奖励",
-            _LOGIN_REWARD_CLOSE_REGION, "×点击关闭",
-            prefer_white_mask=prefer_white_mask,
-        )
-    if templates.title is None or templates.close is None:
+    if not _notice_title_candidate(
+        screen, templates.title, _LOGIN_REWARD_TITLE_REGION,
+        render_compensation=templates.render_compensation,
+    ):
         return None
-    return _find_titled_popup_close(
-        screen,
-        templates.title,
-        templates.close,
-        _LOGIN_REWARD_TITLE_REGION,
-        _LOGIN_REWARD_CLOSE_REGION,
+    return _find_shared_notice_close(
+        screen, _LOGIN_REWARD_TITLE_REGION, "获得登录奖励",
+        _LOGIN_REWARD_CLOSE_REGION, "×点击关闭",
+        prefer_white_mask=prefer_white_mask,
     )
 
 
@@ -2937,10 +2878,6 @@ def build_global_popup_guard(
                 load_battle_start_confirm_templates(template_root / "global")
                 if allow_battle_start_confirm
                 else None
-            ),
-            # 骑士团整屏活动处理模板按实际资源装配。
-            knights_activity_templates=load_knights_activity_templates(
-                template_root / "global"
             ),
             # 「无法控制」剧情弹窗（主线关卡入口页会弹出，整页盖住）。
             uncontrollable_templates=load_uncontrollable_templates(

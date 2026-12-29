@@ -446,16 +446,6 @@ class StoryTemplates:
     evidence: EvidenceProfile | None = None
 
 
-def _load_prepare_battle_updated(template_dir) -> tuple[np.ndarray, ...]:
-    """「准备战斗」按钮：共享主图必载，可选的另一真实外观存在才追加为候选。
-    """
-    primary = load_template(str(template_dir / "prepare_battle_updated.png"))
-    alt = template_dir / "prepare_battle_updated_alt.png"
-    if not Path(alt).is_file():
-        return (primary,)
-    return (primary, load_template(str(alt)))
-
-
 def _load_complete_close(template_dir) -> Optional[np.ndarray]:
     """「点击关闭」标签：文件存在才载入，否则返回 ``None``。
 
@@ -481,7 +471,7 @@ def _load_battle_failed(template_dir) -> Optional[np.ndarray]:
 
 
 def build_story_templates(template_dir: Path) -> StoryTemplates:
-    """主线模板。阈值只有模拟器基线一套；平台差异收敛到图片。"""
+    """主线模板。双端共享证据与阈值；实际渲染差异由公共匹配策略处理。"""
     evidence = build_story_evidence(template_dir)
     return StoryTemplates(
         battle_guide_title=load_template(str(template_dir / "battle_guide_title.png")),
@@ -490,7 +480,7 @@ def build_story_templates(template_dir: Path) -> StoryTemplates:
         ),
         watch_story=load_template(str(template_dir / "watch_story.png")),
         prepare_battle=load_template(str(template_dir / "prepare_battle.png")),
-        prepare_battle_updated=_load_prepare_battle_updated(template_dir),
+        prepare_battle_updated=(load_template(str(template_dir / "prepare_battle_updated.png")),),
         select_team=load_template(str(template_dir / "select_team.png")),
         start_mission=load_template(str(template_dir / "start_mission.png")),
         start_mission_updated=load_template(

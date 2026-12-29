@@ -309,7 +309,7 @@ class OptionalOfferEvidenceTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         templates = build_templates(root / "games" / "epic7" / "templates")
         machine = ArenaStateMachine(
-            replace(templates, refresh_gold=None, skystone_ticket_offer=None)
+            replace(templates, skystone_ticket_offer=None)
         )
         screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
         self.assertIsNone(machine.paid_refresh_confirm(screen))

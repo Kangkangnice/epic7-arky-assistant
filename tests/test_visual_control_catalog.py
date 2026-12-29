@@ -26,7 +26,7 @@ def test_epic7_template_fields_and_community_anchors_are_classified():
                 continue
             keys = {f.name for f in fields(value) if "ndarray" in str(f.type)}
             # Glyph dictionaries classify one numeric readout, not every digit.
-            unclassified.extend(f"{route}.{key}" for key in keys - kinds.keys() - {"digit_glyphs"})
+            unclassified.extend(f"{route}.{key}" for key in keys - kinds.keys())
     for anchors in (
         community_pages.ANCHORS, community_pages.TASK_BUTTON_ANCHORS,
         community_pages.CARD_LIKE_ANCHORS, community_pages.FEED_ICON_ANCHORS,

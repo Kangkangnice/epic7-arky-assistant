@@ -400,7 +400,7 @@ class NavigationTemplates:
     story_skip: np.ndarray
     story_skip_confirm: np.ndarray
     story_ready: np.ndarray
-    # 「准备战斗」按钮换皮版；PC 还有第二套渲染，见 _load_navigation_candidates。
+    # 「准备战斗」按钮的共享真实外观。
     story_ready_updated: tuple[np.ndarray, ...]
     arena_ready: np.ndarray
     expedition_battle_title: np.ndarray
@@ -423,7 +423,7 @@ class NavigationTemplates:
     # 大厅「支线故事」四字的白字紧模板：入口整块（含 New Substory 角标）换皮时
     # 原样不过阈，用它自己的白字口径补一次。只裁文字、不含会变的角标。
     lobby_side_story_text_white: np.ndarray
-    # 「特别的时间之书」按钮；PC 两套渲染互为候选，见 _load_navigation_candidates。
+    # 「特别的时间之书」按钮使用共享素材。
     side_story_special_book: tuple[np.ndarray, ...]
     special_book_episode: np.ndarray
     episode_adventure: np.ndarray
@@ -505,26 +505,6 @@ class NavigationTemplates:
     shop_refresh_observer: ShopRefreshObserver
     # PC 后端标记，控制明确登记的平台定位分支。
     render_compensation: bool = False
-
-
-def _load_optional_template(path) -> Optional[np.ndarray]:
-    """可选共享图：文件存在才加载，缺失时两端均返回 None。"""
-    return load_template(str(path)) if Path(path).is_file() else None
-
-
-def _load_navigation_candidates(directory, basename: str) -> tuple[np.ndarray, ...]:
-    """主图必载；``<basename>_alt.png`` 存在才追加为第二候选（缺失不报错）。
-
-    跨端共享的另一种真实外观与主图并列；登记前须排除抓图通道差异。
-
-    ⚠️ 这里**不做存在性 fail-closed**：alt 是「另一种长相」，不是判据本体，
-    缺了顶多少一档长相，主图照旧工作。主图缺失仍由 ``load_template`` 抛错。
-    """
-    primary = load_template(str(directory / f"{basename}.png"))
-    alt = directory / f"{basename}_alt.png"
-    if not Path(alt).is_file():
-        return (primary,)
-    return (primary, load_template(str(alt)))
 
 
 def build_navigation_templates(template_root: Path) -> NavigationTemplates:
@@ -614,9 +594,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
             str(template_root / "story" / "skip_confirm.png")
         ),
         story_ready=load_template(str(template_root / "story" / "prepare_battle.png")),
-        story_ready_updated=_load_navigation_candidates(
-            template_root / "story", "prepare_battle_updated"
-        ),
+        story_ready_updated=(load_template(str(template_root / "story" / "prepare_battle_updated.png")),),
         arena_ready=load_template(str(template_root / "list_ready.png")),
         expedition_battle_title=load_template(
             str(navigation / "expedition_battle_title.png")
@@ -646,9 +624,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         lobby_side_story_text_white=load_template(
             str(navigation / "lobby_side_story_text_white.png")
         ),
-        side_story_special_book=_load_navigation_candidates(
-            navigation, "side_story_special_book"
-        ),
+        side_story_special_book=(load_template(str(navigation / "side_story_special_book.png")),),
         special_book_episode=load_template(
             str(navigation / "special_book_episode.png")
         ),

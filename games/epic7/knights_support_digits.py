@@ -1,25 +1,22 @@
 """骑士团资源支援同行持有量与需求量识别。
 
-模拟器与 PC 业务统一调用 read_row_numbers_ocr；字模 0~5 路径供回归兼容。
+两端唯一生产数字读取入口为 read_row_numbers_ocr；依赖当前行完整文字，而非单字形。
 不足/充足绿色 BGR 标定 (98,174,27)/(98,175,27)，不能靠颜色判材料不足。
 两侧有效才比较：verdict=True 表示不足，False 表示不低于需求，None 表示未知。
 与声明的原图尺寸不一致时返回双 None；主流程不得因读数未知而支援。
-同行区域相对按钮中心，字模宽高过滤及 18x24 归一化用于兼容读数。
-留一验证 17/17、整行重读 5/5，不代表全数字及全客户端覆盖。
+同行区域相对按钮中心，原图和颜色掩膜用于限定的整串 OCR；证据不足不支援。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 import math
-from pathlib import Path
 import re
 from typing import Optional
 
 import cv2
 import numpy as np
 
-from auto_game_unified.core.matcher import best_match, load_template
 from auto_game_unified.core.recognition_trace import record_observation
 from auto_game_unified.games.epic7.shared_text import _read_region
 
@@ -43,30 +40,6 @@ GREEN_VALUE_MIN = 140
 # 按钮上的白字：低饱和 + 很亮。
 WHITE_SATURATION_MAX = 60
 WHITE_VALUE_MIN = 200
-
-# 连通域筛成「一个数字字形」的条件（原图物理像素）：
-# - 宽 4~20：剔掉「持有」两个字（宽 23~24）与「支援」（宽 29~30）；
-# - 高 ≥ 15：剔掉冒号、千分位逗号（高 3~8）与「个」的碎块（高 9~12）；
-#   同时把「个」的竖笔（宽 3）也剔掉。
-GLYPH_MIN_WIDTH = 4
-GLYPH_MAX_WIDTH = 20
-GLYPH_MIN_HEIGHT = 15
-GLYPH_MIN_AREA = 30
-# 一行最多认几个字形（持有 5 位数 + 余量）；超过就说明切歪了，直接判「不知道」。
-GLYPH_MAX_COUNT = 6
-
-# 归一化画布（宽 x 高）。
-GLYPH_CANVAS = (18, 24)
-# 匹配分数下限。实测同一数字的正确匹配 ≥ 0.83；最容易混的一对是 2/3
-# （正确 0.87~0.92、错配 0.57~0.63），而实心色块那种「根本不是数字」的形状最高 0.35
-# ⇒ 0.70 左右两边都留了余量。
-GLYPH_MATCH_MIN_SCORE = 0.70
-
-# 字形区域是原图物理像素，不接受其他尺寸或重采样后的画面。
-
-# 必须齐备的字模。缺一个就在**构建期**报错：宁可加载不动，也不要安静地退回「照旧点」。
-REQUIRED_DIGITS = (0, 1, 2, 3, 4, 5)
-DIGITS_DIRNAME = "digits"
 
 # 双端 OCR 置信度门槛 0.70；最低正确标定 0.7189（模拟器，2 倍）。
 # PC 持有2 原图 0.6468，绿掩膜 4 倍 0.7637。原图优先，失败再试掩膜及各倍率。
@@ -96,32 +69,6 @@ class RowNumbers:
         return f"持有 {holdings} / 需求 {required}"
 
 
-def load_digit_glyphs(template_dir: Path) -> dict[int, np.ndarray]:
-    """读 ``<template_dir>/digits/<数字>.png`` 里的字模（单通道二值，18x24）。
-
-    ``template_dir`` 是路线模板根（``templates/knights_donation``）。
-    缺文件直接抛：字模是判据的一部分，缺了会让「不足就跳过」安静地失效。
-    """
-    directory = template_dir / DIGITS_DIRNAME
-    glyphs: dict[int, np.ndarray] = {}
-    for digit in REQUIRED_DIGITS:
-        path = directory / f"{digit}.png"
-        if not path.exists():
-            raise FileNotFoundError(
-                f"缺数字字模 {path}；骑士团支援列表的「材料不足就跳过」判据依赖它，"
-                "请按 docs/maintenance/knights_donation.md 重新生成"
-            )
-        image = load_template(str(path))
-        glyphs[digit] = (_to_gray(image) >= 128).astype(np.uint8) * 255
-    return glyphs
-
-
-def _to_gray(image: np.ndarray) -> np.ndarray:
-    if image.ndim == 3:
-        return image[:, :, 0]
-    return image
-
-
 def green_mask(patch: np.ndarray) -> np.ndarray:
     """「持有：N」那种绿色文字的掩膜（``patch`` 必须与画面同口径 = RGB）。"""
     hsv = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
@@ -139,126 +86,6 @@ def white_mask(patch: np.ndarray) -> np.ndarray:
     return (hsv[:, :, 1] <= WHITE_SATURATION_MAX) & (hsv[:, :, 2] >= WHITE_VALUE_MIN)
 
 
-def glyph_boxes(mask: np.ndarray) -> list[tuple[int, int, int, int]]:
-    """把掩膜里像「一个数字」的连通域挑出来，按 x 排序。
-
-    两个样式共用同一套筛子（实测量到的边界见常量注释）。只在实际原图上调用 ——
-    别的分辨率由 ``read_row_numbers`` 提前弃权，所以这里不需要缩放。
-    """
-    count, _, stats, _ = cv2.connectedComponentsWithStats(
-        mask.astype(np.uint8), connectivity=8
-    )
-    found = [
-        (int(stats[i, 0]), int(stats[i, 1]), int(stats[i, 2]), int(stats[i, 3]))
-        for i in range(1, count)
-        if GLYPH_MIN_WIDTH <= stats[i, 2] <= GLYPH_MAX_WIDTH
-        and stats[i, 3] >= GLYPH_MIN_HEIGHT
-        and stats[i, 4] >= GLYPH_MIN_AREA
-    ]
-    found.sort()
-    return found
-
-
-def normalize_glyph(mask: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
-    """裁出字形、按高度缩放到 ``GLYPH_CANVAS``、水平居中放进固定画布（二值 0/255）。"""
-    x, y, width, height = box
-    crop = mask[y : y + height, x : x + width]
-    canvas_width, canvas_height = GLYPH_CANVAS
-    scaled_width = max(1, int(round(width * canvas_height / height)))
-    resized = cv2.resize(
-        crop.astype(np.uint8) * 255,
-        (scaled_width, canvas_height),
-        interpolation=cv2.INTER_NEAREST,
-    )
-    canvas = np.zeros((canvas_height, canvas_width), np.uint8)
-    if scaled_width >= canvas_width:
-        canvas[:, :] = resized[:, :canvas_width]
-        return canvas
-    left = (canvas_width - scaled_width) // 2
-    canvas[:, left : left + scaled_width] = resized
-    return canvas
-
-
-def glyph_score(glyph: np.ndarray, template: np.ndarray) -> float:
-    """同尺寸两图的归一化互相关（与 ``cv2.TM_CCOEFF_NORMED`` 同义）。"""
-    # 走共享的 best_match 而不是直接调 cv2：同一个字形会被反复比对（数字 0~9 × 多套
-    # 模板），离线测试里重复率很高。语义不变 —— 结果图是 1x1 时 minMaxLoc 的最大值
-    # 就是原来那个 result[0, 0]。
-    score, _location = best_match(
-        glyph.astype(np.float32), template.astype(np.float32)
-    )
-    value = float(score)
-    if not np.isfinite(value):
-        return 0.0
-    return value
-
-
-def _read_digits(mask: np.ndarray, glyphs: dict[int, np.ndarray]) -> Optional[int]:
-    """把掩膜里的数字读成整数；任何一个字形认不出就返回 None。"""
-    boxes = glyph_boxes(mask)
-    if not boxes or len(boxes) > GLYPH_MAX_COUNT:
-        return None
-    text = ""
-    for box in boxes:
-        glyph = normalize_glyph(mask, box)
-        best_digit, best_score = None, -1.0
-        for digit, template in glyphs.items():
-            score = glyph_score(glyph, template)
-            if score > best_score:
-                best_digit, best_score = digit, score
-        if best_digit is None or best_score < GLYPH_MATCH_MIN_SCORE:
-            return None
-        text += str(best_digit)
-    return int(text)
-
-
-def _read_digits_pc(mask: np.ndarray, glyphs: dict[int, np.ndarray]) -> Optional[int]:
-    """按 PC 字形粗细变体匹配，每个数字候选都必须通过。"""
-    boxes = glyph_boxes(mask)
-    if not boxes or len(boxes) > GLYPH_MAX_COUNT:
-        return None
-    kernel = np.ones((2, 2), np.uint8)
-    text = ""
-    for box in boxes:
-        glyph = normalize_glyph(mask, box)
-        best_score = -1.0
-        best_digit: Optional[int] = None
-        for digit, template in glyphs.items():
-            for variant in (
-                template,
-                cv2.dilate(template, kernel, iterations=1),
-                cv2.erode(template, kernel, iterations=1),
-            ):
-                score = glyph_score(glyph, variant)
-                if score > best_score:
-                    best_digit, best_score = digit, score
-        if best_digit is None or best_score < GLYPH_MATCH_MIN_SCORE:
-            return None
-        text += str(best_digit)
-    if not text:
-        return None
-    return int(text)
-
-
-def _read_pc_row_text(patch: np.ndarray, pattern: str, digits: int | None) -> int | None:
-    """接受裁剪区内唯一且完整的「持有:N」或「支援N个」。"""
-    try:
-        lines = _read_region(patch.tobytes(), patch.shape)
-    except Exception:  # noqa: BLE001 - OCR failure yields no evidence
-        return None
-    if len(lines) != 1:
-        return None
-    text, confidence, _center = lines[0]
-    min_confidence = 0.74 if digits is None else 0.62
-    if not confidence >= min_confidence:
-        return None
-    match = re.fullmatch(pattern, text)
-    if match is None:
-        return None
-    value = int(match[1].replace(",", ""))
-    return value if digits is None or digits == value else None
-
-
 def _patches(
     screen: np.ndarray,
     button_center: tuple[int, int],
@@ -270,45 +97,6 @@ def _patches(
         return screen[by + dy[0] : by + dy[1], bx + dx[0] : bx + dx[1]]
 
     return crop(HOLDINGS_DY, HOLDINGS_DX), crop(REQUIRED_DY, REQUIRED_DX)
-
-
-def read_row_numbers(
-    screen: np.ndarray,
-    button_center: tuple[int, int],
-    glyphs: dict[int, np.ndarray],
-    *,
-    reference_size: tuple[int, int] = REFERENCE_SIZE,
-    pc: bool = False,
-) -> RowNumbers:
-    """读一行「持有：N」与按钮「支援 M 个」。
-
-    ``screen`` 必须是 RGB（与 ``runtime.capture()`` / ``load_template`` 同口径）。
-
-    画面尺寸必须与原图声明完全一致，否则两侧都返回 ``None``。
-    """
-    if screen.shape != (*reference_size[::-1], 3) or screen.dtype != np.uint8:
-        return RowNumbers(None, None)
-    holdings_patch, required_patch = _patches(screen, button_center)
-    if holdings_patch.size == 0 or required_patch.size == 0:
-        return RowNumbers(None, None)
-    if pc:
-        # 完整文字锚定数字的起点和终点，并排除「本人」及文字碎片。
-        return RowNumbers(
-            _read_pc_row_text(
-                holdings_patch,
-                r"持有[:：]([0-9]{1,5}|[0-9]{1,2},[0-9]{3})",
-                _read_digits_pc(green_mask(holdings_patch), glyphs),
-            ),
-            _read_pc_row_text(
-                required_patch,
-                r"支援([1-5])个",
-                _read_digits_pc(white_mask(required_patch), glyphs),
-            ),
-        )
-    return RowNumbers(
-        _read_digits(green_mask(holdings_patch), glyphs),
-        _read_digits(white_mask(required_patch), glyphs),
-    )
 
 
 def _ocr_number(
@@ -340,7 +128,7 @@ def _ocr_number(
                 errors += 1
                 continue
             for text, confidence, _center in lines:
-                if confidence < OCR_MIN_CONFIDENCE:
+                if not math.isfinite(confidence) or confidence < OCR_MIN_CONFIDENCE:
                     continue
                 match = re.fullmatch(pattern, text)
                 if match is None:

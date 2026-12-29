@@ -83,10 +83,13 @@ def test_refresh_confirmation_uses_exact_prompt_when_the_text_rendering_changes(
 
 
 
-def test_emulator_secret_shop_still_uses_single_buy_candidate():
-    """隔离铁律：模拟器下备选图不存在 ⇒ 退回单模板，行为不变。"""
-    observer = build_shop_refresh_observer(TEMPLATES)
-    assert len(observer._buy_candidates()) == 1
+def test_secret_shop_uses_only_registered_buy_button_in_both_profiles():
+    """历史备选无共享素材也未进入证据画像，不再暗中加载。"""
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    for backend in ("emulator", "pc"):
+        observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
+        assert "buy_button" in observer.templates
+        assert not hasattr(observer, "_buy_alt")
 
 
 def test_shop_fingerprint_ignores_small_animation_but_separates_scroll_position():

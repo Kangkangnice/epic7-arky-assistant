@@ -227,7 +227,7 @@ def test_overseas_maze_exact_text_uses_pc_predicate_but_retains_emulator_backend
     ("date_change_pc_live_20261103.png", "load_date_change_templates", "find_date_change_close"),
     ("login_reward_pc_live_20261103.png", "load_login_reward_templates", "find_login_reward_close"),
 ])
-def test_overseas_named_notice_reuses_pc_title_and_close(fixture, loader, reader):
+def test_named_notice_reuses_shared_title_and_close(fixture, loader, reader):
     from pathlib import Path
     from auto_game_unified.core import frame_geometry
     from auto_game_unified.core.vision_session import vision_execution
@@ -236,22 +236,52 @@ def test_overseas_named_notice_reuses_pc_title_and_close(fixture, loader, reader
     from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
     root = Path(__file__).resolve().parents[1]
-    templates = root / "games" / "epic7" / "templates" / "navigation"
+    templates = root / "games" / "epic7" / "templates" / "global"
     screen = read_rgb_fixture(
         root / "tests" / "fixtures" / "epic7_global" / fixture,
     ).copy()
     frame_geometry.require_render_frame(screen)
     negative = np.zeros_like(screen)
     result = {}
-    for backend, overseas in (("pc", False), ("emulator", True)):
+    for backend, overseas in (("pc", False), ("emulator", True), ("emulator", False)):
         with vision_execution(backend):
             matcher.configure_overseas_text(overseas)
             loaded = getattr(global_popups, loader)(resolve_template_dir(templates, backend))
             observe = getattr(global_popups, reader)
-            result[backend] = observe(screen, loaded)
-            assert result[backend] is not None
+            result[backend, overseas] = observe(screen, loaded)
+            assert result[backend, overseas] is not None
             assert observe(negative, loaded) is None
-    assert result["emulator"] == result["pc"]
+            hidden_close = screen.copy()
+            region = global_popups._DATE_CHANGE_CLOSE_REGION if "date_change" in fixture else global_popups._LOGIN_REWARD_CLOSE_REGION
+            x, y, width, height = region
+            hidden_close[y:y + height, x:x + width] = 0
+            with pytest.raises(global_popups.SharedNoticeCloseUnconfirmed):
+                observe(hidden_close, loaded)
+    assert result["emulator", False] == result["emulator", True] == result["pc", False]
+
+
+def test_native_notice_filters_shop_and_purchase_negatives_before_ocr(monkeypatch):
+    from pathlib import Path
+    from auto_game_unified.core.vision_session import vision_execution
+    from auto_game_unified.games.epic7 import global_popups as popups
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    root = Path(__file__).resolve().parents[1]
+    assets = root / "games" / "epic7" / "templates" / "global"
+    fixtures = root / "tests" / "fixtures" / "epic7_shop_refresh"
+    with vision_execution("emulator"):
+        matcher.configure_overseas_text(False)
+        templates = resolve_template_dir(assets, "emulator")
+        date = popups.load_date_change_templates(templates)
+        login = popups.load_login_reward_templates(templates)
+        monkeypatch.setattr(popups._PopupRegionReader, "exact",
+                            lambda *_a, **_kw: pytest.fail("无标题候选不得启动 OCR"))
+        for name in ("current_probe.png", "refresh_confirm_live.png",
+                     "friendship_purchase_confirm_live_20261031.png"):
+            screen = read_rgb_fixture(fixtures / name)
+            assert popups.find_date_change_close(screen, date) is None
+            assert popups.find_login_reward_close(screen, login) is None
 
 
 @pytest.mark.parametrize(("name", "threshold"), [("tower_home", 0.82), ("home_enter", 0.88)])

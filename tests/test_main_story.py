@@ -118,7 +118,6 @@ class MainStoryTests(unittest.TestCase):
                 #     （骑士团捐赠正常流程会进那页，注册会被踢出去）；实际用它的是
                 #     `home_return` 的 ⑦.5。这里只是构造参数，别以为它在这里生效。
                 #   「无法控制」剧情弹窗 —— 标准居中模态框，放守卫里安全。
-                knights_activity_templates = object()
                 uncontrollable_templates = object()
                 # 2026-11-06 第 22 类：「轻触后解锁」教学遮罩（吞点击也吞 ESC）。
                 tutorial_unlock_templates = object()
@@ -305,9 +304,6 @@ class MainStoryTests(unittest.TestCase):
                                 return_value=account_level_up_templates
                             ),
                             # 2026-11-05/06 第 20/21 类。
-                            load_knights_activity_templates=unittest.mock.MagicMock(
-                                return_value=knights_activity_templates
-                            ),
                             load_uncontrollable_templates=unittest.mock.MagicMock(
                                 return_value=uncontrollable_templates
                             ),
@@ -392,7 +388,6 @@ class MainStoryTests(unittest.TestCase):
                     account_rank_up_templates=account_rank_up_templates,
                     account_level_up_templates=account_level_up_templates,
                     # 2026-11-05/06 第 20/21 类，与上面 patch.multiple 同进同出。
-                    knights_activity_templates=knights_activity_templates,
                     uncontrollable_templates=uncontrollable_templates,
                     tutorial_unlock_templates=tutorial_unlock_templates,
                     tutorial_skip_templates=tutorial_skip_templates,

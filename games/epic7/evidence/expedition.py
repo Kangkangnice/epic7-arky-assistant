@@ -73,7 +73,7 @@ _TEXT_FALLBACK_ATOMS = frozenset({
 
 
 def build_expedition_evidence(template_dir: Path) -> EvidenceProfile:
-    """远征证据画像。阈值只有模拟器基线一套；平台差异收敛到图片。"""
+    """远征证据画像。双端共享证据阈值与页面语义；实际渲染差异由公共识别画像补偿。"""
     thresholds = THRESHOLDS
     atoms = {
         name: AtomEvidence(

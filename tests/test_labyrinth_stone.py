@@ -1458,28 +1458,21 @@ PC_LIST_FIXTURES = {
 
 
 
-def test_the_list_page_fix_is_pc_only():
-    """隔离铁律：模拟器模板跑同一张 PC 帧，不许被认成列表页。
+def test_list_rendering_variants_never_become_an_unrelated_page():
+    """各原生画像应识别正常列表；另一画像对不同渲染可安全弃权，也允许正确识别。"""
+    from auto_game_unified.core.matcher import matching_backend
 
-    PC 覆盖图只在 ``templates/labyrinth_stone/pc/`` 里，模拟器后端根本读不到它；
-    这条钉住「别哪天为了省事把 PC 图挪回共享目录」。
-    """
-    from auto_game_unified.core import matcher
-
-    machine = labyrinth_stone.LabyrinthStoneStateMachine(
-        resolve_template_dir(TEMPLATE_ROOT, "emulator") / "labyrinth_stone"
-    )
-    previous = matcher.ACTIVE_BACKEND
-    matcher.set_active_backend("emulator")
-    try:
-        for name in PC_LIST_FIXTURES:
-            assert machine.observe_page(pc_lab_frame(name)) is not (
-                LabyrinthStoneState.LABYRINTH_LIST
-            ), name
-    finally:
-        matcher.set_active_backend(previous)
-
-
+    for backend in ("emulator", "pc"):
+        with matching_backend(backend):
+            machine = labyrinth_stone.LabyrinthStoneStateMachine(
+                resolve_template_dir(TEMPLATE_ROOT, backend) / "labyrinth_stone"
+            )
+            assert machine.observe_page(frame("labyrinth_list")) is LabyrinthStoneState.LABYRINTH_LIST
+            for name in PC_LIST_FIXTURES:
+                observed = machine.observe_page(pc_lab_frame(name))
+                assert observed in (None, LabyrinthStoneState.LABYRINTH_LIST), name
+                if backend == "pc":
+                    assert observed is LabyrinthStoneState.LABYRINTH_LIST, name
 
 
 def test_retired_alt_anchor_is_not_registered_by_either_backend():

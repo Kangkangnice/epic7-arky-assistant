@@ -2036,8 +2036,8 @@ def _assert_route_contract_declared() -> None:
             )
 
 
-# PC_ONLY_ROUTES 表示模拟器侧缺少该路线资源，供编排和界面选择阶段使用。
-# 当前路线的开放与实际验收另以 catalog、STATUS 和 TODO 为准。
+# 产品能力限制的预留登记，目前无仅 PC 功能；不得用共享图片缺失或识别差异填充。
+# 可启动范围与实际验收以 catalog、STATUS 及关联 Issue 为准。
 PC_ONLY_ROUTES: frozenset[str] = frozenset()
 
 # OFFLINE_ROUTES：暂时停用的路线。任务中心、命令行模式选项与现状页不再展示，也不进入打包模板自检；

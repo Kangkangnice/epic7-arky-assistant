@@ -1,10 +1,8 @@
 """Check the real PC route assembly without a game window or input."""
 
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import MagicMock
 
-import cv2
 import pytest
 
 from auto_game_unified import main as entry
@@ -14,6 +12,7 @@ from auto_game_unified.desktop.catalog import ROUTES
 from auto_game_unified.desktop.controller import DesktopController
 from auto_game_unified.games.epic7 import navigation
 from auto_game_unified.games.epic7.modes import MODE_SPECS, PC_ONLY_ROUTES
+from auto_game_unified.tests.fixture_images import track_template_reads
 
 
 TEMPLATE_ROOT = (entry.ROOT / "games" / "epic7" / "templates").resolve()
@@ -21,10 +20,10 @@ SHARED_ROUTES = sorted(set(MODE_SPECS) - PC_ONLY_ROUTES - {
     "community",  # The game exposes this workflow in the emulator only.
 })
 
-# PC 正常入口装得起来的共享路线。
+# PC 正常入口可装配的共享路线和 PC 专属路线。
 # ``hero_synthesis`` 除外（2026-12-01）：共享素材里没有列表页的满 SSS 判据，缺了它
 # 列表页上的 SSS 英雄会被当材料合掉，所以装配期直接失败关闭，界面也不再放行。
-PC_ASSEMBLED_ROUTES = [route for route in SHARED_ROUTES if route != "hero_synthesis"]
+PC_ASSEMBLED_ROUTES = sorted((set(SHARED_ROUTES) | PC_ONLY_ROUTES) - {"hero_synthesis"})
 
 
 @pytest.fixture
@@ -45,16 +44,7 @@ def assembly(monkeypatch):
     monkeypatch.setattr(matcher, "ACTIVE_BACKEND", matcher.ACTIVE_BACKEND)
     # A warm cache can hide template reads from an earlier legacy or shared run.
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
-    image_reads = []
-    imread = cv2.imread
-
-    def track_image_read(filename, *args, **kwargs):
-        path = Path(filename).absolute()
-        if path.is_relative_to(TEMPLATE_ROOT):
-            image_reads.append(path.relative_to(TEMPLATE_ROOT))
-        return imread(filename, *args, **kwargs)
-
-    monkeypatch.setattr(cv2, "imread", track_image_read)
+    image_reads = track_template_reads(monkeypatch, TEMPLATE_ROOT)
 
     def assemble(route):
         spec = replace(MODE_SPECS[route], runner_type=runner_type)

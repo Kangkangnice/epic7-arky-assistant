@@ -38,6 +38,7 @@ ROUTES = {
     "sanctuary": "sanctuary",
     "labyrinth_stone": "labyrinth_stone",
     "blacksmith": "epic7_blacksmith blacksmith_runner vision_numbers global_popups",
+    "daily_summon": "daily_summon",
     "pet_adoption": "pet_adoption",
     "penguin_purchase": "penguin_purchase epic7_penguin_purchase",
     "achievement": "achievement",
@@ -146,7 +147,7 @@ FILES = {
     "tools/capture_release_screenshots.py": "desktop_qt_arky desktop_v65_assets",
     "tools/probe_background_input.py": "pc_window pc_window_background execution_safety",
     "tools/probe_pc_wgc.py": "pc_window pc_window_background pc_capture_wgc window_capture",
-    "requirements-build.txt": PACK, "tests/fixture_images.py": "fixture_images unicode_paths",
+    "requirements-build.txt": PACK, "tests/fixture_images.py": "fixture_images unicode_paths shared_pc_routes shared_pc_safety_gates",
     "core/telemetry_poc.py": "telemetry_poc daily_tasks desktop_worker desktop_qt_arky",
     "core/consent_state.py": "onboarding telemetry_poc daily_tasks desktop_worker desktop_qt_arky v65_desktop_window core_dependencies",
     "core/run_events.py": "run_progress runtime desktop_worker v65_run_strip v65_desktop_window",
@@ -393,6 +394,8 @@ def _module(result, path, symbols):
         result.add("ticket_exhaustion route_options")
     elif path == "games/epic7/navigation.py":
         result.add("navigation navigation_plans navigation_original_regions")
+        if symbols & {"summon_entry", "_observe_page", "_locate"}:
+            _routes(result, "daily_summon")
         if symbols & {"_LEFT_ICON_OFFSETS", "LEFT_MENU_REGION", "lobby_sanctuary", "lobby_activity", "lobby_shop_entry"}:
             _routes(result, LOBBY)
         if symbols & {"expedition_season_tab", "expedition_season_active", "battle_general_active"}:

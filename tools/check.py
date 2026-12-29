@@ -198,10 +198,10 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "core/evidence_diagnostics.py": ("evidence_diagnostics", "unicode_paths"),
     "games/epic7/moonlight_theater.py": ("moonlight_theater", "unicode_paths"),
     # 测试共用的夹具读图与缓存（不是 ``test_*.py``，按 prefixes 规则映射不到）。
-    "tests/fixture_images.py": ("fixture_images", "unicode_paths"),
+    "tests/fixture_images.py": ("fixture_images", "unicode_paths", "shared_pc_routes", "shared_pc_safety_gates"),
     "tests/fixtures/epic7_arena/original_expectations.json": ("arena",),
     "tests/fixtures/epic7_world_boss/original_expectations.json": ("world_boss",),
-    "tests/fixtures/epic7_navigation/original_expectations.json": ("navigation",),
+    "tests/fixtures/epic7_navigation/original_expectations.json": ("navigation", "navigation_original_regions", "navigation_plans"),
     "tests/fixtures/epic7_global/original_expectations.json": ("global_popup_original_contracts",),
     "tests/fixtures/epic7_shop_refresh/original_expectations.json": ("shop_refresh_original_observer",),
     "tests/fixtures/epic7_moonlight_theater/original_expectations.json": ("moonlight_original_contracts",),
@@ -229,6 +229,8 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tools/frame_geometry_check.py": ("frame_geometry_check", "unicode_path_guard"),
     "tools/full_regression.py": ("full_regression",),
     "tools/doc_review.py": ("doc_review", "governance_selfcheck"),
+    "games/epic7/daily_summon.py": ("daily_summon", "route_actions", "conclusion_gate", "modes", "navigation"),
+    "games/epic7/evidence/daily_summon.py": ("daily_summon", "navigation"),
     # 导航复用宠物屋标题素材。领养流程和自己的回放帧只由路线消费。
     "games/epic7/pet_adoption.py": ("pet_adoption", "modes", "safety_fail_closed"),
     "games/epic7/evidence/pet_adoption.py": ("pet_adoption", "safety_fail_closed"),
@@ -295,6 +297,7 @@ ROUTE_KEYWORDS = {
     "sanctuary": "sanctuary",
     # 成就路线及证据、共享素材和同名测试使用同一关键词。
     "achievement": "achievement",
+    "daily_summon": "daily_summon",
     # 宠物领养主模块、证据、素材及测试。
     "pet_adoption": "pet_adoption",
     # 企鹅购买主模块、证据、素材及测试。

@@ -76,7 +76,7 @@ def test_native_pet_house_arrival_remains_two_foreground_anchors(backend):
 
 
 def test_original_navigation_region_table_covers_all_anchors_and_is_inside_game():
-    assert len(Epic7Navigator._REGIONS) == 57
+    assert len(Epic7Navigator._REGIONS) == 58
     for rect in Epic7Navigator._REGIONS.values():
         assert frame_geometry.ContentSearchRegion(rect).rect == rect
     # Preserve the real full left-menu scan rather than a single fixed icon slot.
@@ -98,7 +98,7 @@ def test_navigation_anchor_input_requires_original_pixels():
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 def test_navigation_original_real_anchor_and_page_contract(backend):
-    """One traversal covers the actual 51 unique original frames and 57 anchors per side."""
+    """One traversal covers the actual 51 unique original frames and 58 anchors per side."""
     import json
 
     manifest = json.loads((FIXTURES / "epic7_navigation" / "original_expectations.json").read_text(encoding="utf-8"))

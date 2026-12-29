@@ -165,6 +165,8 @@ def test_arena_and_lobby_include_actual_failure():
      {"world_boss_evidence", "world_boss_runner"}),
     ("tests/fixtures/epic7_moonlight_theater/original_expectations.json",
      {"moonlight_original_contracts"}),
+    ("tests/fixture_images.py",
+     {"fixture_images", "unicode_paths", "shared_pc_routes", "shared_pc_safety_gates"}),
     ("tests/fixtures/epic7_navigation/original_expectations.json",
      {"navigation_original_regions", "navigation", "navigation_plans"}),
     ("tests/fixtures/vision_text_mapping.json",

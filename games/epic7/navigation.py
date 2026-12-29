@@ -49,6 +49,7 @@ from auto_game_unified.games.epic7.evidence.arena import (
     THRESHOLDS as ARENA_THRESHOLDS,
     WEEKLY_REWARD_TITLE_REGION,
 )
+from auto_game_unified.games.epic7.evidence.daily_summon import SummonReader
 from auto_game_unified.games.epic7.evidence.pet_adoption import HOUSE_ADOPT_BUTTON, HOUSE_TITLE
 from auto_game_unified.games.epic7.evidence.pet_house_content import observe_pet_house_anchors_content
 from auto_game_unified.games.epic7.evidence.story import THRESHOLDS as STORY_THRESHOLDS
@@ -256,6 +257,7 @@ PAGE_LABELS = {
     "quick_menu": "快捷菜单",
     # 成就页导航终点。
     "achievement": "成就页",
+    "summon_list": "召唤",
     # 宠物小屋导航终点。
     "pet_house": "宠物小屋",
     # 钢铁工坊制作装备导航终点。
@@ -335,6 +337,7 @@ class NavigationTemplates:
     # Episode 紧裁白字候选跨三种大厅背景标定1.00/1.00/0.93；
     # 18张过0.90样本均为大厅。与原样模板任一命中即可。
     lobby_story_tight_white: np.ndarray
+    summon: SummonReader
     lobby_arena: np.ndarray
     lobby_battle: np.ndarray
     lobby_hero: np.ndarray
@@ -506,6 +509,10 @@ class NavigationTemplates:
     # PC 后端标记，控制明确登记的平台定位分支。
     shared_only: bool = False
 
+    @property
+    def summon_entry(self) -> np.ndarray:
+        return self.summon.images["entrance"]
+
 
 def _load_optional_template(path) -> Optional[np.ndarray]:
     """PC 专属图：文件存在才加载，模拟器回落路径上没有这张图时为 None。"""
@@ -557,6 +564,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         lobby_story_tight_white=load_template(
             str(navigation / "lobby_story_tight_white.png")
         ),
+        summon=SummonReader(template_root, navigation=True),
         lobby_arena=load_template(str(navigation / "lobby_arena.png")),
         lobby_battle=load_template(str(navigation / "lobby_battle.png")),
         lobby_hero=load_template(str(navigation / "lobby_hero.png")),
@@ -790,6 +798,7 @@ class Epic7Navigator:
     # 原图搜索区：页面证据与可点击目标按相同像素坐标声明；
     # 共用控件使用同一个原图区域。
     _REGIONS = {
+        "summon_entry": SummonReader.ENTRY_BOX,
         "lobby_story": (1450, 168, 470, 200),
         "lobby_story_tight_white": (1450, 168, 470, 200),
         "lobby_arena": (1600, 468, 320, 220),
@@ -949,6 +958,8 @@ class Epic7Navigator:
         全部缺席后，尝试「低通模板候选 + 限区 OCR 字面佐证」的背景无关候选。
         """
         frame_geometry.require_render_frame(screen)
+        if name == "summon_entry":
+            return self.templates.summon.entrance(screen)
         if name == "novice_arena":
             return self._locate_arena_entry_label(screen)
 
@@ -1410,6 +1421,9 @@ class Epic7Navigator:
         quick_menu = self._quick_menu_observation(shadow_anchor)
         if quick_menu is not None:
             return quick_menu
+
+        if (tab := self.templates.summon.list_page(screen)) is not None:
+            return PageObservation("summon_list", tab.score)
 
         # 成就页使用路线共用标题模板，优先级低于快捷菜单。
         achievement_title = self._locate(screen, "achievement_page_title")

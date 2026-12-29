@@ -30,6 +30,7 @@ class Epic7ModeRegistryTests(unittest.TestCase):
                 "moonlight_theater",
                 "activity_story",
                 "achievement",
+                "daily_summon",
                 "pet_adoption",
                 "penguin_purchase",
                 "craft_equipment",

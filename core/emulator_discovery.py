@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from tempfile import TemporaryFile
 from time import perf_counter
 from typing import Callable, Mapping
 from xml.etree import ElementTree
@@ -318,13 +319,25 @@ def bluestacks_ports() -> set[int]:
     return ports
 
 
+def run_probe(command: list[str], timeout: float, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    # A long-lived ADB service can inherit pipes. Read only the probe's output
+    # after it exits, without waiting for descendants to close those pipes.
+    with TemporaryFile() as stdout, TemporaryFile() as stderr:
+        result = subprocess.run(command, env=env, stdout=stdout, stderr=stderr, timeout=timeout,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        stdout.seek(0)
+        stderr.seek(0)
+        result.stdout = result.stdout or stdout.read()
+        result.stderr = result.stderr or stderr.read()
+        return result
+
+
 def _query(executable: Path, args: tuple[str, ...], *, timeout: float = 3.0) -> str:
     if not executable.is_file():
         return ""
     started = perf_counter()
     try:
-        result = subprocess.run([str(executable), *args], capture_output=True, check=False,
-                                timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        result = run_probe([str(executable), *args], timeout)
     except (OSError, subprocess.SubprocessError) as error:
         note("vendor_query_failed", executable=executable.name, exception_type=type(error).__name__,
              duration_ms=round((perf_counter() - started) * 1000))

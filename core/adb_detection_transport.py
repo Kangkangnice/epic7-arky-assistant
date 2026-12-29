@@ -6,8 +6,9 @@ import re
 import socket
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, sleep
 from typing import Callable, TYPE_CHECKING
 
 from .environment_trace import note
@@ -15,6 +16,7 @@ from .environment_trace import note
 if TYPE_CHECKING:
     from adbutils import AdbClient, AdbDevice
     from maa.controller import AdbController
+    from maa.toolkit import AdbDevice as MaaDevice
     from .maa_discovery import Candidates
 
 # Match only the explicitly supported read-only queries. Mutating commands and
@@ -106,8 +108,16 @@ class DetectionRunner:
         self._client: AdbClient | None = None
         self._devices: dict[str, AdbDevice | None] = {}
 
+    def _maa_device(self, adb: Path, serial: str) -> MaaDevice | None:
+        if device := self._maa.get((adb, serial)):
+            return device
+        # Another vendor may have reported the address. Keep its configuration
+        # but use the one verified executable for the entire detection.
+        other = next((d for d in self._maa.values() if d.address == serial), None)
+        return replace(other, adb_path=adb) if other else None
+
     def __call__(self, adb: Path, args: list[str], *, timeout: float | None = None) -> subprocess.CompletedProcess:
-        if len(args) == 2 and args[0] == "connect" and (device_info := self._maa.get((adb, args[1]))):
+        if len(args) == 2 and args[0] == "connect" and (device_info := self._maa_device(adb, args[1])):
             from .maa_discovery import connect
             try:
                 connected, boot = connect(device_info)
@@ -132,10 +142,17 @@ class DetectionRunner:
                 key = (adb, args[1])
                 try:
                     if key not in self._controllers:
-                        info = self._maa.get(key)
+                        info = self._maa_device(adb, args[1])
                         extras = info.config.get("extras", {}) if info else {}
                         self._controllers[key] = read_only_controller(adb, args[1], extras)
-                    job = self._controllers[key].post_shell(command, int(min(timeout or 3.0, 3.0) * 1000)).wait()
+                    limit = min(timeout or 3.0, 3.0)
+                    job = self._controllers[key].post_shell(command, max(1, int(limit * 1000)))
+                    while perf_counter() - started < limit:
+                        if job.done:
+                            break
+                        sleep(0.01)
+                    else:
+                        raise TimeoutError("Maa shell query timed out")
                     output = (job.get() or "").encode() if job.succeeded else b""
                     if output.strip():
                         note("adb_command_result", command=kind, transport="maafw",

@@ -29,14 +29,14 @@ import psutil
 from . import frame_geometry, maa_discovery
 from .adb_bound_stream import BoundAdbStream
 from .adb_connection import PNG_FILE_BINDING_PATTERN, WINDOW_SESSION_PATTERN, is_loopback_serial
-from .adb_detection_transport import CONFIRMED_MARKER, confirmed_alias_query
+from .adb_detection_transport import CONFIRMED_MARKER, _read_only_shell, confirmed_alias_query
 from .adb_png_recovery import decode_verified_png, recover_png
 from .runtime import SceneEvidenceUnconfirmed
 from .adb_raw_frame import RawFrameError, decode_opaque_rgba_bgr
 from .capture_timing import capture_part
 from .data_paths import data_root
 from .environment_trace import ProbeError, device_alias, note
-from .emulator_discovery import ReportedPort, androws_adb_paths, androws_install_roots, reported_ports, windows_process_snapshot
+from .emulator_discovery import ReportedPort, androws_adb_paths, androws_install_roots, reported_ports, run_probe, windows_process_snapshot
 from .emulator_rules import (
     RULESET_VERSION, adb_paths_for_process, discovery_executable_names, discovery_families,
     listener_process_names, rule_for_process,
@@ -190,14 +190,12 @@ def _run(
     try:
         if args[2:4] == ["shell", "dumpsys"]:
             timeout = min(timeout, 3.0)
-        result = subprocess.run(
-            [str(adb), *prefix, *args],
-            env=env,
-            check=False,
-            capture_output=True,
-            timeout=timeout,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        command = [str(adb), *prefix, *args]
+        if args and (args[0] in {"devices", "connect", "version"} or _read_only_shell(args) is not None):
+            result = run_probe(command, timeout, env)
+        else:
+            result = subprocess.run(command, env=env, capture_output=True, timeout=timeout,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError) as error:
         note("adb_command_exception", command=_command_kind(args), exception_type=type(error).__name__,
              duration_ms=round((perf_counter() - started) * 1000))
@@ -868,7 +866,13 @@ def discover_game_device(
             raise EmulatorNotFound("发现过多模拟器监听端口，无法安全确定连接目标。请关闭不用的模拟器后重试。",
                                    "ENV-ADB-007")
         timed_out: set[str] = set()
-        for serial in targets:
+        deadline = monotonic() + _ADB_TIMEOUT
+        for index, serial in enumerate(targets):
+            if monotonic() >= deadline:
+                # The final list must account for even the untried candidates.
+                timed_out.update(targets[index:])
+                note("adb_connection_budget_exhausted", remaining=len(targets) - index)
+                break
             note("adb_repair_started", command="connect")
             try:
                 result = runner(adb, ["connect", serial])

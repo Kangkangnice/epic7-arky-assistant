@@ -20,6 +20,35 @@ def frame(name):
     return load_template(str(ROOT / "tests/fixtures/epic7_daily_summon" / f"{name}.png")).copy()
 
 
+def test_pc_lobby_first_hop_uses_original_frame():
+    """用完整大厅和目标页回放校验入口中心，不向游戏发送输入。"""
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    lobby = read_rgb_fixture(
+        ROOT / "tests/fixtures/epic7_navigation/lobby_battle_event_badge_pc_live_20261203.png"
+    )
+    target = frame("entry")
+    root = resolve_template_dir(ROOT / "games/epic7/templates", "pc")
+    mode = "daily_summon"
+    plan = MODE_SPECS[mode].navigation_plan
+    calls = []
+    runtime = Runtime(lambda: (target if calls else lobby).copy(), calls.append)
+    with matching_backend("pc"):
+        nav = Epic7Navigator(
+            build_navigation_templates(root), runtime, template_root=root,
+            sleep=lambda _: None, transition_frames=6,
+        )
+        assert nav.observe(lobby).name == "lobby"
+        assert nav.observe(target).name == "summon_list"
+        with pytest.raises(ValueError):
+            nav.observe(lobby[:, :-1])
+        nav.navigate(mode, plan=plan)
+    assert calls == [(1819, 683)]
+
+
 @pytest.fixture
 def machine():
     return DailySummonMachine(ROOT / "games/epic7/templates")
@@ -66,7 +95,6 @@ def test_dry_run(machine):
     calls = []
     runtime = Runtime(
         lambda: frame("offer"), calls.append, dry_run=True,
-        raw_landscape_capture=True, landscape_input_is_content=True,
     )
     assert DailySummonRunner(machine, runtime).run(1) == 0
     assert not calls and not machine.pending
@@ -75,7 +103,7 @@ def test_dry_run(machine):
 def replay(machine, capture, click):
     ticks = [0.0]
     runtime = Runtime(
-        capture, click, raw_landscape_capture=True, landscape_input_is_content=True,
+        capture, click,
         monotonic=lambda: ticks[0],
     )
     runner = DailySummonRunner(

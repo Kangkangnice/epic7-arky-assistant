@@ -107,7 +107,7 @@ flowchart TD
 <a id="判据为什么这么设计"></a>
 ### 页面识别与执行契约
 
-- 显式原图入口按游戏内容像素读取刻印、筛选和传送限定区，动作位置只转换一次。PC 与模拟器匹配策略的离线回放覆盖三星倒序筛选、列表空态、加料、确认刻印和返回大厅；加料中间帧含受控拼接。传送和 SSS 保护用归档场景核对，未作为实机传送闭环。
+- PC 与模拟器统一使用 1920×1080 游戏原图，直接读取刻印、筛选和传送区域并下发原图点击位置。双端离线回放覆盖三星倒序筛选、列表空态、加料、确认刻印和返回大厅；受控派生夹具按[来源清单](../../tests/fixtures/epic7_hero/fixture_provenance.json)与真实截图区分。传送和 SSS 保护有真实截图回归，仍需实机传送闭环验收。
 - 两端使用共享 SSS 字形模板，模板只包含 SSS 字形，不含菱形；菱形点亮数量变化不参与判定。列表评级原样分数达到 0.90 时跳过，低于 0.90 且英雄信息页和按钮饱和度证据成立时判非 SSS；缺失或非有限评分记为 UNKNOWN。刻印页箭头右侧目标预览评级使用同一 SSS 字形的 1.10 倍原样匹配，独立搜索原图 X=270～464、Y=350～474，阈值仍为 0.90；仅用于停止追加材料，不替代材料卡、传送目标的独立保护判据。实机闭环待验。
 - 必需判据及候选模板加载、构造、证据、护栏测试四道 fail-closed；可选的最高献身提示仅为补充，不进入必需证据。SSS 徽记多候选逐尺度全面匹配，不能只在死区展开；传送只验当前高亮行。筛选及徽章分档使用只返回有限分数的评分接口，不将多峰或低分误作唯一点击候选。
 - 筛选面板右侧级别排序项使用两张 STATE 模板（`filter_sort_grade_selected`、`filter_sort_grade_unselected`，登记在公共证据映射）：未选模板命中判其他排序，选中模板命中后以命中位置为基准读取方向开关两侧亮度判升/降序；两张都未命中或同时命中判未知。级别项与降序方向点击坐标由模板命中中心加标定偏移计算，不写死绝对坐标。选择级别项后面板自动关闭，下次打开面板确认三星已选且方向为降序（右侧高亮）才允许关闭筛选并提交。切换同名副本时选中行可能固定。点击产生明确转场并稳定后，核对选中行下方的邻卡区域是否有持续变化。双端动态观察仅覆盖右侧卡片主体（1920×1080原图X=1615～1899、Y=275～912），排除立绘边缘和顶部空白，相邻两帧的平均差异不超过2.5，并保留位移及变化门槛、最大36帧观察；短暂点击特效可能出现在卡片内。局部换卡沿用原有变化门槛；同帧、仅立绘动画和闪动后回原页不能确认切换。
@@ -131,4 +131,4 @@ flowchart TD
 
 ### 源码与回归
 
-[games/epic7/evidence/hero_synthesis.py](../../games/epic7/evidence/hero_synthesis.py) · [games/epic7/global_popups.py](../../games/epic7/global_popups.py) · [games/epic7/hero_synthesis.py](../../games/epic7/hero_synthesis.py) · [games/epic7/hero_vision.py](../../games/epic7/hero_vision.py) · [games/epic7/modes.py](../../games/epic7/modes.py) · [tests/test_hero_synthesis.py](../../tests/test_hero_synthesis.py)
+[games/epic7/evidence/hero_synthesis.py](../../games/epic7/evidence/hero_synthesis.py) · [games/epic7/global_popups.py](../../games/epic7/global_popups.py) · [games/epic7/hero_synthesis.py](../../games/epic7/hero_synthesis.py) · [games/epic7/hero_vision.py](../../games/epic7/hero_vision.py) · [games/epic7/modes.py](../../games/epic7/modes.py) · [tests/test_hero_synthesis.py](../../tests/test_hero_synthesis.py) · [tests/test_hero_fixture_provenance.py](../../tests/test_hero_fixture_provenance.py)

@@ -146,11 +146,6 @@ def meaningful_change(before: Optional[np.ndarray], after: np.ndarray) -> bool:
 
     if before is None or before.shape != after.shape:
         return False
-    if (before.dtype == after.dtype == np.uint8
-            and after.shape == (*frame_geometry.REFERENCE_SIZE[::-1], 3)):
-        # This sample is wholly inside the game area; external padding pixels do
-        # not contribute, even in historical captures.
-        return meaningful_change_content(frame_geometry.render_view(before), frame_geometry.render_view(after))
     height, width = after.shape[:2]
     y1, y2 = round(height * 0.16), round(height * 0.78)
     x1, x2 = round(width * 0.06), round(width * 0.94)
@@ -161,19 +156,16 @@ def meaningful_change(before: Optional[np.ndarray], after: np.ndarray) -> bool:
 
 
 def meaningful_change_content(before: np.ndarray | None, after: np.ndarray) -> bool:
-    """Compare raw samples with the same physical HUD exclusions as the old domain."""
+    """Compare the calibrated original-frame motion sample, excluding fixed HUD.
+
+    For route-specific rectangular evidence see meaningful_change; this whole-frame
+    observer has its own explicitly measured physical sample.
+    """
     frame_geometry.require_render_frame(after)
     if before is None:
         return False
     frame_geometry.require_render_frame(before)
-    ref_w, ref_h = frame_geometry.REFERENCE_SIZE
-    x1, x2 = round(ref_w * 0.06), round(ref_w * 0.94)
-    y1, y2 = round(ref_h * 0.16), round(ref_h * 0.78)
-    region = (x1, y1, x2 - x1, y2 - y1)
-    clipped = frame_geometry.clip_legacy_region_to_render(region)
-    if clipped is None or clipped[2:] != region[2:]:
-        raise RuntimeError("motion sample must lie inside game content")
-    x, y, width, height = clipped
+    x, y, width, height = (119, 129, 1744, 702)
     current = after[y:y + height, x:x + width]
     previous = before[y:y + height, x:x + width]
     difference = np.abs(current.astype(np.int16) - previous.astype(np.int16))
@@ -193,15 +185,6 @@ def screens_are_identical(
 
     if before is None or before.shape != after.shape:
         return False
-    if before.dtype == after.dtype == np.uint8 and after.shape == (*frame_geometry.REFERENCE_SIZE[::-1], 3):
-        top, right = frame_geometry.LEGACY_TOP, frame_geometry.RENDER_SIZE[0]
-        # Preserve unusual archive margins while sharing the physical comparison
-        # with callers that no longer instantiate the compatibility canvas.
-        return (
-            screens_are_identical_content(frame_geometry.render_view(before), frame_geometry.render_view(after))
-            and np.array_equal(before[:top], after[:top])
-            and np.array_equal(before[top:, right:], after[top:, right:])
-        )
     return bool(np.array_equal(before, after))
 
 

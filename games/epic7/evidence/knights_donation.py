@@ -6,7 +6,7 @@
 只以明确奖励回执确认支援成功，瞬时材料不足提示不作稳定证据。
 多按钮须扫描整列；双按钮夹具 support_page_two_buttons.png 分数为0.9360/0.9278。
 
-## 页面互斥标定（203 张 1982×1132 夹具）
+## 页面互斥标定（203 张实测夹具）
 
 可执行回归见 tests/test_knights_donation.py::EXPECTATIONS；输入统一 RGB。
 BGR/RGB 不一致会扭曲分数，例如支援页签从 1.0000 降为 0.8195。
@@ -145,42 +145,42 @@ from auto_game_unified.core.visual_evidence import VisualKind
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
 
-REFERENCE_SIZE = (1982, 1132)
+REFERENCE_SIZE = (1920, 1080)
 
 DEFAULT_THRESHOLD = 0.80
 
 REGIONS = {
     # 骑士团主页左侧「骑士团活动」图标。
-    "activity_entry": (20, 470, 150, 140),
+    "activity_entry": (20, 418, 150, 140),
     # 骑士团活动面板左上角标题（在活动界面里但页签认不出时的兜底锚点）。
-    "panel_title": (60, 140, 300, 90),
+    "panel_title": (60, 88, 300, 90),
     # 左栏两个页签（**只当点击目标**，不进 _PAGES，见模块 docstring）。
-    "tab_resource_support": (160, 225, 190, 75),
-    "tab_weekly_tasks": (160, 420, 190, 90),
+    "tab_resource_support": (160, 173, 190, 75),
+    "tab_weekly_tasks": (160, 368, 190, 90),
     # 资源支援页右上角「请求支援」按钮：本页排他锚点，也是点击点。
-    "request_support_button": (1470, 140, 360, 90),
+    "request_support_button": (1470, 88, 360, 90),
     # 已提交请求的回执：列表第一行的「本人」标识，与灰色请求按钮共同使用。
-    "request_owner": (1585, 292, 195, 102),
+    "request_owner": (1585, 240, 195, 102),
     # 资源支援列表右侧的绿色「支援1个」按钮；搜索区罩住整列（列表会重排，
     # **绝不能按固定行坐标点**，必须每轮重新认）。
-    "support_one_button": (1520, 350, 310, 700),
+    "support_one_button": (1520, 298, 310, 700),
     # 每周任务标题仅裁固定文字（46×258），不含变化点数。
     # 行剖面标题5~29、空白30~46、47起为图标及数字；含数字模板反例仅0.5366。
-    "points_label": (450, 280, 340, 110),
+    "points_label": (450, 228, 340, 110),
     # 每周任务右侧的绿色「领取」按钮；搜索区罩住整列（任务行会随完成情况增删）。
-    "claim_button": (1490, 380, 340, 620),
+    "claim_button": (1490, 328, 340, 620),
     # 「请求支援」弹窗标题。
-    "popup_title": (200, 150, 260, 90),
+    "popup_title": (200, 98, 260, 90),
     # 弹窗网格里「下级精灵之花」那一格：未选中态 / 选中态各一张。
-    "flower_cell": (1500, 560, 250, 220),
-    "flower_cell_selected": (1500, 560, 250, 220),
+    "flower_cell": (1500, 508, 250, 220),
+    "flower_cell_selected": (1500, 508, 250, 220),
     # 弹窗底部绿色「请求支援」按钮。
-    "popup_confirm": (1310, 900, 420, 110),
+    "popup_confirm": (1310, 848, 420, 110),
     # 游戏通用「获得奖励」弹窗标题（支援成功、每周任务领奖共用）。
-    "reward_title": (830, 250, 260, 100),
+    "reward_title": (830, 198, 260, 100),
     # 部分支援须先过资源确认框；标题与列表同文按钮分开定位。
-    "support_confirm_title": (830, 290, 260, 90),
-    "support_confirm_button": (940, 780, 360, 130),
+    "support_confirm_title": (830, 238, 260, 90),
+    "support_confirm_button": (940, 728, 360, 130),
 }
 
 THRESHOLDS = {key: DEFAULT_THRESHOLD for key in REGIONS}
@@ -284,13 +284,13 @@ def build_knights_donation_evidence(template_dir: Path) -> EvidenceProfile:
 
 # ---- 角标（红点 / 亮点）：颜色判据 -------------------------------------------------
 
-# 角标搜索区使用基准画布；主页角标不参与决策。
+# 角标搜索区使用 1920×1080 原图；主页角标不参与决策。
 DOT_ZONES = {
     # 骑士团活动左栏「每周任务」页签左侧（实测角标 17×17 @ 中心 (97,451)）。
-    "weekly_tab": (78, 432, 40, 40),
+    "weekly_tab": (78, 380, 40, 40),
     # 七档角标中心 x=697/885/1073/1260/1448/1598/1748；500和1500分正例1073/1260。
     # 左右各留25px；y264、高50 保持底边排除已领绿勾（y305~313、面积76）。
-    "milestone": (672, 264, 1101, 50),
+    "milestone": (672, 212, 1101, 50),
 }
 
 # 掩膜：只看「高饱和 + 高亮」，**不看色相**（橙红与蓝两种角标都要认）。
@@ -322,15 +322,15 @@ def find_dot(
     reference_size: tuple[int, int] = REFERENCE_SIZE,
     region: tuple[int, int, int, int] | None = None,
 ) -> tuple[int, int] | None:
-    """在 ``zone`` 里找角标，返回**角标中心**的画布坐标；没有则 None。
+    """在 ``zone`` 里找角标，返回**角标中心**的原图或明确局部图坐标；没有则 None。
 
     ``screen`` 必须是 RGB（与 ``runtime.capture()`` / ``load_template`` 同口径）。
     """
     x, y, width, height = DOT_ZONES[zone] if region is None else region
-    scale_x = screen.shape[1] / reference_size[0]
-    scale_y = screen.shape[0] / reference_size[1]
-    x, y = round(x * scale_x), round(y * scale_y)
-    width, height = round(width * scale_x), round(height * scale_y)
+    if screen.shape != (*reference_size[::-1], 3) or screen.dtype != np.uint8:
+        return None
+    if min(x, y) < 0 or min(width, height) <= 0 or x + width > reference_size[0] or y + height > reference_size[1]:
+        return None
     patch = screen[y : y + height, x : x + width]
     if patch.size == 0:
         return None

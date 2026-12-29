@@ -36,7 +36,7 @@ from unittest import mock
 import cv2
 import numpy as np
 
-from auto_game_unified import main as main_module
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.modes import get_mode
@@ -94,9 +94,11 @@ EXPECTED_FIRST_ACTION = {
 
 
 def _load(directory: Path, name: str) -> np.ndarray:
-    return cv2.cvtColor(
+    frame = cv2.cvtColor(
         cv2.imread(str(directory / f"{Path(name).stem}.png")), cv2.COLOR_BGR2RGB
     )
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 def tower_fixture(name: str) -> np.ndarray:
@@ -132,7 +134,7 @@ def real_navigator() -> Epic7Navigator:
     """只用来跑 observe() 的真导航器（capture 不会被调用）。"""
     return Epic7Navigator(
         build_navigation_templates(TEMPLATES),
-        Runtime(lambda: np.zeros((1132, 1982, 3), np.uint8), lambda _point: None),
+        Runtime(lambda: np.zeros((1080, 1920, 3), np.uint8), lambda _point: None),
     )
 
 
@@ -177,11 +179,15 @@ class TowerResumeDetectionTests(unittest.TestCase):
                 )
 
     def test_foreign_pages_are_not_resume_points(self):
-        for name in ("lobby", "arena_list", "story_stage"):
+        # These checks exercise foreign page exclusion, not a particular old lobby layout.
+        for group, name in (
+            ("epic7_navigation", "lobby_activity_updated_live_20261105_1909"),
+            ("epic7_arena", "npc_list"),
+            ("epic7_story", "stage_battle_ready_updated"),
+        ):
             with self.subTest(fixture=name):
-                self.assertIsNone(
-                    detect_resume_point(new_machine(), navigation_fixture(name))
-                )
+                frame = _load(ROOT / "tests" / "fixtures" / group, name)
+                self.assertIsNone(detect_resume_point(new_machine(), frame))
 
     def test_tower_home_carries_the_navigation_entry_point(self):
         point = detect_resume_point(new_machine(), tower_fixture("home"))
@@ -299,7 +305,7 @@ class TowerResumeProbeTests(unittest.TestCase):
 
         self.assertIsNone(
             get_mode("tower").resume_probe(
-                machine, navigation_fixture("lobby"), self.navigator
+                machine, navigation_fixture("lobby_activity_updated_live_20261105_1909"), self.navigator
             )
         )
 
@@ -319,12 +325,10 @@ class TowerResumeProbeTests(unittest.TestCase):
     def test_resume_from_clears_the_per_floor_bookkeeping(self):
         """不复位就会跳过「点中间卡」那一次点击 —— 落在三选一页上会一直不动。"""
         machine = new_machine()
-        machine.auto_click_attempted = True
         machine.card_picked = True
 
         machine.resume_from(TowerState.CARD_CONFIRM)
 
-        self.assertFalse(machine.auto_click_attempted)
         self.assertFalse(machine.card_picked)
         self.assertEqual("", machine._confirmed_page)
         self.assertIs(TowerState.CARD_CONFIRM, machine.resumed_from)
@@ -372,7 +376,7 @@ class TowerResumeFirstActionTests(unittest.TestCase):
         action = machine.next_action(screen)
 
         self.assertEqual("decide-device", action.name)
-        self.assertEqual((1138, 1040), action.point)
+        self.assertEqual((1138, 988), action.point)
 
 
 class TowerResumedBattleTests(unittest.TestCase):
@@ -420,7 +424,7 @@ class TowerResumedBattleTests(unittest.TestCase):
             return BattleOutcome.RESULT_REACHED
 
         supervisor.run.side_effect = finish
-        runtime = Runtime(lambda: np.zeros((1132, 1982, 3), np.uint8), clicks.append)
+        runtime = Runtime(lambda: np.zeros((1080, 1920, 3), np.uint8), clicks.append)
         runner = TowerRunner(
             machine, runtime, sleep=clock.sleep, now=clock.now, battle_supervisor=supervisor,
         )
@@ -434,14 +438,19 @@ class TowerResumeEntryTests(unittest.TestCase):
     """开局入口：接力命中就跳过「回大厅 → 战斗菜单 → 赛季菜单 → 月塔主页」若干级。"""
 
     def run_tower(self, screens: list[np.ndarray]):
+        from auto_game_unified import main as main_module
         runtime = mock.MagicMock()
         captured: dict[str, TowerStateMachine] = {}
         observer = real_navigator()
 
-        def fake_return_home(*, stop_probe=None):
+        def fake_return_home(*, stop_probe=None, original_closeout_page=None):
             """照 `Epic7Navigator.return_home` 的语义：每帧问一次，命中就停。"""
+            self.assertTrue(callable(original_closeout_page))
             for screen in screens:
-                if observer.observe(screen).name == "lobby":
+                page = observer.observe(screen).name
+                if page == "unknown":
+                    page = original_closeout_page(screen) or page
+                if page == "lobby":
                     if stop_probe is not None:
                         stop_probe.mark_lobby_confirmed()
                     return screen
@@ -461,7 +470,6 @@ class TowerResumeEntryTests(unittest.TestCase):
             navigator_type.return_value.return_home.side_effect = fake_return_home
             navigator_type.return_value.observe.side_effect = observer.observe
             result = main_module.run_mode(
-                raw_landscape_capture=False,  # Historical padded recording, injected Runtime.
                 spec=get_mode("tower"),
                 dry_run=False,
                 max_cycles=1,
@@ -517,7 +525,7 @@ class TowerResumeEntryTests(unittest.TestCase):
         self.assertIs(TowerState.RESULT, machine.state)
 
     def test_lobby_still_returns_home_and_navigates(self):
-        lobby = navigation_fixture("lobby")
+        lobby = navigation_fixture("lobby_activity_updated_live_20261105_1909")
 
         _result, navigator, machine, runtime = self.run_tower([lobby])
 
@@ -534,7 +542,7 @@ class TowerResumeEntryTests(unittest.TestCase):
         """
         _result, navigator, machine, _runtime = self.run_tower(
             [
-                navigation_fixture("arena_list"),
+                _load(ROOT / "tests" / "fixtures" / "epic7_arena", "npc_list"),
                 tower_fixture("team"),
             ]
         )
@@ -548,7 +556,7 @@ class TowerResumeNavigationTests(unittest.TestCase):
 
     def navigate_from(self, current: str, after: tuple[str, ...], page: str):
         """`current` = 接力时**已经站在**的那一页；`after` = 点击之后依次出现的帧。"""
-        starting_frame, capture = named_frame_replay(navigation_fixture, (current, *after))
+        starting_frame, capture = named_frame_replay(tower_fixture, (current, *after))
         clicks: list[tuple[int, int]] = []
 
         navigator = Epic7Navigator(
@@ -562,7 +570,7 @@ class TowerResumeNavigationTests(unittest.TestCase):
 
     def test_tower_home_needs_no_further_navigation(self):
         """已经在月塔主页上：一次点击都不该有，尤其不能发 Back。"""
-        clicks = self.navigate_from("expedition_home", (), TOWER_ENTRY_PAGE)
+        clicks = self.navigate_from("home", (), TOWER_ENTRY_PAGE)
 
         self.assertEqual([], clicks)
 

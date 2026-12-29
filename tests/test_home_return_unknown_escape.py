@@ -39,7 +39,8 @@ def test_original_unknown_home_return_esc_then_observes_new_frame(backend, scena
 
     def original(path):
         image = np.asarray(Image.open(fixture_root / path).convert("RGB"))
-        return frame_geometry.render_view(image).copy()
+        frame_geometry.require_render_frame(image)
+        return image
 
     lobby = "epic7_navigation/lobby.png"
     support = "epic7_knights_donation/support_page.png"
@@ -68,7 +69,7 @@ def test_original_unknown_home_return_esc_then_observes_new_frame(backend, scena
 
     runtime = Runtime(
         lambda: frames[position], lambda _: advance("点击"),
-        back=lambda: advance("ESC"), raw_landscape_capture=True, landscape_input_is_content=True,
+        back=lambda: advance("ESC"),
         monotonic=clock, emit=logs.append,
     )
     root = resolve_template_dir(TEMPLATES, backend)

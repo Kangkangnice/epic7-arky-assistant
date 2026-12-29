@@ -1,6 +1,7 @@
 """异常收尾与回大厅契约。普通故障在允许安全退场时尝试回大厅，并保留原异常；ManualStop 不发后续游戏输入。交易回执未明等保留现场的异常不得进入通用收尾。使用真实 run_mode 接线验证。"""
 
 import unittest
+import json
 from io import BytesIO
 from pathlib import Path
 from unittest import mock
@@ -11,7 +12,7 @@ import pytest
 from PIL import Image
 
 from auto_game_unified import main as main_module
-from auto_game_unified.tests import legacy_frame_archive
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import find_template, load_template
 from auto_game_unified.core.runtime import (
     ManualStop, PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed, ShopScanUnconfirmed,
@@ -32,9 +33,10 @@ NAVIGATION_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_navigation"
 def _lobby_frame() -> np.ndarray:
     """真大厅帧 —— 全黑帧认不出来，会掉进兜底分支，测不出「到家」这条路。"""
     image = np.asarray(
-        Image.open(NAVIGATION_FIXTURES / "lobby.png").convert("RGB")
+        Image.open(NAVIGATION_FIXTURES / "lobby_animated_updated.png").convert("RGB")
     )
-    return image[:1132, :1982]
+    frame_geometry.require_render_frame(image)
+    return image
 
 
 def _indoor_frame() -> np.ndarray:
@@ -48,7 +50,8 @@ def _indoor_frame() -> np.ndarray:
             ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone" / "room.png"
         ).convert("RGB")
     )
-    return image[:1132, :1982]
+    frame_geometry.require_render_frame(image)
+    return image
 
 
 def _quick_menu_over_arena_frame() -> np.ndarray:
@@ -58,7 +61,8 @@ def _quick_menu_over_arena_frame() -> np.ndarray:
             "RGB"
         )
     )
-    return image[:1132, :1982]
+    frame_geometry.require_render_frame(image)
+    return image
 
 
 LOBBY_FRAME: np.ndarray
@@ -123,9 +127,11 @@ def _sequence_runtime(
     ],
 )
 def test_home_return_skips_the_dimmed_quick_menu_button(directory, fixture):
+    lobby = LOBBY_FRAME
     blocked = np.asarray(
         Image.open(ROOT / "tests" / "fixtures" / directory / fixture).convert("RGB")
-    )[:1132, :1982]
+    )
+    frame_geometry.require_render_frame(blocked)
     templates = home_return_module.build_home_return_templates(
         TEMPLATES, build_navigation_templates(TEMPLATES)
     )
@@ -133,7 +139,7 @@ def test_home_return_skips_the_dimmed_quick_menu_button(directory, fixture):
     assert find_template(
         blocked, templates.quick_menu_button, 0.82,
         region=home_return_module._REGIONS["quick_menu_button"],
-        reference_size=home_return_module.REFERENCE_SIZE,
+        reference_size=frame_geometry.RENDER_SIZE,
     ) is not None
 
     current = blocked
@@ -143,7 +149,7 @@ def test_home_return_skips_the_dimmed_quick_menu_button(directory, fixture):
     def back():
         nonlocal current
         backs.append(True)
-        current = LOBBY_FRAME
+        current = lobby
 
     runtime = Runtime(
         lambda: current, clicks.append, back=back,
@@ -151,22 +157,24 @@ def test_home_return_skips_the_dimmed_quick_menu_button(directory, fixture):
     )
     result = home_return_module.return_home_v2(
         templates=templates, runtime=runtime, sleep=clock.advance, poll_seconds=0.5,
-        observe=lambda frame: "lobby" if frame is LOBBY_FRAME else "unknown",
+        observe=lambda frame: "lobby" if frame is lobby else "unknown",
     )
 
-    assert result is LOBBY_FRAME
+    assert result is lobby
     assert clicks == []
     assert backs == [True]
 
 
 @pytest.mark.parametrize("dialog_leaves", [True, False])
 def test_home_return_prioritizes_the_give_up_dialog_over_a_bright_quick_menu(dialog_leaves):
+    lobby = LOBBY_FRAME
     dialog = np.asarray(Image.open(
         ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone" / "giveup_confirm.png"
     ).convert("RGB")).copy()
     active = np.asarray(Image.open(
         NAVIGATION_FIXTURES / "arena_mode_regular_rank_20261005.png"
     ).convert("RGB"))
+    frame_geometry.require_render_frame(active)
     x, y, width, height = home_return_module._REGIONS["quick_menu_button"]
     dialog[y:y + height, x:x + width] = active[y:y + height, x:x + width]
     templates = home_return_module.build_home_return_templates(
@@ -178,7 +186,7 @@ def test_home_return_prioritizes_the_give_up_dialog_over_a_bright_quick_menu(dia
 
     def back():
         nonlocal current
-        current = LOBBY_FRAME
+        current = lobby
 
     def click(point):
         clicks.append(point)
@@ -188,14 +196,14 @@ def test_home_return_prioritizes_the_give_up_dialog_over_a_bright_quick_menu(dia
     runtime = Runtime(lambda: current, click, back=back, monotonic=clock, emit=lambda _: None)
     result = home_return_module.return_home_v2(
         templates=templates, runtime=runtime, sleep=clock.advance, poll_seconds=0.5,
-        observe=lambda frame: "lobby" if frame is LOBBY_FRAME else "unknown",
+        observe=lambda frame: "lobby" if frame is lobby else "unknown",
     )
 
     expected = home_return_module._locate(
         dialog, templates.giveup_dialog_finish, "giveup_dialog_finish",
     )
     assert expected is not None
-    assert result is LOBBY_FRAME
+    assert result is lobby
     assert clicks == [expected.center] * (1 if dialog_leaves else 2)
 
 
@@ -204,25 +212,26 @@ def test_pause_recovery_rechecks_a_late_give_up_button(next_page):
     import cv2
 
     fixtures = ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone"
+    lobby = LOBBY_FRAME
     pause = np.asarray(Image.open(fixtures / "pause_menu.png").convert("RGB"))
     confirm = np.asarray(Image.open(fixtures / "giveup_confirm.png").convert("RGB"))
     missing = pause.copy()
-    missing[400:540, 700:1200] = 0
+    missing[348:488, 700:1200] = 0
     softened = pause.copy()
-    button = softened[400:540, 700:1200]
+    button = softened[348:488, 700:1200]
     button[:] = cv2.GaussianBlur(button, (0, 0), 3)
     clicks = []
     backs = []
     clock = _FakeClock()
     initial = iter((missing, missing))
-    after_pause = {"button": softened, "still_missing": missing, "lobby": LOBBY_FRAME}
+    after_pause = {"button": softened, "still_missing": missing, "lobby": lobby}
 
     def capture():
         if not clicks:
             return next(initial, after_pause[next_page])
         if len(clicks) == 1:
             return confirm
-        return LOBBY_FRAME
+        return lobby
 
     runtime = Runtime(
         capture, clicks.append, back=lambda: backs.append(1),
@@ -233,7 +242,7 @@ def test_pause_recovery_rechecks_a_late_give_up_button(next_page):
     )
 
     def observe(frame):
-        if frame is LOBBY_FRAME:
+        if frame is lobby:
             return "lobby"
         return "giveup-confirm" if frame is confirm else "pause"
 
@@ -243,21 +252,21 @@ def test_pause_recovery_rechecks_a_late_give_up_button(next_page):
         )
 
     if next_page == "button":
-        assert go_home() is LOBBY_FRAME
+        assert go_home() is lobby
         assert len(clicks) == 2
-        assert 890 <= clicks[0][0] <= 1030 and 430 <= clicks[0][1] <= 500
+        assert 890 <= clicks[0][0] <= 1030 and 378 <= clicks[0][1] <= 448
     elif next_page == "still_missing":
         with pytest.raises(RuntimeError, match="找不到「放弃战斗」"):
             go_home()
         assert clicks == []
     else:
-        assert go_home() is LOBBY_FRAME
+        assert go_home() is lobby
         assert clicks == []
     assert backs == []
 
 
 def test_route_failure_keeps_the_frames_from_before_the_return_home(tmp_path):
-    frames = iter(np.full((2, 3, 3), n, np.uint8) for n in range(16))
+    frames = iter(np.full((1080, 1920, 3), n, np.uint8) for n in range(16))
     runtime = Runtime(lambda: next(frames), lambda _: None, diagnostic_dir=tmp_path)
     spec = get_mode("story")
 
@@ -490,8 +499,8 @@ class RealWiringTests(unittest.TestCase):
                     str(TEMPLATES / "labyrinth_stone" / "quick_menu_grid_top.png")
                 ),
                 0.82,
-                region=(1500, 230, 300, 240),
-                reference_size=(1982, 1132),
+                region=(1500, 178, 300, 240),
+                reference_size=(1920, 1080),
             ),
             "夹具前提变了：大网格在这一帧上已经过阈，这条测试抓不住 2026-10-30 的回退",
         )
@@ -520,7 +529,7 @@ class RealWiringTests(unittest.TestCase):
         self.assertEqual(1, len(clicks), f"应当点一次酒馆，实际点了 {clicks}")
         x, y = clicks[0]
         self.assertTrue(
-            1590 <= x <= 1820 and 860 <= y <= 1060,
+            1590 <= x <= 1820 and 808 <= y <= 1008,
             f"点下去的位置不是酒杯图标：{clicks[0]}",
         )
 
@@ -679,7 +688,8 @@ class RealWiringTests(unittest.TestCase):
         """亮蓝按钮仍可点。点击未转场时，保留两次止损和 ESC 退场。"""
         visible = np.asarray(Image.open(
             NAVIGATION_FIXTURES / "arena_mode_regular_rank_20261005.png"
-        ).convert("RGB"))[:1132, :1982]
+        ).convert("RGB"))
+        frame_geometry.require_render_frame(visible)
         logs: list[str] = []
         navigator = _real_navigator(visible, logs=logs)
         home_return = main_module.HomeReturn(
@@ -710,20 +720,12 @@ class RealWiringTests(unittest.TestCase):
             "停用动作必须留下日志 —— 不许悄悄换招",
         )
 
-    def test_without_observe_the_downgrade_is_announced(self):
-        """没接 ``observe`` 时必须**留下一行降级日志** —— 不许悄悄跳过。
-
-        降级本身是允许的（老调用方、没导航器的场景），
-        但「悄悄降级」等于「没测到」冒充「没问题」。
-        所以降级必须**看得见**。
-        """
-        logs: list[str] = []
-        navigator = _real_navigator(INDOOR_FRAME, logs=logs)
-
+    def test_original_without_observe_refuses_input(self):
+        navigator = _real_navigator(INDOOR_FRAME)
         templates = home_return_module.build_home_return_templates(
             TEMPLATES, navigator.templates
         )
-        try:
+        with self.assertRaisesRegex(SceneEvidenceUnconfirmed, "未接入页面识别"):
             home_return_module.return_home_v2(
                 templates=templates,
                 runtime=navigator.runtime,
@@ -731,16 +733,8 @@ class RealWiringTests(unittest.TestCase):
                 sleep=navigator.sleep,
                 poll_seconds=navigator.poll_seconds,
             )
-        except RuntimeError:
-            pass
-
-        # 这一帧会一直走「按 ESC」，验收每次都会降级 —— 只要记过一次就够。
-        self.assertIn(
-            "验收降级",
-            "\n".join(logs),
-            "没接页面识别时必须明确记一行「验收降级」，不能悄悄跳过。"
-            f"日志：\n{chr(10).join(logs)}",
-        )
+        self.assertEqual(navigator.runtime.clicks, [])
+        self.assertEqual(navigator.runtime.backs, [])
 
 
 def _real_navigator(
@@ -821,12 +815,7 @@ if __name__ == "__main__":
 
 
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
-def test_bounded_home_return_readers_equal_canonical_legacy_archives(backend, monkeypatch):
-    from auto_game_unified.core import frame_geometry
-    from auto_game_unified.core.matcher import matching_backend
-
-    fixture_root = ROOT / "tests" / "fixtures"
-    cases = (
+@pytest.mark.parametrize("path", (
         "epic7_navigation/lobby.png",
         "epic7_navigation/lobby_bright_illustration_live_20261215.png",
         "epic7_navigation/quick_menu_over_lobby.png",
@@ -838,69 +827,57 @@ def test_bounded_home_return_readers_equal_canonical_legacy_archives(backend, mo
         "epic7_arena/ticket_purchase_popup_pc_live_20261101.png",
         "epic7_story/complete_story_live_20261122.png",
         "epic7_global/knights_growth_rank_live_20261030.png",
-    )
+))
+def test_home_return_original_readers_keep_frozen_evidence(backend, path):
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.tests.test_home_return_original_contracts import _assert_match
+
+    fixture_root = ROOT / "tests" / "fixtures"
+    capture = np.asarray(Image.open(fixture_root / path).convert("RGB"))
+    # Both uniquely recorded foregrounds now have genuine original-content fixtures.
+    frame_geometry.require_render_frame(capture)
+    frozen = json.loads((fixture_root / "epic7_navigation" /
+                         "home_return_original_expectations.json").read_text(encoding="utf-8"))
+    expected = frozen[f"{backend}/{path}"]
     home = home_return_module
-    templates = home.build_home_return_templates(TEMPLATES, build_navigation_templates(TEMPLATES))
-
-    def read_all(screen, *, content_pixels=False):
-        anchors = {
-            name: home._locate(screen, getattr(templates, name), name, content_pixels=content_pixels)
-            for name in home._REGIONS
-        }
-        return (anchors, home._at_lobby(screen, templates, content_pixels=content_pixels),
-                home._activity_close_point(screen, templates, content_pixels=content_pixels),
-                home._notice_close_point(screen, templates, content_pixels=content_pixels),
-                home._visible_quick_menu_button(screen, templates.quick_menu_button,
-                                                content_pixels=content_pixels))
-
     with matching_backend(backend):
-        for path in cases:
-            capture = np.asarray(Image.open(fixture_root / path).convert("RGB"))
-            raw = frame_geometry.render_view(capture[:1132, :1982]).copy()
-            legacy = legacy_frame_archive.embed_render_frame(raw)
-            with monkeypatch.context() as context:
-                context.setattr(frame_geometry, "canonical_render_view", lambda _: None)
-                expected = read_all(legacy)
-            observed = read_all(legacy)
-            with monkeypatch.context() as context:
-                def forbid(_):
-                    pytest.fail("home return bounded recognition must not allocate full padding")
+        root = resolve_template_dir(TEMPLATES, backend)
+        templates = home.build_home_return_templates(root, build_navigation_templates(root))
+        for name in home._REGIONS:
+            _assert_match(home._locate(capture, getattr(templates, name), name),
+                          expected["anchors"][name], (path, name))
+        assert home._at_lobby(capture, templates) == expected["lobby"], path
+        for key, match in (
+            ("activity", home._activity_close_point(capture, templates)),
+            ("notice", home._notice_close_point(capture, templates)),
+            ("menu_visible", home._visible_quick_menu_button(capture, templates.quick_menu_button)),
+        ):
+            _assert_match(match, expected[key], (path, key))
+        if path.endswith("quick_menu_over_lobby.png"):
+            assert home._locate(capture, templates.quick_menu_tavern, "quick_menu_tavern") is not None
+        if path.endswith("giveup_confirm.png"):
+            assert home._locate(capture, templates.giveup_dialog_finish, "giveup_dialog_finish") is not None
+        if path.endswith(("shop_clipped_bottom_row_live_20261019.png", "ticket_purchase_popup_pc_live_20261101.png")):
+            assert home._visible_quick_menu_button(capture, templates.quick_menu_button) is None
 
-                context.setattr(legacy_frame_archive, "embed_render_frame", forbid)
-                original = read_all(raw, content_pixels=True)
-            assert observed == expected, path
-            assert original[1] == expected[1], path
-            for current, archived in zip((*original[0].values(), *original[2:]),
-                                         (*expected[0].values(), *expected[2:]), strict=True):
-                if archived is None:
-                    assert current is None, path
-                    continue
-                assert current is not None, path
-                assert current.center == frame_geometry.to_render_point(archived.center), path
-                assert current.score == pytest.approx(archived.score, abs=1e-5), path
-            if path.endswith("quick_menu_over_lobby.png"):
-                assert original[0]["quick_menu_tavern"] is not None
-            if path.endswith("giveup_confirm.png"):
-                assert original[0]["giveup_dialog_finish"] is not None
-            if path.endswith(("shop_clipped_bottom_row_live_20261019.png", "ticket_purchase_popup_pc_live_20261101.png")):
-                assert original[-1] is None
 
-@pytest.mark.parametrize("raw", [False, True])
 @pytest.mark.parametrize("destination", ["lobby", "battle", "unknown"])
-def test_opening_resume_unknown_clicks_once_and_then_only_observes(raw, destination, monkeypatch):
+def test_opening_resume_unknown_clicks_once_and_then_only_observes(destination, monkeypatch):
     """开局无 UI 时探测一次，之后只读取截图直到大厅、接力点或现有时间上限。"""
     from auto_game_unified.core import frame_geometry
     from auto_game_unified.games.epic7.unknown_screen import LobbySpectatorWake
 
     def read(name):
-        frame = np.asarray(Image.open(ROOT / "tests" / "fixtures" / name).convert("RGB"))[:1132, :1982]
-        return frame_geometry.render_view(frame).copy() if raw else frame
+        frame = np.asarray(Image.open(ROOT / "tests" / "fixtures" / name).convert("RGB"))
+        frame_geometry.require_render_frame(frame)
+        return frame.copy()
 
     unknown = read("epic7_world_boss/battle_skill_anim.png")
     if destination == "lobby":
-        target = read("epic7_navigation/lobby.png")
+        target = read("epic7_navigation/lobby_animated_updated.png")
     elif destination == "battle":
-        target = read("epic7_arena/battle.png")
+        target = read("epic7_arena/battle_auto_off_enemy_turn_live_20260826.png")
     else:
         target = unknown
     frames = iter([unknown] * 4 + [target] * 2)
@@ -911,8 +888,6 @@ def test_opening_resume_unknown_clicks_once_and_then_only_observes(raw, destinat
         clicks.append,
         back=lambda: backs.append(True),
         monotonic=clock,
-        raw_landscape_capture=raw,
-        landscape_input_is_content=raw,
         emit=lambda _: None,
     )
 
@@ -954,7 +929,7 @@ def test_opening_resume_unknown_clicks_once_and_then_only_observes(raw, destinat
     else:
         assert home_return_module.return_home_v2(**args) is target
     center = LobbySpectatorWake.CENTER
-    assert clicks == [center if raw else frame_geometry.to_legacy_point(center)]
+    assert clicks == [center]
     assert backs == []
     # 中心点击发出前只用到两次普通取图及一次路障判断；
     # 此后禁止全局守卫发送动作，也禁止路径恢复。
@@ -988,7 +963,8 @@ def test_no_resume_authorization_keeps_normal_return_action(monkeypatch):
     """无接力授权时 unknown 仍走普通回大厅流程，不发送新中心点击。"""
     unknown = np.asarray(
         Image.open(ROOT / "tests" / "fixtures" / "epic7_world_boss" / "battle_skill_anim.png").convert("RGB")
-    )[:1132, :1982]
+    )
+    frame_geometry.require_render_frame(unknown)
     clicks, backs = [], []
     runtime, sleep = _sequence_runtime(
         [unknown, unknown, LOBBY_FRAME, LOBBY_FRAME], clicks=clicks, backs=backs

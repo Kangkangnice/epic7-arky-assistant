@@ -7,13 +7,12 @@ from time import perf_counter_ns
 from time import sleep as default_sleep
 from typing import Callable, Optional
 
-import cv2
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.run_events import report_confirmed_units
 from auto_game_unified.core.capture_timing import CapturePart, CaptureTiming
-from auto_game_unified.core.runtime import ManualStop, Runtime, SceneEvidenceUnconfirmed
+from auto_game_unified.core.runtime import ManualStop, Runtime
 from auto_game_unified.core.failure_history import freeze_before_retry, operation_basis, retry_recovered
 from auto_game_unified.core.supervisor import (
     DEFAULT_ACTION_RETRY_SECONDS,
@@ -204,7 +203,6 @@ class ShopRefreshStateMachine:
         target_refreshes: int,
         *,
         observer: ShopRefreshObserver | None = None,
-        content_pixels: bool = False,
     ) -> None:
         # 0 是**合法**目标：照常进商店、从上到下扫一遍、把想要的买掉，但一次都不
         # 付费刷新（秘密商店自己会随时间自动刷新，0 次不花天空石 —— 见
@@ -220,7 +218,6 @@ class ShopRefreshStateMachine:
         self.pending_purchase: PendingPurchase | None = None
         self.pending_refresh: PendingRefresh | None = None
         self.observer = observer
-        self.content_pixels = content_pixels
         self.resume_pending: ShopPhase | None = None
 
     @property
@@ -395,10 +392,7 @@ def detect_resume_point(
     observer = machine.observer
     if observer is None:
         return None
-    observation = (
-        observer.observe(screen, content_pixels=True) if machine.content_pixels
-        else observer.observe(screen)
-    )
+    observation = observer.observe(screen)
     if observation.page is not ShopPage.SHOP:
         return None
     if observation.layout == "top":
@@ -434,25 +428,22 @@ class _ShopTiming:
         n = self.capture_breakdown.calls[part]
         return f"{self.capture_breakdown.elapsed_ns[part] / 1e6:.1f}/{n}" if n else "未记录"
 
-    def click(self, runtime: Runtime, point: tuple[int, int], action: str, *, content_pixels: bool) -> None:
+    def click(self, runtime: Runtime, point: tuple[int, int], action: str) -> None:
         started = perf_counter_ns()
         self.dispatch_attempts += 1
         try:
-            runtime.click(point, action, **({"content_pixels": True} if content_pixels else {}))
+            runtime.click(point, action)
         finally:
             self.dispatch_ns += perf_counter_ns() - started
 
     def swipe(
         self, runtime: Runtime, start: tuple[int, int], end: tuple[int, int],
-        duration_ms: int, action: str, *, content_pixels: bool = False,
+        duration_ms: int, action: str,
     ) -> None:
         started = perf_counter_ns()
         self.dispatch_attempts += 1
         try:
-            if content_pixels:
-                runtime.swipe(start, end, duration_ms, action, content_pixels=True)
-            else:
-                runtime.swipe(start, end, duration_ms, action)
+            runtime.swipe(start, end, duration_ms, action)
         finally:
             self.dispatch_ns += perf_counter_ns() - started
 
@@ -526,8 +517,8 @@ class _ShopTiming:
 
 
 class ShopRefreshRunner:
-    # 原图内容坐标（1920×1080）声明；原图通道通过 Runtime.swipe(..., content_pixels=True)
-    # 显式发送，业务层不再依赖旧参考画布的 52px 偏移。
+    # 原图内容坐标（1920×1080）声明；原图通道通过 Runtime.swipe(...)
+    # 显式发送物理像素点。
     # x=1380 是双端归档验证过的货架安全列（x=1300 会被真实 PC 长商品名截断），
     # 发送前确认前景是可读的顶部货架，原图路径直接使用归档验证过的端点。
     _SCROLL_START = (1380, 798)
@@ -581,9 +572,9 @@ class ShopRefreshRunner:
 
     def _timed_click(self, timing: _ShopTiming | None, point: tuple[int, int], action: str) -> None:
         if timing is None:
-            self.runtime.click(point, action, **({"content_pixels": True} if self._uses_original_capture() else {}))
+            self.runtime.click(point, action)
         else:
-            timing.click(self.runtime, point, action, content_pixels=self._uses_original_capture())
+            timing.click(self.runtime, point, action)
 
     def _poll_wait(
         self, timing: _ShopTiming | None, *, after_frame_work_seconds: float = 0.0,
@@ -624,17 +615,10 @@ class ShopRefreshRunner:
     ) -> None:
         self._wait_after_frame(timing, screen)
 
-    def _uses_original_capture(self) -> bool:
-        return getattr(self.runtime, "raw_landscape_capture", False) is True
-
     def _observe(self, screen: np.ndarray) -> ShopObservation:
-        if self._uses_original_capture():
-            return self.observer.observe(screen, content_pixels=True)
         return self.observer.observe(screen)
 
     def _frame_readable(self, screen: np.ndarray) -> bool:
-        if self._uses_original_capture():
-            return self.observer.frame_readable(screen, content_pixels=True)
         return self.observer.frame_readable(screen)
 
     def _shelf_readable(self, screen: np.ndarray, observation: ShopObservation) -> bool:
@@ -650,9 +634,7 @@ class ShopRefreshRunner:
         return float(screen.mean())
 
     def _frame_difference(self, before: np.ndarray, after: np.ndarray) -> float:
-        if self._uses_original_capture():
-            return raw_shop_scroll_difference(before, after)
-        return self._visual_difference(before, after)
+        return raw_shop_scroll_difference(before, after)
 
     @staticmethod
     def _observation_signature(observation: ShopObservation) -> str:
@@ -670,16 +652,6 @@ class ShopRefreshRunner:
                 f"{observation.purchase_price}"
             )
         return observation.page.value
-
-    @staticmethod
-    def _visual_difference(before: np.ndarray, after: np.ndarray) -> float:
-        if before.shape != after.shape:
-            return float("inf")
-        if before.shape[0] >= 900 and before.shape[1] >= 1500:
-            before = before[140:1080, 650:1920]
-            after = after[140:1080, 650:1920]
-        difference = cv2.absdiff(before, after)
-        return float(difference.mean())
 
     def _failure(
         self,
@@ -1016,10 +988,7 @@ class ShopRefreshRunner:
 
     def _strict_scroll_evidence(self) -> bool:
         """原图 + 精确观察器：只保留页面/顶部版面/安全列校验，不做位移与逐像素走廊计算。"""
-        return (
-            self._uses_original_capture()
-            and type(self.observer) is ShopRefreshObserver
-        )
+        return type(self.observer) is ShopRefreshObserver
 
     def _scroll_to_bottom(
         self,
@@ -1053,25 +1022,17 @@ class ShopRefreshRunner:
                     evidence={"scroll_source": source_screen},
                 )
         self.runtime.log("模式=刷书签 动作候选=scroll_bottom 尝试=1/1")
-        content_swipe = self._uses_original_capture()
         start, end = self._SCROLL_START, self._SCROLL_END
-        if not content_swipe:
-            # Only the archive adapter accepts reference coordinates.
-            first, last = frame_geometry.to_legacy_point(start), frame_geometry.to_legacy_point(end)
-            if first is None or last is None:
-                raise SceneEvidenceUnconfirmed("商店滑动端点超出游戏内容")
-            start, end = first, last
-        swipe_kwargs = {"content_pixels": True} if content_swipe else {}
         with operation_basis(self.runtime, source_screen):
             if timing is None:
                 self.runtime.swipe(
                     start, end, self._SCROLL_DURATION_MS,
-                    "shop-scroll-bottom", **swipe_kwargs,
+                    "shop-scroll-bottom",
                 )
             else:
                 timing.swipe(
                     self.runtime, start, end,
-                    self._SCROLL_DURATION_MS, "shop-scroll-bottom", **swipe_kwargs,
+                    self._SCROLL_DURATION_MS, "shop-scroll-bottom",
                 )
         deadline = self.now() + self.transaction_timeout
         motion_seen = False

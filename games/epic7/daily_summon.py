@@ -66,7 +66,7 @@ class DailySummonMachine:
         self._confirmed_page = page.value
         return RouteAction(
             name, point, source_page=page.value, target_pages=(target.value,),
-            reason=reason, content_pixels=True,
+            reason=reason,
         )
 
     def next_action(self, screen):

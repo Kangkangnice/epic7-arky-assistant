@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.runtime import PORTRAIT_PIXELS, SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7 import community as cm
@@ -32,11 +31,7 @@ def channels(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
     monkeypatch.setattr(main, "_make_stop_requested", lambda *_args: None)
 
-    def forbid_full_canvas(*_args):
-        pytest.fail("original channel built the full old canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_full_canvas)
-    runtime = main._build_runtime("community", False, raw_landscape_capture=True)
+    runtime = main._build_runtime("community", False)
     switch = attach_dual_channel(runtime, phone)
     guard = Mock(side_effect=lambda _runtime, frame: (frame, False))
     runtime.set_capture_guard(guard)
@@ -48,7 +43,7 @@ def channels(monkeypatch, tmp_path):
 def test_both_channels_publish_original_frames_and_use_matching_coordinates(channels):
     runtime, switch, phone, window, portrait, landscape, guard, history = channels
     assert runtime.capture() is landscape
-    runtime.click((1700, 548), "enter-portrait", content_pixels=True)
+    runtime.click((1700, 548), "enter-portrait")
     window.click_content.assert_called_once_with((1700, 548))
     assert history.record_operation.call_args.kwargs["point_coordinate_space"] == "game_content_px"
     phone.is_portrait.return_value = True
@@ -73,7 +68,7 @@ def test_both_channels_publish_original_frames_and_use_matching_coordinates(chan
     history.observe.assert_called_with(landscape, image_coordinate_space="game_content_px")
     assert not runtime.is_registered_portrait_frame(portrait)
     assert guard.call_count == 2
-    runtime.click((100, 198), "again-landscape", content_pixels=True)
+    runtime.click((100, 198), "again-landscape")
     window.click_content.assert_called_with((100, 198))
     assert phone.click.call_count == 1
 
@@ -119,7 +114,7 @@ def test_orientation_change_invalidates_coordinates_until_a_new_valid_frame(chan
     history.record_operation.assert_not_called()
     switch.expect("portrait")
     assert runtime.capture() is portrait
-    with pytest.raises(SceneEvidenceUnconfirmed, match="超出竖屏"):
+    with pytest.raises(SceneEvidenceUnconfirmed, match="游戏内容外"):
         runtime.swipe((50, 1920), (50, 950), 500, "outside-portrait")
     phone.swipe.assert_not_called()
 
@@ -146,11 +141,11 @@ def test_orientation_probe_error_cannot_send_or_log_input(channels, capsys):
     phone.click.assert_not_called()
     window.click_content.assert_not_called()
 
-def _replay_community_original(monkeypatch, tmp_path, *, raw=True):
+def _replay_community_original(monkeypatch, tmp_path):
     nav = "epic7_navigation"
     def portrait_frame(name):
         path = main.ROOT / "tests" / "fixtures" / "epic7_community" / f"{name}.png"
-        return read_rgb_fixture(path, crop_to_reference=False)
+        return read_rgb_fixture(path)
 
     stages = (
         (_frame(nav, "lobby_activity_entry_live_20261006"), "进入活动", "landscape", "click"),
@@ -179,8 +174,8 @@ def _replay_community_original(monkeypatch, tmp_path, *, raw=True):
         assert ticks < 450, (position, logs[-14:])
         frame, _, expected_channel, _ = stages[position]
         assert expected_channel == channel
-        if channel == "landscape":
-            return frame_geometry.render_view(frame).copy()
+        expected_shape = (1080, 1920, 3) if channel == "landscape" else (1920, 1080, 3)
+        assert frame.shape == expected_shape
         return frame.copy()
 
     def accept(channel, kind, *coordinates):
@@ -205,12 +200,6 @@ def _replay_community_original(monkeypatch, tmp_path, *, raw=True):
 
         def capture_content(self):
             return capture("landscape")
-
-        def capture(self):
-            pytest.fail("route used legacy capture")
-
-        def click(self, *_args):
-            pytest.fail("route used legacy click")
 
         def click_content(self, point):
             accept("landscape", "click", point)
@@ -252,16 +241,11 @@ def _replay_community_original(monkeypatch, tmp_path, *, raw=True):
             return stages[position][2] == "portrait"
 
     monkeypatch.setattr(cm, "PortraitChannel", Portrait)
-    if raw:
-        def forbid_full_canvas(*_args):
-            pytest.fail("Community route built a full compatibility canvas")
-        monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_full_canvas)
     spec = get_mode("community")
-    opts = {} if raw is None else {"raw_landscape_capture": raw}
     result = main.run_mode(
         spec=spec, dry_run=False, max_cycles=1, start_state=spec.default_state,
         window_backend="emulator", params={"redeem_energy": "no", "redeem_stone": "no"},
-        sleep=lambda _: None, **opts,
+        sleep=lambda _: None,
     )
     assert result.completed_cycles == 1 and result.closeout_warning is None, logs[-40:]
     assert result.note == "已确认签到；任务页显示 2/2 项已完成"
@@ -274,23 +258,18 @@ def _replay_community_original(monkeypatch, tmp_path, *, raw=True):
     assert any("收尾=已回到首页" in line for line in logs)
 
 
-def test_actual_community_route_uses_original_channels(monkeypatch, tmp_path):
-    _replay_community_original(monkeypatch, tmp_path)
-
-
 def test_original_community_waits_for_web_entry_and_confirmed_return():
     spec = get_mode("community")
-    factory = spec.build_content_machine
-    assert factory is not None
+    factory = spec.build_machine
     templates = main.ROOT / "games" / "epic7" / "templates"
     machine = factory(templates, cm.CommunityState.WEB_ENTRY.value)
-    unrelated = frame_geometry.render_view(_frame("epic7_navigation", "lobby"))
-    portal = frame_geometry.render_view(_frame("epic7_navigation", "web_activity_list_live_20261006"))
+    unrelated = _frame("epic7_navigation", "lobby_sanctuary_pc_live_20261203_noon")
+    portal = _frame("epic7_navigation", "web_activity_list_live_20261006")
     assert machine.next_action(unrelated) is None
     assert machine.state is cm.CommunityState.WEB_ENTRY
     entry = machine.next_action(portal)
     assert entry is not None and entry.name == "enter_community"
-    assert entry.content_pixels is True
+    assert entry.frame_size == (1920, 1080)
     x, y = entry.point
     assert 1620 <= x <= 1732 and 193 <= y <= 215
     assert frame_geometry.is_content_point(entry.point)
@@ -303,32 +282,28 @@ def test_original_community_waits_for_web_entry_and_confirmed_return():
     assert machine.completed_cycles == 1
 
 
-def test_legacy_community_entry_keeps_fallback_point_without_content_claim():
+def test_community_entry_does_not_guess_on_unrecognized_landscape():
     templates = main.ROOT / "games" / "epic7" / "templates"
     machine = cm.build_community_machine(templates, cm.CommunityState.WEB_ENTRY.value)
-    portal = frame_geometry.render_view(_frame("epic7_navigation", "web_activity_list_live_20261006"))
-    entry = machine.next_action(portal)
-    assert entry is not None and entry.name == "enter_community"
-    assert entry.content_pixels is False
-    assert entry.point == cm.WEB_COMMUNITY_ENTRY
+    unrelated = _frame("epic7_navigation", "lobby_sanctuary_pc_live_20261203_noon")
+    assert machine.next_action(unrelated) is None
+    assert machine.state is cm.CommunityState.WEB_ENTRY
 
 
 def test_horizontal_entry_point_is_recomputed_after_orientation_round_trip(channels):
     runtime, switch, phone, window, portrait_channel, _landscape, _guard, history = channels
     templates = main.ROOT / "games" / "epic7" / "templates"
-    portal = frame_geometry.render_view(
-        _frame("epic7_navigation", "web_activity_list_live_20261006"),
-    ).copy()
+    portal = _frame("epic7_navigation", "web_activity_list_live_20261006").copy()
     machine = cm.build_community_machine(
-        templates, cm.CommunityState.WEB_ENTRY.value, content_pixels=True,
+        templates, cm.CommunityState.WEB_ENTRY.value,
     )
     action = machine.next_action(portal)
-    assert action is not None and action.content_pixels is True
+    assert action is not None and action.frame_size == (1920, 1080)
     assert frame_geometry.is_content_point(action.point)
 
     window.capture_content.return_value = portal
     assert runtime.capture() is portal
-    runtime.click(action.point, action.name, **cm.coordinate_kwargs(action))
+    runtime.click(action.point, action.name)
     window.click_content.assert_called_once_with(action.point)
     assert history.record_operation.call_args.kwargs["point_coordinate_space"] == "game_content_px"
 
@@ -336,7 +311,7 @@ def test_horizontal_entry_point_is_recomputed_after_orientation_round_trip(chann
     switch.expect("portrait")
     assert runtime.capture() is portrait_channel
     with pytest.raises(SceneEvidenceUnconfirmed):
-        runtime.click(action.point, action.name, content_pixels=True)
+        runtime.click(action.point, action.name)
 
     phone.is_portrait.return_value = False
     switch.expect("landscape")
@@ -346,7 +321,7 @@ def test_horizontal_entry_point_is_recomputed_after_orientation_round_trip(chann
     assert runtime.capture() is shifted
     machine.state = cm.CommunityState.WEB_ENTRY
     next_action = machine.next_action(shifted)
-    assert next_action is not None and next_action.content_pixels is True
+    assert next_action is not None and next_action.frame_size == (1920, 1080)
     template = cm.load_template(
         str(main.ROOT / "games" / "epic7" / "templates" / "navigation" / "web_community.png"),
     )
@@ -358,6 +333,6 @@ def test_horizontal_entry_point_is_recomputed_after_orientation_round_trip(chann
     assert next_action.point == expected.center
     assert next_action.point != action.point
     window.click_content.reset_mock()
-    runtime.click(next_action.point, next_action.name, **cm.coordinate_kwargs(next_action))
+    runtime.click(next_action.point, next_action.name)
     window.click_content.assert_called_once_with(next_action.point)
     assert history.record_operation.call_args.kwargs["point_coordinate_space"] == "game_content_px"

@@ -116,13 +116,13 @@ def test_community_web_transition_uses_existing_dual_channel(rig, monkeypatch):
     gate = Mock(side_effect=foreground_gated)
     monkeypatch.setattr(rig.adb._client, "_run_content_target", gate)
     rt = rig.build("emulator", route="community")
-    rt.click((1722, 933), "打开网页活动列表", content_pixels=True)
+    rt.click((1722, 933), "打开网页活动列表")
     web_open = True
     rig.display[0, 0] = [30, 20, 10]
     page = rt.capture()
     assert page[0, 0].tolist() == [10, 20, 30]
-    rt.click((100, 100), "进入社区", content_pixels=True)
-    rt.swipe((100, 100), (130, 128), 80, "活动页滑动", content_pixels=True)
+    rt.click((100, 100), "进入社区")
+    rt.swipe((100, 100), (130, 128), 80, "活动页滑动")
     rt.back()
     assert [args for _, _, args in rig.sent] == [
         ["tap", "1722", "933"], ["tap", "100", "100"],
@@ -132,7 +132,7 @@ def test_community_web_transition_uses_existing_dual_channel(rig, monkeypatch):
     gate.assert_not_called()
     rig.stop = True
     with pytest.raises(ManualStop):
-        rt.click((100, 100), "停止后不得输入", content_pixels=True)
+        rt.click((100, 100), "停止后不得输入")
     assert len(rig.sent) == 4
 
 
@@ -142,15 +142,15 @@ def test_other_emulator_routes_retain_default_bound_channel(rig, route):
     assert rig.adb._bound_content.task_bound
     rig.device["transport"] += 1
     with pytest.raises(SceneEvidenceUnconfirmed):
-        rt.click((100, 100), "invalidated", content_pixels=True)
+        rt.click((100, 100), "invalidated")
     assert not rig.sent
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
-def test_default_and_raw_coordinates(rig, backend):
+def test_default_coordinates_are_original_pixels(rig, backend):
     rt = rig.build(backend)
     window = rig.pc if backend == "pc" else rig.adb
-    rt.click((100, 100), "entry", content_pixels=True)
+    rt.click((100, 100), "entry")
     points = [(100, 20), (0, 0), (1919, 0), (0, 1079), (1919, 1079)]
     for point in points:
         window.click_content(point)
@@ -164,14 +164,14 @@ def test_default_and_raw_coordinates(rig, backend):
     rig.posts.reset_mock()
     rig.sent.clear()
     with pytest.raises(RuntimeError, match="拒绝"):
-        rt.click((100, -1), "outside", content_pixels=True)
+        rt.click((100, -1), "outside")
     for bad in ((1920, 0), (0, 1080), (-1, 0), (0, -1)):
         with pytest.raises(RuntimeError, match="拒绝"):
             window.click_content(bad)
         with pytest.raises(RuntimeError, match="拒绝"):
             window.swipe_content((0, 0), bad, 100)
         with pytest.raises(RuntimeError, match="拒绝"):
-            rt.swipe((100, 100), bad, 100, "bad-end", content_pixels=True)
+            rt.swipe((100, 100), bad, 100, "bad-end")
     assert not rig.posts.called and not rig.sent
 
 
@@ -180,9 +180,9 @@ def test_default_and_raw_coordinates(rig, backend):
 def test_no_input_after_stop_or_dry_run(rig, backend, dry):
     rt = rig.build(backend, dry=dry)
     rig.stop = not dry
-    for send in (lambda: rt.click((100, 100), "entry", content_pixels=True),
-                 lambda: rt.click((100, 100), "wake-campfire-ui", content_pixels=True),
-                 lambda: rt.swipe((100, 100), (140, 118), 80, "scroll", content_pixels=True), rt.back):
+    for send in (lambda: rt.click((100, 100), "entry"),
+                 lambda: rt.click((100, 100), "wake-campfire-ui"),
+                 lambda: rt.swipe((100, 100), (140, 118), 80, "scroll"), rt.back):
         if dry:
             send()
         else:
@@ -214,7 +214,7 @@ def test_invalidated_capture_must_not_click(rig, change):
         # Same client geometry, now an unowned borderless popup.
         pc._user32.GetWindowLongW.return_value = 0x80000000  # WS_POPUP
         with pytest.raises(RuntimeError, match="全屏模式"):
-            rt.click((100, 100), "stale", content_pixels=True)
+            rt.click((100, 100), "stale")
         assert not rig.posts.called and not rig.sent and not pc._user32.SendInput.called
         return
     elif change == "reconnect":
@@ -223,7 +223,7 @@ def test_invalidated_capture_must_not_click(rig, change):
         rig.display = rig.display.transpose(1, 0, 2).copy()
         assert rig.display.shape == (1920, 1080, 3)
     try:
-        rt.click((100, 100), "stale", content_pixels=True)
+        rt.click((100, 100), "stale")
     except SceneEvidenceUnconfirmed:
         pass
     if backend == "emulator":
@@ -240,9 +240,9 @@ def test_default_input_does_not_expire_by_elapsed_time_alone(rig, backend, actio
     now = content_target.perf_counter()
     monkeypatch.setattr(content_target, "perf_counter", lambda: now + 6)
     if action == "click":
-        rt.click((100, 100), "entry", content_pixels=True)
+        rt.click((100, 100), "entry")
     elif action == "swipe":
-        rt.swipe((100, 100), (130, 128), 80, "scroll", content_pixels=True)
+        rt.swipe((100, 100), (130, 128), 80, "scroll")
     else:
         rt.back()
     if backend == "pc":
@@ -271,7 +271,7 @@ def test_background_interruption(rig, change):
 
     rig.posts.side_effect = post
     try:
-        rt.swipe((100, 100), (130, 128), 80, "scroll", content_pixels=True)
+        rt.swipe((100, 100), (130, 128), 80, "scroll")
     except (ManualStop, SceneEvidenceUnconfirmed):
         pass
     print(change, events)
@@ -309,15 +309,15 @@ def test_pc_invalidated_target_cannot_be_reused(rig, change, action):
         if action == "back":
             rt.back()
         elif action == "wake":
-            rt.click((100, 100), "wake-campfire-ui", content_pixels=True)
+            rt.click((100, 100), "wake-campfire-ui")
         else:
-            rt.swipe((100, 100), (130, 128), 80, "scroll", content_pixels=True)
+            rt.swipe((100, 100), (130, 128), 80, "scroll")
     rig.owner["rect"] = win.WindowRect(10, 20, 1920, 1080)
     with pytest.raises(SceneEvidenceUnconfirmed):
-        rt.click((100, 100), "no retry", content_pixels=True)
+        rt.click((100, 100), "no retry")
     assert not rig.posts.called and not rig.pc._user32.SendInput.called
     rt.capture()
-    rt.click((100, 100), "fresh", content_pixels=True)
+    rt.click((100, 100), "fresh")
     assert rig.posts.call_count == 3
 
 
@@ -339,9 +339,9 @@ def test_task_cannot_bypass_rejected_source(rig, backend):
     with pytest.raises(SceneEvidenceUnconfirmed, match="rejected by guard"):
         rt.capture()
     with pytest.raises(SceneEvidenceUnconfirmed):
-        rt.click((100, 100), "stale", content_pixels=True)
+        rt.click((100, 100), "stale")
     with pytest.raises(SceneEvidenceUnconfirmed):
-        rt.swipe((100, 100), (130, 128), 80, "stale", content_pixels=True)
+        rt.swipe((100, 100), (130, 128), 80, "stale")
     with pytest.raises(SceneEvidenceUnconfirmed):
         rt.back()
     assert not rig.sent and not rig.posts.called and not rig.pc._user32.SendInput.called
@@ -352,16 +352,16 @@ def test_double_tap_rechecks_without_refreshing_the_frame(rig, backend, monkeypa
     rt = rig.build(backend)
     now = content_target.perf_counter()
     monkeypatch.setattr(content_target, "perf_counter", lambda: now)
-    rt.click((100, 100), "node", content_pixels=True)
+    rt.click((100, 100), "node")
     now += 0.15
-    rt.click((100, 100), "node_2", content_pixels=True)
+    rt.click((100, 100), "node_2")
     now += 4.90
     if backend == "pc":
         rig.owner["started"] += 1
     else:
         rig.device["transport"] += 1
     with pytest.raises(SceneEvidenceUnconfirmed):
-        rt.click((100, 100), "changed-target", content_pixels=True)
+        rt.click((100, 100), "changed-target")
     if backend == "pc":
         assert rig.posts.call_count == 6 and rig.pc._test_capture.call_count == 1
     else:
@@ -466,7 +466,7 @@ def test_navigation_preparation_honors_stop_without_capture(rig, monkeypatch, al
 
 def test_emulator_swipe_received_once(rig):
     rt = rig.build("emulator")
-    rt.swipe((100, 100), (130, 128), 80, "scroll", content_pixels=True)
+    rt.swipe((100, 100), (130, 128), 80, "scroll")
     print("emulator swipe", rig.sent)
     assert rig.sent == [(11, False, ["swipe", "100", "100", "130", "128", "80"])]
     assert not rig.posts.called
@@ -487,7 +487,7 @@ def test_interrupted_adb_swipe_is_never_retried(rig, monkeypatch):
 
     monkeypatch.setattr(rig.adb._client, "_runner", interrupt)
     with pytest.raises(subprocess.TimeoutExpired):
-        rt.swipe((100, 100), (130, 128), 80, "scroll", content_pixels=True)
+        rt.swipe((100, 100), (130, 128), 80, "scroll")
     assert len(calls) == 1 and calls[0][:3] == ["-t", "11", "shell"]
     assert calls[0][3].endswith("exec input touchscreen -d 0 swipe 100 100 130 128 80")
     with pytest.raises(SceneEvidenceUnconfirmed):
@@ -527,7 +527,7 @@ def test_foreground_refuses_changed_target(rig, monkeypatch, change):
     else:
         api.SetThreadDpiAwarenessContext.return_value = 0
     with pytest.raises(RuntimeError):
-        rt.click((100, 100), "changed", content_pixels=True)
+        rt.click((100, 100), "changed")
     api.SendInput.assert_not_called()
     rig.posts.assert_not_called()
 
@@ -547,9 +547,9 @@ def test_foreground_desktop_mapping(rig, monkeypatch, left, action):
 
     rig.pc._user32.SendInput.side_effect = send
     if action == "swipe":
-        rt.swipe((100, 100), (130, 128), 32, "scroll", content_pixels=True)
+        rt.swipe((100, 100), (130, 128), 32, "scroll")
     else:
-        rt.click((100, 100), "entry", content_pixels=True)
+        rt.click((100, 100), "entry")
     print(action, left, events)
     assert all(0 <= x <= 65535 and 0 <= y <= 65535 for x, y, _ in events)
     if left < 0:
@@ -650,9 +650,9 @@ def test_device_guard_refusal_invalidates_even_if_target_returns(rig, code, acti
         if action == "back":
             rt.back()
         elif action == "wake":
-            rt.click((100, 100), "wake-campfire-ui", content_pixels=True)
+            rt.click((100, 100), "wake-campfire-ui")
         else:
-            rt.swipe((100, 100), (140, 118), 80, "scroll", content_pixels=True)
+            rt.swipe((100, 100), (140, 118), 80, "scroll")
     assert len(rig.commands) == 2 and rig.commands[-1][:3] == ["-t", "11", "shell"]
     rig.device["dispatch_code"] = 0
     with pytest.raises(SceneEvidenceUnconfirmed):
@@ -667,7 +667,7 @@ def test_device_change_after_discovery_does_not_send(rig):
     rt = rig.build("emulator")
     rig.device["physical_id"] = b"519"
     with pytest.raises(SceneEvidenceUnconfirmed):
-        rt.click((100, 100), "wrong display", content_pixels=True)
+        rt.click((100, 100), "wrong display")
     assert not rig.sent
     rt.capture()
     rig.device["after_discovery"] = lambda: setattr(rig, "stop", True)
@@ -679,7 +679,7 @@ def test_device_change_after_discovery_does_not_send(rig):
 def test_emulator_unchanged_display(rig):
     rt = rig.build("emulator")
     assert rig.reads == [(1080, 1920, 3)]
-    rt.click((100, 100), "unchanged", content_pixels=True)
+    rt.click((100, 100), "unchanged")
     assert rig.commands[-1][:3] == ["-t", "11", "shell"]
     print("landscape", rig.reads, rig.commands[-1][:3], rig.sent)
     assert rig.sent == [(11, False, ["tap", "100", "100"])]
@@ -701,7 +701,7 @@ def test_operation_basis_rejects_action_after_new_decision_frame(rig, backend):
     assert not np.array_equal(first, second)
     with operation_basis(rt, first):
         with pytest.raises(SceneEvidenceUnconfirmed, match="动作依据不是当前授权截图"):
-            rt.click((111, 222), "stale", content_pixels=True)
+            rt.click((111, 222), "stale")
     assert not rig.sent and not rig.posts.called and not rig.pc._user32.SendInput.called
 
 
@@ -721,14 +721,14 @@ def test_old_basis_cannot_use_new_capture_even_after_valid_click(rig, backend, s
     if scenario == "after_click":
         current = rt.capture()
         with operation_basis(rt, current):
-            rt.click((111, 222), "current", content_pixels=True)
+            rt.click((111, 222), "current")
     with operation_basis(rt, first):
         if scenario != "after_click":
             current = rt.capture()
         if scenario == "nested_basis":
             with operation_basis(rt, current):
-                rt.click((111, 222), "current", content_pixels=True)
+                rt.click((111, 222), "current")
         delivered = len(rig.sent), rig.posts.call_count
         with pytest.raises(SceneEvidenceUnconfirmed, match="动作依据不是当前授权截图"):
-            rt.click((333, 444), "stale", content_pixels=True)
+            rt.click((333, 444), "stale")
         assert (len(rig.sent), rig.posts.call_count) == delivered

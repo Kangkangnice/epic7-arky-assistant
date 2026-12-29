@@ -81,7 +81,7 @@ def test_original_shop_trace_records_the_visible_row_on_the_capture():
     with recognition_scope():
         note_frame(frame)
         _record_shop("shop_row", "combined", "quota_unavailable", frame=frame,
-                     details={"row_y": 312}, content_pixels=True)
+                     details={"row_y": 260})
         event = recognition_snapshot()[0]
         assert event["coordinate_space"] == "game_content_px"
         assert event["details"] == {"row_y": 260, "row_coordinate_space": "game_content_px"}
@@ -96,15 +96,15 @@ def test_content_trace_and_operation_image_refer_to_the_same_capture(tmp_path, m
     import pytest
 
     from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, operation_basis
-    from auto_game_unified.tests.legacy_frame_archive import embed_render_frame
     from auto_game_unified.core.recognition_trace import CONTENT_PIXELS, record_observation
-    from auto_game_unified.core.runtime import Runtime
+    from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
 
     monkeypatch.delenv(FAILURE_WINDOW_ENV, raising=False)
     raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
     raw[50:56, 100:108] = (200, 50, 20)
-    legacy = embed_render_frame(raw)
-    frames = iter((raw, legacy))
+    wrong_size = np.zeros((1132, 1982, 3), dtype=np.uint8)
+    fresh = raw.copy()
+    frames = iter((raw, wrong_size, fresh))
     clicks = []
     runtime = Runtime(lambda: next(frames), clicks.append, diagnostic_dir=tmp_path)
 
@@ -114,17 +114,21 @@ def test_content_trace_and_operation_image_refer_to_the_same_capture(tmp_path, m
 
     with recognition_scope():
         captured = runtime.capture()
-        assert runtime.capture() is legacy
-        for invalid in (legacy, captured.copy(), captured[50:56, 100:108]):
+        with pytest.raises(SceneEvidenceUnconfirmed):
+            runtime.capture()
+        for invalid in (wrong_size, captured.copy(), captured[50:56, 100:108]):
             with pytest.raises(ValueError):
                 observe(invalid)
         with pytest.raises(ValueError):
             observe(captured, (1919, 1079, 2, 2))
         with pytest.raises(ValueError):
             observe(captured, center=(1920, 1080))
-        observe(captured)
+        with pytest.raises(SceneEvidenceUnconfirmed):
+            runtime.click((104, 53), "must not click after failed capture")
+        assert runtime.capture() is fresh
+        observe(fresh)
         assert len(recognition_snapshot()) == 1
-        with operation_basis(runtime, captured):
+        with operation_basis(runtime, fresh):
             runtime.click((104, 53), "fixture click")
         runtime.record_failure(RuntimeError("fixture"))
 
@@ -133,7 +137,7 @@ def test_content_trace_and_operation_image_refer_to_the_same_capture(tmp_path, m
         manifest = json.loads(archive.read("incident.json"))
         [action] = manifest["operations"]
         [measurement] = action["same_frame_measurements"]
-        assert action["frame"] == measurement["frame"] == 1
+        assert action["frame"] == measurement["frame"] == 2
         assert measurement["coordinate_space"] == CONTENT_PIXELS
         assert measurement["frame_size"] == [1920, 1080]
         assert measurement["region"] == [100, 50, 8, 6]
@@ -143,16 +147,12 @@ def test_content_trace_and_operation_image_refer_to_the_same_capture(tmp_path, m
         assert np.array_equal(image, raw)
 
 
-def test_strict_original_window_has_physical_trace_without_padding(monkeypatch):
+def test_strict_original_window_has_registered_physical_trace():
     import numpy as np
 
     from auto_game_unified.core import recognition_trace
     from auto_game_unified.core.frame_geometry import ContentSearchRegion
 
-    def forbid(*_args):
-        raise AssertionError("strict content measurement called the legacy window builder")
-
-    monkeypatch.setattr(recognition_trace, "render_roi_for_legacy_region", forbid)
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
     with recognition_scope():
         note_frame(frame)
@@ -166,3 +166,28 @@ def test_strict_original_window_has_physical_trace_without_padding(monkeypatch):
         assert measurement["frame"] == 1
         assert measurement["region"] == (1912, 1074, 8, 6)
         assert measurement["center"] == (1919, 1079)
+
+
+def test_original_and_portrait_trace_requires_exact_source_view():
+    import numpy as np
+    import pytest
+    from auto_game_unified.core import recognition_trace as trace
+
+    for size, domain in (((1920,1080), "game_content_px"), ((1080,1920), "community_portrait_px")):
+        w,h = size
+        frame = np.zeros((h,w,3), np.uint8)
+        patch = frame[10:20,30:40]
+        with recognition_scope():
+            note_frame(frame)
+            with pytest.raises(ValueError):
+                with trace._trace_window(frame, patch.copy(), (30,10), size):
+                    pass
+            with pytest.raises(ValueError):
+                with trace._trace_window(frame, patch, (31,10), size):
+                    pass
+            with trace._trace_window(frame, patch, (30,10), size):
+                record_match("local", "raw", .8, None, Match((1,2), .9), frame=patch)
+            record_match("whole", "raw", .8, (30,10,10,10), Match((31,12),.9), frame=frame)
+            for event in recognition_snapshot():
+                assert event["frame_size"] == size and event["coordinate_space"] == domain
+                assert event["center"] == (31,12)

@@ -19,7 +19,7 @@ from typing import Callable, TypeVar
 import cv2
 import numpy as np
 
-from auto_game_unified.core import frame_geometry
+from auto_game_unified.core import frame_geometry, maa_discovery
 from auto_game_unified.core.adb_detection_transport import DetectionRunner
 from auto_game_unified.core.adb_connection import AdbConnection, environment_connection
 from auto_game_unified.core.content_target import (
@@ -106,6 +106,15 @@ class Epic7Window:
             note("adb_connection_config", explicit_path=bool(config.adb_path),
                  explicit_device=bool(config.serial), server_port=config.server_port,
                  guided_brand=config.discovery_brand or None, selected_installation=bool(config.install_directory))
+            candidates: maa_discovery.Candidates | None = None
+            if adb_path is None and device is None and config == AdbConnection():
+                candidates = maa_discovery.auto_candidates()
+                for candidate in list(dict.fromkeys(path for path, _ in candidates or ()))[:8]:
+                    version = _adb_version(candidate)
+                    if version:
+                        adb_path = candidate
+                        note("adb_selected", source="maafw", executable=candidate.name, version=version)
+                        break
             adb = adb_path or (
                 Path(config.adb_path) if config.adb_path else
                 find_adb(brand=config.discovery_brand, directory=config.install_directory)
@@ -123,8 +132,9 @@ class Epic7Window:
                 raise EmulatorNotFound("指定的 ADB 程序未通过版本验证。", "ENV-ADB-002")
             chosen = device or reused or discover_game_device(
                 adb, runner=self._detection_runner, selected_serial=config.serial, expected_package=config.expected_package,
+                maa_candidates=candidates,
             )
-            self._client = AdbEmulatorClient(adb, chosen, runner=runner)
+            self._client = AdbEmulatorClient(adb, chosen, runner=runner, server_port=config.server_port)
             if reused is None:
                 self._client.confirm_boot_identity(config.expected_boot_identity, runner=self._detection_runner)
             else:
@@ -137,6 +147,9 @@ class Epic7Window:
             self._client.boot_identity,
         )
         self._event_sink: Callable[[str], None] | None = None
+
+    def close(self) -> None:
+        self._client.close()
 
     def confirmed_connection(self) -> AdbConnection:
         binding = self._client.png_file_binding()
@@ -417,7 +430,7 @@ class Epic7Window:
     def swipe_content(
         self, start: tuple[int, int], end: tuple[int, int], duration_ms: int,
     ) -> None:
-        """Swipe between two raw game pixels without a legacy coordinate transform."""
+        """Swipe between two raw game pixels within the captured game frame."""
         self._bound_content.discard_review()
         self._require_content(start, "滑动")
         self._require_content(end, "滑动")

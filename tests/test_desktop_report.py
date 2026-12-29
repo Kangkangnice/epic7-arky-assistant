@@ -231,7 +231,7 @@ def test_first_failure_window_survives_retries_recovery_and_later_route(tmp_path
     root, home = _root(tmp_path)
     incident = tmp_path / "first_failure.zip"
     monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
-    pixels = np.zeros((8, 8, 3), dtype=np.uint8)
+    pixels = np.zeros((1080, 1920, 3), dtype=np.uint8)
     log_path = root / "runtime_logs" / "epic7_story.log"
     runtime = Runtime(lambda: pixels, lambda _: None, log_path=log_path,
                       diagnostic_dir=root / "runtime_diagnostics" / "epic7_story")
@@ -287,7 +287,7 @@ def test_incident_preserves_exact_evidence_screen_when_frozen(tmp_path, monkeypa
     root, home = _root(tmp_path)
     incident = tmp_path / "first_failure.zip"
     monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
-    pixels = np.zeros((8, 8, 3), dtype=np.uint8)
+    pixels = np.zeros((1080, 1920, 3), dtype=np.uint8)
     runtime = Runtime(lambda: pixels, lambda _: None,
                       diagnostic_dir=root / "runtime_diagnostics" / "epic7_story")
     runtime.capture()
@@ -328,7 +328,7 @@ def test_new_fault_after_successful_retry_uses_last_five_captures(tmp_path):
     from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
     from auto_game_unified.core.runtime import Runtime
 
-    frames = iter(np.full((3, 3, 3), n, np.uint8) for n in range(12))
+    frames = iter(np.full((1080, 1920, 3), n, np.uint8) for n in range(12))
     runtime = Runtime(lambda: next(frames), lambda _: None, diagnostic_dir=tmp_path)
     for _ in range(5):
         runtime.capture()
@@ -403,7 +403,7 @@ def test_failure_stack_export_records_locations_without_locals(tmp_path, monkeyp
     root, home = _root(tmp_path)
     incident = tmp_path / "failure.zip"
     monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
-    runtime = Runtime(lambda: np.zeros((2, 2, 3), dtype=np.uint8), lambda _: None,
+    runtime = Runtime(lambda: np.zeros((1080, 1920, 3), dtype=np.uint8), lambda _: None,
                       diagnostic_dir=root / "runtime_diagnostics" / "epic7_story")
 
     def failing_call():
@@ -434,7 +434,7 @@ def test_operation_window_keeps_five_inputs_and_lossless_evidence(tmp_path, monk
     root, home = _root(tmp_path)
     incident = tmp_path / "first_failure.zip"
     monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
-    pixels = np.zeros((8, 8, 3), dtype=np.uint8)
+    pixels = np.zeros((1080, 1920, 3), dtype=np.uint8)
     calls = []
     runtime = Runtime(lambda: pixels.copy(), calls.append,
                       diagnostic_dir=root / "runtime_diagnostics" / "epic7_story")
@@ -473,7 +473,7 @@ def test_operation_window_keeps_five_inputs_and_lossless_evidence(tmp_path, monk
 def test_operation_window_marks_fallback_and_deduplicates(tmp_path):
     from auto_game_unified.core.runtime import Runtime
 
-    pixels = np.zeros((8, 8, 3), dtype=np.uint8)
+    pixels = np.zeros((1080, 1920, 3), dtype=np.uint8)
     runtime = Runtime(lambda: pixels, lambda _: None, diagnostic_dir=tmp_path)
     runtime.capture()
     runtime.click((1, 2), "first")
@@ -536,7 +536,7 @@ def test_manual_stop_snapshot_contains_recent_input_without_new_capture(tmp_path
     incident = tmp_path / "first_failure.zip"
     monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(incident))
     stop = [False]
-    frames = iter([np.zeros((8, 8, 3), dtype=np.uint8)])
+    frames = iter([np.zeros((1080, 1920, 3), dtype=np.uint8)])
     clicks = []
     runtime = Runtime(lambda: next(frames), clicks.append,
                       diagnostic_dir=tmp_path / "epic7_story",
@@ -582,7 +582,13 @@ def test_session_spool_budget_counts_actual_zip_bytes(tmp_path, monkeypatch):
     monkeypatch.setenv("EPIC7_FAILURE_WINDOW", str(first))
     monkeypatch.setattr(failure_history, "SESSION_ARCHIVE_BYTES", 45_000)
     rng = np.random.default_rng(21)
-    runtime = Runtime(lambda: rng.integers(0, 256, (100, 100, 3), dtype=np.uint8),
+
+    def noisy_original_frame():
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        frame[:100, :100] = rng.integers(0, 256, (100, 100, 3), dtype=np.uint8)
+        return frame
+
+    runtime = Runtime(noisy_original_frame,
                       lambda _: None, diagnostic_dir=tmp_path / "epic7_story")
     for _ in range(4):
         runtime.capture()
@@ -590,7 +596,7 @@ def test_session_spool_budget_counts_actual_zip_bytes(tmp_path, monkeypatch):
     runtime.capture()
     runtime.record_failure(RuntimeError("first"))
     assert first.exists()
-    other = Runtime(lambda: rng.integers(0, 256, (100, 100, 3), dtype=np.uint8),
+    other = Runtime(noisy_original_frame,
                     lambda _: None, diagnostic_dir=tmp_path / "epic7_arena")
     other.capture()
     other.record_failure(RuntimeError("second"))
@@ -613,7 +619,7 @@ def test_desktop_runtime_buffers_diagnostics_and_evidence_in_zip_only(tmp_path, 
     first.parent.mkdir()
     monkeypatch.setenv(FAILURE_WINDOW_ENV, str(first))
     root = tmp_path / "runtime_diagnostics" / "epic7_story"
-    screen = np.full((8, 8, 3), 44, dtype=np.uint8)
+    screen = np.full((1080, 1920, 3), 44, dtype=np.uint8)
     runtime = Runtime(lambda: screen, lambda _: None, diagnostic_dir=root)
     runtime.capture()
     path = runtime.save_diagnostic("failure", screen)

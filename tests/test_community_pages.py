@@ -27,11 +27,8 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates" / "community"
 
 # 夹具 -> 这一帧**肉眼看到**的是哪一页（含叠层：帧名说的是当前顶层）。
 #
-# ⚠️ **只收 1080x1920 的标准竖屏帧**（= ``core.portrait.PORTRAIT_CANVAS``，也就是
-# ``adb screencap`` 出来的那一套坐标）。刻意**不收** ``tasks_fresh_live_20261006.png``：
-# 它是 1103x1899 的**窗口客户区**截图（另一个采集通道、带雷电自己的边框），
-# 与本判据的坐标系不同口径 —— 拿它对分数没有意义（memory：「比几何前先确认两样本同口径」）。
-# 下面 ``test_all_page_fixtures_are_at_the_portrait_canvas`` 会把这条口径钉住。
+# 只收 1080x1920 的真实竖屏原图（=``core.portrait.PORTRAIT_SIZE``）。
+# 独立局部数字字形样本归 test_community_numbers，不参与完整页面判据。
 PAGE_FRAMES = {
     "feed_list_live_20261006": "feed_home",
     "exchange_center_live_20261006": "exchange_empty",
@@ -163,7 +160,7 @@ class CommunityPageTests(unittest.TestCase):
         bad = cp.PageAnchor("bogus", (1000, 1900, 200, 200), "越界")
         with unittest.mock.patch.object(cp, "ANCHORS", (*cp.ANCHORS, bad)):
             with self.assertRaises(ValueError) as ctx:
-                cp.assert_anchor_regions_inside_canvas()
+                cp.assert_anchor_regions_inside_frame()
         self.assertIn("bogus", str(ctx.exception))
 
     def test_landscape_frame_is_rejected(self):
@@ -431,21 +428,15 @@ class CommunityPageTests(unittest.TestCase):
             with self.subTest(anchor=anchor.name):
                 self.assertIn(anchor.name, cp.LAYER_ORDER)
 
-    def test_all_page_fixtures_are_at_the_portrait_canvas(self):
-        """判页用的夹具必须是标准竖屏画布尺寸。
-
-        ⚠️ 这条不是洁癖：不同采集通道（``adb screencap`` vs 窗口客户区截图）出来的帧
-        **不是同一套坐标**（实测有 1103x1899 的），拿它对分数、量几何都没有意义。
-        ``tasks_fresh_live_20261006.png`` 就是这样一个例外，它仍被读数测试引用，
-        但**不参与判页**。
-        """
+    def test_all_page_fixtures_are_native_portrait_frames(self):
+        """页面判据只读取完整的真实 1080×1920 竖屏原图。"""
         for name in PAGE_FRAMES:
             with self.subTest(frame=name):
                 image = fixture(name)
                 self.assertEqual(
                     (image.shape[1], image.shape[0]),
-                    (cp.PORTRAIT_CANVAS[0], cp.PORTRAIT_CANVAS[1]),
-                    f"{name} 不是标准竖屏画布，不能用来对判据分数",
+                    (cp.PORTRAIT_SIZE[0], cp.PORTRAIT_SIZE[1]),
+                    f"{name} 不是标准竖屏原图，不能用于页面判据",
                 )
 
     def test_task_row_anchors_are_not_pages(self):
@@ -520,7 +511,7 @@ class CommunityPageTests(unittest.TestCase):
         后果是**在那个页面上按返回键**（把用户正常的页面退掉）。
         """
         scanned = 0
-        for path in png_fixtures_of_size(FIXTURES.parent, cp.PORTRAIT_CANVAS):
+        for path in png_fixtures_of_size(FIXTURES.parent, cp.PORTRAIT_SIZE):
             scanned += 1
             if path.stem == "image_viewer_live_20261008":
                 continue
@@ -560,7 +551,7 @@ class CommunityPageTests(unittest.TestCase):
         top, bottom = frame.band
         self.assertLess(top, frame.center[1])
         self.assertGreater(bottom, frame.center[1])
-        self.assertEqual(frame.center[0], cp.PORTRAIT_CANVAS[0] // 2)
+        self.assertEqual(frame.center[0], cp.PORTRAIT_SIZE[0] // 2)
 
     def test_image_viewer_is_flagged_as_a_global_overlay(self):
         """它盖在整屏上，层序必须在 ``network_error`` 之上（先收查看器再谈别的）。"""

@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from PIL import Image
 
-from auto_game_unified.tests import legacy_frame_archive
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.recovery import RecoveryGate
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.unknown_screen import (
@@ -17,11 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def static_game_screen() -> np.ndarray:
-    gradient = np.linspace(20, 180, 1982, dtype=np.uint8)
-    gray = np.repeat(gradient[np.newaxis, :], 1132, axis=0)
+    gradient = np.linspace(20, 180, 1920, dtype=np.uint8)
+    gray = np.repeat(gradient[np.newaxis, :], 1080, axis=0)
     screen = np.repeat(gray[:, :, np.newaxis], 3, axis=2)
-    screen[:52] = 0
-    screen[:, 1920:] = 0
     return screen
 
 
@@ -31,9 +29,9 @@ def battle_screen() -> np.ndarray:
         / "tests"
         / "fixtures"
         / "epic7_story"
-        / "battle_auto_on_live_20260809.png"
+        / "battle_auto_skill_cooldown_live_20260818.png"
     )
-    return np.asarray(Image.open(path).convert("RGB"))[:1132, :1982]
+    return np.asarray(Image.open(path).convert("RGB"))
 
 
 def test_static_unknown_never_clicks_and_hands_back_to_the_caller():
@@ -120,10 +118,8 @@ def test_black_dynamic_and_battle_frames_are_never_clicked():
     assert clicks == []
 
 
-def test_colorful_non_game_frame_without_render_borders_is_never_clicked():
-    desktop = static_game_screen()
-    desktop[:52] = 80
-    desktop[:, 1920:] = 80
+def test_colorful_wrong_size_desktop_is_never_clicked():
+    desktop = np.full((1132, 1982, 3), 80, np.uint8)
     clicks: list[tuple[int, int]] = []
     wake = UnknownScreenWake(Runtime(lambda: desktop, clicks.append, emit=lambda _: None))
 
@@ -184,70 +180,58 @@ def test_unsafe_intermediate_frame_does_not_change_the_verdict():
     assert clicks == []
 
 
-def test_raw_unknown_matches_legacy_wait_using_real_page_archives(monkeypatch):
-    from auto_game_unified.core import frame_geometry
+def test_unknown_wait_using_real_page_archives():
     from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
     root = ROOT / "tests" / "fixtures"
-    # Historically recorded battle and non-battle pages; no claim of adjacency.
-    lobby = read_rgb_fixture(root / "epic7_navigation" / "lobby_battle_event_badge_pc_live_20261203.png", crop_to_reference=False)
+    lobby = read_rgb_fixture(root / "epic7_navigation" / "lobby_battle_event_badge_pc_live_20261203.png")
     battle = battle_screen()
-    raw_lobby = frame_geometry.render_view(lobby)
-    raw_battle = frame_geometry.render_view(battle)
+    frame_geometry.require_render_frame(lobby)
+    frame_geometry.require_render_frame(battle)
     sent = []
-    legacy = UnknownScreenWake(Runtime(lambda: lobby, sent.append, emit=lambda _: None))
-    content = UnknownScreenWake(Runtime(lambda: raw_lobby, sent.append, emit=lambda _: None))
-
-    def forbid_pad(_render):
-        raise AssertionError("Raw observer must not construct the legacy canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbid_pad)
-    for frame in (lobby, lobby, battle, lobby):
-        context = "未知页面"
-        assert legacy.handle(frame, context=context) is content.handle_content(
-            frame_geometry.render_view(frame), context=context,
-        )
-    assert content.handle_content(raw_battle, context="battle") is UnknownWakeResult.SKIPPED
-    assert sent == []
+    observer = UnknownScreenWake(Runtime(lambda: lobby, sent.append, emit=lambda _: None))
+    assert observer.handle(lobby, context="未知页面") is UnknownWakeResult.WAITING
+    assert observer.handle(lobby, context="未知页面") is UnknownWakeResult.EXHAUSTED
+    assert observer.handle(battle, context="未知页面") is UnknownWakeResult.SKIPPED
+    assert observer.handle(lobby, context="未知页面") is UnknownWakeResult.WAITING
+    assert not sent
 
 
-def test_raw_unknown_does_not_mix_domains_or_accept_a_canonical_legacy_frame():
-    from auto_game_unified.core import frame_geometry
+def test_historical_battle_hud_scene_requires_authenticated_original():
+    # Preserve the independent real battle scene; a different real frame is not its replacement.
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+    battle = read_rgb_fixture(ROOT / "tests/fixtures/epic7_story/battle_auto_on_live_20260809.png")
+    frame_geometry.require_render_frame(battle)
+    sent = []
+    observer = UnknownScreenWake(Runtime(lambda: battle, sent.append, emit=lambda _: None))
+    assert observer.handle(battle, context="battle") is UnknownWakeResult.SKIPPED
+    assert not sent
 
-    legacy = static_game_screen()
-    original = frame_geometry.render_view(legacy)
+
+def test_unknown_rejects_wrong_size_and_wrong_dtype_and_restarts():
+    original = static_game_screen()
+    wrong_size = np.full((1132, 1982, 3), 80, np.uint8)
     clicks = []
-    wake = UnknownScreenWake(Runtime(lambda: legacy, clicks.append, emit=lambda _: None))
-    assert wake.handle(legacy, context="page") is UnknownWakeResult.WAITING
-    assert wake.handle_content(original, context="page") is UnknownWakeResult.WAITING
-    assert wake.handle_content(legacy, context="page") is UnknownWakeResult.SKIPPED
-    assert wake.handle_content(original.astype(np.float32), context="page") is UnknownWakeResult.SKIPPED
-    assert wake.handle_content(original, context="page") is UnknownWakeResult.WAITING
-    assert wake.handle_content(original, context="page") is UnknownWakeResult.EXHAUSTED
-    assert wake.handle(legacy, context="page") is UnknownWakeResult.WAITING
+    wake = UnknownScreenWake(Runtime(lambda: original, clicks.append, emit=lambda _: None))
+    assert wake.handle(original, context="page") is UnknownWakeResult.WAITING
+    assert wake.handle(wrong_size, context="page") is UnknownWakeResult.SKIPPED
+    assert wake.handle(original.astype(np.float32), context="page") is UnknownWakeResult.SKIPPED
+    assert wake.handle(original, context="page") is UnknownWakeResult.WAITING
+    assert wake.handle(original, context="page") is UnknownWakeResult.EXHAUSTED
     assert clicks == []
 
 
-def test_declared_raw_runtime_waits_on_unknown_and_never_uses_legacy_geometry(monkeypatch, tmp_path):
-    from auto_game_unified.core import frame_geometry
+def test_native_runtime_waits_on_unknown(tmp_path):
     from auto_game_unified.tests.fixture_images import read_rgb_fixture
 
     origin = ROOT / "tests" / "fixtures" / "epic7_navigation" / "lobby_spectator_live_20261122.png"
-    archived = read_rgb_fixture(origin, crop_to_reference=False)
-    raw = frame_geometry.render_view(archived).copy()
+    raw = read_rgb_fixture(origin)
+    frame_geometry.require_render_frame(raw)
     clicks = []
-
-    def forbidden(*_args, **_kwargs):
-        raise AssertionError("original-path unknown observation may not use the legacy canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
-    runtime = Runtime(
-        lambda: raw.copy(), clicks.append, raw_landscape_capture=True,
-        diagnostic_dir=tmp_path, emit=lambda _: None,
-    )
+    runtime = Runtime(lambda: raw.copy(), clicks.append, diagnostic_dir=tmp_path, emit=lambda _: None)
     wake = UnknownScreenWake(runtime)
     assert wake.handle(runtime.capture(), context="等待导航") is UnknownWakeResult.WAITING
-    assert wake.handle(archived, context="等待导航") is UnknownWakeResult.SKIPPED
+    assert wake.handle(np.zeros((1132, 1982, 3), np.uint8), context="等待导航") is UnknownWakeResult.SKIPPED
     assert wake.handle(runtime.capture(), context="等待导航") is UnknownWakeResult.WAITING
     assert wake.handle(runtime.capture(), context="等待导航") is UnknownWakeResult.EXHAUSTED
     assert len(list(tmp_path.glob("*unknown_screen_unresolved.png"))) == 1

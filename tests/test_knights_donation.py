@@ -232,7 +232,10 @@ def screen(name: str, *, directory: Path = FIXTURES) -> np.ndarray:
     """
     bgr = cv2.imread(str(directory / f"{name}.png"), cv2.IMREAD_COLOR)
     assert bgr is not None, f"读不到夹具 {name}"
-    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    from auto_game_unified.core.frame_geometry import require_render_frame
+    require_render_frame(rgb)
+    return rgb
 
 
 # 实拍标注帧（持久证据，见 ``evidence/knights_donation.py`` 的模块 docstring）。
@@ -467,7 +470,7 @@ class KnightsDonationDotTests(unittest.TestCase):
         point = milestone_claim_point(dot)
         self.assertGreater(point[0], dot[0])
         self.assertGreater(point[1], dot[1])
-        self.assertEqual((1107, 318), point)
+        self.assertEqual((1107, 266), point)
 
     def test_a_milestone_that_moved_off_the_old_spot_is_still_found(self):
         """2026-09-26 事故回归：可领档位换到别的档之后，老判据直接漏掉。
@@ -479,9 +482,9 @@ class KnightsDonationDotTests(unittest.TestCase):
         """
         dot = find_dot(screen(WK_1500), "milestone")
 
-        self.assertEqual((1260, 286), dot)
+        self.assertEqual((1260, 234), dot)
         # 点的是那一档图标中心（角标 + 实测偏移），实测坐标正好是 1500 那个宝箱。
-        self.assertEqual((1294, 318), milestone_claim_point(dot))
+        self.assertEqual((1294, 266), milestone_claim_point(dot))
         # 带子必须**同时**罩得住老位置和新位置，否则只是把漏检换了个档位。
         x, _y, width, _height = DOT_ZONES["milestone"]
         self.assertLessEqual(x, 1073)
@@ -591,7 +594,7 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
 
                 self.assertEqual("open-activity", action.name)
                 # 点击点是「骑士团活动」图标的匹配中心，不是红点、也不是猜的坐标。
-                self.assertEqual((79, 539), action.point)
+                self.assertEqual((79, 487), action.point)
                 # 活动界面上次停在哪一页，这次就还停在哪一页 ⇒ 三个落点都合法。
                 self.assertEqual(
                     {
@@ -619,7 +622,7 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
         action = machine().next_action(screen(SUP))
 
         self.assertEqual("request-support", action.name)
-        self.assertEqual((1654, 190), action.point)
+        self.assertEqual((1654, 138), action.point)
         self.assertEqual(
             (state_label(KnightsDonationState.REQUEST_POPUP),), action.target_pages
         )
@@ -659,13 +662,13 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
         action = subject.next_action(screen(SUP))
 
         self.assertEqual("request-support", action.name)
-        self.assertEqual((1654, 190), action.point)
+        self.assertEqual((1654, 138), action.point)
         self.assertFalse(subject.request_done)
 
     def test_an_unmeasurable_button_area_never_authorizes_a_request(self):
         subject = machine()
         with self.assertRaisesRegex(UnrecognizedScreen, "亮度未知"):
-            subject._request_button_still_alive(np.zeros((1132, 1982, 3), np.uint8))
+            subject._request_button_still_alive(np.zeros((1080, 1920, 3), np.uint8))
         self.assertFalse(subject.request_done)
 
     def test_unmeasured_support_rows_do_not_scroll_or_submit(self):
@@ -762,7 +765,7 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
             self.assertEqual(expected, subject.support_scrolls)
             # 滑动动作的点击是**空点**：落在当前已选中的资源支援页签上，
             # 真正的手势由 Runner 的 `_after_action_click` 补发。
-            self.assertEqual((255, 265), action.point)
+            self.assertEqual((255, 213), action.point)
             self.assertEqual((), action.target_pages)
             self.assertTrue(action.in_page_evidence)
 
@@ -1175,7 +1178,7 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
 
         self.assertEqual("claim-milestone", action.name)
         # 点的是图标中心（角标中心 + 实测偏移），不是角标本身。
-        self.assertEqual((1107, 318), action.point)
+        self.assertEqual((1107, 266), action.point)
         self.assertTrue(action.in_page_evidence)
         self.assertEqual((), action.target_pages)
 
@@ -1191,7 +1194,7 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
         action = machine().next_action(screen(WK_1500))
 
         self.assertEqual("claim-milestone", action.name)
-        self.assertEqual((1294, 318), action.point)
+        self.assertEqual((1294, 266), action.point)
         self.assertEqual((), action.target_pages)
         self.assertTrue(action.in_page_evidence)
 
@@ -1358,9 +1361,9 @@ class _RecordingRuntime(Runtime):
         super().__init__(*args, **kwargs)
         self.actions: list[str] = []
 
-    def click(self, point, action) -> None:
+    def click(self, point, action, **kwargs) -> None:
         self.actions.append(action)
-        super().click(point, action)
+        super().click(point, action, **kwargs)
 
 
 class _PairRecordingRuntime(_RecordingRuntime):
@@ -1374,9 +1377,9 @@ class _PairRecordingRuntime(_RecordingRuntime):
         super().__init__(*args, **kwargs)
         self.pairs: list[tuple[str, tuple[int, int]]] = []
 
-    def click(self, point, action) -> None:
+    def click(self, point, action, **kwargs) -> None:
         self.pairs.append((action, point))
-        super().click(point, action)
+        super().click(point, action, **kwargs)
 
 
 class _Clock:
@@ -1425,13 +1428,13 @@ class KnightsDonationRunnerTests(unittest.TestCase):
             runtime.actions,
         )
         point = runtime.pairs[2][1]
-        self.assertTrue(inside(point, (1545, 521, 265, 100)), runtime.pairs)
+        self.assertTrue(inside(point, (1545, 469, 265, 100)), runtime.pairs)
         self.assertTrue(subject.request_done)
 
     def test_missing_request_receipt_ends_as_a_normal_timeout(self):
         receipt = screen("request_receipt_pc_live_20261203", directory=PC_FIXTURES)
         # 灰按钮仍在，但此帧没有新出现的「本人」请求行。
-        receipt[323:371, 1635:1723] = receipt[323:371, 1558:1646].copy()
+        receipt[271:319, 1635:1723] = receipt[271:319, 1558:1646].copy()
         frames = [screen(POP_SEL), screen(SUP), receipt]
         clock = _Clock(frames, hold={0: 3, 1: 3})
         subject = KnightsDonationStateMachine(resolve_template_dir(TEMPLATES, "pc"))
@@ -1456,7 +1459,7 @@ class KnightsDonationRunnerTests(unittest.TestCase):
         action = subject.next_action(receipt)
 
         self.assertEqual("open-weekly-tab", action.name)
-        self.assertTrue(inside(action.point, (177, 468, 112, 36)))
+        self.assertTrue(inside(action.point, (177, 416, 112, 36)))
 
     def test_the_transition_contract_switch_is_on(self):
         """新路线准入：本路线是第一条打开机器强制的。"""
@@ -1539,7 +1542,7 @@ class KnightsDonationRunnerTests(unittest.TestCase):
             ],
             runtime.actions,
         )
-        # 每一次点击都落在基准画布内 —— 坐标不是从屏外来的。
+        # 每一次点击都落在原图范围内 —— 坐标不是从屏外来的。
         self.assertEqual(len(runtime.actions), len(clicks))
         for point in clicks:
             self.assertGreaterEqual(point[0], 0)
@@ -1851,7 +1854,7 @@ class KnightsDonationSupportLimitTests(unittest.TestCase):
         self.assertIsNotNone(match, "200/200 那一帧必须认得出")
         self.assertGreater(match.score, SUPPORT_LIMIT_FULL_THRESHOLD)
         self.assertLessEqual(abs(match.center[0] - 1297), 3)
-        self.assertLessEqual(abs(match.center[1] - 210), 3)
+        self.assertLessEqual(abs(match.center[1] - 158), 3)
 
     def test_the_uncapped_frames_are_never_read_as_capped(self):
         """⚠️ 反向守门，这条最要紧：同页 30/200、90/200 **不许**判成「满了」。
@@ -1974,9 +1977,12 @@ HERO_TRANSMIT_REWARD = (
 
 
 def live_screen(path: Path) -> np.ndarray:
+    from auto_game_unified.core import frame_geometry
     bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
     assert bgr is not None, f"读不到现场帧 {path}"
-    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)[:1132, :1982]
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    frame_geometry.require_render_frame(rgb)
+    return rgb
 
 
 class PcSupportReceiptTests(unittest.TestCase):
@@ -2206,11 +2212,10 @@ def test_overseas_title_false_positive_does_not_become_support_confirmation(name
     root = Path(__file__).resolve().parents[1] / "games" / "epic7" / "templates" / "knights_donation"
     path = Path(__file__).parent / "fixtures" / "epic7_global" / name
     image = matcher.load_template(str(path))
-    if image.shape[:2] == (1132, 1982):
-        image = frame_geometry.render_view(image)
+    frame_geometry.require_render_frame(image)
     with vision_execution("emulator"):
         matcher.configure_overseas_text(True)
-        model = KnightsDonationStateMachine(root, content_pixels=True)
+        model = KnightsDonationStateMachine(root)
         assert model._locate(image, "support_confirm_title") is not None
         assert model._locate(image, "support_confirm_button") is None
         assert model.observe_page(image) is not KnightsDonationState.SUPPORT_CONFIRM
@@ -2220,8 +2225,9 @@ def test_original_guild_entry_keeps_the_measured_content_center():
     from auto_game_unified.core import frame_geometry
 
     for name in (GH_DOT, GH_BARE):
-        raw = frame_geometry.render_view(screen(name))
-        model = KnightsDonationStateMachine(build_knights_donation_templates(TEMPLATES), content_pixels=True)
+        raw = screen(name)
+        frame_geometry.require_render_frame(raw)
+        model = KnightsDonationStateMachine(build_knights_donation_templates(TEMPLATES))
         action = model.next_action(raw)
-        assert action.name == "open-activity" and action.content_pixels
+        assert action.name == "open-activity" and action.frame_size == frame_geometry.RENDER_SIZE
         assert action.point == (79, 487)

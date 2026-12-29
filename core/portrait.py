@@ -1,6 +1,6 @@
 """模拟器游戏内竖屏页面的独立取图和输入通道。
 
-复用 Epic7Window 的 ADB 客户端；方向由安卓截图尺寸判断，竖屏画布为
+复用 Epic7Window 的 ADB 客户端；方向由安卓截图尺寸判断，竖屏原图为
 1080×1920，点击使用安卓原始坐标。横屏段由 Epic7Window 与 Runtime 负责。
 方向和画幅须在有界等待后符合要求，否则抛 OrientationError；不能把异尺寸帧
 交给状态机。
@@ -14,7 +14,7 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import PORTRAIT_SIZE as PORTRAIT_CANVAS
+from auto_game_unified.core.frame_geometry import PORTRAIT_SIZE
 from auto_game_unified.core.window import Epic7Window
 
 # 方向切换后的**有界等待**：旋转是带动画的，点完「游戏社区」后窗口要一两秒才竖过来。
@@ -23,8 +23,8 @@ _POLL_SECONDS = 0.25
 _DEFAULT_ORIENTATION_TIMEOUT = 20.0
 
 # 方向已确认后，仍允许画幅在有界时间内稳定；超过次数则报方向异常。
-_CANVAS_SETTLE_ATTEMPTS = 4
-_CANVAS_SETTLE_SECONDS = 0.75
+_FRAME_SETTLE_ATTEMPTS = 4
+_FRAME_SETTLE_SECONDS = 0.75
 
 
 class OrientationError(RuntimeError):
@@ -121,24 +121,24 @@ class PortraitChannel:
         """
         self.wait_for_portrait()
         last = ""
-        for attempt in range(1, _CANVAS_SETTLE_ATTEMPTS + 1):
+        for attempt in range(1, _FRAME_SETTLE_ATTEMPTS + 1):
             image = self._screencap()
             height, width = image.shape[:2]
-            if (width, height) == PORTRAIT_CANVAS:
+            if (width, height) == PORTRAIT_SIZE:
                 return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
             last = f"{width}x{height}"
             self._emit(
-                f"竖屏通道 取图=画幅不符 期望={PORTRAIT_CANVAS[0]}x"
-                f"{PORTRAIT_CANVAS[1]} 实际={last} 尝试={attempt}/"
-                f"{_CANVAS_SETTLE_ATTEMPTS} 处理=继续等"
+                f"竖屏通道 取图=画幅不符 期望={PORTRAIT_SIZE[0]}x"
+                f"{PORTRAIT_SIZE[1]} 实际={last} 尝试={attempt}/"
+                f"{_FRAME_SETTLE_ATTEMPTS} 处理=继续等"
             )
-            if attempt < _CANVAS_SETTLE_ATTEMPTS:
-                self._sleep(_CANVAS_SETTLE_SECONDS)
+            if attempt < _FRAME_SETTLE_ATTEMPTS:
+                self._sleep(_FRAME_SETTLE_SECONDS)
         # 方向异常由上层按 OrientationError 区分处理，不能混同普通截图失败。
         raise OrientationError(
             f"竖屏截图尺寸不对：{last}，应为 "
-            f"{PORTRAIT_CANVAS[0]}x{PORTRAIT_CANVAS[1]}（已取图 "
-            f"{_CANVAS_SETTLE_ATTEMPTS} 次）"
+            f"{PORTRAIT_SIZE[0]}x{PORTRAIT_SIZE[1]}（已取图 "
+            f"{_FRAME_SETTLE_ATTEMPTS} 次）"
         )
 
     def _screencap(self) -> np.ndarray:
@@ -152,10 +152,10 @@ class PortraitChannel:
     # ── 输入 ────────────────────────────────────────────────────────────────
 
     def click(self, point: tuple[int, int]) -> None:
-        """按标准画布坐标点击（与 ``capture`` 同一坐标系，无需换算）。"""
-        width, height = PORTRAIT_CANVAS
+        """按竖屏原图坐标点击（与 ``capture`` 同一坐标系，无需换算）。"""
+        width, height = PORTRAIT_SIZE
         if not (0 <= point[0] < width and 0 <= point[1] < height):
-            raise RuntimeError(f"拒绝在竖屏画布外点击：{point}")
+            raise RuntimeError(f"拒绝在竖屏原图外点击：{point}")
         self._run_adb(f"shell input tap {point[0]} {point[1]}")
 
     def swipe(

@@ -31,7 +31,7 @@ from auto_game_unified.core.supervisor import (
     ConclusionGate,
     StableObservation,
 )
-from auto_game_unified.games.epic7.route_action import coordinate_kwargs, same_point_space
+from auto_game_unified.games.epic7.route_action import same_frame_size
 from auto_game_unified.games.epic7.unknown_screen import (
     UnrecognizedScreen,
     UnknownPage,
@@ -261,7 +261,9 @@ class ModeRunnerBase:
 
         需要滑动等不同输入方式的路线覆写此钩子，不能将滑动误发为起点点击。
         """
-        self.runtime.click(action.point, action.name, **coordinate_kwargs(action))
+        if isinstance(self.runtime, Runtime):
+            self.runtime.require_action_frame(action.frame_size)
+        self.runtime.click(action.point, action.name)
 
     def _transition_completed(
         self, previous_action: Any, current_action: Any, confirmed_page: str
@@ -341,7 +343,7 @@ class ModeRunnerBase:
 
     def _save_failure_diagnostic(
         self,
-        legacy_path,
+        diagnostic_path,
         screen,
         *,
         action: Any = None,
@@ -350,14 +352,11 @@ class ModeRunnerBase:
     ):
         templates = getattr(self.machine, "templates", None)
         profile = getattr(templates, "evidence", None)
-        content_pixels = getattr(self.runtime, "raw_landscape_capture", False) is True
-        if content_pixels and self.runtime.is_registered_portrait_frame(screen):
-            content_pixels = False
         return save_runtime_evidence_diagnostic(
             self.runtime,
             screen,
             profile,
-            legacy_path=legacy_path,
+            diagnostic_path=diagnostic_path,
             mode=self._MODE_LABEL,
             action=getattr(action, "name", "") or "observe",
             source=(
@@ -367,7 +366,6 @@ class ModeRunnerBase:
             targets=getattr(action, "target_pages", ()),
             attempt=attempt,
             conclusion=conclusion,
-            content_pixels=content_pixels,
         )
 
     def _log_state_timeout(self, state: Any, elapsed: float, diagnostic) -> None:
@@ -469,23 +467,28 @@ class ModeRunnerBase:
         self.unknown_screen_wake.reset()
         self.unknown_popup.reset()
         signature = self._stable_action_signature(preview_action, outcome)
-        if getattr(preview_action, "content_pixels", False):
-            signature = f"game_content_px:{signature}"
+        if preview_action is not None:
+            width, height = preview_action.frame_size
+            if screen.shape[:2] != (height, width):
+                raise ConclusionGateBypassed("动作来源方向与当前原图不一致，未发送输入")
+            signature = f"{width}x{height}:{signature}"
         # 一次性副作用动作：直接 click 跳过 stable——这种动作的副作用必须
         # 立即生效（如 close_filter），否则会被动画过渡帧打断。
         if preview_action is not None and self._is_instant_action(preview_action.name):
             committed_action = self.machine.next_action(screen)
-            if committed_action is not None and not same_point_space(preview_action, committed_action):
-                raise ConclusionGateBypassed("动作提交坐标来源与试算不一致，未发送输入")
+            if committed_action is not None and not same_frame_size(preview_action, committed_action):
+                raise ConclusionGateBypassed("动作提交画面方向与试算不一致，未发送输入")
             if (
                 committed_action is None
                 or committed_action.name != preview_action.name
             ):
                 self._reset_observation(stable)
                 return self._dispatch(NOT_STABLE)
+            if isinstance(self.runtime, Runtime):
+                self.runtime.require_action_frame(committed_action.frame_size)
             with operation_basis(self.runtime, screen):
                 self.runtime.click(
-                    committed_action.point, committed_action.name, **coordinate_kwargs(committed_action)
+                    committed_action.point, committed_action.name
                 )
             self._reset_observation(stable)
             # 状态由真正 next_action 提交；下一帧重新观察点击结果。
@@ -493,10 +496,12 @@ class ModeRunnerBase:
         if not stable.update(signature):
             return self._dispatch(NOT_STABLE)
         committed_action = self.machine.next_action(screen)
-        if committed_action is not None and not same_point_space(preview_action, committed_action):
+        if committed_action is not None and preview_action is None:
+            raise ConclusionGateBypassed("试算无动作却提交了动作，未发送输入")
+        if committed_action is not None and not same_frame_size(preview_action, committed_action):
             # next_action may already have changed business state. Continuing
             # would treat the unsent operation as committed; fail closed instead.
-            raise ConclusionGateBypassed("动作提交坐标来源与试算不一致，未发送输入")
+            raise ConclusionGateBypassed("动作提交画面方向与试算不一致，未发送输入")
         return self._dispatch(committed_action)
 
     def _stable_next_action_checked(self, screen, stable: StableObservation):
@@ -643,6 +648,8 @@ class ModeRunnerBase:
                 f"模式={self._MODE_LABEL} 页面={self._state_label(self.machine.state)} "
                 f"动作={action.name} 状态=诊断"
             )
+            if isinstance(self.runtime, Runtime):
+                self.runtime.require_action_frame(action.frame_size)
             self._perform_action(action)
         return self.machine.completed_cycles
 
@@ -905,7 +912,7 @@ class ModeRunnerBase:
                     not transition_source_left
                     and action is not None
                     and action.name == last_transition_action.name
-                    and same_point_space(last_transition_action, action)
+                    and same_frame_size(last_transition_action, action)
                     and source_page
                     and confirmed_page == source_page
                     and getattr(action, "source_page", "") == source_page
@@ -1095,6 +1102,8 @@ class ModeRunnerBase:
                         f"模式={self._MODE_LABEL} 决策={decision_hint}"
                     )
                 with operation_basis(self.runtime, screen):
+                    if isinstance(self.runtime, Runtime):
+                        self.runtime.require_action_frame(action.frame_size)
                     self._perform_action(action)
                 self._after_action_click(action)
                 if last_transition_action is None:

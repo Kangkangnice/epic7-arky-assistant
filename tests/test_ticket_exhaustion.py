@@ -39,7 +39,7 @@ class TicketExhaustionTests(unittest.TestCase):
             Image.open(
                 FIXTURES / "friendship_ticket_offer_live_20260826.png"
             ).convert("RGB")
-        )[:1132, :1982]
+        )
         clicks: list[tuple[int, int]] = []
         elapsed = 0.0
 

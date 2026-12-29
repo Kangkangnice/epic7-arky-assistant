@@ -18,6 +18,7 @@ from auto_game_unified.games.epic7 import community_numbers as cn
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_community"
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "community"
+TASK_PROGRESS_ROI = ROOT / "tests" / "fixtures" / "epic7_community_numbers" / "task_progress_window_roi_20261006.png"
 
 BALANCE_EXCHANGE = (160, 246, 92, 46)
 BALANCE_TASKS = (166, 532, 76, 46)
@@ -69,10 +70,11 @@ class CommunityNumberTests(unittest.TestCase):
         self.assertGreaterEqual(cn.GLYPH_CANVAS[1], 30)
 
     def test_portrait_size_matches_the_capture_channel(self):
-        """本模块的基准画布必须和竖屏截图通道一致，不然所有区域坐标都是错的。"""
-        from auto_game_unified.core.portrait import PORTRAIT_CANVAS
+        """本模块、页面判据与竖屏取图必须引用唯一真实原图尺寸。"""
+        from auto_game_unified.core.frame_geometry import PORTRAIT_SIZE
 
-        self.assertEqual(cn.PORTRAIT_SIZE, PORTRAIT_CANVAS)
+        self.assertEqual(PORTRAIT_SIZE, (1080, 1920))
+        self.assertIs(cn.PORTRAIT_SIZE, PORTRAIT_SIZE)
 
     # ---- 读数 ----
 
@@ -92,9 +94,8 @@ class CommunityNumberTests(unittest.TestCase):
                 self.assertEqual(expected, readout.value, readout.describe())
 
     def test_reads_task_progress_on_every_layout(self):
-        """同一串值在三种排版下都要读得出 —— 这是「跨帧」这条判据的核心。"""
+        """真实竖屏原图上的任务进度须按每行正确读取。"""
         cases = [
-            ("tasks_fresh_live_20261006", {1: (0, 3), 2: (3, 3), 3: (0, 1)}),
             ("tasks_one_browse_done_live_20261006", {1: (1, 3), 2: (3, 3), 3: (0, 1)}),
             ("tasks_all_done_live_20261006", {1: (3, 3), 2: (3, 3), 3: (1, 1)}),
         ]
@@ -104,6 +105,21 @@ class CommunityNumberTests(unittest.TestCase):
                 with self.subTest(fixture=name, row=index):
                     readout = cn.read_pair(screen, TASK_ROWS[index], self.glyphs)
                     self.assertEqual(expected, readout.value, readout.describe())
+
+    def test_reads_independent_local_task_progress_glyphs(self):
+        """仅验证局部字形识别，不将窗口客户区当成有效竖屏原图。
+
+        原截图 SHA256 3c7ffcc1dfb7500b601e33926d582c081e2c699a1240cc8aeb89f4f813ab43e6，
+        连续真实 ROI (185, 1160, 96, 354)，不缩放、不拼接；三行像素与历史读数测试的切片完全相同。
+        """
+        bgr = cv2.imread(str(TASK_PROGRESS_ROI))
+        self.assertIsNotNone(bgr)
+        pixels = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        self.assertEqual((354, 96, 3), pixels.shape)
+        for y, expected in ((0, (0, 3)), (142, (3, 3)), (284, (0, 1))):
+            with self.subTest(local_y=y):
+                readout = cn.read_pair(pixels, (0, y, 96, 70), self.glyphs)
+                self.assertEqual(expected, readout.value, readout.describe())
 
     def test_reads_daily_purchase_limits(self):
         screen = fixture("exchange_after_redeem_live_20261006")

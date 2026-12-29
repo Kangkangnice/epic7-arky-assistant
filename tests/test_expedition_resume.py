@@ -36,7 +36,7 @@ from unittest import mock
 import numpy as np
 from PIL import Image
 
-from auto_game_unified import main as main_module
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.battle_supervisor import BattleOutcome
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.expedition import (
@@ -104,7 +104,8 @@ def _load(directory: Path, name: str) -> np.ndarray:
     image = np.asarray(
         Image.open(directory / f"{Path(name).stem}.png").convert("RGB")
     )
-    return image[:1132, :1982]
+    frame_geometry.require_render_frame(image)
+    return image
 
 
 def expedition_fixture(name: str) -> np.ndarray:
@@ -123,7 +124,10 @@ def real_navigator() -> Epic7Navigator:
     """只用来跑 observe() 的真导航器（capture 不会被调用）。"""
     return Epic7Navigator(
         build_navigation_templates(TEMPLATES),
-        Runtime(lambda: np.zeros((1132, 1982, 3), np.uint8), lambda _point: None),
+        Runtime(
+            lambda: np.zeros((1080, 1920, 3), np.uint8),
+            lambda _point: None,
+        ),
     )
 
 
@@ -173,14 +177,9 @@ class ExpeditionResumeDetectionTests(unittest.TestCase):
                 )
 
     def test_expedition_home_carries_the_navigation_entry_point(self):
-        for name in ("expedition_home",):
-            with self.subTest(fixture=name):
-                point = detect_resume_point(
-                    new_machine(), navigation_fixture(name)
-                )
-
-                self.assertIs(ExpeditionState.HOME, point.state)
-                self.assertEqual(EXPEDITION_ENTRY_PAGE, point.entry)
+        point = detect_resume_point(new_machine(), expedition_fixture("home"))
+        self.assertIs(ExpeditionState.HOME, point.state)
+        self.assertEqual(EXPEDITION_ENTRY_PAGE, point.entry)
 
     def test_other_steps_need_no_navigation(self):
         for name in ("posters", "team", "result", "public_confirm"):
@@ -287,7 +286,7 @@ class ExpeditionResumeProbeTests(unittest.TestCase):
         machine = new_machine(ExpeditionState.POSTERS)
 
         point = get_mode("expedition").resume_probe(
-            machine, navigation_fixture("expedition_home"), self.navigator
+            machine, expedition_fixture("home"), self.navigator
         )
 
         self.assertEqual(EXPEDITION_ENTRY_PAGE, point.entry)
@@ -399,7 +398,7 @@ class ExpeditionResumedBattleTests(unittest.TestCase):
         machine.resume_from(ExpeditionState.BATTLE)
         runtime = mock.MagicMock()
         runtime.dry_run = False
-        runtime.capture.return_value = np.zeros((1132, 1982, 3), np.uint8)
+        runtime.capture.return_value = np.zeros((1080, 1920, 3), np.uint8)
         supervisor = mock.MagicMock()
 
         def finish(_observe, *, cycle):
@@ -434,14 +433,19 @@ class ExpeditionResumeEntryTests(unittest.TestCase):
     """开局入口：接力命中就跳过「回大厅 → 战斗菜单 → 赛季菜单 → 远征主页」若干级。"""
 
     def run_expedition(self, screens: list[np.ndarray]):
+        from auto_game_unified import main as main_module
         runtime = mock.MagicMock()
         captured: dict[str, ExpeditionStateMachine] = {}
         observer = real_navigator()
 
-        def fake_return_home(*, stop_probe=None):
-            """照 ``Epic7Navigator.return_home`` 的语义：每帧问一次，命中就停。"""
+        def fake_return_home(*, stop_probe=None, original_closeout_page=None):
+            """按真实返回大厅接口执行同一帧的导航及路线收尾判据。"""
+            self.assertTrue(callable(original_closeout_page))
             for screen in screens:
-                if observer.observe(screen).name == "lobby":
+                page = observer.observe(screen).name
+                if page == "unknown":
+                    page = original_closeout_page(screen) or page
+                if page == "lobby":
                     if stop_probe is not None:
                         stop_probe.mark_lobby_confirmed()
                     return screen
@@ -461,7 +465,6 @@ class ExpeditionResumeEntryTests(unittest.TestCase):
             navigator_type.return_value.return_home.side_effect = fake_return_home
             navigator_type.return_value.observe.side_effect = observer.observe
             result = main_module.run_mode(
-                raw_landscape_capture=False,  # Historical padded recording, injected Runtime.
                 spec=get_mode("expedition"),
                 dry_run=False,
                 max_cycles=1,
@@ -471,7 +474,7 @@ class ExpeditionResumeEntryTests(unittest.TestCase):
         return result, navigator_type.return_value, captured["machine"], runtime
 
     def test_expedition_home_resumes_without_re_walking_the_chain(self):
-        screen = navigation_fixture("expedition_home")
+        screen = expedition_fixture("home")
 
         _result, navigator, machine, runtime = self.run_expedition([screen])
 
@@ -530,7 +533,7 @@ class ExpeditionResumeEntryTests(unittest.TestCase):
         _result, navigator, machine, _runtime = self.run_expedition(
             [
                 navigation_fixture("arena_list"),
-                navigation_fixture("expedition_home"),
+                expedition_fixture("home"),
             ]
         )
 
@@ -543,12 +546,20 @@ class ExpeditionResumeNavigationTests(unittest.TestCase):
 
     def navigate_from(self, current: str, after: tuple[str, ...], page: str):
         """``current`` = 接力时**已经站在**的那一页；``after`` = 点击之后依次出现的帧。"""
-        starting_frame, capture = named_frame_replay(navigation_fixture, (current, *after))
+        starting_frame, capture = named_frame_replay(
+            lambda path: _load(NAVIGATION_FIXTURES.parent / Path(path).parent, Path(path).name),
+            (current, *after),
+        )
         clicks: list[tuple[int, int]] = []
 
+        runtime = Runtime(
+            capture,
+            clicks.append,
+        )
+        runtime.capture()
         navigator = Epic7Navigator(
             build_navigation_templates(TEMPLATES),
-            Runtime(capture, clicks.append),
+            runtime,
             sleep=lambda _seconds: None,
             transition_frames=8,
         )
@@ -562,7 +573,7 @@ class ExpeditionResumeNavigationTests(unittest.TestCase):
     def test_expedition_home_needs_no_further_navigation(self):
         """已经在远征主页上：一次点击都不该有，尤其不能发 Back。"""
         clicks = self.navigate_from(
-            "expedition_home", (), EXPEDITION_ENTRY_PAGE
+            "epic7_expedition/home", (), EXPEDITION_ENTRY_PAGE
         )
 
         self.assertEqual([], clicks)
@@ -570,8 +581,8 @@ class ExpeditionResumeNavigationTests(unittest.TestCase):
     def test_season_menu_only_enters_the_expedition(self):
         """赛季菜单上只剩「进入远征队」一步：点一次就落到远征主页。"""
         clicks = self.navigate_from(
-            "expedition_season_menu",
-            ("expedition_home",) * 12,
+            "epic7_navigation/expedition_season_menu",
+            ("epic7_expedition/home",) * 12,
             EXPEDITION_SEASON_PAGE,
         )
 
@@ -580,8 +591,8 @@ class ExpeditionResumeNavigationTests(unittest.TestCase):
     def test_battle_menu_walks_the_remaining_two_steps(self):
         """战斗菜单上还有两步：先切赛季页签（赛季菜单稳定出现），再进远征队。"""
         clicks = self.navigate_from(
-            "expedition_battle_menu",
-            ("expedition_season_menu",) * 4 + ("expedition_home",) * 12,
+            "epic7_navigation/expedition_battle_menu",
+            ("epic7_navigation/expedition_season_menu",) * 4 + ("epic7_expedition/home",) * 12,
             EXPEDITION_BATTLE_MENU_PAGE,
         )
 

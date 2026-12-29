@@ -1,0 +1,38 @@
+{
+  "imprint_up_cards_no_sss": {
+    "kind": "controlled_derived_fixture",
+    "base": "imprint_up_cards",
+    "changed_region": [
+      1825,
+      413,
+      95,
+      71
+    ],
+    "changed_pixels": 6702,
+    "sha256_rgb_pixels": "3cf96d8dbeba85551888c7535c0d1b85ca8ea1f24b0c09cac6d53b5a4ba156c1"
+  },
+  "imprint_up_one_card_no_sss": {
+    "kind": "controlled_derived_fixture",
+    "base": "imprint_up_one_card",
+    "changed_region": [
+      1825,
+      413,
+      95,
+      71
+    ],
+    "changed_pixels": 6670,
+    "sha256_rgb_pixels": "ac3199943f38ac4b241e7eadc9c4ed72234ff3faa48eddbd4652bf207db3f947"
+  },
+  "list_end_of_cards": {
+    "kind": "controlled_derived_fixture",
+    "base": "list_no_reddot",
+    "changed_region": [
+      1450,
+      485,
+      470,
+      83
+    ],
+    "changed_pixels": 39010,
+    "sha256_rgb_pixels": "434483112548f276317559361147db57b5dd488128581a6a4719a9dbdd32e8e3"
+  }
+}

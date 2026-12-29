@@ -58,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     if not imwrite(path, cv2.cvtColor(frames[-1], cv2.COLOR_RGB2BGR)):
         raise OSError(f"无法写入 fixture: {path}")
 
-    print(f"已保存 {path} 画布={frames[-1].shape[1]}x{frames[-1].shape[0]}")
+    print(f"已保存 {path} 原图尺寸={frames[-1].shape[1]}x{frames[-1].shape[0]}")
     for index in range(1, len(frames)):
         difference = cv2.absdiff(frames[index - 1], frames[index])
         print(

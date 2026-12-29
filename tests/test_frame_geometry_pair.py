@@ -4,7 +4,6 @@ from time import perf_counter
 
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.content_target import observe_content_pair
 from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
@@ -15,13 +14,19 @@ from auto_game_unified.tools.frame_geometry_pair import main
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
+def _original(path):
+    frame = read_rgb_fixture(path)
+    frame_geometry.require_render_frame(frame)
+    return frame
+
+
 @pytest.mark.parametrize("backend", ["pc", "emulator"])
 @pytest.mark.parametrize("obstruction", [False, True])
 def test_cli_reads_only_one_same_target_pair_from_the_selected_backend(backend, obstruction, monkeypatch, capsys):
     from auto_game_unified.core import pc_window, window
 
     def original(group, name):
-        return frame_geometry.render_view(read_rgb_fixture(FIXTURES / group / name, crop_to_reference=False))
+        return _original(FIXTURES / group / name)
 
     lobby = original("epic7_navigation", "lobby_bright_illustration_live_20261215.png")
     second = original("epic7_global", "web_network_error_live_20261007.png") if obstruction else lobby
@@ -74,13 +79,13 @@ def test_cli_does_not_claim_same_target_if_the_backend_rejects_the_pair(monkeypa
     ("epic7_navigation/exit_dialog_updated.png", 2, None),
     ("epic7_global/web_network_error_live_20261007.png", 2, None),
 ])
-def test_cli_reads_battle_menu_anchors_without_full_padding(
+def test_cli_reads_original_battle_menu_anchors(
     backend, second_path, expected_result, pages, monkeypatch, capsys,
 ):
     from auto_game_unified.tools import frame_geometry_pair
 
     def original(name):
-        return frame_geometry.render_view(read_rgb_fixture(FIXTURES / name, crop_to_reference=False))
+        return _original(FIXTURES / name)
 
     first = original("epic7_navigation/expedition_battle_menu.png")
     next_frames = iter((first, original(second_path)))
@@ -90,11 +95,7 @@ def test_cli_reads_battle_menu_anchors_without_full_padding(
         calls.append(selected)
         return observe_content_pair(lambda: (next(next_frames), "offline one target", perf_counter()))
 
-    def forbidden(_pixels):
-        pytest.fail("battle-menu evidence must not allocate the legacy canvas")
-
     monkeypatch.setattr(frame_geometry_pair, "_capture_pair", capture_pair)
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     assert main(["--backend", backend, "--expected-battle-page", "battle_menu"]) == expected_result
     report = json.loads(capsys.readouterr().out)
     assert calls == [backend]
@@ -112,21 +113,23 @@ def test_cli_reads_battle_menu_anchors_without_full_padding(
     ("exit_dialog.png", "exit_dialog"),
     ("exit_dialog_updated.png", "exit_dialog"),
 ])
-def test_lobby_pair_blocks_navigation_overlays_before_legacy_compare(backend, overlay, name, monkeypatch, capsys):
+def test_lobby_pair_blocks_navigation_overlays_before_comparison(backend, overlay, name, monkeypatch, capsys):
     from auto_game_unified.tools import frame_geometry_pair
 
     frames = iter([
-        frame_geometry.render_view(read_rgb_fixture(FIXTURES / "epic7_navigation" / fixture, crop_to_reference=False))
+        _original(FIXTURES / "epic7_navigation" / fixture)
         for fixture in ("lobby_bright_illustration_live_20261215.png", overlay)
     ])
     monkeypatch.setattr(frame_geometry_pair, "_capture_pair", lambda _backend: observe_content_pair(
         lambda: (next(frames), "offline target", perf_counter()),
     ))
 
-    def forbidden(*_args, **_kwargs):
-        pytest.fail("a real navigation blocker must stop comparison before embedding")
+    from auto_game_unified.tools import frame_geometry_check
 
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("confirmed foreground must block before reading the underlying candidate")
+
+    monkeypatch.setattr(frame_geometry_check, "inspect_native_lobby_battle", forbidden)
     assert main(["--backend", backend]) == 2
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == "foreground_blocks_comparison"
@@ -143,17 +146,13 @@ def test_pc_lobby_pair_rejects_archived_tutorial_overlay_with_visible_lobby(monk
         ("epic7_global", "tutorial_skip_pc_live_20261106.png"),
     )
     frames = iter([
-        frame_geometry.render_view(read_rgb_fixture(FIXTURES / group / name, crop_to_reference=False))
+        _original(FIXTURES / group / name)
         for group, name in sources
     ])
     monkeypatch.setattr(frame_geometry_pair, "_capture_pair", lambda _backend: observe_content_pair(
         lambda: (next(frames), "offline PC", perf_counter()),
     ))
 
-    def forbidden(*_args, **_kwargs):
-        pytest.fail("known foreground must block before comparing the underlying lobby")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     assert main(["--backend", "pc"]) == 2
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == "foreground_blocks_comparison"
@@ -174,9 +173,7 @@ def test_cli_distinguishes_standard_lobby_anchors_from_text_fallback(
         "lobby_bright_illustration_live_20261215.png" if mixed_evidence else "lobby_animated_updated.png",
     )
     frames = iter([
-        frame_geometry.render_view(read_rgb_fixture(
-            FIXTURES / "epic7_navigation" / name, crop_to_reference=False,
-        ))
+        _original(FIXTURES / "epic7_navigation" / name)
         for name in names
     ])
     monkeypatch.setattr(frame_geometry_pair, "_capture_pair", lambda _backend: observe_content_pair(
@@ -199,11 +196,7 @@ def test_standard_lobby_pair_refuses_point_motion_even_when_both_pages_match(mon
 
     from auto_game_unified.tools import frame_geometry_pair
 
-    legacy = read_rgb_fixture(
-        FIXTURES / "epic7_navigation" / "lobby_battle_event_badge_pc_live_20261203.png",
-        crop_to_reference=False,
-    )
-    original = frame_geometry.render_view(legacy)
+    original = _original(FIXTURES / "epic7_navigation" / "lobby_battle_event_badge_pc_live_20261203.png")
     shifted = np.zeros_like(original)
     shifted[:, 7:] = original[:, :-7]  # Constructed displacement, not a second live capture.
     frames = iter((original, shifted))
@@ -227,22 +220,18 @@ def test_season_commission_archive_blocks_even_when_close_is_unreadable(
     from auto_game_unified.tools import frame_geometry_pair
 
     def archived(name):
-        return read_rgb_fixture(FIXTURES / "epic7_navigation" / name, crop_to_reference=False)
+        return _original(FIXTURES / "epic7_navigation" / name)
 
-    clean = frame_geometry.render_view(archived("expedition_season_menu.png"))
+    clean = archived("expedition_season_menu.png")
     notice = archived("season_commission_notice_pc_live_20261203.png")
-    raw = frame_geometry.render_view(notice).copy()
+    raw = notice.copy()
 
-    def forbidden(*_args, **_kwargs):
-        pytest.fail("season notice observation must not create the legacy canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     with matching_backend(backend):
         original_match = global_popups.find_season_commission_close(notice)
         assert original_match is not None
-        assert global_popups.find_season_commission_close(raw, content_render=raw) == original_match
+        assert global_popups.find_season_commission_close(raw) == original_match
     if hide_close:
-        raw[870 - 52:970 - 52, 810:1110] = 0  # Constructed close-label failure, not a recorded frame.
+        raw[818:918, 810:1110] = 0  # Constructed close-label failure, not a recorded frame.
     frames = iter((clean, raw))
     monkeypatch.setattr(frame_geometry_pair, "_capture_pair", lambda _backend: observe_content_pair(
         lambda: (next(frames), "offline season target", perf_counter()),
@@ -261,7 +250,7 @@ def test_untyped_archive_close_still_blocks_expected_page(monkeypatch, capsys):
     from auto_game_unified.tools import frame_geometry_pair
 
     def original(path):
-        return frame_geometry.render_view(read_rgb_fixture(FIXTURES / path, crop_to_reference=False))
+        return _original(FIXTURES / path)
 
     frames = iter((
         original("epic7_navigation/expedition_season_menu.png"),
@@ -292,17 +281,19 @@ def test_account_overlay_archive_blocks_before_comparing_underlying_lobby(backen
         archive,
     )
     frames = iter([
-        frame_geometry.render_view(read_rgb_fixture(FIXTURES / name, crop_to_reference=False))
+        _original(FIXTURES / name)
         for name in names
     ])
     monkeypatch.setattr(frame_geometry_pair, "_capture_pair", lambda _backend: observe_content_pair(
         lambda: (next(frames), "offline target", perf_counter()),
     ))
 
-    def forbidden(*_args, **_kwargs):
-        pytest.fail("the known account overlay must block before legacy lobby comparison")
+    from auto_game_unified.tools import frame_geometry_check
 
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("confirmed foreground must block before reading the underlying candidate")
+
+    monkeypatch.setattr(frame_geometry_check, "inspect_native_lobby_battle", forbidden)
     assert main(["--backend", backend]) == 2
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == "foreground_blocks_comparison"
@@ -321,18 +312,14 @@ def test_account_overlay_archive_blocks_before_comparing_underlying_lobby(backen
 def test_route_home_pair_uses_only_original_landing_evidence(backend, expected, first, second, code, monkeypatch, capsys):
     from auto_game_unified.tools import frame_geometry_pair
 
-    frames = iter([
-        frame_geometry.render_view(read_rgb_fixture(FIXTURES / name, crop_to_reference=False))
-        for name in (first, second)
-    ])
+    def raw_view(name):
+        return _original(FIXTURES / name)
+
+    frames = iter([raw_view(name) for name in (first, second)])
     monkeypatch.setattr(frame_geometry_pair, "_capture_pair", lambda _backend: observe_content_pair(
         lambda: (next(frames), "offline target", perf_counter()),
     ))
 
-    def forbidden(*_args, **_kwargs):
-        pytest.fail("the route landing diagnostic must not embed an old canvas")
-
-    monkeypatch.setattr(legacy_frame_archive, "embed_render_frame", forbidden)
     assert main(["--backend", backend, "--expected-route-home", expected]) == code
     report = json.loads(capsys.readouterr().out)
     assert report["dispatch"] == "forbidden"

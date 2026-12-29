@@ -2,6 +2,7 @@ import json
 from unittest.mock import Mock
 
 import pytest
+import numpy as np
 
 from auto_game_unified import main
 from auto_game_unified.core.runtime import ManualStop, Runtime
@@ -71,8 +72,11 @@ def test_stop_write_error_keeps_watchdog_and_retry():
 def test_stop_during_logging_blocks_input(method, args):
     send = Mock()
     lines = []
-    rt = Runtime(Mock(), send, emit=lines.append, stop_requested=lambda: bool(lines),
+    rt = Runtime(lambda: np.zeros((1080, 1920, 3), np.uint8), send,
+                 emit=lines.append, stop_requested=lambda: bool(lines),
                  swipe=send, wake=send, back=send)
+    rt.capture()
+    lines.clear()
     with pytest.raises(ManualStop):
         getattr(rt, method)(*args)
     lines.clear()

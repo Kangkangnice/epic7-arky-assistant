@@ -49,10 +49,10 @@ def test_backend_rule_uses_explicit_markers_only():
     assert ledger.backend_of(ledger.ROOT / "tests/fixtures/epic7_story_pc/lobby_pc_live_20261108.png") == "pc"
     assert ledger.backend_of(ledger.ROOT / "tests/fixtures/epic7_story/lobby.png") == "emu"
     assert ledger.backend_of(ledger.ROOT / "runtime_diagnostics/desktop_worker/20261128_093635_x.png") == "pc"
-    assert ledger.backend_of(ledger.ROOT / "tests/fixtures/epic7_arena/arena_vs_confirm_pc_live_20261102.png") == "pc"
+    assert ledger.backend_of(ledger.ROOT / "tests/fixtures/epic7_arena/rank_promotion_pc_live_20261103.png") == "pc"
 
 
-def test_frame_pool_is_sorted_and_ratio_filtered():
+def test_frame_pool_is_sorted_and_original_size_filtered():
     frames = ledger.frame_pool()
     assert frames == sorted(frames, key=lambda path: path.relative_to(ledger.ROOT).as_posix())
     assert frames, "帧池为空：正例/负例都无从谈起"
@@ -60,17 +60,20 @@ def test_frame_pool_is_sorted_and_ratio_filtered():
     assert backends == {"pc", "emu"}
 
 
-def test_frame_pool_skips_bad_and_wrong_ratio_images(tmp_path, monkeypatch):
+def test_frame_pool_skips_bad_and_non_original_size_images(tmp_path, monkeypatch):
     good = tmp_path / "good.png"
-    Image.new("RGB", (198, 113)).save(good)  # 1982:1132 同比例
+    Image.new("RGB", (1920, 1080)).save(good)
     wrong = tmp_path / "wrong.png"
-    Image.new("RGB", (100, 50)).save(wrong)  # 2.0，超出 0.02 容差
+    Image.new("RGB", (960, 540)).save(wrong)  # Same aspect ratio does not make an original frame.
+    oversized = tmp_path / "oversized.png"
+    Image.new("RGB", (1921, 1080)).save(oversized)
     broken = tmp_path / "broken.png"
     broken.write_bytes(b"not a png")
     monkeypatch.setattr(ledger, "FRAME_ROOTS", (tmp_path,))
     monkeypatch.setattr(ledger, "ROOT", tmp_path)
 
     assert ledger.frame_pool() == [good]
+    assert ledger.frame_inventory() == ([good], [oversized])
 
 
 def test_frame_pool_reads_png_headers_without_decoding_pixels(monkeypatch):

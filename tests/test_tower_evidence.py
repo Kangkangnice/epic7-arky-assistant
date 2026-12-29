@@ -4,6 +4,7 @@ from pathlib import Path
 import cv2
 
 from auto_game_unified.games.epic7.evidence.diagnostics import inspect_profile
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import (
     SCALE_FALLBACK_ANCHORS,
     find_best_template,
@@ -42,8 +43,8 @@ def test_tower_profile_uses_current_templates_and_regions():
     profile = build_tower_evidence(TEMPLATES)
 
     assert validate_profile(profile, TEMPLATES) == []
-    assert profile.atom("home_enter").region == (1400, 950, 582, 182)
-    assert profile.atom("card_decide").region == (800, 950, 700, 182)
+    assert profile.atom("home_enter").region == (1400, 898, 520, 182)
+    assert profile.atom("card_decide").region == (800, 898, 700, 182)
     assert profile.page("tower.team").required == ("team_battle_start", "prepare_title")
     assert profile.page("tower.card").required == ("card_decide", "card_hint")
 
@@ -136,7 +137,9 @@ PC_FRAME_NAMES = ("card_pc_live_20261103", "card_pc_live_20261103_b")
 
 def _pc_frame(name: str):
     path = PC_FIXTURES / f"{name}.png"
-    return cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    frame = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 
@@ -158,7 +161,7 @@ def test_the_shared_templates_cannot_recognize_the_pc_card_page():
             frame,
             template,
             region=REGIONS["card_decide"],
-            reference_size=(1982, 1132),
+            reference_size=(1920, 1080),
         )
         assert 0.85 < match.score < 0.88, f"{name} 的共享图分数变了：{match.score:.4f}"
 
@@ -187,7 +190,7 @@ def test_shared_pc_card_and_team_pages_across_recorded_scales(monkeypatch):
         machine.resume_from(TowerState.TEAM)
         action = machine.next_action(frame)
         assert action.name == "battle-start"
-        assert 1690 <= action.point[0] <= 1790 and 1000 <= action.point[1] <= 1100
+        assert 1690 <= action.point[0] <= 1790 and 948 <= action.point[1] <= 1048
 
     assert not machine.is_in_state(_pc_frame("stamina_shortage_pc_20261104"), TowerState.TEAM)
 
@@ -249,7 +252,7 @@ def test_the_scale_sweep_is_off_for_anchors_that_are_not_on_the_whitelist():
         template,
         0.88,
         region=REGIONS["result_clear"],
-        reference_size=(1982, 1132),
+        reference_size=(1920, 1080),
     )
     wrapped = locate_with_fallback(
         "result_clear",
@@ -257,7 +260,7 @@ def test_the_scale_sweep_is_off_for_anchors_that_are_not_on_the_whitelist():
         template,
         0.88,
         region=REGIONS["result_clear"],
-        reference_size=(1982, 1132),
+        reference_size=(1920, 1080),
     )
     assert plain is None and wrapped is None
 

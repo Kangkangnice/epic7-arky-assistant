@@ -19,8 +19,44 @@ from auto_game_unified.core.image_io import imread
 _IMREAD = imread
 _OPEN = Image.open
 
-# Control area on archived battle frames, independent of the production reader.
-ARCHIVED_BATTLE_CONTROLS = (1400, 940, 520, 192)
+def track_template_reads(monkeypatch, root: Path) -> list[Path]:
+    """记录两种路径解码入口的实际模板读取，保留原读取行为。"""
+    from auto_game_unified.core import matcher
+
+    root = root.resolve()
+    reads: list[Path] = []
+
+    def track(reader):
+        def read(filename, *args, **kwargs):
+            try:
+                path = Path(filename).resolve()
+            except TypeError:
+                return reader(filename, *args, **kwargs)
+            if path.is_relative_to(root):
+                reads.append(path.relative_to(root))
+            return reader(filename, *args, **kwargs)
+
+        return read
+
+    monkeypatch.setattr(cv2, "imread", track(cv2.imread))
+    monkeypatch.setattr(matcher, "_imdecode_bytes", track(matcher._imdecode_bytes))
+    return reads
+
+
+def story_fixture(name: str) -> np.ndarray:
+    """主线夹具；跨路线共享判据可直接指定真实文件的相对路径。"""
+    root = Path(__file__).parent / "fixtures"
+    source = Path(name)
+    stem = source.stem
+    if source.parent != Path("."):
+        path = root / source.with_suffix(".png")
+    elif stem == "clear":
+        path = root / "epic7_repeat/main_story_clear.png"
+    elif stem == "results":
+        path = root / "epic7_side_story/results.png"
+    else:
+        path = root / "epic7_story" / f"{stem}.png"
+    return np.asarray(Image.open(path).convert("RGB"))
 
 
 def png_fixtures_of_size(root: Path, size: tuple[int, int]) -> Iterator[Path]:
@@ -139,16 +175,13 @@ class FixtureImageCache:
             # Preserve lazy decoding when Pillow would report a damaged image on load.
             return _OPEN(fp)
 
-    def read_rgb_fixture(self, path: Path, *, crop_to_reference: bool = True):
+    def read_rgb_fixture(self, path: Path):
         def decode():
             raw = _IMREAD(str(path), cv2.IMREAD_COLOR)
             assert raw is not None, f"缺夹具 {path}"
-            # The side-story captures include pixels outside the reference canvas.
-            if crop_to_reference:
-                raw = raw[:1132, :1982]
             return cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
 
-        return self._read(self._key(path, ("rgb", crop_to_reference)), decode)
+        return self._read(self._key(path, "rgb"), decode)
 
 
 def _fixture_cache_budget() -> int:
@@ -165,14 +198,14 @@ fixture_image_cache = FixtureImageCache(
 read_rgb_fixture = fixture_image_cache.read_rgb_fixture
 
 
-# Historical World Boss controls, kept independent from the physical action table.
-ARCHIVED_WORLD_BOSS_CLICK_POINTS = {
-    "open-team-select": (1781, 1052),   # 主页「选择队伍」
-    "build-team": (1631, 1038),         # 选择辅助队伍页「组成战斗队伍」
-    "auto-configure": (246, 1034),      # 配置队伍页「自动配置」
-    "battle-start": (1376, 1036),       # 配置队伍页「战斗开始」
-    "open-level-reward": (1730, 1036),  # 结算页「确认」→ 弹奖励
-    "open-all-chests": (961, 994),      # 奖励弹窗「全部开启」
-    "confirm-level-reward": (959, 994), # 奖励弹窗「确认」（同一按钮换字）
-    "confirm-result": (1730, 1036),     # 结算页「确认」→ 回主页
+# Independent expected World Boss original game click points.
+WORLD_BOSS_EXPECTED_CLICK_POINTS = {
+    "open-team-select": (1781, 1000),   # 主页「选择队伍」
+    "build-team": (1631, 986),         # 选择辅助队伍页「组成战斗队伍」
+    "auto-configure": (246, 982),      # 配置队伍页「自动配置」
+    "battle-start": (1376, 984),       # 配置队伍页「战斗开始」
+    "open-level-reward": (1730, 984),  # 结算页「确认」→ 弹奖励
+    "open-all-chests": (961, 942),      # 奖励弹窗「全部开启」
+    "confirm-level-reward": (959, 942), # 奖励弹窗「确认」（同一按钮换字）
+    "confirm-result": (1730, 984),     # 结算页「确认」→ 回主页
 }

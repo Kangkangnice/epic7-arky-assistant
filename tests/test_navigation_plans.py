@@ -150,7 +150,7 @@ class ResumeWhitelistViewTests(unittest.TestCase):
         self.assertEqual(expected, _RESUME_ENTRY_PAGES)
 
     def test_resuming_at_the_last_chain_page_clicks_nothing(self):
-        """停在链条末端 = 导航已完成：一次都不该点（旧实现的行为，逐字保住）。"""
+        """停在链条末端 = 导航已完成：一次都不该点（零点击终态业务契约）。"""
         templates = build_navigation_templates(TEMPLATES)
         checked = 0
         for name, plan in plans():
@@ -160,7 +160,7 @@ class ResumeWhitelistViewTests(unittest.TestCase):
             checked += 1
             clicks: list[tuple[int, int]] = []
             runtime = Runtime(
-                lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
+                lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                 clicks.append,
                 emit=lambda _: None,
             )
@@ -170,7 +170,7 @@ class ResumeWhitelistViewTests(unittest.TestCase):
             with self.subTest(route=name, page=terminal):
                 navigator.navigate(
                     name,
-                    lobby_screen=np.zeros((1132, 1982, 3), dtype=np.uint8),
+                    lobby_screen=np.zeros((1080, 1920, 3), dtype=np.uint8),
                     already_at=terminal,
                 )
                 self.assertEqual([], clicks)

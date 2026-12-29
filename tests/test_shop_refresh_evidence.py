@@ -5,8 +5,7 @@ import cv2
 import numpy as np
 import pytest
 
-from auto_game_unified.core.frame_geometry import render_view
-from auto_game_unified.core.matcher import Match
+from auto_game_unified.core.matcher import Match, matching_backend
 from auto_game_unified.games.epic7.evidence import shop_refresh as shop_evidence
 from auto_game_unified.games.epic7.evidence.common import validate_profile
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
@@ -58,7 +57,7 @@ def test_profile_declares_existing_current_client_templates():
     profile = build_shop_refresh_evidence(TEMPLATES)
 
     assert validate_profile(profile, TEMPLATES) == []
-    assert profile.atom("shop_title").reference_size == (1982, 1132)
+    assert profile.atom("shop_title").reference_size == (1920, 1080)
     assert profile.atom("refresh_button_3").threshold >= 0.80
 
 
@@ -77,7 +76,7 @@ def test_refresh_confirmation_uses_exact_prompt_when_the_text_rendering_changes(
     assert confirmation.page is ShopPage.REFRESH_CONFIRM
     assert confirmation.cancel_point[0] < confirmation.confirm_point[0]
 
-    screen[475:570, 650:1350] = 0
+    screen[423:518, 650:1350] = 0
     assert observer.observe(screen).page is not ShopPage.REFRESH_CONFIRM
 
 
@@ -140,23 +139,22 @@ def test_fingerprint_confirms_real_scroll_bottom_frames():
 
 
 @pytest.mark.parametrize("suffix", ["a", "b", "c"])
-def test_raw_scroll_matches_legacy_fingerprint_and_motion_on_real_trajectory(suffix):
-    from auto_game_unified.games.epic7.shop_refresh import ShopRefreshRunner
-
-    legacy = [
+def test_raw_scroll_matches_fingerprint_and_motion_on_real_trajectory(suffix):
+    raw = [
         _screen(f"shop_scroll_{phase}_live_20260914_{suffix}")
         for phase in ("top", "peak", "bottom")
     ]
-    raw = [render_view(frame) for frame in legacy]
     fingerprints = tuple(raw_list_fingerprint(frame, SHOP_LIST_CONTENT_REGION) for frame in raw)
-    assert fingerprints == tuple(ShopRefreshObserver._fingerprint(frame) for frame in legacy)
+    assert fingerprints == tuple(ShopRefreshObserver._fingerprint(frame) for frame in raw)
     top, peak, bottom = fingerprints
     assert shop_fingerprint_distance(top, bottom) >= LIST_FINGERPRINT_CHANGE_BITS
     assert shop_fingerprint_distance(peak, bottom) < LIST_FINGERPRINT_CHANGE_BITS
 
     for first, last in ((0, 1), (0, 2), (1, 2), (2, 2)):
         motion = raw_shop_scroll_difference(raw[first], raw[last])
-        assert motion == ShopRefreshRunner._visual_difference(legacy[first], legacy[last])
+        a = raw[first][88:1028,650:1920]
+        b = raw[last][88:1028,650:1920]
+        assert motion == float(cv2.absdiff(a,b).mean())
     assert raw_shop_scroll_difference(raw[0], raw[2]) >= 2.0
     assert raw_shop_scroll_difference(raw[2], raw[2]) == 0.0
 
@@ -175,12 +173,12 @@ def test_raw_scroll_motion_keeps_exact_threshold_scale(channels):
 
 
 def test_raw_scroll_requires_explicit_native_frames_and_valid_roi():
-    legacy = _screen("shop_scroll_top_live_20260914_a")
-    raw = render_view(legacy)
+    raw = _screen("shop_scroll_top_live_20260914_a")
+    wrong_size = np.zeros((1132, 1982, 3), dtype=np.uint8)
     with pytest.raises(ValueError):
-        raw_list_fingerprint(legacy, SHOP_LIST_CONTENT_REGION)
+        raw_list_fingerprint(wrong_size, SHOP_LIST_CONTENT_REGION)
     with pytest.raises(ValueError):
-        raw_shop_scroll_difference(raw, legacy)
+        raw_shop_scroll_difference(raw, wrong_size)
     with pytest.raises(ValueError):
         raw_list_fingerprint(raw, (650, 88, 1271, 992))
 
@@ -194,9 +192,8 @@ def test_raw_labyrinth_list_fingerprint_static_archive_only():
     path = ROOT / "tests" / "fixtures" / "epic7_labyrinth_stone" / "shop_clipped_bottom_row_live_20261019.png"
     bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
     assert bgr is not None
-    legacy = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    raw = render_view(legacy)
-    assert raw_list_fingerprint(raw, labyrinth_region) == LabyrinthStoneStateMachine._shop_list_fingerprint(legacy)
+    raw = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    assert raw_list_fingerprint(raw, labyrinth_region) == LabyrinthStoneStateMachine._shop_list_fingerprint(raw)
 
 
 def test_fingerprint_keeps_sold_row_in_the_same_batch_as_unchanged():
@@ -240,7 +237,7 @@ def test_unverified_target_popup_does_not_invent_a_visual_price():
     screen = _screen("purchase_confirm_other_live").copy()
     covenant = _template("covenant_candidate")
     height, width = covenant.shape[:2]
-    x, y = 760, 500
+    x, y = 760, 448
     screen[y : y + height, x : x + width] = covenant
     observer = build_shop_refresh_observer(TEMPLATES)
 
@@ -377,7 +374,7 @@ def test_current_pc_friendship_popup_recognizes_purchase_title_and_price():
 def test_current_pc_friendship_popup_requires_a_purchase_title():
     observer = build_shop_refresh_observer(TEMPLATES)
     screen = _screen("friendship_purchase_confirm_pc_live_20261203")
-    screen[250:325, 840:1080] = 0
+    screen[198:273, 840:1080] = 0
 
     assert observer.observe(screen).page is not ShopPage.PURCHASE_CONFIRM
 
@@ -386,7 +383,7 @@ def test_current_pc_friendship_popup_does_not_infer_price_from_the_item():
     observer = build_shop_refresh_observer(TEMPLATES)
     screen = _screen("friendship_purchase_confirm_pc_live_20261203")
     other_price = _screen("mystic_purchase_confirm_live_20260831")
-    screen[780:851, 905:1125] = other_price[780:851, 905:1125]
+    screen[728:799, 905:1125] = other_price[728:799, 905:1125]
 
     result = observer.observe(screen)
 
@@ -458,7 +455,7 @@ def test_candidate_covenant_icon_is_bound_to_the_current_row_buy_button():
     screen = _screen("shop_top_live").copy()
     covenant = _template("covenant_candidate")
     height, width = covenant.shape[:2]
-    x, y = 842, 420
+    x, y = 842, 368
     screen[y : y + height, x : x + width] = covenant
     observer = build_shop_refresh_observer(TEMPLATES)
 
@@ -474,9 +471,9 @@ def test_target_without_same_row_buy_button_is_not_actionable():
     screen = _screen("shop_top_live").copy()
     covenant = _template("covenant_candidate")
     height, width = covenant.shape[:2]
-    x, y = 842, 420
+    x, y = 842, 368
     screen[y : y + height, x : x + width] = covenant
-    screen[380:575, 1540:1920] = 0
+    screen[328:523, 1540:1920] = 0
     observer = build_shop_refresh_observer(TEMPLATES)
 
     result = observer.observe(screen)
@@ -633,7 +630,7 @@ def test_real_shop_rows_keep_the_same_key_in_content_coordinates():
         assert observation.page is ShopPage.SHOP and observation.rows
         for row in observation.rows:
             _, center_y = row.item_center
-            original = frame[max(140, center_y - 85):center_y + 85, 650:1500]
+            original = frame[max(88, center_y - 85):center_y + 85, 650:1500]
             gray = cv2.cvtColor(original, cv2.COLOR_RGB2GRAY)
             reduced = cv2.resize(gray, (48, 12), interpolation=cv2.INTER_AREA)
             assert row.row_key == sha1(reduced.tobytes()).hexdigest()[:12]
@@ -666,7 +663,12 @@ def test_invalid_item_measurement_is_not_a_refreshable_shelf(monkeypatch):
     assert result.scores == {"item_competition_invalid": -1.0}
 
 
-@pytest.mark.parametrize("content_pixels", [False, True], ids=["legacy", "raw"])
+@pytest.fixture(params=["emulator", "pc"])
+def native_backend(request):
+    with matching_backend(request.param):
+        yield request.param
+
+
 @pytest.mark.parametrize(
     ("hits", "ocr_hit", "kind", "expected_page", "expected_keys"),
     [
@@ -725,17 +727,17 @@ def test_invalid_item_measurement_is_not_a_refreshable_shelf(monkeypatch):
     ids=["shelf", "incomplete-refresh", "incomplete-purchase", "refresh-ocr-first", "purchase-ocr", "wrong-price"],
 )
 def test_observe_only_matches_anchors_needed_for_the_page(
-    monkeypatch, content_pixels, hits, ocr_hit, kind, expected_page, expected_keys
+    monkeypatch, native_backend, hits, ocr_hit, kind, expected_page, expected_keys
 ):
-    observer = build_shop_refresh_observer(TEMPLATES)
+    observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, native_backend))
     calls = []
     ocr_calls = []
 
-    def locate(_screen, key, *, content_pixels):
-        calls.append((key, content_pixels))
+    def locate(_screen, key):
+        calls.append(key)
         return Match((123, 456), 1.0) if key in hits else None
 
-    def reference_text(*args, **kwargs):
+    def text_region(*args, **kwargs):
         ocr_calls.append((args, kwargs))
         return Match((123, 456), 1.0) if ocr_hit else None
 
@@ -747,14 +749,14 @@ def test_observe_only_matches_anchors_needed_for_the_page(
     monkeypatch.setattr(observer, "_rows", lambda *a, **k: ())
     monkeypatch.setattr(observer, "frame_readable", lambda *a, **k: True)
     monkeypatch.setattr(observer, "_observe_shared_shop", no_fallback)
-    monkeypatch.setattr(shop_evidence, "_reference_text", reference_text)
-    screen = np.zeros((1080, 1920, 3) if content_pixels else (1132, 1982, 3), dtype=np.uint8)
+    monkeypatch.setattr(shop_evidence, "_text_region", text_region)
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
 
-    result = observer.observe(screen, content_pixels=content_pixels)
+    result = observer.observe(screen)
 
     assert result.page is expected_page
     assert len(calls) == len(expected_keys)
-    assert set(calls) == {(key, content_pixels) for key in expected_keys}
+    assert set(calls) == expected_keys
     assert result.scores == {key: (1.0 if key in hits else -1.0) for key in expected_keys}
     assert bool(ocr_calls) is ocr_hit
     if expected_page is ShopPage.PURCHASE_CONFIRM:
@@ -762,48 +764,45 @@ def test_observe_only_matches_anchors_needed_for_the_page(
         assert result.purchase_price == expected_price
 
 
-@pytest.mark.parametrize("content_pixels", [False, True], ids=["legacy", "raw"])
 def test_shared_shop_fallback_receives_native_price_after_shelf_short_circuit(
-    monkeypatch, content_pixels
+    monkeypatch, native_backend
 ):
-    observer = build_shop_refresh_observer(TEMPLATES)
+    observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, native_backend))
     calls = []
     priced_refresh = Match((250, 1000), 1.0)
-    screen = np.zeros((1080, 1920, 3) if content_pixels else (1132, 1982, 3), dtype=np.uint8)
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
 
-    def locate(_screen, key, *, content_pixels):
+    def locate(_screen, key):
         calls.append(key)
         return priced_refresh if key == "refresh_button_3" else None
 
-    def fallback(actual_screen, native, *, content_pixels):
+    def fallback(actual_screen, native):
         assert actual_screen is screen
         assert native is priced_refresh
-        assert content_pixels == (screen.shape[0] == 1080)
         return shop_evidence.ShopObservation(page=ShopPage.UNKNOWN)
 
     monkeypatch.setattr(observer, "_locate", locate)
     monkeypatch.setattr(observer, "_observe_shared_shop", fallback)
 
-    assert observer.observe(screen, content_pixels=content_pixels).page is ShopPage.UNKNOWN
+    assert observer.observe(screen).page is ShopPage.UNKNOWN
     assert calls.count("refresh_button_3") == 1
     assert "buy_button" not in calls
 
 
-@pytest.mark.parametrize("content_pixels", [False, True], ids=["legacy", "raw"])
 def test_shop_anchors_pass_but_unreadable_shelf_checks_readability_only_once(
-    monkeypatch, content_pixels,
+    monkeypatch, native_backend,
 ):
-    observer = build_shop_refresh_observer(TEMPLATES)
-    screen = np.zeros((1080, 1920, 3) if content_pixels else (1132, 1982, 3), dtype=np.uint8)
+    observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, native_backend))
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
     readability_checks = []
 
-    def locate(_screen, key, *, content_pixels):
-        assert content_pixels == (screen.shape[0] == 1080)
+    def locate(_screen, key):
+        assert _screen is screen
         return Match((123, 456), 1.0) if key in {"shop_title", "refresh_button_3", "buy_button"} else None
 
-    def unreadable(actual_screen, *, content_pixels):
+    def unreadable(actual_screen):
         assert actual_screen is screen
-        readability_checks.append(content_pixels)
+        readability_checks.append(actual_screen is screen)
         return False
 
     def must_not_match(_screen, **_kwargs):
@@ -813,10 +812,10 @@ def test_shop_anchors_pass_but_unreadable_shelf_checks_readability_only_once(
     monkeypatch.setattr(observer, "frame_readable", unreadable)
     monkeypatch.setattr(observer, "_rows", must_not_match)
 
-    assert observer.observe(screen, content_pixels=content_pixels) == shop_evidence.ShopObservation(
+    assert observer.observe(screen) == shop_evidence.ShopObservation(
         page=ShopPage.UNKNOWN,
     )
-    assert readability_checks == [content_pixels]
+    assert readability_checks == [True]
 
 
 @pytest.mark.parametrize(
@@ -834,12 +833,11 @@ def test_shop_anchors_pass_but_unreadable_shelf_checks_readability_only_once(
 def test_shelf_layout_uses_fixed_green_button_phase_on_both_backends(
     fixture_dir, name, expected,
 ):
-    legacy = _screen(name) if fixture_dir == "epic7_shop_refresh" else cv2.cvtColor(
+    raw = _screen(name) if fixture_dir == "epic7_shop_refresh" else cv2.cvtColor(
         cv2.imread(str(ROOT / "tests" / "fixtures" / fixture_dir / f"{name}.png")),
         cv2.COLOR_BGR2RGB,
     )
-    assert shelf_layout(legacy) == expected
-    assert shelf_layout(render_view(legacy), content_pixels=True) == expected
+    assert shelf_layout(raw) == expected
 
 
 
@@ -858,27 +856,27 @@ def test_shelf_layout_uses_fixed_green_button_phase_on_both_backends(
 )
 def test_complete_fixed_shop_slots_on_real_archive(backend, name, expected):
     observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
-    legacy = _screen(name)
-    assert observer.observe(legacy).complete_layout == expected
-    assert observer.observe(render_view(legacy), content_pixels=True).complete_layout == expected
+    raw = _screen(name)
+    with matching_backend(backend):
+        assert observer.observe(raw).complete_layout == expected
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
 @pytest.mark.parametrize(("name", "layout"), [("shop_top_live", "top"), ("shop_bottom_live", "bottom")])
 def test_complete_shop_slots_accept_sold_controls_but_reject_missing_slot(backend, name, layout):
     observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
-    raw = render_view(_screen(name)).copy()
-    sold = render_view(_screen("mystic_purchased_row_live_20260831"))
+    raw = _screen(name).copy()
+    sold = _screen("mystic_purchased_row_live_20260831")
     slots = shop_evidence.SHELF_SLOTS[layout]
     # Controlled construction uses only an actual 0/1 control from the archive;
     # it is a detector test, not a claim of an observed all-sold session.
     for y in slots:
         raw[y - 67:y + 14, 1590:1870] = sold[533:614, 1590:1870]
-    observation = observer.observe(raw, content_pixels=True)
+    observation = observer.observe(raw)
     assert observation.page is ShopPage.SHOP
     assert observation.complete_layout == layout
     raw[slots[-1] - 90:slots[-1] + 35, 1500:] = 0
-    assert observer.observe(raw, content_pixels=True).complete_layout is None
+    assert observer.observe(raw).complete_layout is None
 
 
 @pytest.mark.parametrize("name", ["secret_shop_page_pc_20261104_072013", "secret_shop_page_pc_20261104_072146",
@@ -889,4 +887,5 @@ def test_complete_slots_on_pc_actual_archive(name):
     image = load_template(str(PC_FIXTURES / f"{name}.png"))
     observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, "pc"))
     expected = "bottom" if "unknown" in name else "top"
-    assert observer.observe(render_view(image), content_pixels=True).complete_layout == expected
+    with matching_backend("pc"):
+        assert observer.observe(image).complete_layout == expected

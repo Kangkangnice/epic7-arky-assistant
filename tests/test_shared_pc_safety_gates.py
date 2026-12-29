@@ -11,7 +11,8 @@ import cv2
 import numpy as np
 import pytest
 
-from auto_game_unified.core import matcher
+from auto_game_unified.core import image_io, matcher
+from auto_game_unified.tests.fixture_images import track_template_reads
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import (
     ArenaState,
@@ -50,7 +51,7 @@ BACKENDS = ("emulator", "pc")
 
 
 def _rgb(path: Path) -> np.ndarray:
-    bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    bgr = image_io.imread(path, cv2.IMREAD_COLOR)
     assert bgr is not None, f"missing fixture: {path}"
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
@@ -65,11 +66,7 @@ def _shop_template(name: str) -> np.ndarray:
 
 def _arena_frame(name: str) -> np.ndarray:
     screen = _rgb(ARENA_FIXTURES / name)
-    if screen.shape[:2] == (1080, 1920):
-        canvas = np.zeros((1132, 1982, 3), dtype=np.uint8)
-        canvas[52:, :1920] = screen
-        return canvas
-    assert screen.shape[:2] == (1132, 1982)
+    assert screen.shape == (1080,1920,3), name
     return screen
 
 
@@ -79,19 +76,7 @@ def template_reads(monkeypatch):
     template_root = TEMPLATES.resolve()
     matcher._TEMPLATE_CACHE.clear()
     matcher._MATCH_CACHE.clear()
-    reads: list[Path] = []
-    previous_imread = cv2.imread
-
-    def tracked_imread(filename, *args, **kwargs):
-        try:
-            path = Path(filename).resolve()
-        except TypeError:
-            path = None
-        if path is not None and path.is_relative_to(template_root):
-            reads.append(path.relative_to(template_root))
-        return previous_imread(filename, *args, **kwargs)
-
-    monkeypatch.setattr(cv2, "imread", tracked_imread)
+    reads = track_template_reads(monkeypatch, template_root)
     yield reads
     overlay_reads = [
         path for path in reads if "pc" in {part.casefold() for part in path.parts}
@@ -180,7 +165,8 @@ def _put_covenant_on_top_row() -> np.ndarray:
     screen = _shop_frame("shop_top_live").copy()
     covenant = _shop_template("covenant_candidate")
     height, width = covenant.shape[:2]
-    x, y = 842, 420
+    # Explicit synthetic candidate at the audited original physical row center.
+    x, y = 842, 368
     screen[y : y + height, x : x + width] = covenant
     return screen
 
@@ -257,16 +243,18 @@ def test_shop_same_row_button_is_bound_to_the_item(template_root):
 
     assert row.buy_point is not None
     assert same_shop_row(row.item_center[1], row.buy_point[1])
-    assert abs(row.buy_point[1] - row.item_center[1]) <= 90
+    assert row.item_center == (912, 424)
+    assert row.buy_point == (1729, 464)
 
 
 def test_shop_adjacent_row_button_is_not_actionable(template_root):
     observer = build_shop_refresh_observer(template_root)
     screen = _put_covenant_on_top_row()
-    screen[380:575, 1540:1920] = 0
+    screen[328:523, 1540:1920] = 0
 
     row = _target_row(observer.observe(screen), ShopItemKind.COVENANT)
 
+    assert row.item_center == (912, 424)
     assert row.buy_point is None
     assert row.sold_out is False
 
@@ -333,8 +321,19 @@ def test_shop_real_runner_debits_only_after_sold_receipt(kind, price):
     source = observer.observe(source_screen)
     row = _target_row(source, kind)
     runtime, _replay, clock, clicks, backend_clicks, _swipes, _logs = _runtime(
-        [popup_screen, popup_screen, receipt_screen, receipt_screen]
+        [source_screen, popup_screen, popup_screen, receipt_screen, receipt_screen]
     )
+    # The real runner enters on the current admitted shelf frame. Simulate the
+    # same capture here, never create input permission from a detached ndarray.
+    assert runtime.capture() is source_screen
+    original_click = runtime.click
+
+    def verify_not_debited(point, action):
+        assert machine.stats.initial_covenant == machine.stats.initial_mystic == 0
+        assert machine.stats.covenant_gold == machine.stats.mystic_gold == 0
+        original_click(point, action)
+
+    runtime.click = verify_not_debited
     runner = spec.runner_type(
         machine,
         runtime,
@@ -367,8 +366,9 @@ def test_shop_unclear_receipt_never_repeats_confirmation():
     source = observer.observe(source_screen)
     row = _target_row(source, ShopItemKind.COVENANT)
     runtime, _replay, clock, clicks, _backend_clicks, _swipes, _logs = _runtime(
-        [popup_screen, popup_screen] + [source_screen] * 40
+        [source_screen, popup_screen, popup_screen] + [source_screen] * 40
     )
+    assert runtime.capture() is source_screen
     runner = spec.runner_type(
         machine,
         runtime,
@@ -424,7 +424,7 @@ def test_hero_sss_is_skipped_or_shared_pc_fails_closed(template_root, backend):
 def test_hero_maximum_imprint_has_no_dangerous_shared_action(template_root, backend):
     from auto_game_unified.games.epic7.hero_vision import SafetyClass
 
-    frame = _rgb(HERO_PC_FIXTURES / "imprint_max_level_pc_live_20261108.png")[:1132, :1982]
+    frame = _rgb(HERO_PC_FIXTURES / "imprint_max_level_pc_live_20261108.png")
     machine = get_mode("hero_synthesis").build_machine(
         template_root, HeroSynthState.HERO_LIST.value
     )
@@ -444,7 +444,7 @@ def test_hero_maximum_imprint_has_no_dangerous_shared_action(template_root, back
     negative[y:y + h, x:x + w] = 0
     assert not machine._imprint_max_level_notice_present(negative)
     assert not machine._imprint_max_level_notice_present(
-        _rgb(HERO_PC_FIXTURES / "imprint_page_no_reddot_pc_20261108.png")[:1132, :1982]
+        _rgb(HERO_PC_FIXTURES / "imprint_page_no_reddot_pc_20261108.png")
     )
 
 
@@ -474,7 +474,7 @@ def test_shared_clipped_hero_red_dot_is_not_missed(template_root, backend, name)
     machine = get_mode("hero_synthesis").build_machine(
         template_root, HeroSynthState.HERO_LIST.value
     )
-    frame = _rgb(HERO_PC_FIXTURES / name)[:1132, :1982]
+    frame = _rgb(HERO_PC_FIXTURES / name)
     assert machine._red_dot_present(frame)
     for filename in ("list_no_reddot.png", "list_grey_3s.png",
                      "live_equipment_subpage_20260825.png"):
@@ -567,6 +567,7 @@ def test_labyrinth_unarmed_dialog_only_cancels(
     runtime, _replay, _clock, clicks, backend_clicks, _swipes, _logs = _runtime(
         [frame]
     )
+    np.testing.assert_array_equal(runtime.capture(), frame)
     runtime.click(action.point, action.name)
 
     assert [name for _point, name in clicks] == [expected_action]

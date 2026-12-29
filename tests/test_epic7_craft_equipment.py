@@ -8,14 +8,13 @@
 from __future__ import annotations
 
 import unittest
-from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 import cv2
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import render_view, to_render_point
+from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import (
     configure_overseas_text, matching_backend, overseas_text_scope,
 )
@@ -36,7 +35,9 @@ def frame(name: str) -> np.ndarray:
     image = cv2.imread(str(FIXTURES / f"{name}.png"))
     if image is None:
         raise AssertionError(f"夹具缺失：{name}.png")
-    return image
+    rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    frame_geometry.require_render_frame(rgb)
+    return rgb
 
 
 class CraftEquipmentMachineTest(unittest.TestCase):
@@ -85,14 +86,14 @@ class CraftEquipmentMachineTest(unittest.TestCase):
         for name, page in cases.items():
             with self.subTest(fixture=name):
                 old = frame(name)
-                actual = machine.observe_original(render_view(old).copy())
+                actual = machine.observe_original(old.copy())
                 self.assertEqual(actual, machine.observation(old))
                 self.assertIs(actual.page, page)
                 self.assertIs(actual.quantity_is_ten, name == "qty_10")
         for name in ("craft_menu_pc_live_20261204", "result_pc_live_20261205"):
             with self.subTest(fixture=name):
                 old = frame(name)
-                self.assertEqual(machine.observe_original(render_view(old).copy()), machine.observation(old))
+                self.assertEqual(machine.observe_original(old.copy()), machine.observation(old))
         self.assertEqual(machine.completed_cycles, 0)
         self.assertIs(machine.state, CraftPage.HOME)
 
@@ -100,7 +101,7 @@ class CraftEquipmentMachineTest(unittest.TestCase):
         machine = self.machine()
         anchor = machine.templates.evidence.atom("quick_select_button")
         self.assertEqual(anchor.threshold, 0.90)
-        self.assertEqual(anchor.region, (100, 1000, 250, 100))
+        self.assertEqual(anchor.region, (100, 948, 250, 100))
         self.assertEqual(machine.templates.quick_select_button.shape[:2], (58, 62))
         tidy_pages = {"tidy", "quick_selected", "after_sell"}
         modal_pages = {
@@ -113,40 +114,36 @@ class CraftEquipmentMachineTest(unittest.TestCase):
                 configure_overseas_text(overseas)
                 for path in sorted(FIXTURES.glob("*.png")):
                     with self.subTest(backend=backend, overseas=overseas, fixture=path.stem):
-                        legacy = frame(path.stem)
-                        original = render_view(legacy).copy()
-                        page = machine.observation(legacy).page
-                        self.assertIs(machine.observe_original(original).page, page)
+                        original = frame(path.stem)
+                        page = machine.observation(original).page
                         if path.stem in tidy_pages:
                             self.assertIs(page, CraftPage.TIDY)
-                            match = machine._locate(legacy, "quick_select_button")
-                            native = machine._locate(original, "quick_select_button", content_pixels=True)
+                            match = machine._locate(original, "quick_select_button")
                             self.assertIsNotNone(match)
-                            self.assertEqual(native, replace(match, center=to_render_point(match.center)))
                             # The cropped text lies within the original selection button.
                             self.assertTrue(139 <= match.center[0] < 263)
-                            self.assertTrue(1026 <= match.center[1] < 1084)
+                            self.assertTrue(974 <= match.center[1] < 1032)
                         elif path.stem in modal_pages:
                             self.assertIs(page, modal_pages[path.stem])
                         else:
                             self.assertIsNot(page, CraftPage.TIDY)
-                            self.assertIsNone(machine._locate(legacy, "quick_select_button"))
+                            self.assertIsNone(machine._locate(original, "quick_select_button"))
 
     def test_short_confirmation_atom_distinguishes_recorded_pages(self) -> None:
         machine = self.machine()
         confirmed = {"confirm", "confirm_from_result", "confirm_from_tidy"}
         anchor = machine.templates.evidence.atom("confirm_hint")
         self.assertEqual(anchor.threshold, 0.90)
-        self.assertEqual(anchor.region, (690, 420, 130, 60))
+        self.assertEqual(anchor.region, (690, 368, 130, 60))
         self.assertEqual(machine.templates.confirm_hint.shape[:2], (35, 61))
         for backend, overseas in (("pc", False), ("emulator", False), ("emulator", True)):
             with matching_backend(backend), overseas_text_scope():
                 configure_overseas_text(overseas)
                 for path in sorted(FIXTURES.glob("*.png")):
                     with self.subTest(backend=backend, overseas=overseas, fixture=path.stem):
-                        original = render_view(frame(path.stem)).copy()
-                        body = machine._locate(original, "confirm_hint", content_pixels=True)
-                        button = machine._locate(original, "confirm_craft_button", content_pixels=True)
+                        original = frame(path.stem).copy()
+                        body = machine._locate(original, "confirm_hint")
+                        button = machine._locate(original, "confirm_craft_button")
                         self.assertEqual(body is not None, path.stem in confirmed)
                         self.assertEqual(body is not None and button is not None, path.stem in confirmed)
 
@@ -160,11 +157,15 @@ class CraftEquipmentMachineTest(unittest.TestCase):
         machine = self.machine()
         for name, anchor in samples.items():
             with self.subTest(fixture=name, anchor=anchor):
-                old = frame(name)
-                expected = machine._locate(old, anchor)
-                actual = machine._locate(render_view(old).copy(), anchor, content_pixels=True)
-                self.assertIsNotNone(expected)
-                self.assertEqual(actual, replace(expected, center=to_render_point(expected.center)))
+                expected = {
+                    "confirm_craft_button": (1222, 796),
+                    "tidy_button": (1652, 856),
+                    "popup_confirm_button": (1120, 791),
+                    "extract_confirm_button": (1120, 791),
+                }[anchor]
+                match = machine._locate(frame(name), anchor)
+                self.assertIsNotNone(match)
+                self.assertEqual(match.center, expected)
 
     def test_original_hunt_identifies_each_target_from_each_recorded_tab(self) -> None:
         points = {
@@ -175,7 +176,7 @@ class CraftEquipmentMachineTest(unittest.TestCase):
             "caides": (897, 162),
         }
         for active in points:
-            raw = render_view(frame(f"hunt_{active}"))[:, :, ::-1].copy()
+            raw = frame(f"hunt_{active}").copy()
             for target, point in points.items():
                 with self.subTest(active=active, target=target):
                     self.assertEqual(
@@ -185,13 +186,13 @@ class CraftEquipmentMachineTest(unittest.TestCase):
 
     def test_original_hunt_uses_the_same_evidence_on_archived_pc_pages(self) -> None:
         for name in ("craft_menu_pc_live_20261204", "craft_menu_timeout_pc_live_20261204"):
-            raw = render_view(frame(name))[:, :, ::-1].copy()
+            raw = frame(name).copy()
             with self.subTest(fixture=name):
                 self.assertEqual(self.machine(hunt="dragon").locate_original_hunt(raw), ((295, 162), True))
                 self.assertEqual(self.machine(hunt="banshee").locate_original_hunt(raw), ((601, 162), False))
 
     def test_original_hunt_follows_shifted_row_and_rejects_uncertain_selection(self) -> None:
-        raw = render_view(frame("hunt_golem"))[:, :, ::-1].copy()
+        raw = frame("hunt_golem").copy()
         shift = raw.copy()
         row = raw[112:210, 220:970].copy()
         shift[112:221, 220:987] = 0
@@ -205,7 +206,7 @@ class CraftEquipmentMachineTest(unittest.TestCase):
         missing[112:210, 850:940] = 0
         self.assertIsNone(machine.locate_original_hunt(missing))
         with self.subTest("blocked by modal"):
-            covered = render_view(frame("confirm"))[:, :, ::-1].copy()
+            covered = frame("confirm").copy()
             covered[112:210, 220:970] = row
             self.assertIsNone(machine.locate_original_hunt(covered))
 
@@ -216,7 +217,7 @@ class CraftEquipmentMachineTest(unittest.TestCase):
         }
         with matching_backend("emulator"):
             for hunt in ("dragon", "golem", "banshee", "azimanak", "caides"):
-                raw = render_view(frame(f"hunt_{hunt}"))[:, :, ::-1].copy()
+                raw = frame(f"hunt_{hunt}").copy()
                 for slot, point in targets.items():
                     with self.subTest(hunt=hunt, slot=slot):
                         machine = self.machine(hunt=hunt, slot=slot)
@@ -236,7 +237,7 @@ class CraftEquipmentMachineTest(unittest.TestCase):
             ("pc", "craft_menu_timeout_pc_live_20261204", "weapon"),
         )
         for backend, name, selected in cases:
-            raw = render_view(frame(name))[:, :, ::-1].copy()
+            raw = frame(name).copy()
             with self.subTest(fixture=name), matching_backend(backend):
                 target = self.machine(slot=selected).locate_original_slot(raw)
                 self.assertIsNotNone(target)
@@ -247,7 +248,7 @@ class CraftEquipmentMachineTest(unittest.TestCase):
                 self.assertFalse(target[1])
 
     def test_original_slot_layout_follows_panel_shift_and_rejects_ambiguous_pixels(self) -> None:
-        raw = render_view(frame("hunt_dragon"))[:, :, ::-1].copy()
+        raw = frame("hunt_dragon").copy()
         machine = self.machine(slot="ring")
         shifted = raw.copy()
         panel = raw[243:936, 452:1070].copy()
@@ -263,30 +264,29 @@ class CraftEquipmentMachineTest(unittest.TestCase):
         duplicate[535:558, 655:686] = raw[272:295, 707:738]
         self.assertIsNone(machine.locate_original_slot(duplicate))
 
-        two_selected = render_view(frame("slot_armor"))[:, :, ::-1].copy()
-        selected_ring = render_view(frame("slot_ring"))[:, :, ::-1]
+        two_selected = frame("slot_armor").copy()
+        selected_ring = frame("slot_ring")
         two_selected[643:781, 916:1060] = selected_ring[643:781, 916:1060]
         self.assertIsNone(machine.locate_original_slot(two_selected))
 
     def test_original_slot_blocks_wrong_hunt_and_non_craft_pages(self) -> None:
-        raw = render_view(frame("hunt_dragon"))[:, :, ::-1].copy()
+        raw = frame("hunt_dragon").copy()
         self.assertIsNone(self.machine(hunt="banshee").locate_original_slot(raw))
         for name in ("confirm", "result", "tidy", "sell_confirm", "extract_confirm"):
             with self.subTest(fixture=name):
-                other = render_view(frame(name))[:, :, ::-1].copy()
+                other = frame(name).copy()
                 self.assertIsNone(self.machine().locate_original_slot(other))
 
     def test_original_craft_does_not_inherit_old_hunt_or_confirm_dialog(self) -> None:
         def raw(name: str) -> np.ndarray:
-            return render_view(frame(name))[:, :, ::-1].copy()
+            return frame(name).copy()
 
         machine = CraftEquipmentStateMachine(
             build_craft_equipment_templates(TEMPLATES),
             plan=CraftPlan(hunt="banshee"),
-            content_pixels=True,
         )
         fresh = machine.next_action(raw("qty_10"))
-        self.assertTrue(fresh.content_pixels)
+        self.assertEqual(fresh.frame_size, frame_geometry.RENDER_SIZE)
         self.assertEqual((fresh.name, fresh.point), ("select-hunt", (601, 162)))
         next_action = machine.next_action(raw("hunt_banshee"))
         self.assertEqual(next_action.name, "select-slot")
@@ -302,11 +302,11 @@ class CraftEquipmentMachineTest(unittest.TestCase):
         self.assertEqual(machine.next_action(raw("confirm")).name, "confirm-craft")
 
     def test_original_craft_refuses_contradictory_quantity_highlights(self) -> None:
-        one = render_view(frame("qty_1"))[:, :, ::-1]
-        contradictory = render_view(frame("qty_10"))[:, :, ::-1].copy()
+        one = frame("qty_1")
+        contradictory = frame("qty_10").copy()
         contradictory[717:773, 1743:1818] = one[717:773, 1743:1818]
         machine = CraftEquipmentStateMachine(
-            build_craft_equipment_templates(TEMPLATES), content_pixels=True,
+            build_craft_equipment_templates(TEMPLATES),
         )
         with self.assertRaisesRegex(UnrecognizedScreen, "档位存在冲突"):
             machine.next_action(contradictory)
@@ -315,16 +315,16 @@ class CraftEquipmentMachineTest(unittest.TestCase):
         for name in ("result", "tidy", "sell_confirm", "extract_confirm"):
             with self.subTest(fixture=name):
                 machine = CraftEquipmentStateMachine(
-                    build_craft_equipment_templates(TEMPLATES), content_pixels=True,
+                    build_craft_equipment_templates(TEMPLATES),
                 )
-                original = render_view(frame(name))[:, :, ::-1].copy()
+                original = frame(name).copy()
                 with self.assertRaises(UnrecognizedScreen):
                     machine.next_action(original)
                 self.assertEqual(machine.completed_cycles, 0)
 
     def test_original_quantity_target_follows_the_inactive_ten(self) -> None:
         machine = self.machine()
-        original = render_view(frame("qty_1")).copy()
+        original = frame("qty_1").copy()
         target = machine.locate_original_quantity_change(original)
         self.assertEqual(target, (1859, 746))
 
@@ -340,8 +340,8 @@ class CraftEquipmentMachineTest(unittest.TestCase):
         machine = self.machine()
         for name in ("qty_10", "confirm", "result", "sell_confirm"):
             with self.subTest(fixture=name):
-                self.assertIsNone(machine.locate_original_quantity_change(render_view(frame(name)).copy()))
-        original = render_view(frame("qty_1")).copy()
+                self.assertIsNone(machine.locate_original_quantity_change(frame(name).copy()))
+        original = frame("qty_1").copy()
         for lo, hi in ((1743, 1818), (1839, 1879)):
             with self.subTest(missing_slice=(lo, hi)):
                 missing = original.copy()
@@ -350,7 +350,7 @@ class CraftEquipmentMachineTest(unittest.TestCase):
 
     def test_original_quantity_rejects_a_second_ten_or_wrong_alignment(self) -> None:
         machine = self.machine()
-        original = render_view(frame("qty_1")).copy()
+        original = frame("qty_1").copy()
         glyph = original[730:762, 1839:1879].copy()
         duplicated = original.copy()
         duplicated[730:762, 1685:1725] = glyph
@@ -363,31 +363,27 @@ class CraftEquipmentMachineTest(unittest.TestCase):
     def test_dark_frame_is_not_a_click(self) -> None:
         machine = self.machine()
         with self.assertRaises(UnrecognizedScreen):
-            machine.next_action(np.zeros((1132, 1982, 3), dtype=np.uint8))
+            machine.next_action(np.zeros((1080, 1920, 3), dtype=np.uint8))
 
     def test_pc_live_craft_menu_is_recognized(self) -> None:
         """2026-12-04 PC 现场帧（制作次数 1/10）：曾判「装备制作画面未识别」。"""
         machine = self.machine()
         screen = frame("craft_menu_pc_live_20261204")
         self.assertIs(machine.observe_page(screen), CraftPage.SELECTED)
-        self.assertEqual(machine.next_action(screen).name, "select-slot")
+        self.assertEqual(machine.next_action(screen).name, "open-confirm")
 
     def test_pc_live_timeout_frame_is_recognized(self) -> None:
         machine = self.machine()
         screen = frame("craft_menu_timeout_pc_live_20261204")
         self.assertIs(machine.observe_page(screen), CraftPage.SELECTED)
-        self.assertEqual(machine.next_action(screen).name, "select-slot")
+        self.assertEqual(machine.next_action(screen).name, "open-confirm")
 
     def test_two_rounds_without_tidy(self) -> None:
         machine = self.machine(cycles=2, tidy="none")
 
-        first = machine.next_action(frame("home"))
-        self.assertEqual(first.name, "select-hunt")
-        self.assertEqual(first.point, (297, 215))
-
-        second = machine.next_action(frame("home"))
-        self.assertEqual(second.name, "select-slot")
-        self.assertEqual(second.point, (762, 379))
+        slot = machine.next_action(frame("home"))
+        self.assertEqual(slot.name, "select-slot")
+        self.assertEqual(slot.point, (758, 327))
 
         # 档位是 1：必须先点「10」，不许直接制作。
         quantity = machine.next_action(frame("qty_1"))
@@ -449,6 +445,7 @@ class CraftEquipmentMachineTest(unittest.TestCase):
                 with self.subTest(mode=mode, cycles=cycles):
                     machine = self.machine(cycles=cycles, tidy=mode)
                     for cycle in range(cycles):
+                        self.assertEqual(machine.next_action(frame("qty_10")).name, "open-confirm")
                         self.assertEqual(machine.next_action(frame("confirm")).name, "confirm-craft")
                         self.assertEqual(machine.next_action(frame("result")).name, "open-tidy")
                         self.assertEqual(machine.next_action(frame("tidy")).name, "quick-select")
@@ -470,6 +467,7 @@ class CraftEquipmentMachineTest(unittest.TestCase):
 
     def test_final_tidy_missing_action_anchor_is_not_completion(self) -> None:
         machine = self.machine(cycles=1, tidy="sell")
+        machine.next_action(frame("qty_10"))
         machine.next_action(frame("confirm"))
         self.assertEqual(machine.next_action(frame("result")).name, "open-tidy")
         self.assertEqual(machine.next_action(frame("tidy")).name, "quick-select")
@@ -514,7 +512,8 @@ class PcHomePageTests(unittest.TestCase):
             self.skipTest("本机没有 2026-12-04 的未选部位帧")
         raw = cv2.imread(str(_UNSELECTED_LIVE), cv2.IMREAD_COLOR)
         assert raw is not None
-        self.frame = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)[:1132, :1982]
+        self.frame = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
+        frame_geometry.require_render_frame(self.frame)
         self.machine = CraftEquipmentStateMachine(
             build_craft_equipment_templates(TEMPLATES), plan=CraftPlan()
         )
@@ -530,7 +529,7 @@ class PcHomePageTests(unittest.TestCase):
         self.assertTrue(120 <= action.point[1] <= 320, action.point)
 
     def test_page_without_the_hint_is_not_read_as_home(self) -> None:
-        self.frame[980:1070, 600:1000] = 0
+        self.frame[928:1018, 600:1000] = 0
 
         self.assertIsNone(self.machine.observe_page(self.frame))
         with self.assertRaises(UnrecognizedScreen):

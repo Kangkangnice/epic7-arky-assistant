@@ -593,14 +593,14 @@ def test_competing_scan_trace_preserves_candidate_scores_and_rejection(monkeypat
     assert events[1]["score"] is None
 
 
-@pytest.mark.parametrize(("shape", "region", "uses_content"), [
-    ((1132, 1982, 3), (100, 80, 50, 30), True),
-    ((1132, 1982, 3), (100, 40, 50, 30), False),
-    ((1132, 1982, 3), (1900, 80, 50, 30), False),
-    ((1010, 1700, 3), (100, 80, 50, 30), False),
+@pytest.mark.parametrize(("shape", "region"), [
+    ((1080, 1920, 3), (100, 28, 50, 30)),
+    ((1080, 1920, 3), (100, 0, 50, 30)),
+    ((1080, 1920, 3), (1870, 28, 50, 30)),
+    ((1920, 1080, 3), (100, 80, 50, 30)),
 ])
-def test_interior_profile_matching_preserves_diagnostic_and_action_points(
-    monkeypatch, shape, region, uses_content,
+def test_original_profile_matching_preserves_diagnostic_and_action_points(
+    monkeypatch, shape, region,
 ):
     from auto_game_unified.core.vision_session import Attempt, NativeAtomReading
     from auto_game_unified.core.visual_evidence import EvidenceTruth
@@ -609,40 +609,37 @@ def test_interior_profile_matching_preserves_diagnostic_and_action_points(
         x, y, *_ = anchor.region
         match = matcher.Match((x + 5, y + 9), 0.98)
         other = matcher.Match((x + 23, y + 16), 0.41)
-        assert frame.shape == ((1080, 1920, 3) if uses_content else shape)
-        assert anchor.reference_size == ((1920, 1080) if uses_content else (1982, 1132))
+        assert frame.shape == shape
+        assert anchor.reference_size == shape[:2][::-1]
         return NativeAtomReading(EvidenceTruth.PRESENT, Attempt("raw", 1.0, match, other), match)
 
     monkeypatch.setattr(VisionSession, "read_native_atom", read)
-    atom = AtomEvidence("button", "button.png", region, 0.95, prefer_content_view=True)
+    atom = AtomEvidence("button", "button.png", region, 0.95, reference_size=shape[:2][::-1])
     frame = np.zeros(shape, np.uint8)
-    frame[:52] = (22, 39, 81)
-    frame[:, 1920:] = (66, 42, 79)
     result = read_profile_atom(frame, atom, np.empty((5, 5, 3), np.uint8))
     assert result.candidate == result.attempt.match == matcher.Match((region[0] + 5, region[1] + 9), 0.98)
     assert result.attempt.alternative == matcher.Match((region[0] + 23, region[1] + 16), 0.41)
 
 
-@pytest.mark.parametrize("region", [(100, 40, 50, 30), (1900, 80, 50, 30)])
-def test_cross_padding_template_uses_exact_local_window_and_restores_both_axes(monkeypatch, region):
+@pytest.mark.parametrize("region", [(100, 0, 50, 30), (1870, 80, 50, 30)])
+def test_original_edge_profile_uses_original_region(monkeypatch, region):
     from auto_game_unified.core.vision_session import Attempt, NativeAtomReading
     from auto_game_unified.core.visual_evidence import EvidenceTruth
 
     x, y, w, h = region
-    frame = np.zeros((1132, 1982, 3), dtype=np.uint8)
-    frame[52:, :1920] = (17, 113, 213)
-    expected = frame[y:y + h, x:x + w]
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    frame[y:y+h, x:x+w] = (17, 113, 213)
 
     def read(_session, pixels, anchor, **_):
-        assert anchor.region == (0, 0, w, h)
-        assert anchor.reference_size == (w, h)
-        np.testing.assert_array_equal(pixels, expected)
-        match = matcher.Match((5, 22), 0.98)
-        other = matcher.Match((19, 24), 0.41)
+        assert anchor.region == region
+        assert anchor.reference_size == (1920, 1080)
+        assert pixels is frame
+        match = matcher.Match((x + 5, y + 22), 0.98)
+        other = matcher.Match((x + 19, y + 24), 0.41)
         return NativeAtomReading(EvidenceTruth.PRESENT, Attempt("raw", 1.0, match, other), match)
 
     monkeypatch.setattr(VisionSession, "read_native_atom", read)
-    atom = AtomEvidence("title", "title.png", region, 0.95, prefer_content_view=True)
+    atom = AtomEvidence("title", "title.png", region, 0.95)
     result = read_profile_atom(frame, atom, np.empty((5, 5, 3), np.uint8))
     assert result.candidate == result.attempt.match == matcher.Match((x + 5, y + 22), 0.98)
     assert result.attempt.alternative == matcher.Match((x + 19, y + 24), 0.41)

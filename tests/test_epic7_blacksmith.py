@@ -9,7 +9,6 @@ import cv2
 import numpy as np
 import pytest
 
-from auto_game_unified.tests.legacy_frame_archive import embed_render_frame
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.vision_numbers import parse_fraction
 from auto_game_unified.games.epic7.blacksmith import (
@@ -44,7 +43,7 @@ def test_reward_progress_without_gold():
 def test_reward_progress_requires_equal_positive_numbers(monkeypatch, text, ready):
     from auto_game_unified.games.epic7 import blacksmith
 
-    monkeypatch.setattr(blacksmith, "read_fraction_in_content", lambda *_: parse_fraction(text))
+    monkeypatch.setattr(blacksmith, "read_fraction", lambda *_: parse_fraction(text))
     assert blacksmith._reward_ready(_screen("emu_02_rewards_done_01.png")) is ready
 
 
@@ -98,7 +97,7 @@ def test_pc_skill_panel_over_visible_home(machine):
         action = machine.next_action(screen)
         assert machine.state is BlacksmithState.SKILL_PANEL
         assert action.name == "upgrade_skill"
-        assert action.point == (220, 995)
+        assert action.point == (220, 943)
 
 
 def test_visual_profile_covers_every_shared_asset():
@@ -178,7 +177,7 @@ def test_battle_waits_without_click(machine):
 def test_black_screen_is_unrecognized(machine):
     """未知画面必须抛未识别，不能产生点击。"""
 
-    black = np.zeros((1132, 1982, 3), dtype=np.uint8)
+    black = np.zeros((1080, 1920, 3), dtype=np.uint8)
     with pytest.raises(UnrecognizedScreen):
         machine.next_action(black)
 
@@ -226,7 +225,7 @@ def test_pc_reward_two_precedes_full_storage(machine):
     from auto_game_unified.core.matcher import matching_backend
 
     screen = _screen("pc_home_full_20261213.png")
-    screen[145:330, 1460:1890] = _screen("pc_reward_two_20261214.png")
+    screen[93:278, 1460:1890] = _screen("pc_reward_two_20261214.png")
     with matching_backend("pc"):
         assert machine.next_action(screen).name == "claim_reward"
 
@@ -237,7 +236,7 @@ def test_pc_challenge_win_confirms_reward(machine):
     with matching_backend("pc"):
         action = machine.next_action(_screen("pc_challenge_win_20261214.png"))
     assert action.name == "confirm_challenge_win"
-    assert action.point == (960, 827)
+    assert action.point == (960, 775)
 
 
 def test_pc_storage_full_38_uses_current_frame_and_sell_button(machine):
@@ -247,12 +246,12 @@ def test_pc_storage_full_38_uses_current_frame_and_sell_button(machine):
         action = machine.next_action(_screen("pc_storage_38_20261214.png"))
     assert action.name == "sell_all"
     assert "38/38" in action.reason
-    assert action.point == (961, 982)
+    assert action.point == (961, 930)
 
 
 def test_storage_rechecks_amount_before_selling(machine):
     box = _screen("emu_03_storage_01.png")
-    box[244:292, 851:1069] = 0
+    box[192:240, 851:1069] = 0
     with pytest.raises(UnrecognizedScreen):
         machine.next_action(box)
 
@@ -274,26 +273,17 @@ def test_failure_button_requires_title_and_result_position(monkeypatch):
     ("pc", "pc_home_full_20261213.png", "pc_storage_38_20261214.png", "sell_all"),
 ])
 def test_blacksmith_original_sees_same_archived_confirms(backend, home, page, action):
-    from auto_game_unified.core.frame_geometry import render_view
     from auto_game_unified.core.matcher import matching_backend
 
     with matching_backend(backend):
-        old = build_blacksmith_machine(TEMPLATES)
-        new = build_blacksmith_machine(TEMPLATES, content_pixels=True)
-        saved_home, saved_page = _screen(home), _screen(page)
-        from dataclasses import replace
-        from auto_game_unified.core.frame_geometry import to_render_point
-
-        for frame in (saved_home, saved_page):
-            expected = old.next_action(frame)
-            decision = new.next_action(render_view(frame))
-            assert decision == (None if expected is None else replace(
-                expected, point=to_render_point(expected.point), content_pixels=True,
-            ))
+        model = build_blacksmith_machine(TEMPLATES)
+        model.next_action(_screen(home))
+        decision = model.next_action(_screen(page))
         assert decision is not None and decision.name == action
+        assert decision.frame_size == (1920, 1080)
 
 
-def test_shared_templates_and_pc_canvas(tmp_path):
+def test_shared_templates_use_game_pixels(tmp_path):
     import shutil
 
     shared = tmp_path / "blacksmith"
@@ -301,12 +291,10 @@ def test_shared_templates_and_pc_canvas(tmp_path):
     model = build_blacksmith_machine(shared)
     model.next_action(_screen("emu_01_home_02.png"))
     for filename, expected in ACTION_CASES:
-        # 用模拟器游戏内容验证 PC 补边映射，不代表 PC 实机截图。
-        content = _screen(filename)[52:, :1920]
-        action = model.next_action(embed_render_frame(content))
+        action = model.next_action(_screen(filename))
         assert action.name == expected
         x, y = action.point
-        assert 0 <= x < 1920 and 0 <= y - 52 < 1080
+        assert 0 <= x < 1920 and 0 <= y < 1080
 
 
 @pytest.mark.parametrize("skill_x", [220, 1584])
@@ -315,8 +303,8 @@ def test_skill_receipt_preserves_selected_card_pixels(skill_x):
     instance = build_blacksmith_machine(TEMPLATES)
     instance.skill_x = skill_x
     original = np.concatenate((
-        screen[650:793, skill_x - 55:skill_x + 75].reshape(-1, 3),
-        screen[972:1011, skill_x - 38:skill_x + 61].reshape(-1, 3),
+        screen[598:741, skill_x - 55:skill_x + 75].reshape(-1, 3),
+        screen[920:959, skill_x - 38:skill_x + 61].reshape(-1, 3),
     ))
     np.testing.assert_array_equal(instance._progress_region(screen, "upgrade_skill"), original)
 
@@ -325,7 +313,7 @@ def test_reward_receipt_preserves_task_number_pixels():
     screen = _screen("emu_02_after_reward_01.png")
     instance = build_blacksmith_machine(TEMPLATES)
     np.testing.assert_array_equal(
-        instance._progress_region(screen, "claim_reward"), screen[165:194, 1580:1690],
+        instance._progress_region(screen, "claim_reward"), screen[113:142, 1580:1690],
     )
 
 
@@ -338,42 +326,41 @@ def test_fever_and_challenge_signals_are_independent_of_priority():
     assert not _challenge_ready(_screen("emu_16_after_confirm_02.png"))
 
 
-def test_content_template_pilot_matches_original_measurements_on_both_clients():
-    from dataclasses import replace
-
+def test_native_profile_matches_machine_on_both_clients():
     from auto_game_unified.core.matcher import load_template, matching_backend
     from auto_game_unified.core.vision_session import read_profile_atom
     from auto_game_unified.games.epic7.evidence.blacksmith import build_blacksmith_evidence
 
     profile = build_blacksmith_evidence(TEMPLATES)
-    atoms = [atom for atom in profile.atoms.values() if atom.prefer_content_view]
-    assert len(atoms) == 7 and profile.atom("home_title").prefer_content_view
+    atoms = list(profile.atoms.values())
+    model = build_blacksmith_machine(TEMPLATES)
+    assert len(atoms) == 7 and all(atom.reference_size == (1920, 1080) for atom in atoms)
     templates = {atom.key: load_template(str(TEMPLATES / atom.template_path)) for atom in atoms}
     covered = set()
     for path in sorted(FIXTURES.glob("*.png")):
         screen = _screen(path.name)
-        if screen.shape != (1132, 1982, 3):
+        if screen.shape != (1080, 1920, 3):
             continue
         backend = "pc" if path.name.startswith("pc_") else "emulator"
         covered.add(backend)
         with matching_backend(backend):
             for atom in atoms:
                 template = templates[atom.key]
-                original = read_profile_atom(screen, replace(atom, prefer_content_view=False), template)
+                original = model._read_atom(screen, atom.key)
                 current = read_profile_atom(screen, atom, template)
                 assert current == original, (path.name, atom.key)
     assert covered == {"pc", "emulator"}
 
 
 def test_overseas_reuses_text_fallback_with_actual_pc_style_home_and_skill():
-    from auto_game_unified.core import matcher, frame_geometry
+    from auto_game_unified.core import matcher
     from auto_game_unified.core.vision_session import vision_execution
 
-    home = frame_geometry.render_view(_screen("pc_home_full_20261213.png"))
-    skill = frame_geometry.render_view(_screen("pc_skill_panel_20261213.png"))
+    home = _screen("pc_home_full_20261213.png")
+    skill = _screen("pc_skill_panel_20261213.png")
     # PC archives are proxies for this rendering, not independent overseas proof.
     with vision_execution("emulator"):
-        model = build_blacksmith_machine(TEMPLATES, content_pixels=True)
+        model = build_blacksmith_machine(TEMPLATES)
         assert model._detect_page(home) is None
         matcher.configure_overseas_text(True)
         assert model._detect_page(home) == "blacksmith.home"

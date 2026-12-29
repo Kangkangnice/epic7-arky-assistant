@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from auto_game_unified.core.runtime import ManualStop, Runtime
+from auto_game_unified.core.runtime import ManualStop, PortraitCapture, PortraitInput, Runtime, SceneEvidenceUnconfirmed
 
 
 class RuntimeTests(unittest.TestCase):
@@ -14,7 +14,7 @@ class RuntimeTests(unittest.TestCase):
         def grab():
             nonlocal now
             now += 1.0
-            return np.zeros((10, 10, 3), dtype=np.uint8)
+            return np.zeros((1080, 1920, 3), dtype=np.uint8)
 
         def clear_guard(_runtime, frame):
             nonlocal now
@@ -48,12 +48,13 @@ class RuntimeTests(unittest.TestCase):
         swipes: list[tuple[tuple[int, int], tuple[int, int], int]] = []
         lines: list[str] = []
         runtime = Runtime(
-            lambda: np.zeros((10, 10, 3), dtype=np.uint8),
+            lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
             lambda _: None,
             swipe=lambda start, end, duration: swipes.append((start, end, duration)),
             emit=lines.append,
         )
 
+        runtime.capture()
         runtime.swipe((1300, 850), (1300, 220), 500, "shop-scroll-bottom")
 
         self.assertEqual([((1300, 850), (1300, 220), 500)], swipes)
@@ -70,13 +71,14 @@ class RuntimeTests(unittest.TestCase):
         swipes: list[tuple[tuple[int, int], tuple[int, int], int]] = []
         lines: list[str] = []
         runtime = Runtime(
-            lambda: np.zeros((10, 10, 3), dtype=np.uint8),
+            lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
             lambda _: None,
             swipe=lambda start, end, duration: swipes.append((start, end, duration)),
             dry_run=True,
             emit=lines.append,
         )
 
+        runtime.capture()
         runtime.swipe((1300, 850), (1300, 220), 500, "shop-scroll-bottom")
 
         self.assertEqual([], swipes)
@@ -84,7 +86,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_capture_guard_time_is_excluded_from_runtime_clock(self):
         clock = [10.0]
-        guarded = np.full((3, 4, 3), 127, dtype=np.uint8)
+        guarded = np.full((1080, 1920, 3), 127, dtype=np.uint8)
         runtime = Runtime(
             lambda: guarded,
             lambda _: None,
@@ -107,7 +109,7 @@ class RuntimeTests(unittest.TestCase):
         captured = []
         def grab():
             captured.append(len(captured) + 1)
-            return np.full((3, 4, 3), captured[-1], dtype=np.uint8)
+            return np.full((1080, 1920, 3), captured[-1], dtype=np.uint8)
 
         runtime = Runtime(grab, lambda _: self.fail("measurement must not send input"))
         runtime.set_capture_guard(lambda rt, _: (rt.capture_unguarded(), False))
@@ -126,7 +128,7 @@ class RuntimeTests(unittest.TestCase):
         lines: list[str] = []
         with TemporaryDirectory() as directory:
             runtime = Runtime(
-                lambda: np.full((3, 4, 3), 127, dtype=np.uint8),
+                lambda: np.full((1080, 1920, 3), 127, dtype=np.uint8),
                 clicks.append,
                 diagnostic_dir=Path(directory),
                 emit=lines.append,
@@ -150,7 +152,7 @@ class RuntimeTests(unittest.TestCase):
         backs: list[bool] = []
         lines: list[str] = []
         runtime = Runtime(
-            lambda: np.zeros((10, 10, 3), dtype=np.uint8),
+            lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
             lambda _: None,
             back=lambda: backs.append(True),
             dry_run=True,
@@ -166,12 +168,13 @@ class RuntimeTests(unittest.TestCase):
         clicks: list[tuple[int, int]] = []
         messages: list[str] = []
         runtime = Runtime(
-            lambda: np.zeros((3, 4, 3), dtype=np.uint8),
+            lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
             clicks.append,
             dry_run=True,
             emit=messages.append,
         )
 
+        runtime.capture()
         runtime.click((12, 34), "select-first-row")
 
         self.assertEqual([], clicks)
@@ -184,10 +187,11 @@ class RuntimeTests(unittest.TestCase):
             raise RuntimeError("input failed")
 
         runtime = Runtime(
-            lambda: np.zeros((3, 4, 3), dtype=np.uint8),
+            lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
             fail,
             emit=lines.append,
         )
+        runtime.capture()
         with self.assertRaisesRegex(RuntimeError, "input failed"):
             runtime.click((12, 34), "challenge")
         self.assertEqual(1, len(lines))
@@ -198,11 +202,12 @@ class RuntimeTests(unittest.TestCase):
         clicks: list[tuple[int, int]] = []
         with TemporaryDirectory() as directory:
             runtime = Runtime(
-                lambda: np.full((3, 4, 3), 127, dtype=np.uint8),
+                lambda: np.full((1080, 1920, 3), 127, dtype=np.uint8),
                 clicks.append,
                 diagnostic_dir=Path(directory),
             )
 
+            runtime.capture()
             runtime.click((12, 34), "challenge")
             path = runtime.save_diagnostic("unknown")
 
@@ -213,7 +218,7 @@ class RuntimeTests(unittest.TestCase):
     def test_diagnostics_keep_only_the_newest_limit(self):
         with TemporaryDirectory() as directory:
             runtime = Runtime(
-                lambda: np.full((3, 4, 3), 127, dtype=np.uint8),
+                lambda: np.full((1080, 1920, 3), 127, dtype=np.uint8),
                 lambda _: None,
                 diagnostic_dir=Path(directory),
                 diagnostic_limit=2,
@@ -231,8 +236,8 @@ class RuntimeTests(unittest.TestCase):
     def test_current_frame_is_overwritten_instead_of_accumulated(self):
         frames = iter(
             [
-                np.zeros((3, 4, 3), dtype=np.uint8),
-                np.full((3, 4, 3), 255, dtype=np.uint8),
+                np.zeros((1080, 1920, 3), dtype=np.uint8),
+                np.full((1080, 1920, 3), 255, dtype=np.uint8),
             ]
         )
         with TemporaryDirectory() as directory:
@@ -265,6 +270,49 @@ class RuntimeTests(unittest.TestCase):
                 runtime.save_current_frame(frame.reshape(4, 3, 3))
                 self.assertEqual(writer.call_count, 2)
 
+
+    def test_original_capture_is_required_and_bad_channels_cannot_send_input(self):
+        valid = np.zeros((1080, 1920, 3), np.uint8)
+        captures = iter((valid, np.zeros((1132, 1982, 3), np.uint8), valid))
+        calls = []
+        runtime = Runtime(lambda: next(captures), calls.append, emit=lambda _: None)
+        with self.assertRaises(SceneEvidenceUnconfirmed):
+            runtime.click((0, 0), "before-capture")
+        runtime.capture()
+        runtime.require_action_frame((1920, 1080))
+        with self.assertRaises(SceneEvidenceUnconfirmed):
+            runtime.require_action_frame((1080, 1920))
+        for point in ((-1, 0), (1920, 1079), (1919, 1080), (1.0, 2)):
+            with self.subTest(point=point), self.assertRaises(SceneEvidenceUnconfirmed):
+                runtime.click(point, "outside")
+        runtime.click((1919, 1079), "valid")
+        with self.assertRaises(SceneEvidenceUnconfirmed):
+            runtime.capture()
+        with self.assertRaises(SceneEvidenceUnconfirmed):
+            runtime.click((0, 0), "after-failed-capture")
+        runtime.capture()
+        runtime.click((0, 0), "fresh")
+        self.assertEqual([(1919, 1079), (0, 0)], calls)
+
+    def test_registered_portrait_keeps_its_own_physical_bounds_and_direction(self):
+        frame = np.zeros((1920, 1080, 3), np.uint8)
+        portrait = [True]
+        calls = []
+        runtime = Runtime(lambda: PortraitCapture(frame), lambda _: self.fail("horizontal input"), emit=lambda _: None)
+        with self.assertRaises(SceneEvidenceUnconfirmed):
+            runtime.capture()
+        runtime.bind_portrait_input(PortraitInput(lambda: portrait[0], calls.append, lambda *_: None))
+        self.assertIs(runtime.capture(), frame)
+        runtime.require_action_frame((1080, 1920))
+        with self.assertRaises(SceneEvidenceUnconfirmed):
+            runtime.require_action_frame((1920, 1080))
+        runtime.click((1079, 1919), "portrait-last-pixel")
+        with self.assertRaises(SceneEvidenceUnconfirmed):
+            runtime.click((1080, 1919), "outside-portrait")
+        portrait[0] = False
+        with self.assertRaises(SceneEvidenceUnconfirmed):
+            runtime.click((1, 1), "stale-direction")
+        self.assertEqual([(1079, 1919)], calls)
 
     def test_current_frame_no_file_does_not_interrupt_route(self):
         from unittest.mock import patch

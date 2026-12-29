@@ -3,8 +3,8 @@
 from pathlib import Path
 
 import pytest
+import numpy as np
 
-from auto_game_unified.core.frame_geometry import render_view
 from auto_game_unified.core.matcher import load_template
 from auto_game_unified.games.epic7.evidence.shop_refresh import (
     ShopPage,
@@ -35,11 +35,11 @@ def test_shelf_confidence_matches_navigation(observer, name):
     observed = observer.observe(screen)
     assert observed.page is ShopPage.SHOP
     expected = min(observed.scores[k] for k in ("shop_title", "refresh_button_3", "buy_button"))
-    assert observer.observe_shop_anchors_content(render_view(screen)) == pytest.approx(expected)
+    assert observer.observe_shop_anchors_content(screen) == pytest.approx(expected)
 
 
 @pytest.mark.parametrize("name", [
-    "navigation/lobby",
+    "navigation/lobby_animated_updated",
     "shop_refresh/lobby_shop_entry",
     "shop_refresh/shop_frame_blackout_pc_live_20261126",
     "shop_refresh/refresh_confirm_live",
@@ -48,17 +48,20 @@ def test_shelf_confidence_matches_navigation(observer, name):
     "labyrinth_stone/buy_confirm",
 ])
 def test_non_shelf_has_no_anchors(observer, name):
-    assert observer.observe_shop_anchors_content(render_view(frame(name))) is None
+    assert observer.observe_shop_anchors_content(frame(name)) is None
 
 
 def test_synthetic_modal_over_visible_shelf_still_requires_foreground_check(observer):
     screen = frame("shop_refresh/shop_top_live").copy()
     popup = frame("shop_refresh/refresh_confirm_live")
-    screen[300:920, 500:1450] = popup[300:920, 500:1450]
-    assert observer.observe_shop_anchors_content(render_view(screen)) is not None
+    screen[248:868, 500:1450] = popup[248:868, 500:1450]
+    assert observer.observe_shop_anchors_content(screen) is not None
     assert observer.observe(screen).page is ShopPage.REFRESH_CONFIRM
 
 
-def test_rejects_legacy_canvas(observer):
-    with pytest.raises(ValueError):
-        observer.observe_shop_anchors_content(frame("shop_refresh/shop_top_live"))
+@pytest.mark.parametrize("shape", [(1132, 1982, 3), (1080, 1919, 3), (1920,1080,3)])
+def test_rejects_incompatible_dimensions(observer, shape):
+    frame = np.zeros(shape,dtype=np.uint8)
+    for reader in (observer.observe_shop_anchors_content, observer.observe, observer.frame_readable):
+        with pytest.raises(ValueError):
+            reader(frame)

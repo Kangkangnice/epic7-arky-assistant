@@ -24,7 +24,9 @@ import sys
 from pathlib import Path
 
 import cv2
+from PIL import Image
 
+from auto_game_unified.core.frame_geometry import RENDER_SIZE, PORTRAIT_SIZE, require_render_frame
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.matcher import (
     SCALE_FALLBACK_ANCHORS,
@@ -59,7 +61,7 @@ ORDER = ("tower", "arena", "story", "labyrinth_stone", "moonlight_theater", "wor
 # 导航层的锚点不在任何路线证据画像里，单独登记：(区域, 阈值) 与
 # ``Epic7Navigator._REGIONS`` / ``observe`` 里写死的那两处**逐字一致**。
 NAVIGATION_ANCHORS = {
-    "lobby_story": ((1450, 220, 480, 200), 0.80),
+    "lobby_story": ((1450, 168, 470, 200), 0.80),
 }
 
 
@@ -70,19 +72,25 @@ def load_rgb(path: Path):
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
 
-def fixture_frames() -> list[Path]:
-    """全库夹具。宽高比对不上的帧剔掉（``find_best_template`` 会直接抛错，
-    而实跑里这种帧到不了判据这一步）。"""
+def fixture_inventory() -> tuple[list[Path], list[Path]]:
+    """仅横屏原图参与全库扫描；标记无法用于原图验收的完整画面。"""
     kept: list[Path] = []
+    rejected: list[Path] = []
     for path in sorted(p for p in FIXTURES.rglob("*.png") if p.is_file()):
-        image = imread(path, cv2.IMREAD_COLOR)
-        if image is None:
+        try:
+            with Image.open(path, formats=["PNG"]) as image:
+                width, height = image.size
+        except (OSError, ValueError):
             continue
-        height, width = image.shape[:2]
-        if abs(width / height - 1982 / 1132) > 0.02:
-            continue
-        kept.append(path)
-    return kept
+        if (width, height) == RENDER_SIZE:
+            kept.append(path)
+        elif (width, height) != PORTRAIT_SIZE and width >= RENDER_SIZE[0] and height >= RENDER_SIZE[1]:
+            rejected.append(path)
+    return kept, rejected
+
+
+def fixture_frames() -> list[Path]:
+    return fixture_inventory()[0]
 
 
 def resolve_atom(profile, route_dir: Path, name: str, root: Path):
@@ -102,7 +110,7 @@ class _NavAnchor:
     region: tuple[int, int, int, int]
     threshold: float
     match_mode: str = "raw"
-    reference_size: tuple[int, int] = (1982, 1132)
+    reference_size: tuple[int, int] = RENDER_SIZE
 
 
 def resolve_all(root: Path, profiles: dict) -> dict[str, tuple[str, Path, object]]:
@@ -130,7 +138,7 @@ def resolve_all(root: Path, profiles: dict) -> dict[str, tuple[str, Path, object
 def main(argv: list[str]) -> int:
     backend = argv[1] if len(argv) > 1 else "pc"
     root = resolve_template_dir(TEMPLATES, backend)
-    frames = fixture_frames()
+    frames, rejected = fixture_inventory()
     print(f"夹具 {len(frames)} 张，后端 {backend}，档位 {SCALE_FALLBACK_STEPS}\n")
 
     profiles = {route: builder(root / route) for route, builder in BUILDERS.items()}
@@ -149,6 +157,7 @@ def main(argv: list[str]) -> int:
             screen = load_rgb(frame)
             if screen is None:
                 continue
+            require_render_frame(screen)
             raw = find_best_template(
                 screen,
                 template,
@@ -193,7 +202,11 @@ def main(argv: list[str]) -> int:
     if unresolved:
         print(f"[警告] 解析不到模板的锚点（名单里写了但证据里没这张图？）: {unresolved}")
     print(f"合计被抬过阈 {total_flips} 帧 —— 逐帧归类后把结论写进护栏测试")
-    return 0
+    if rejected:
+        print("未验证尺寸不符的完整画面（不计入原图验收）：")
+        for frame in rejected:
+            print("  " + frame.relative_to(FIXTURES).as_posix())
+    return 2 if rejected or unresolved else 0
 
 
 if __name__ == "__main__":

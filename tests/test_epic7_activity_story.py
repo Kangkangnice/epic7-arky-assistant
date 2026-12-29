@@ -1,24 +1,13 @@
-"""活动剧情回归测试。
-
-夹具只有一张 —— 「还有没看的故事」那一态（2026-10-31 从模拟器直接截的全屏帧）。
-别的页面全部**跨路线借**：剧情 / 战斗 / 结算本来就与主线同页，拿主线的夹具就是
-最真实的输入；支线场景页则是最重要的**反例**（它右下角那颗「重新进行」按钮左边
-是同一枚马头徽章）。
-
-覆盖五件事：
-
-1. 观看故事页**认得出**，别的路线页面**认不出**；
-2. 点的是右下角那颗按钮，且动作带全转场契约；
-3. 两条终点判据都能收工（`ticket_free` 模板 / 按钮区没变化）；
-4. 主线那三个「可能回观看故事页」的动作、以及「跳过 / 跳过确认」，
-   落点白名单被补上了 —— 漏了会干等超时；
-5. 黑图 / 陌生页不产生点击。
-"""
+"""活动剧情原图回归：起点、进度、战斗与体力、接续和安全终点。"""
 
 from pathlib import Path
 import unittest
 
 import numpy as np
+import pytest
+from PIL import Image
+from auto_game_unified.core import frame_geometry
+from auto_game_unified.core.matcher import matching_backend
 
 from auto_game_unified.games.epic7.activity_story import (
     _PROGRESS_CHANGED_PIXELS,
@@ -33,13 +22,13 @@ from auto_game_unified.games.epic7.activity_story import (
 from auto_game_unified.games.epic7.modes import MODE_SPECS
 from auto_game_unified.games.epic7.story import StoryState
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
-from auto_game_unified.tests.fixture_images import read_rgb_fixture
+from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_activity_story"
 SIDE_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_side_story"
-# 真机战斗帧借主线的（1982×1132 那批）；3200×2000 的老截图宽高比不对，不能用。
+# 主线真实战斗原图用于跨路线的结果页反例。
 STORY_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_story"
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "activity_story"
 
@@ -54,7 +43,9 @@ def templates():
 
 
 def _load(path: Path) -> np.ndarray:
-    return read_rgb_fixture(path, crop_to_reference=False)
+    frame = np.asarray(Image.open(path).convert("RGB"))
+    frame_geometry.require_render_frame(frame)
+    return frame
 
 
 def fixture(name: str) -> np.ndarray:
@@ -66,14 +57,14 @@ def side_frame(name: str) -> np.ndarray:
 
 
 def black_frame() -> np.ndarray:
-    return np.zeros((1132, 1982, 3), dtype=np.uint8)
+    return np.zeros((1080, 1920, 3), dtype=np.uint8)
 
 
 def with_changed_ticket(screen: np.ndarray) -> np.ndarray:
     """同一页、票数变了 —— 模拟「这一段真的消耗了票」。"""
 
     changed = screen.copy()
-    changed[1030:1070, 1520:1620] = 255
+    changed[978:1018, 1520:1620] = 255
     return changed
 
 
@@ -81,7 +72,7 @@ class _Runtime:
     """够 `ActivityStoryRunner` 构造用的最小替身。
 
     本文件只在**转场判定**这一层用它（`_transition_completed` 不碰 runtime），
-    不跑主循环，所以不需要点击 / 抓帧 / 诊断那几件本事。
+    不跑主循环。未知弹窗观察器构造时绑定 click；这里提供一个若被触发就失败的只读替身。
     """
 
     diagnostic_dir = None
@@ -89,6 +80,36 @@ class _Runtime:
 
     def now(self) -> float:
         return 0.0
+
+    def click(self, point, action) -> None:
+        raise AssertionError(f"read-only transition inspection must not dispatch input: {action} {point}")
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_activity_original_frame_retains_confirmed_anchor_and_action_contracts(backend):
+    """独立冻结的三张真实原图在两个后端保留锚点、物理落点和来源页。"""
+    cases = (
+        ("select_pending", "watch_story_title", (176, 45), 0.999999702,
+         "start_activity_story", (1656, 995), _SELECT_PAGE, "体力弹窗"),
+        ("battle_clear_live_20261031", "battle_clear", (967, 428), 0.978720546,
+         "dismiss_battle_clear", (967, 428), "通关结算", _SELECT_PAGE),
+        ("stamina_popup_live_20261031", "watch_story_title", (176, 45), 0.992235541,
+         "stamina_material", (741, 530), "体力弹窗", "体力弹窗（生命之叶已选中）"),
+    )
+    with matching_backend(backend):
+        profile = build_activity_story_templates(resolve_template_dir(TEMPLATES, backend))
+        for name, anchor, center, score, action_name, point, source, landing in cases:
+            screen = fixture(name)
+            machine = ActivityStoryStateMachine(profile)
+            match = machine._locate(screen, anchor)
+            assert match is not None and match.center == center
+            assert match.score == pytest.approx(score, abs=1e-5)
+            action = machine.next_action(screen)
+            assert action is not None and action.name == action_name
+            assert action.point == point and action.frame_size == (1920, 1080)
+            assert action.source_page == source and landing in action.target_pages
+        with pytest.raises(ValueError, match="raw game RGB"):
+            ActivityStoryStateMachine(profile)._locate(fixture("select_pending")[:, :-1], "watch_story_title")
 
 
 class ActivityStoryFixtureTests(unittest.TestCase):
@@ -131,11 +152,7 @@ class ActivityStoryJudgementTests(unittest.TestCase):
         self.assertGreaterEqual(match.score, 0.85)
 
     def test_other_routes_pages_are_not_the_watch_page(self):
-        """全库天花板 0.6710 的那几屏必须认不出 —— 否则会去点别人的按钮。
-
-        ⚠️ 只借 **1982×1132** 的帧：`epic7_story` 里有一批 3200×2000 的老截图，
-        宽高比与模板基准差 10%，`find_best_template` 会直接抛「宽高比不一致」。
-        """
+        """支线真实原图均不得误认为活动观看故事页。"""
 
         machine = ActivityStoryStateMachine(templates())
         for name in (
@@ -170,7 +187,7 @@ class ActivityStoryJudgementTests(unittest.TestCase):
 
         machine = ActivityStoryStateMachine(templates())
         masked = fixture("select_pending").copy()
-        masked[55:145, 60:480] = 0
+        masked[3:93, 60:480] = 0
 
         self.assertIsNone(machine._locate(masked, "watch_story_title"))
         self.assertIsNotNone(machine._locate(masked, "ticket_cost"))
@@ -191,8 +208,8 @@ class ActivityStoryActionTests(unittest.TestCase):
 
         self.assertIsNotNone(action)
         self.assertEqual("start_activity_story", action.name)
-        # 按钮胶囊实测横跨 x≈1452~1860、y≈1000~1095，取中心偏左。
-        self.assertEqual((1656, 1047), action.point)
+        # 按钮胶囊实测横跨 x≈1452~1860、y≈948~1043，取中心偏左。
+        self.assertEqual((1656, 995), action.point)
         self.assertEqual(_SELECT_PAGE, action.source_page)
         # 这条路打开了 `_REQUIRE_TRANSITION_CONTRACT`：落点一个都不能少。
         self.assertTrue(action.target_pages)
@@ -325,7 +342,7 @@ class ActivityStoryBattleClearTests(unittest.TestCase):
         self.assertIsNotNone(match)
         # 实测 0.9787；离阈值 0.80 有 0.18 的余量。
         self.assertGreaterEqual(match.score, 0.95)
-        self.assertEqual((967, 480), match.center)
+        self.assertEqual((967, 428), match.center)
 
     def test_it_is_neither_the_watch_page_nor_the_story_clear(self):
         """两个必须分得开的方向：本页不能误判成 CLEAR，剧情关 CLEAR 也不能。"""
@@ -345,7 +362,7 @@ class ActivityStoryBattleClearTests(unittest.TestCase):
         self.assertIsNotNone(action)
         self.assertEqual("dismiss_battle_clear", action.name)
         # 点 CLEAR 字标中心（与主线剧情关 CLEAR 同一手法：全屏过场点它继续）。
-        self.assertEqual((967, 480), action.point)
+        self.assertEqual((967, 428), action.point)
         # 打完可能先结算、也可能直接回观看故事页 —— 两个落点都得写。
         self.assertIn(_SELECT_PAGE, action.target_pages)
         self.assertIn("结算确认", action.target_pages)
@@ -365,7 +382,7 @@ class ActivityStoryBattleClearTests(unittest.TestCase):
         """反向条：真打斗那一帧不许被判成「战斗结束」。"""
 
         machine = ActivityStoryStateMachine(templates())
-        frame = _load(STORY_FIXTURES / "battle_auto_on_live_20260809.png")
+        frame = _load(STORY_FIXTURES / "battle_auto_skill_cooldown_live_20260818.png")
 
         observation = machine.observe_battle(frame, None)
 
@@ -407,7 +424,7 @@ class ActivityStoryStaminaTests(unittest.TestCase):
     def test_the_leaf_is_picked_first_and_then_the_buy_button(self):
         """两段式：先点生命之叶（左边那颗树叶），再点购买。
 
-        坐标取自弹窗实测：叶子块中心 (741,582)、绿色「购买」按钮 (1121,876)。
+        坐标取自弹窗实测：叶子块中心 (741,530)、绿色「购买」按钮 (1121,824)。
         """
 
         machine = ActivityStoryStateMachine(templates())
@@ -415,7 +432,7 @@ class ActivityStoryStaminaTests(unittest.TestCase):
 
         leaf = machine.next_action(popup)
         self.assertEqual("stamina_material", leaf.name)
-        self.assertEqual((741, 582), leaf.point)
+        self.assertEqual((741, 530), leaf.point)
         self.assertEqual("体力弹窗", leaf.source_page)
 
         # 「叶子点过了」这一笔只在**真点下去之后**记（`action_clicked`），
@@ -424,7 +441,7 @@ class ActivityStoryStaminaTests(unittest.TestCase):
 
         buy = machine.next_action(popup)
         self.assertEqual("stamina_confirm", buy.name)
-        self.assertEqual((1121, 876), buy.point)
+        self.assertEqual((1121, 824), buy.point)
         # 买完回的是**本页**（2026-10-31 20:26 实跑：体力 17 → 98，页面回到观看故事页），
         # 主线以为的队伍页 / 战斗中反而看不到 ⇒ 三个落点都得在名单里。
         self.assertIn(_SELECT_PAGE, buy.target_pages)
@@ -467,8 +484,7 @@ class ActivityStoryTransitionTests(unittest.TestCase):
         """主线的三个出口动作都要把「观看故事页」算进落点白名单。
 
         漏了会怎样：主循环判「转场没完成」，把刚认出来的动作整个丢掉，干等 45 秒。
-        `clear` / `results_confirm` 拿真实夹具验；`complete`（通关提示）没有 1982×1132
-        的现成帧，用合成动作验纯函数那一层。
+        `clear` / `results_confirm` 拿真实夹具验；`complete`（通关提示）缺少可验证原图，用合成动作验纯函数那一层。
         """
 
         for name, expected in (

@@ -15,7 +15,7 @@ def test_expedition_profile_uses_current_templates_and_special_threshold():
 
     assert validate_profile(profile, TEMPLATES) == []
     assert profile.atom("campfire_idle").threshold == 0.82
-    assert profile.atom("difficulty_3_selected").region == (900, 580, 450, 300)
+    assert profile.atom("difficulty_3_selected").region == (900, 528, 450, 300)
     assert profile.page("expedition.difficulty").required == (
         "difficulty_title",
         "difficulty_confirm",

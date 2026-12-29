@@ -37,14 +37,17 @@ def test_rating_sss_match_uses_profile_region_and_threshold(monkeypatch):
     observed = {}
 
     def fake_find_template(screen, template, threshold, *, region, reference_size):
-        observed.update(threshold=threshold, region=region)
+        observed.update(threshold=threshold, region=region, dimensions=screen.shape[:2], pixel=tuple(screen[0,0]))
         return None
 
     monkeypatch.setattr(vision_module, "find_template", fake_find_template)
 
-    machine._is_max_rating(np.zeros((1132, 1982, 3), dtype=np.uint8))
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    x,y,w,h = expected_region
+    screen[y:y+h,x:x+w] = (21,32,43)
+    machine._is_max_rating(screen)
 
-    assert observed == {"threshold": 0.73, "region": expected_region}
+    assert observed == {"threshold":0.73,"region":(0,0,w,h),"dimensions":(h,w),"pixel":(21,32,43)}
 
 
 def test_material_sss_classification_uses_profile_threshold_and_region(monkeypatch):
@@ -55,14 +58,17 @@ def test_material_sss_classification_uses_profile_threshold_and_region(monkeypat
     observed = {}
 
     def fake_measure_score(screen, template, *, region, reference_size, mode="raw"):
-        observed.update(region=region, mode=mode)
+        observed.update(region=region, mode=mode, dimensions=screen.shape[:2],pixel=tuple(screen[0,0]))
         return 0.62
 
     monkeypatch.setattr(vision_module, "measure_template_score", fake_measure_score)
-    screen = np.zeros((1132, 1982, 3), dtype=np.uint8)
+    screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    x,y,w,h = expected_region
+    screen[y:y+h,x:x+w] = (11,22,33)
 
     assert machine._classify_material_page(screen) is SafetyClass.SSS
-    assert observed["region"] == expected_region
+    assert observed["region"] == (0,0,w,h)
+    assert observed["dimensions"] == (h,w) and observed["pixel"] == (11,22,33)
     # A distinct profile threshold must change the classification without
     # altering the measurement or silently falling back to a hardcoded limit.
     higher = _machine_with_atom(

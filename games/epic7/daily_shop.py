@@ -68,7 +68,6 @@ class DailyShopMachine:
             point,
             source_page=self._confirmed_page,
             target_pages=tuple(s.value for s in targets),
-            content_pixels=True,
             reason=reason,
         )
 
@@ -177,7 +176,7 @@ class DailyShopRunner(ModeRunnerBase):
         machine = self.machine
         if action.name.startswith("scroll-"):
             key = action.name.split("-")[1]
-            self.runtime.swipe(*SWIPES[key], 500, action.name, content_pixels=True)
+            self.runtime.swipe(*SWIPES[key], 500, action.name)
             if key == "menu":
                 machine.menu_scrolls += 1
             else:

@@ -19,6 +19,35 @@ def frame(name):
     return load_template(str(ROOT / f"tests/fixtures/epic7_daily_shop/{name}.png")).copy()
 
 
+def test_pc_lobby_first_hop_uses_original_frame():
+    """用完整大厅和目标页回放校验入口中心，不向游戏发送输入。"""
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+    from auto_game_unified.tests.fixture_images import read_rgb_fixture
+
+    lobby = read_rgb_fixture(
+        ROOT / "tests/fixtures/epic7_navigation/lobby_battle_event_badge_pc_live_20261203.png"
+    )
+    target = frame("intro")
+    root = resolve_template_dir(ROOT / "games/epic7/templates", "pc")
+    mode = "daily_shop"
+    plan = MODE_SPECS[mode].navigation_plan
+    calls = []
+    runtime = Runtime(lambda: (target if calls else lobby).copy(), calls.append)
+    with matching_backend("pc"):
+        nav = Epic7Navigator(
+            build_navigation_templates(root), runtime, template_root=root,
+            sleep=lambda _: None, transition_frames=6,
+        )
+        assert nav.observe(lobby).name == "lobby"
+        assert nav.observe(target).name == "daily_store"
+        with pytest.raises(ValueError):
+            nav.observe(lobby[:, :-1])
+        nav.navigate(mode, plan=plan)
+    assert calls == [(1819, 780)]
+
+
 @pytest.fixture
 def shop():
     return DailyShopMachine(TEMPLATES, ShopState.MENU.value)
@@ -100,8 +129,6 @@ def test_guarded_dry_run(shop):
         lambda: frame("shelf"),
         calls.append,
         dry_run=True,
-        raw_landscape_capture=True,
-        landscape_input_is_content=True,
     )
     assert DailyShopRunner(shop, runtime).run(1) == 0
     assert not calls and not shop.pending
@@ -183,8 +210,6 @@ def test_real_frames_through_runner_with_delayed_receipts(shop, energy, reward):
     runtime = Runtime(
         capture,
         click,
-        raw_landscape_capture=True,
-        landscape_input_is_content=True,
         monotonic=lambda: ticks[0],
     )
     runner = DailyShopRunner(
@@ -217,7 +242,7 @@ def test_failed_capture_after_free_input_preserves_receipt(shop):
         return frame("shelf")
 
     runtime = Runtime(
-        capture, calls.append, raw_landscape_capture=True, landscape_input_is_content=True
+        capture, calls.append
     )
     with pytest.raises(PurchaseReceiptUnclear):
         DailyShopRunner(shop, runtime, sleep=lambda _: None).run(1)
@@ -230,8 +255,6 @@ def test_swipe_before_using_partial_offer(shop):
         lambda: frame("lateral"),
         calls.append,
         swipe=lambda *args: calls.append(args),
-        raw_landscape_capture=True,
-        landscape_input_is_content=True,
     )
     runner = DailyShopRunner(shop, runtime)
     for _ in range(6):
@@ -288,8 +311,6 @@ def test_manual_stop_interrupts_pending_order(shop):
     runtime = Runtime(
         lambda: frame("shelf"),
         calls.append,
-        raw_landscape_capture=True,
-        landscape_input_is_content=True,
         stop_requested=lambda: bool(calls),
     )
     with pytest.raises(ManualStop):

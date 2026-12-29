@@ -3,7 +3,7 @@
 
 弹窗优先；亮灰以颜色占比区分；领取优先于效果升级。
 四个分类须逐个访问并以实际高亮及执行回执推进进度，红点不作为结束依据。
-PC 真机夹具使用 1982x1132 画布，见对应 *_pc 目录。
+PC 真机夹具使用 1920x1080 原图，见对应 *_pc 目录。
 """
 
 from pathlib import Path
@@ -11,6 +11,8 @@ import unittest
 from unittest import mock
 
 import numpy as np
+
+from auto_game_unified.core.frame_geometry import RENDER_SIZE, require_render_frame
 
 from auto_game_unified.games.epic7.achievement import (
     AchievementState,
@@ -44,7 +46,8 @@ def load(name: str) -> np.ndarray:
     data = (PC_FIXTURES / f"{name}.png").read_bytes()
     bgr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     image = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    return image[:1132, :1982]
+    require_render_frame(image)
+    return image
 
 
 def category_frame(frame: np.ndarray, index: int) -> np.ndarray:
@@ -75,7 +78,7 @@ class AchievementMachineTests(unittest.TestCase):
 
     def test_an_unknown_frame_fails_closed(self):
         """全黑帧不许产生任何点击。"""
-        blank = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        blank = np.zeros((1080, 1920, 3), dtype=np.uint8)
         self.assertIsNone(self.machine.observe_page(blank))
         with self.assertRaises(UnrecognizedScreen):
             self.machine.next_action(blank)
@@ -88,7 +91,7 @@ class AchievementMachineTests(unittest.TestCase):
         self.assertLess(claim_all_green_ratio(frame), CLAIM_ALL_GREEN_MIN)
         action = self.machine.next_action(frame)
         self.assertEqual("switch-class", action.name)
-        self.assertIn(action.point, [(91, 220), (91, 340), (91, 460), (91, 580)])
+        self.assertIn(action.point, [(91, 168), (91, 288), (91, 408), (91, 528)])
 
 
     def test_story_pages_reuse_the_main_story_judgement(self):
@@ -229,7 +232,7 @@ class AchievementMachineTests(unittest.TestCase):
     def test_switching_is_bounded(self):
         """角标一直在但既不能领也不能升级时，最终要收敛到收工，不许无限切下去。"""
         frame = load("page_grey_pc_live_20261108")
-        dots = {0: (41, 190), 1: (41, 310)}
+        dots = {0: (41, 138), 1: (41, 258)}
         selected = 0
         with mock.patch(
             "auto_game_unified.games.epic7.achievement.class_dots", return_value=dots
@@ -333,7 +336,7 @@ class AchievementNavigationTests(unittest.TestCase):
 
     def test_an_unrelated_page_is_not_resumed(self):
         """认不出的帧不许被当成接力点（否则会从半路开始乱点）。"""
-        blank = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        blank = np.zeros((1080, 1920, 3), dtype=np.uint8)
         self.assertIsNone(detect_achievement_resume_point(self.machine, blank))
 
 
@@ -346,31 +349,24 @@ class SharedAchievementTests(unittest.TestCase):
 
     def test_shared_pc_frames_choose_the_foreground_action(self):
         for fixture, name, point in (
-            ("page_alive", "claim-all", (1713, 1053)),
-            ("page_effect_button", "claim-all", (1713, 1053)),
-            ("page_grey", "switch-class", (91, 340)),
-            ("reward_popup", "close-reward-popup", (962, 888)),
-            ("effect_popup", "close-effect-popup", (1110, 901)),
-            ("story", "skip-story", (1819, 95)),
-            ("story_confirm", "confirm-skip-story", (1131, 753)),
+            ("page_alive", "claim-all", (1713, 1001)),
+            ("page_effect_button", "claim-all", (1713, 1001)),
+            ("page_grey", "switch-class", (91, 288)),
+            ("reward_popup", "close-reward-popup", (962, 836)),
+            ("effect_popup", "close-effect-popup", (1110, 849)),
+            ("story", "skip-story", (1819, 43)),
+            ("story_confirm", "confirm-skip-story", (1131, 701)),
         ):
             with self.subTest(fixture=fixture):
                 action = self.machine().next_action(load(f"{fixture}_pc_live_20261108"))
                 self.assertEqual(action.name, name)
                 self.assertLessEqual(abs(action.point[0] - point[0]), 12)
                 self.assertLessEqual(abs(action.point[1] - point[1]), 12)
-                from auto_game_unified.core.frame_geometry import render_view, to_render_point
-
-                raw = render_view(load(f"{fixture}_pc_live_20261108"))
-                original = AchievementStateMachine(build_achievement_templates(self.root), content_pixels=True)
-                native = original.next_action(raw)
-                self.assertEqual(action.name, native.name)
-                self.assertEqual(to_render_point(action.point), native.point)
-                self.assertTrue(native.content_pixels)
+                self.assertEqual(action.frame_size, RENDER_SIZE)
 
     def test_shared_pc_reward_title_prevents_an_action_without_a_visible_close(self):
         screen = load("reward_popup_pc_live_20261108").copy()
-        screen[840:940, 860:1140] = 0
+        screen[788:888, 860:1140] = 0
         machine = self.machine()
 
         self.assertIs(machine.observe_page(screen), AchievementState.REWARD_POPUP)
@@ -399,7 +395,7 @@ class SharedAchievementTests(unittest.TestCase):
 
         navigator = Epic7Navigator(
             build_navigation_templates(self.root),
-            runtime=SimpleNamespace(now=lambda: 0.0),
+            runtime=SimpleNamespace(now=lambda: 0.0, click=mock.Mock(side_effect=AssertionError("read-only"))),
             template_root=self.root,
         )
         for fixture, page, anchor in (

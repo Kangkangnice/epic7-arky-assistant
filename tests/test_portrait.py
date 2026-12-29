@@ -21,7 +21,7 @@ import numpy as np
 
 from auto_game_unified.core import portrait as portrait_module
 from auto_game_unified.core.portrait import (
-    PORTRAIT_CANVAS,
+    PORTRAIT_SIZE,
     OrientationError,
     PortraitChannel,
 )
@@ -76,7 +76,7 @@ class _PortraitShapes(PortraitChannel):
         self.screencaps = 0
 
     def client_size(self):
-        return PORTRAIT_CANVAS  # 方向永远已经对：这里只测画幅那一段
+        return PORTRAIT_SIZE  # 方向永远已经对：这里只测画幅那一段
 
     def _screencap(self):
         self.screencaps += 1
@@ -104,7 +104,7 @@ class PortraitCanvasSettleTests(unittest.TestCase):
         channel = self.make_channel(sizes=[(1920, 1080), (1080, 1920)])
         frame = channel.capture()
         self.assertEqual(
-            (PORTRAIT_CANVAS[1], PORTRAIT_CANVAS[0], 3),
+            (PORTRAIT_SIZE[1], PORTRAIT_SIZE[0], 3),
             tuple(frame.shape),
             "画幅跟上之后应当返回 1080x1920",
         )
@@ -119,7 +119,7 @@ class PortraitCanvasSettleTests(unittest.TestCase):
             sizes=[(1920, 1080), (1920, 1080), (1920, 1080), (1080, 1920)]
         )
         frame = channel.capture()
-        self.assertEqual((PORTRAIT_CANVAS[1], PORTRAIT_CANVAS[0], 3), tuple(frame.shape))
+        self.assertEqual((PORTRAIT_SIZE[1], PORTRAIT_SIZE[0], 3), tuple(frame.shape))
 
     def test_reports_orientation_error_after_the_settle_budget_is_spent(self):
         """熬完仍不对 ⇒ 抛 ``OrientationError``（**不是**裸 RuntimeError）。
@@ -141,9 +141,9 @@ class PortraitCanvasSettleTests(unittest.TestCase):
 
     def test_settle_budget_is_bounded(self):
         """等待预算是**常量且有限**的 —— 不是死循环。"""
-        self.assertGreater(portrait_module._CANVAS_SETTLE_ATTEMPTS, 0)
+        self.assertGreater(portrait_module._FRAME_SETTLE_ATTEMPTS, 0)
         self.assertLessEqual(
-            portrait_module._CANVAS_SETTLE_ATTEMPTS * portrait_module._CANVAS_SETTLE_SECONDS,
+            portrait_module._FRAME_SETTLE_ATTEMPTS * portrait_module._FRAME_SETTLE_SECONDS,
             10.0,
             "画幅等待预算超过 10 秒会把「转屏慢」拖成「路线卡住」",
         )
@@ -154,7 +154,7 @@ class PortraitCanvasSettleTests(unittest.TestCase):
         with self.assertRaises(OrientationError):
             channel.capture()
         self.assertEqual(
-            portrait_module._CANVAS_SETTLE_ATTEMPTS,
+            portrait_module._FRAME_SETTLE_ATTEMPTS,
             channel.screencaps,
             "取图次数必须正好等于预算，最后一次不该再睡",
         )
@@ -237,7 +237,7 @@ class PortraitScreencapSourceTests(unittest.TestCase):
     """竖屏取图必须走 ``exec-out``，不许落设备文件。"""
 
     def test_screencap_comes_from_the_live_channel(self):
-        frame = _bgr(*PORTRAIT_CANVAS)
+        frame = _bgr(*PORTRAIT_SIZE)
         client = _FakeAdbClient(frame)
         channel = PortraitChannel(window=_FakeAdbWindow(client), sleep=lambda _: None)
         self.assertIs(channel._screencap(), frame)

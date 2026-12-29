@@ -1,10 +1,8 @@
 """Check the real PC route assembly without a game window or input."""
 
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import MagicMock
 
-import cv2
 import pytest
 
 from auto_game_unified import main as entry
@@ -14,6 +12,7 @@ from auto_game_unified.desktop.catalog import ROUTES
 from auto_game_unified.desktop.controller import DesktopController
 from auto_game_unified.games.epic7 import navigation
 from auto_game_unified.games.epic7.modes import MODE_SPECS, PC_ONLY_ROUTES
+from auto_game_unified.tests.fixture_images import track_template_reads
 
 
 TEMPLATE_ROOT = (entry.ROOT / "games" / "epic7" / "templates").resolve()
@@ -45,19 +44,7 @@ def assembly(monkeypatch):
     monkeypatch.setattr(matcher, "ACTIVE_BACKEND", matcher.ACTIVE_BACKEND)
     # A warm cache can hide template reads from an earlier legacy or shared run.
     monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
-    image_reads = []
-    def track(reader):
-        def track_image_read(filename, *args, **kwargs):
-            path = Path(filename).absolute()
-            if path.is_relative_to(TEMPLATE_ROOT):
-                image_reads.append(path.relative_to(TEMPLATE_ROOT))
-            return reader(filename, *args, **kwargs)
-
-        return track_image_read
-
-    # 非 ASCII 工作区使用字节解码，两个真实读取入口都须检查。
-    monkeypatch.setattr(cv2, "imread", track(cv2.imread))
-    monkeypatch.setattr(matcher, "_imdecode_bytes", track(matcher._imdecode_bytes))
+    image_reads = track_template_reads(monkeypatch, TEMPLATE_ROOT)
 
     def assemble(route):
         spec = replace(MODE_SPECS[route], runner_type=runner_type)
@@ -97,8 +84,8 @@ def test_pc_route_assembles_without_reading_overrides_by_default(monkeypatch, as
 
 def test_pc_route_without_original_machine_stops_before_input(monkeypatch, assembly):
     route = "story"
-    match = "主线没有登记原图状态机"
-    monkeypatch.setitem(MODE_SPECS, route, replace(MODE_SPECS[route], build_content_machine=None))
+    match = "主线没有登记状态机"
+    monkeypatch.setitem(MODE_SPECS, route, replace(MODE_SPECS[route], build_machine=None))
     assemble, reads, runtime, enter_mode, runner_type, closeout = assembly
     monkeypatch.delenv("EPIC7_PC_OVERLAY_OFF", raising=False)
 

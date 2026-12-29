@@ -283,7 +283,7 @@ class OptionRoutingTests(unittest.TestCase):
                 )
                 machine = spec.build_machine(template_root, spec.default_state)
                 runtime = Runtime(
-                    lambda: np.zeros((1132, 1982, 3), dtype=np.uint8),
+                    lambda: np.zeros((1080, 1920, 3), dtype=np.uint8),
                     lambda point: None,
                     diagnostic_dir=None,
                     emit=lambda line: None,
@@ -312,7 +312,7 @@ class OptionalOfferEvidenceTests(unittest.TestCase):
         machine = ArenaStateMachine(
             replace(templates, refresh_gold=None, skystone_ticket_offer=None)
         )
-        screen = np.zeros((1132, 1982, 3), dtype=np.uint8)
+        screen = np.zeros((1080, 1920, 3), dtype=np.uint8)
         self.assertIsNone(machine.paid_refresh_confirm(screen))
         self.assertIsNone(machine.skystone_offer_selected(screen))
         self.assertIsNone(find_skystone_offer(screen, None))

@@ -23,6 +23,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main as main_module
+from auto_game_unified.core import image_io
 from auto_game_unified.games.epic7.modes import (
     MODE_SPECS,
     PC_ONLY_ROUTES,
@@ -37,7 +38,7 @@ FIXTURES = ROOT / "tests" / "fixtures"
 TEMPLATE_ROOT = ROOT / "games" / "epic7" / "templates"
 COVERAGE_DOC = ROOT / "docs" / "RESUME_COVERAGE.md"
 
-REFERENCE_WIDTH, REFERENCE_HEIGHT = 1982, 1132
+REFERENCE_WIDTH, REFERENCE_HEIGHT = 1920, 1080
 
 NAVIGATED_MODES = tuple(
     sorted(name for name, spec in MODE_SPECS.items() if spec.needs_navigation)
@@ -194,12 +195,11 @@ RESUME_WITNESSES = {
         ('reward_popup_sim_live_20261109.png', None, '获得成就奖励'),
     ),
     'arena': (
-        ('battle.png', 'battle', '战斗中'),
+        ('battle_manual_stuck_live_20260814.png', 'battle', '战斗中'),
         ('failed_first_opponent.png', 'list', '对手列表'),
         ('normal_battle_ready_live_20260826.png', 'team', '队伍选择'),
-        ('rank_confirm.png', 'confirming', '结果确认中'),
-        ('result.png', 'result', '战斗结果'),
-        ('selected.png', 'selected', '对手详情'),
+        ('rank_promotion_master.png', 'confirming', '结果确认中'),
+        ('result_defeat_live_20260925.png', 'result', '战斗结果'),
     ),
     'craft_equipment': (
         ('home.png', None, '制作页（未选部位）'),
@@ -272,17 +272,15 @@ RESUME_WITNESSES = {
         ('story_skip.png', 'active', '剧情播放'),
     ),
     'story': (
-        ('assistant.png', 'team', '助手选择'),
-        ('battle.png', 'wait_battle', '战斗中'),
-        ('bonus_reward.png', 'wait_next_stage', '额外奖励'),
-        ('clear.png', 'wait_results', '通关结算'),
-        ('complete.png', 'wait_complete', '通关提示'),
+        ('assistant_live_20260809.png', 'team', '助手选择'),
+        ('battle_auto_on_live_20260809.png', 'wait_battle', '战斗中'),
+        ('../epic7_repeat/main_story_clear.png', 'wait_results', '通关结算'),
+        ('complete_story_live_20261122.png', 'wait_complete', '通关提示'),
         ('friend_request_pc_live_20261101.png', 'wait_results', '结算确认'),
-        ('next_stage.png', 'stage', '关卡入口'),
-        ('reward.png', 'wait_results', '奖励结算'),
-        ('skip_confirm.png', 'wait_skip_confirm', '跳过确认'),
+        ('stage_prepare_battle_ep5.png', 'stage', '关卡入口'),
+        ('skip_confirm_persisted_live_20260813.png', 'wait_skip_confirm', '跳过确认'),
         ('stamina_popup_pc_live_20261101.png', 'team', '队伍准备'),
-        ('story.png', 'active', '剧情播放'),
+        ('../epic7_navigation/story_playing_live_20260813.png', 'active', '剧情播放'),
         ('story_watch_next_ep4.png', 'stage', '剧情关卡入口'),
     ),
     'tower': (
@@ -296,7 +294,7 @@ RESUME_WITNESSES = {
         ('result.png', 'result', '月塔结算'),
     ),
     'world_boss': (
-        ('battle.png', 'battle', '战斗中'),
+        ('../epic7_arena/battle_auto_dead_one_live_20260814.png', 'battle', '战斗中'),
         ('battle_result.png', 'result', '战斗结算'),
         ('knights_home.png', None, '骑士团主页'),
         ('level_reward.png', 'level_reward', '战斗级别奖励'),
@@ -307,41 +305,34 @@ RESUME_WITNESSES = {
 }
 
 
-def _reference_frames(mode: str, names: tuple[str, ...]) -> Iterator[np.ndarray]:
-    """Load only the nominated real frames, cropping to the existing reference canvas."""
-    if mode == "daily_shop":
-        from auto_game_unified.tests.fixture_images import read_rgb_fixture
-
-        for name in names:
-            yield read_rgb_fixture(FIXTURES / f"epic7_{mode}" / name, crop_to_reference=False)
-        return
-    suffix = "_pc" if mode in PC_ONLY_ROUTES else ""
+def _original_frames(mode: str, names: tuple[str, ...]) -> Iterator[np.ndarray]:
+    """Decode only the nominated complete RGB original frames, without resizing."""
+    suffix = "_pc" if mode in PC_ONLY_ROUTES and mode != "daily_shop" else ""
     group = FIXTURES / f"epic7_{mode}{suffix}"
     for name in names:
         path = group / name
-        raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        raw = image_io.imread(path, cv2.IMREAD_COLOR)
         assert raw is not None, f"无法读取接力夹具 {path}"
-        height, width = raw.shape[:2]
-        assert height >= REFERENCE_HEIGHT and width >= REFERENCE_WIDTH, f"夹具小于基准画布 {path}"
-        frame = cv2.cvtColor(raw[:REFERENCE_HEIGHT, :REFERENCE_WIDTH], cv2.COLOR_BGR2RGB)
+        assert raw.shape == (REFERENCE_HEIGHT, REFERENCE_WIDTH, 3), f"接力原图尺寸不正确 {path}"
+        frame = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
         del raw
         yield frame
 
 
-def test_reference_frames_only_decode_the_frame_being_tested(tmp_path, monkeypatch):
+def test_original_frames_only_decode_the_frame_being_tested(tmp_path, monkeypatch):
     group = tmp_path / "epic7_stream"
     group.mkdir()
     for name in ("extra.png", "first.png", "second.png"):
         (group / name).touch()
-    monkeypatch.setitem(_reference_frames.__globals__, "FIXTURES", tmp_path)
+    monkeypatch.setitem(_original_frames.__globals__, "FIXTURES", tmp_path)
     decoded = []
 
     def read(path, flags):
         decoded.append(Path(path).name)
         return np.zeros((REFERENCE_HEIGHT, REFERENCE_WIDTH, 3), dtype=np.uint8)
 
-    monkeypatch.setattr(cv2, "imread", read)
-    frames = iter(_reference_frames("stream", ("first.png", "second.png")))
+    monkeypatch.setattr(image_io, "imread", read)
+    frames = iter(_original_frames("stream", ("first.png", "second.png")))
     assert not decoded
     next(frames)
     assert decoded == ["first.png"]
@@ -365,7 +356,7 @@ def test_the_registered_probe_adopts_each_witness_state(name: str):
     machine = spec.build_machine(root, spec.default_state)
     witnesses = RESUME_WITNESSES[name]
     assert witnesses
-    frames = _reference_frames(name, tuple(filename for filename, _, _ in witnesses))
+    frames = _original_frames(name, tuple(filename for filename, _, _ in witnesses))
 
     for (filename, expected_state, expected_page), frame in zip(witnesses, frames, strict=True):
         point = spec.resume_probe(machine, frame, None)
@@ -377,6 +368,19 @@ def test_the_registered_probe_adopts_each_witness_state(name: str):
                 f"{name} 的探针报了落点状态 {expected_state}，但状态机还停在 "
                 f"{machine.state.value} —— resume_from 没接上。"
             )
+
+
+def test_registered_arena_probe_adopts_controlled_measured_selected_observation():
+    from auto_game_unified.tests.arena_selected_observation import selected_carrier, selected_observation
+
+    spec = MODE_SPECS["arena"]
+    machine = spec.build_machine(TEMPLATE_ROOT, spec.default_state)
+    carrier = selected_carrier()
+    with selected_observation(carrier):
+        point = spec.resume_probe(machine, carrier, None)
+    assert (point.state, point.page) == ("selected", "对手详情")
+    assert machine.state.value == "selected"
+    assert machine.completed_cycles == 0
 
 
 def test_enter_mode_does_not_probe_when_resume_disabled():

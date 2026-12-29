@@ -9,6 +9,7 @@ from pathlib import Path
 
 import cv2
 
+from auto_game_unified.core.frame_geometry import require_render_frame
 from auto_game_unified.core.matcher import load_template
 from auto_game_unified.games.epic7.hero_synthesis import HeroSynthStateMachine, build_hero_templates
 from auto_game_unified.games.epic7.evidence.shop_refresh import build_shop_refresh_observer
@@ -34,8 +35,8 @@ HERO_CASES = (
 
 def _screen(path):
     screen = load_template(str(path))
-    # Use existing hero replay convention for captures with an outer window margin.
-    return screen[:1132, :1982]
+    require_render_frame(screen)
+    return screen
 
 
 def hero_probe():
@@ -64,7 +65,7 @@ def hero_probe():
                  _read_region(crop.tobytes(), crop.shape)]
         print(json.dumps({
             "hero_frame": path, "dot_truth": dot_truth, "rating_truth": rating_truth,
-            "legacy_dot": machine._red_dot_present(frame),
+            "red_dot": machine._red_dot_present(frame),
             "rating": machine._classify_current_hero(frame).name.lower(),
             "rating_score": machine._rating_score(frame),
             "contours": contours, "notice_ocr": texts,
@@ -84,7 +85,7 @@ def shop_probe():
     for backend in ("pc", "emulator"):
         observer = build_shop_refresh_observer(resolve_template_dir(TEMPLATES, backend))
         for path in paths:
-            frame = load_template(str(path))
+            frame = _screen(path)
             observed = observer.observe(frame)
             print(json.dumps({
                 "shop_frame": path.relative_to(FIXTURES).as_posix(),

@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.core.frame_geometry import is_content_point
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.runtime import ManualStop
 from auto_game_unified.games.epic7.blacksmith import (
@@ -73,11 +74,11 @@ class ScriptedRuntime:
     ) -> None:
         self.frames = {name: _frame(name) for name in _FRAMES}
         # 用真实低库存区域隔离挑战和狂热，原挑战帧 138/175 应先卖。
-        self.frames[HOME][855:1020, 1200:1460] = self.frames["low"][855:1020, 1200:1460]
+        self.frames[HOME][803:968, 1200:1460] = self.frames["low"][803:968, 1200:1460]
         self.frames["fever"] = self.frames["skills_ready"].copy()
-        self.frames["fever"][630:740, 110:168] = self.frames[HOME][630:740, 110:168]
+        self.frames["fever"][578:688, 110:168] = self.frames[HOME][578:688, 110:168]
         self.frames["idle"] = self.frames["fever"].copy()
-        self.frames["idle"][845:1130, 1470:1640] = self.frames["low"][845:1130, 1470:1640]
+        self.frames["idle"][793:1078, 1470:1640] = self.frames["low"][793:1078, 1470:1640]
         self.current = start
         self.script = script
         self.now_value = 0.0
@@ -107,6 +108,7 @@ class ScriptedRuntime:
         return self.frames[self.current]
 
     def click(self, point, name) -> None:
+        assert is_content_point(point)
         self.clicks.append((point, name))
         nxt = self.script.get(name)
         if nxt:
@@ -175,8 +177,8 @@ def test_battle_wait_does_not_crash_and_finishes():
     )
     names = [name for _point, name in runtime.clicks]
     assert names == ["open_challenge", "start_challenge", "confirm_challenge_win", "dismiss-smith-upgrade"]
-    assert runtime.clicks[1][0] == (960, 1000)
-    assert runtime.clicks[2][0] == (960, 827)
+    assert runtime.clicks[1][0] == (960, 948)
+    assert runtime.clicks[2][0] == (960, 775)
     assert "confirm_challenge_win" in names
     assert "重新挑战" not in " ".join(names)
 
@@ -262,7 +264,7 @@ def test_home_waits_past_three_minutes_and_finishes_naturally():
 def test_fever_once_then_wait():
     rt = _run("fever", {"activate_fever": "idle"}, max_captures=10)
     assert [name for _, name in rt.clicks] == ["activate_fever"]
-    assert rt.clicks[0][0] == (1548, 1020)
+    assert rt.clicks[0][0] == (1548, 968)
 
 
 def test_fever_uses_shared_four_click_limit():
@@ -276,7 +278,7 @@ def test_fever_uses_shared_four_click_limit():
 def test_unreadable_fever_does_not_reset_public_attempts():
     rt = ScriptedRuntime("fever", {}, max_captures=60)
     unclear = rt.frames["fever"].copy()
-    unclear[1023:1073, 1486:1616] = 0
+    unclear[971:1021, 1486:1616] = 0
     capture = rt.capture
 
     def intermittent():
@@ -295,6 +297,7 @@ def test_fever_retries_until_percentage_drops():
     times = []
 
     def click(point, name):
+        assert is_content_point(point)
         assert name == "activate_fever"
         times.append(rt.now())
         if len(times) == 2:
@@ -311,7 +314,7 @@ def test_fever_retries_until_percentage_drops():
 def test_fever_flame_alone_is_not_full():
     rt = ScriptedRuntime("fever", {})
     screen = rt.frames["fever"]
-    screen[1023:1073, 1486:1616] = rt.frames["idle"][1023:1073, 1486:1616]
+    screen[971:1021, 1486:1616] = rt.frames["idle"][971:1021, 1486:1616]
     assert build_blacksmith_machine(TEMPLATES).next_action(screen) is None
 
 
@@ -336,14 +339,15 @@ def test_fever_still_full_after_reconnect_does_not_block_storage():
 def test_changed_card_allows_next_click():
     rt = ScriptedRuntime("skills_ready", {"open_skill_panel": SKILL}, max_captures=24)
     def click(point, name):
+        assert is_content_point(point)
         rt.clicks.append((point, name))
         rt.current = {"skills_ready": SKILL, SKILL: "moved", "moved": "locked", "locked": "idle"}[rt.current]
     rt.click = click
     with pytest.raises(ManualStop):
         BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep).run(1)
     assert [n for _, n in rt.clicks] == ["open_skill_panel", "upgrade_skill", "upgrade_skill", "close_skill_panel"]
-    assert rt.clicks[1][0] == (220, 995)
-    assert rt.clicks[3][0] == (56, 100)
+    assert rt.clicks[1][0] == (220, 943)
+    assert rt.clicks[3][0] == (56, 48)
 
 
 @pytest.mark.parametrize("start,script,action", [
@@ -372,10 +376,11 @@ def test_same_skill_price_change_resets_attempts():
     rt.frames["after"] = rt.frames[SKILL].copy()
     for key, name in [(SKILL, "pc_skill_before_14"), ("after", "pc_skill_after_14")]:
         card = imread(str(FIXTURES / f"{name}.png"))
-        rt.frames[key][640:1020, 100:370] = card[:, :, ::-1]
+        rt.frames[key][588:968, 100:370] = card[:, :, ::-1]
     click = rt.click
 
     def upgrade(point, name):
+        assert is_content_point(point)
         click(point, name)
         if name == "upgrade_skill" and len(rt.clicks) == 5:
             rt.current = "after"
@@ -390,14 +395,14 @@ def test_same_skill_price_change_resets_attempts():
 def test_one_of_one_reward_precedes_fever():
     rt = ScriptedRuntime("fever", {})
     card = imread(str(FIXTURES / "emu_reward_one_14.png"))
-    rt.frames["fever"][145:330, 1460:1890] = card[:, :, ::-1]
+    rt.frames["fever"][93:278, 1460:1890] = card[:, :, ::-1]
     assert build_blacksmith_machine(TEMPLATES).next_action(rt.frames["fever"]).name == "claim_reward"
 
 
 def test_unreadable_reward_after_click_does_not_allow_another_action():
     rt = ScriptedRuntime("reward", {"claim_reward": "unclear"}, max_captures=12)
     rt.frames["unclear"] = rt.frames["reward"].copy()
-    rt.frames["unclear"][270:320, 1595:1755] = 0
+    rt.frames["unclear"][218:268, 1595:1755] = 0
     runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep)
     with pytest.raises(ManualStop):
         runner.run(1)
@@ -410,6 +415,7 @@ def test_rewards_then_one_sale_and_no_repeat_on_unchanged_full_box():
                  ("open_storage", STORAGE), ("sell_all", "full_home")])
 
     def click(point, name):
+        assert is_content_point(point)
         expected, target = next(path)
         assert expected == name
         rt.clicks.append((point, name))
@@ -448,13 +454,14 @@ def test_challenge_losses_then_win(monkeypatch, stuck):
     ])
 
     def click(point, name):
+        assert is_content_point(point)
         if stuck and name == "retry_challenge":
             rt.clicks.append((point, name))
             return
         expected, target = next(steps)
         assert name == expected
         if name == "retry_challenge":
-            assert point == (1075, 840)
+            assert point == (1075, 788)
         rt.clicks.append((point, name))
         rt.current = target
         rt._page_captures = 0
@@ -575,6 +582,7 @@ def test_pc_skill_navigation_finishes_before_new_reward(popup):
     click = rt.click
 
     def advance(point, name):
+        assert is_content_point(point)
         click(point, name)
         if name == "open_skill_panel":
             rt.script[name] = SKILL
@@ -599,7 +607,7 @@ def test_pc_skill_navigation_finishes_before_new_reward(popup):
 def test_new_reward_does_not_reset_navigation_attempts(start, action):
     rt = ScriptedRuntime(start, {action: "changed", "claim_reward": "idle"}, max_captures=40)
     rt.frames["changed"] = rt.frames[start].copy()
-    rt.frames["changed"][270:320, 1595:1755] = rt.frames["reward"][270:320, 1595:1755]
+    rt.frames["changed"][218:268, 1595:1755] = rt.frames["reward"][218:268, 1595:1755]
     runner = BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep, poll_seconds=3)
     runner._TIMEOUT_SECONDS = dict.fromkeys(runner._TIMEOUT_SECONDS, 12)
     with pytest.raises(RuntimeError, match=f"{action} 点击4次后画面未推进"):
@@ -620,11 +628,12 @@ def test_pc_upgrade_first_affordable_then_fifth():
     rt = ScriptedRuntime("skills_ready", {"open_skill_panel": SKILL}, max_captures=18)
     rt.frames[SKILL] = imread(str(FIXTURES / "pc_skills_1123.png"))[:, :, ::-1].copy()
     rt.frames["fifth"] = rt.frames[SKILL].copy()
-    rt.frames["fifth"][900:985, 610:700] = 0
+    rt.frames["fifth"][848:933, 610:700] = 0
     rt.script.update({"upgrade_skill": "fifth", "close_skill_panel": "idle"})
     click = rt.click
 
     def advance(point, name):
+        assert is_content_point(point)
         click(point, name)
         if name == "upgrade_skill":
             rt.script["upgrade_skill"] = "locked"
@@ -632,4 +641,4 @@ def test_pc_upgrade_first_affordable_then_fifth():
     rt.click = advance
     with matching_backend("pc"), pytest.raises(ManualStop):
         BlacksmithRunner(build_blacksmith_machine(TEMPLATES), rt, sleep=rt.sleep).run(1)
-    assert [point for point, name in rt.clicks if name == "upgrade_skill"] == [(561, 995), (1584, 995)]
+    assert [point for point, name in rt.clicks if name == "upgrade_skill"] == [(561, 943), (1584, 943)]

@@ -4,7 +4,6 @@ import cv2
 import numpy as np
 import pytest
 
-from auto_game_unified.tests import legacy_frame_archive
 from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.image_io import imread
 from auto_game_unified.core.recognition_trace import recognition_scope, recognition_snapshot
@@ -15,35 +14,28 @@ from auto_game_unified.games.epic7 import shared_text
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_original_shop_header_match_and_ocr_match_the_archived_legacy_output():
-    legacy = imread(ROOT / "tests/fixtures/epic7_shop_refresh/shop_top_live.png")
+def test_original_shop_header_has_frozen_match_and_unique_literal_on_real_capture():
+    image = imread(ROOT / "tests/fixtures/epic7_shop_refresh/shop_top_live.png")
     template = imread(ROOT / "games/epic7/templates/shop_refresh/shop_title.png")
-    assert legacy is not None and template is not None
-    legacy = cv2.cvtColor(legacy, cv2.COLOR_BGR2RGB)
+    assert image is not None and template is not None
+    raw = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
     template = cv2.cvtColor(template, cv2.COLOR_BGR2RGB)
-    raw = frame_geometry.render_view(legacy)
-    old_region = (0, 52, 500, 130)
-    region = frame_geometry.ContentSearchRegion.from_legacy(old_region)
-    assert region.rect == (0, 0, 500, 130)
-
-    old = matcher.scan_unique_template(legacy, template, .9, old_region, frame_geometry.REFERENCE_SIZE)
-    new = matcher.scan_unique_content_template(raw, template, .9, region)
-    assert old.rejection is new.rejection is None
-    assert old.best is not None and new.best is not None
-    assert old.best.score == pytest.approx(1.0, abs=1e-5)
-    assert new.best.score == pytest.approx(old.best.score, abs=1e-6)
-    assert frame_geometry.to_render_point(old.best.center) == new.best.center == (172, 48)
-
-    old_text = shared_text.find_exact_text(legacy, old_region, "秘密商店", frame_geometry.REFERENCE_SIZE)
-    new_text = shared_text.find_exact_content_text(raw, region, "秘密商店")
-    assert old_text is not None and new_text is not None
-    assert old_text.score == new_text.score
-    assert frame_geometry.to_render_point(old_text.center) == new_text.center
+    frame_geometry.require_render_frame(raw)
+    region = frame_geometry.ContentSearchRegion((0, 0, 500, 130))
+    result = matcher.scan_unique_content_template(raw, template, .9, region)
+    assert result.rejection is None and result.best is not None
+    assert result.best.score == pytest.approx(1.0, abs=1e-5)
+    assert result.best.center == (172,48)
+    # Real literal OCR retained for the formal run; exact identity and physical ROI.
+    text = shared_text.find_exact_content_text(raw, region, "秘密商店")
+    assert text is not None and text.score >= .62
+    x,y = text.center
+    assert 0 <= x < 500 and 0 <= y < 130
 
 
 def test_original_search_rejects_unlabelled_or_mismatched_coordinates_before_reading(monkeypatch):
     raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    legacy = legacy_frame_archive.embed_render_frame(raw)
+    wrong_size = np.zeros((1132,1982,3), np.uint8)
     region = frame_geometry.ContentSearchRegion((650, 88, 350, 170))
 
     def unexpected(*args, **kwargs):
@@ -58,12 +50,12 @@ def test_original_search_rejects_unlabelled_or_mismatched_coordinates_before_rea
         with pytest.raises(TypeError):
             call(raw, (650, 140, 350, 170))
         with pytest.raises(ValueError):
-            call(legacy, region)
+            call(wrong_size, region)
         with pytest.raises(ValueError):
             call(raw.astype(np.float32), region)
-    for rect in ((650, 51, 350, 170), (1900, 140, 30, 1)):
+    for rect in ((650, -1, 350, 170), (1900, 140, 30, 1)):
         with pytest.raises(ValueError):
-            frame_geometry.ContentSearchRegion.from_legacy(rect)
+            frame_geometry.ContentSearchRegion(rect)
 
 
 def test_native_diagnostic_uses_frame_actually_returned_after_recapture(monkeypatch):
@@ -128,7 +120,7 @@ def test_content_roi_only_exposes_visible_pixels():
             frame_geometry.ContentSearchRegion(rect)
     with pytest.raises(TypeError):
         frame_geometry.read_content_roi(raw, edge.rect)
-    for bad in (legacy_frame_archive.embed_render_frame(raw), raw.transpose(1, 0, 2), raw.astype(float)):
+    for bad in (np.zeros((1132,1982,3), np.uint8), raw.transpose(1, 0, 2), raw.astype(float)):
         with pytest.raises(ValueError):
             frame_geometry.read_content_roi(bad, edge)
 
@@ -158,7 +150,7 @@ def test_content_match_dispatch_and_diagnostic_share_a_single_origin(monkeypatch
     direct = matcher.scan_unique_content_template(frame, tile, 0.95, region)
     assert direct.best.center == point == (530, 240)
     with operation_basis(runtime, frame):
-        ModeRunnerBase(None, runtime)._perform_action(RouteAction("sample", point, content_pixels=True))
+        ModeRunnerBase(None, runtime)._perform_action(RouteAction("sample", point))
     window.click_content.assert_called_once_with((530, 240))
     runtime.record_failure(RuntimeError("diagnostic probe"))
     with ZipFile(incident) as archive:
@@ -169,3 +161,21 @@ def test_content_match_dispatch_and_diagnostic_share_a_single_origin(monkeypatch
         image = cv2.imdecode(np.frombuffer(archive.read(op["image"]), np.uint8), cv2.IMREAD_COLOR)
         assert image.shape == raw.shape
         np.testing.assert_array_equal(image[y, x, ::-1], tile[5, 5])
+
+
+def test_literal_atom_uses_declared_physical_direction_only(monkeypatch):
+    from auto_game_unified.core.visual_evidence import AtomEvidence, EvidenceTruth
+    monkeypatch.setattr(shared_text, "_read_region", lambda *_a, **_k: (("战斗", .99, (2., 3.)),))
+    for width, height in ((1920, 1080), (1080, 1920)):
+        frame = np.zeros((height, width, 3), np.uint8)
+        atom = AtomEvidence("label", "", (width-20,height-20,20,20), .8,
+                            reference_size=(width,height), ocr_literal="战斗")
+        reading = shared_text.read_literal_atom(frame, atom)
+        assert reading.truth is EvidenceTruth.PRESENT
+        assert reading.candidate.center == (width-18,height-17)
+    atom = AtomEvidence("label", "", (10,10,20,20), .8, ocr_literal="战斗")
+    monkeypatch.setattr(shared_text, "_read_region", lambda *_a, **_k: pytest.fail("invalid input reached OCR"))
+    with pytest.raises(ValueError):
+        shared_text.read_literal_atom(np.zeros((540, 960, 3), np.uint8), atom)
+    assert shared_text.find_exact_text(np.zeros((540, 960, 3), np.uint8), (10,10,20,20),
+                                       "战斗", (1920,1080)) is None

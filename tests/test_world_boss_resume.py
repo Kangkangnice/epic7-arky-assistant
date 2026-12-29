@@ -44,7 +44,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 TEMPLATES = ROOT / "games" / "epic7" / "templates" / "world_boss"
 
-REFERENCE_WIDTH, REFERENCE_HEIGHT = 1982, 1132
+REFERENCE_WIDTH, REFERENCE_HEIGHT = 1920, 1080
 
 # 能落脚的画面 -> （中文页面名, 要拨过去的状态）。
 RESUMABLE_FIXTURES: dict[str, tuple[str, WorldBossState]] = {
@@ -66,7 +66,6 @@ RESUMABLE_FIXTURES: dict[str, tuple[str, WorldBossState]] = {
     "team_select": ("选择辅助队伍", WorldBossState.TEAM_SELECT),
     "team_config": ("配置队伍", WorldBossState.TEAM_CONFIG),
     "team_config_configured": ("配置队伍", WorldBossState.TEAM_CONFIG),
-    "battle": ("战斗中", WorldBossState.BATTLE),
     "battle_live_skip": ("战斗中", WorldBossState.BATTLE),
     "battle_result": ("战斗结算", WorldBossState.RESULT),
     # 2026-12-10 实机 A+ 结算帧：半透明面板底色随战斗画面变，``result_title``
@@ -119,32 +118,29 @@ REFUSED_FIXTURES = (
 )
 
 ALL_FIXTURES = tuple(RESUMABLE_FIXTURES) + KNIGHTS_HOME_FIXTURES + REFUSED_FIXTURES
+SHARED_ARENA_BATTLE = ("epic7_arena", "battle_auto_dead_one_live_20260814")
 
 
 def _screen(group: str, name: str) -> np.ndarray:
-    """夹具读成 RGB，并裁到基准尺寸。
-
-    - **RGB**：模板是 ``load_template`` 解出来的 RGB，色序必须一致。
-    - **裁到基准**：宽高比必须与 1982×1132 一致，否则匹配层直接抛
-      「画面宽高比与模板基准不一致」。本路线的 18 张夹具本来就都是基准尺寸，
-      这里统一裁只是不给自己留坑。
-    """
+    """Load the complete archived original game RGB without resizing or cropping."""
+    from auto_game_unified.core import frame_geometry
     bgr = cv2.imread(str(FIXTURES / group / f"{name}.png"), cv2.IMREAD_COLOR)
     assert bgr is not None, f"夹具不存在：{group}/{name}.png"
-    bgr = bgr[:REFERENCE_HEIGHT, :REFERENCE_WIDTH]
-    return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    frame_geometry.require_render_frame(rgb)
+    return rgb
 
 
 def _wb(name: str) -> np.ndarray:
     return _screen("epic7_world_boss", name)
 
 
-def _machine(backend: str = "emulator", *, content_pixels: bool = False) -> WorldBossStateMachine:
+def _machine(backend: str = "emulator") -> WorldBossStateMachine:
     """按后端取状态机：``pc`` 会优先读 ``pc/`` 下的覆盖图。"""
     from auto_game_unified.games.epic7.template_paths import resolve_template_dir
 
     root = resolve_template_dir(TEMPLATES.parent, backend)
-    return WorldBossStateMachine(root / "world_boss", content_pixels=content_pixels)
+    return WorldBossStateMachine(root / "world_boss")
 
 
 def _machine_for(name: str) -> WorldBossStateMachine:
@@ -174,15 +170,15 @@ def _runner(
 
 
 @pytest.mark.parametrize(
-    ("name", "expected_page", "expected_state"),
+    ("group", "name", "expected_page", "expected_state"),
     tuple(
-        (name, page, state) for name, (page, state) in RESUMABLE_FIXTURES.items()
-    ),
+        ("epic7_world_boss", name, page, state) for name, (page, state) in RESUMABLE_FIXTURES.items()
+    ) + ((*SHARED_ARENA_BATTLE, "战斗中", WorldBossState.BATTLE),),
 )
 def test_every_business_page_is_a_resume_point(
-    name: str, expected_page: str, expected_state: WorldBossState
+    group: str, name: str, expected_page: str, expected_state: WorldBossState
 ):
-    found = detect_resume_point(_machine_for(name), _wb(name))
+    found = detect_resume_point(_machine_for(name), _screen(group, name))
 
     assert found is not None, f"{name} 认不出是哪一页"
     assert found.page == expected_page
@@ -214,6 +210,9 @@ def test_only_the_navigation_and_home_pages_carry_an_entry():
         assert found is not None
         expected = WORLD_BOSS_ENTRY_PAGE if found.state is WorldBossState.HOME else None
         assert found.entry == expected, f"{name} 的导航落点不对"
+
+    shared_battle = detect_resume_point(_machine(), _screen(*SHARED_ARENA_BATTLE))
+    assert shared_battle is not None and shared_battle.entry is None
 
     for name in KNIGHTS_HOME_FIXTURES:
         found = detect_resume_point(_machine_for(name), _wb(name))
@@ -271,24 +270,13 @@ def test_both_result_branches_click_the_same_button():
     那时候必须换判据（而不是继续猜）。
     """
 
-    from auto_game_unified.core import frame_geometry
-
     assert CLICK_POINTS["open-level-reward"] == CLICK_POINTS["confirm-result"]
-
-    for content_pixels in (False, True):
-        machine = _machine(content_pixels=content_pixels)
-        level_reward_opened = _wb("level_reward_opened_pc_live_20261205")
-        battle_result = _wb("battle_result")
-        if content_pixels:
-            level_reward_opened = frame_geometry.render_view(level_reward_opened)
-            battle_result = frame_geometry.render_view(battle_result)
-        assert machine.next_action(level_reward_opened).name == "confirm-level-reward"
-        action = machine.next_action(battle_result)
-
-        assert action is not None
-        assert action.name == "confirm-result"
-        point = action.point if content_pixels else frame_geometry.to_render_point(action.point)
-        assert point == CLICK_POINTS["open-level-reward"]
+    machine = _machine()
+    assert machine.next_action(_wb("level_reward_opened_pc_live_20261205")).name == "confirm-level-reward"
+    action = machine.next_action(_wb("battle_result"))
+    assert action is not None and action.name == "confirm-result"
+    assert action.point == CLICK_POINTS["open-level-reward"]
+    assert action.frame_size == (1920, 1080)
 
 
 # ---- 3. 判据与运行期同源 ----
@@ -307,7 +295,7 @@ def test_both_result_branches_click_the_same_button():
 def test_the_judgement_is_the_same_anchors_the_runtime_uses(name: str, atom: str):
     """抹掉该页的专属锚点就认不出 —— 证明接力点不是巧合命中。
 
-    夹具都是基准尺寸（1982×1132），``REGIONS`` 的坐标可以直接用、不需要换算。
+    这组夹具均为完整1920×1080原图，直接验证实际物理坐标。
     """
 
     screen = _wb(name)
@@ -350,7 +338,7 @@ def test_the_probe_puts_the_point_state_into_the_machine():
 
     machine = _machine()
 
-    get_mode("world_boss").resume_probe(machine, _wb("battle"), None)
+    get_mode("world_boss").resume_probe(machine, _screen(*SHARED_ARENA_BATTLE), None)
 
     assert machine.state is WorldBossState.BATTLE
     assert machine.resumed_from is WorldBossState.BATTLE
@@ -371,7 +359,7 @@ def test_the_probe_misses_on_a_foreign_page():
     assert (
         get_mode("world_boss").resume_probe(
             _machine(),
-            _screen("epic7_navigation", "lobby"),
+            _screen("epic7_navigation", "lobby_activity_updated_live_20261105_1909"),
             None,
         )
         is None

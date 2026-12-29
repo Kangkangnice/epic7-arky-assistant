@@ -70,7 +70,7 @@ def _decode(path: Path, flags: int = cv2.IMREAD_COLOR) -> np.ndarray:
 @pytest.mark.parametrize("segment", PATH_SEGMENTS)
 def test_diagnostic_screenshot_keeps_every_pixel(tmp_path: Path, segment: str):
     """诊断截图落到非 ASCII 目录后，像素必须与写入前逐元素相同。"""
-    frame = _pattern()
+    frame = _pattern(1080, 1920)
     directory = tmp_path / segment
     runtime = Runtime(lambda: frame, lambda point: None, diagnostic_dir=directory)
 
@@ -221,7 +221,7 @@ def test_production_paths_never_call_opencv_file_io(tmp_path: Path, monkeypatch)
     接口」—— 残留一处，这条用例就会红。
     """
     directory = tmp_path / "中文 数据 目录"
-    frame = _pattern(20, 28)
+    frame = _pattern(1080, 1920)
 
     def forbidden(*args, **kwargs):
         raise AssertionError(f"不该再调用 OpenCV 的文件接口：{args[:1]}")

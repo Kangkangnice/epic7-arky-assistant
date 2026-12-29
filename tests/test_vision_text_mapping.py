@@ -102,7 +102,7 @@ def test_expedition_text_is_read_in_the_matched_button_footprint():
         result = observe_text(screen, atom, template, "我的通缉传单")
     assert result.truth is EvidenceTruth.PRESENT
     assert result.candidate is not None
-    assert result.candidate.center == pytest.approx((1693, 1039), abs=4)
+    assert result.candidate.center == pytest.approx((1693, 987), abs=4)
 
 
 def test_a_readable_grey_request_label_does_not_authorize_the_request():

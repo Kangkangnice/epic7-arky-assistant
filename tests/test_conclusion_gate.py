@@ -39,7 +39,7 @@ from auto_game_unified.games.epic7.runner_base import (
 )
 from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
-FAKE_SCREEN = np.zeros((8, 8, 3), dtype=np.uint8)
+FAKE_SCREEN = np.zeros((1080, 1920, 3), dtype=np.uint8)
 
 
 class _LoopStop(BaseException):
@@ -124,6 +124,7 @@ class _FakeAction:
 
     name = "fake_action"
     point = (0, 0)
+    frame_size = (1920, 1080)
 
 
 class _RewritesRejectedConclusion(ModeRunnerBase):

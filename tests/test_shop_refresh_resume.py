@@ -7,8 +7,6 @@ import cv2
 import numpy as np
 import pytest
 
-from auto_game_unified import main
-from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.runtime import ManualStop
 from auto_game_unified.games.epic7.template_paths import resolve_template_dir
@@ -85,23 +83,24 @@ def test_lobby_entry_and_popups_are_not_resume_points():
 def test_other_routes_pages_are_not_shop_resume_points():
     """别条路线的页面不能被商店判据吃掉（跨路线负例的代表帧）。"""
 
-    machine = _machine()
+    machine = ShopRefreshStateMachine(1, observer=build_shop_refresh_observer(TEMPLATES))
     others = (
-        ("epic7_navigation", "lobby"),
+        ("epic7_navigation", "lobby_animated_updated"),
         ("epic7_navigation", "lobby_fodder"),
         ("epic7_arena", "normal_battle_ready_live_20260826"),
         ("epic7_arena", "failed_first_opponent"),
-        ("epic7_story", "team_live_20260809"),
+        ("epic7_story", "team_live_20260917"),
         ("epic7_expedition", "home"),
         ("epic7_repeat", "replay"),
         ("epic7_hero", "list_reddot"),
         ("epic7_world_boss", "battle_result"),
         ("epic7_global", "network_reconnect"),
-        ("epic7_story", "battle_auto_on_live_20260809"),
+        ("epic7_story", "battle_auto_skill_cooldown_live_20260818"),
     )
 
     for group, name in others:
-        found = _probe(machine, group, name)
+        screen = _screen(group, name)
+        found = detect_resume_point(machine, screen)
 
         assert found is None, f"{group}/{name} 被误判成秘密商店页"
 
@@ -114,9 +113,9 @@ def test_shop_page_judgement_is_the_same_three_anchors_as_navigation():
     assert detect_resume_point(machine, screen) is not None
 
     for atom, box in (
-        ("shop_title", (0, 52, 500, 130)),
-        ("refresh_button_3", (0, 930, 650, 202)),
-        ("buy_button", (1500, 140, 420, 992)),
+        ("shop_title", (0, 0, 500, 130)),
+        ("refresh_button_3", (0, 878, 650, 202)),
+        ("buy_button", (1500, 88, 420, 992)),
     ):
         x, y, width, height = box
         broken = screen.copy()
@@ -154,7 +153,7 @@ def test_mode_probe_misses_on_a_foreign_page():
 
     point = get_mode("shop_refresh").resume_probe(
         machine,
-        _screen("epic7_navigation", "lobby"),
+        _screen("epic7_navigation", "lobby_animated_updated"),
         None,
     )
 
@@ -194,7 +193,7 @@ def test_shop_identity_without_known_layout_does_not_resume(monkeypatch):
         page=ShopPage.SHOP, layout=None, shelf_readability_verified=True,
     ))
     assert get_mode("shop_refresh").resume_probe(
-        machine, np.zeros((1132, 1982, 3), dtype=np.uint8), None,
+        machine, np.zeros((1080, 1920, 3), dtype=np.uint8), None,
     ) is None
     assert machine.phase is ShopPhase.SCAN_TOP
 
@@ -205,9 +204,11 @@ def test_shop_identity_without_known_layout_does_not_resume(monkeypatch):
     "shop_frame_blackout_pc_live_20261126",
 ])
 def test_unknown_shop_entry_uses_public_home_then_navigates(backend, fixture):
+    from auto_game_unified import main
+
     spec = get_mode("shop_refresh")
-    screen = frame_geometry.render_view(_screen("epic7_shop_refresh", fixture))
-    lobby = frame_geometry.render_view(_screen("epic7_navigation", "lobby"))
+    screen = _screen("epic7_shop_refresh", fixture)
+    lobby = _screen("epic7_navigation", "lobby_animated_updated")
 
     def public_return(*, stop_probe=None):
         assert stop_probe is not None
@@ -218,7 +219,7 @@ def test_unknown_shop_entry_uses_public_home_then_navigates(backend, fixture):
     home_return, navigator, runtime = Mock(side_effect=public_return), Mock(), Mock()
     with matching_backend(backend):
         root = resolve_template_dir(TEMPLATES, backend)
-        machine = spec.build_content_machine(root, spec.default_state)
+        machine = spec.build_machine(root, spec.default_state)
         main._enter_mode(spec, machine, navigator, runtime, home_return)
     navigator.navigate.assert_called_once_with("shop_refresh", lobby_screen=lobby)
     assert machine.phase is ShopPhase.SCAN_TOP
@@ -230,6 +231,8 @@ def test_unknown_shop_entry_uses_public_home_then_navigates(backend, fixture):
 
 @pytest.mark.parametrize("error", [RuntimeError("返回大厅失败"), ManualStop("用户停止")])
 def test_shop_return_failure_never_enters_or_spends(error):
+    from auto_game_unified import main
+
     spec = get_mode("shop_refresh")
     machine = spec.build_machine(TEMPLATES, spec.default_state)
     home_return, navigator, runtime = Mock(side_effect=error), Mock(), Mock()

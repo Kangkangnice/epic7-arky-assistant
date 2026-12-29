@@ -47,6 +47,7 @@ def test_report_lands_in_the_requested_data_directory(tmp_path: Path):
     assert report.is_file(), f"自检没有留下报告：{report}\n{result.stdout}"
     text = report.read_text(encoding="utf-8")
     assert "[通过] Qt 运行库" in text
+    assert "[通过] MaaFramework" in text
     assert "结果：通过" in text
 
 

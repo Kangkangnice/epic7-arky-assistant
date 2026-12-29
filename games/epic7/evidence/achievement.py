@@ -34,10 +34,10 @@ from auto_game_unified.games.epic7.evidence.common import (
     PageEvidence,
 )
 
-REFERENCE_SIZE = frame_geometry.REFERENCE_SIZE
+REFERENCE_SIZE = frame_geometry.RENDER_SIZE
 DEFAULT_THRESHOLD = 0.80
 
-CONTENT_REGIONS: dict[str, tuple[int, int, int, int]] = {
+REGIONS: dict[str, tuple[int, int, int, int]] = {
     # 成就页左上「成就」两个字。
     "page_title": (55, 0, 210, 93),
     # 右下「全部领取」按钮（只用来定位与判在不在，亮/灰由颜色比例决定）。
@@ -53,11 +53,6 @@ CONTENT_REGIONS: dict[str, tuple[int, int, int, int]] = {
     # 效果升级弹窗底部「点击关闭」（比奖励弹窗右移约 148px，实测两模板互不命中）。
     "popup_close_effect": (1010, 803, 280, 100),
 }
-REGIONS = {key: (x, y + frame_geometry.LEGACY_TOP, w, h)
-           for key, (x, y, w, h) in CONTENT_REGIONS.items()}
-REGIONS["page_title"] = (55, 50, 210, 95)  # 旧归档包含两行边带。
-
-
 THRESHOLDS = {key: DEFAULT_THRESHOLD for key in REGIONS}
 
 # 共享图在 PC 夹具上的这三处字形需要低通；同一区域的精确文本负责排除近似控件。
@@ -91,10 +86,8 @@ _PAGES = (
 # ⚠️ 分类名（记忆之根管理院 / 元老院 / …）**不参与识别** —— 全项目只按位置办事，
 # 免得换个账号分类名不同就又认不出。
 CLASS_COUNT = 4
-CONTENT_CLASS_POINTS = tuple((91, 168 + 120 * index) for index in range(CLASS_COUNT))
-CLASS_ICON_POINTS = tuple((x, y + frame_geometry.LEGACY_TOP) for x, y in CONTENT_CLASS_POINTS)
-
-# 每个分类图标**左上角角标**的搜索区（基准画布）。红点中心实测 (41, 图标y-30)。
+CLASS_ICON_POINTS = tuple((91, 168 + 120 * index) for index in range(CLASS_COUNT))
+# 每个分类图标**左上角角标**的搜索区（原图坐标）。红点中心实测 (41, 图标y-30)。
 CLASS_DOT_ZONES: tuple[tuple[int, int, int, int], ...] = tuple(
     (16, point[1] - 52, 54, 56) for point in CLASS_ICON_POINTS
 )
@@ -137,32 +130,25 @@ def build_achievement_evidence(template_dir: Path) -> EvidenceProfile:
 
 def claim_all_green_ratio(
     screen: np.ndarray,
-    *,
-    reference_size: tuple[int, int] = REFERENCE_SIZE,
-    content_pixels: bool = False,
 ) -> float | None:
     """「全部领取」绿亮像素占比；未知区域不得当成灰态。"""
     low, high = CLAIM_ALL_GREEN_HSV
     region = REGIONS["claim_all"]
-    if content_pixels:
-        frame_geometry.require_render_frame(screen)
-        region, reference_size = CONTENT_REGIONS["claim_all"], frame_geometry.RENDER_SIZE
+    frame_geometry.require_render_frame(screen)
     return hsv_fraction(
-        screen, region, reference_size, lower=low, upper=high,
-        round_endpoints=True,
+        screen, region, REFERENCE_SIZE, lower=low, upper=high,
     )
 
 
-def selected_class_index(screen: np.ndarray, *, content_pixels: bool = False) -> int | None:
+def selected_class_index(screen: np.ndarray) -> int | None:
     """Require a single blue highlighted category in the four supported rows."""
     selected = []
-    if content_pixels:
-        frame_geometry.require_render_frame(screen)
-    for index, (_, y) in enumerate(CONTENT_CLASS_POINTS if content_pixels else CLASS_ICON_POINTS):
+    frame_geometry.require_render_frame(screen)
+    for index, (_, y) in enumerate(CLASS_ICON_POINTS):
         region = (37, y - 32, 97, 65)
         fraction = hsv_fraction(
             screen, region,
-            frame_geometry.RENDER_SIZE if content_pixels else REFERENCE_SIZE,
+            REFERENCE_SIZE,
             lower=(85, 70, 80), upper=(135, 255, 255),
         )
         if fraction is not None and fraction >= 0.35:
@@ -173,24 +159,14 @@ def selected_class_index(screen: np.ndarray, *, content_pixels: bool = False) ->
 def find_class_dot(
     screen: np.ndarray,
     index: int,
-    *,
-    reference_size: tuple[int, int] = REFERENCE_SIZE,
-    content_pixels: bool = False,
 ) -> tuple[int, int] | None:
     """第 ``index``（0 起）个分类图标左上角那颗橙红角标的中心；没有就返回 None。"""
     if not 0 <= index < CLASS_COUNT:
         raise ValueError(f"分类下标越界：{index}")
     region = CLASS_DOT_ZONES[index]
-    if content_pixels:
-        frame_geometry.require_render_frame(screen)
-        x, y = CONTENT_CLASS_POINTS[index]
-        region, reference_size = (x - 75, y - 52, 54, 56), frame_geometry.RENDER_SIZE
-    x, y, width, height = region
-    scale_x = screen.shape[1] / reference_size[0]
-    scale_y = screen.shape[0] / reference_size[1]
-    left = round(x * scale_x)
-    top = round(y * scale_y)
-    patch = screen[top : top + round(height * scale_y), left : left + round(width * scale_x)]
+    frame_geometry.require_render_frame(screen)
+    left, top, width, height = region
+    patch = screen[top:top + height, left:left + width]
     if patch.size == 0:
         return None
     hsv = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV)
@@ -221,14 +197,11 @@ def find_class_dot(
 
 def class_dots(
     screen: np.ndarray,
-    *,
-    reference_size: tuple[int, int] = REFERENCE_SIZE,
-    content_pixels: bool = False,
 ) -> dict[int, tuple[int, int]]:
     """4 个分类里哪些还挂着角标 -> ``{下标: 角标中心}``。"""
     found: dict[int, tuple[int, int]] = {}
     for index in range(CLASS_COUNT):
-        dot = find_class_dot(screen, index, reference_size=reference_size, content_pixels=content_pixels)
+        dot = find_class_dot(screen, index)
         if dot is not None:
             found[index] = dot
     return found

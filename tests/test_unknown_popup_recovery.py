@@ -62,16 +62,14 @@ def test_known_or_ineligible_frame_resets_timer_and_failed_save_never_clicks():
     click.assert_not_called()
 
 
-def test_original_pixel_close_agrees_with_archived_reference_examples():
+def test_original_pixel_close_agrees_with_frozen_actual_examples():
     from pathlib import Path
 
     from PIL import Image
+    import pytest
 
-    from auto_game_unified.core import frame_geometry
     from auto_game_unified.core.matcher import matching_backend
-    from auto_game_unified.games.epic7.global_popups import (
-        find_generic_click_close, find_generic_close_content,
-    )
+    from auto_game_unified.games.epic7.global_popups import find_generic_click_close
     from auto_game_unified.games.epic7.template_paths import resolve_template
 
     root = Path(__file__).resolve().parents[1]
@@ -79,18 +77,16 @@ def test_original_pixel_close_agrees_with_archived_reference_examples():
     relative = "navigation/worldboss_support_reward_close.png"
     assert resolve_template(template_root, relative, "pc") == resolve_template(template_root, relative, "emulator")
     template = np.asarray(Image.open(template_root / relative).convert("RGB"))
-    for filename in (
-        "unregistered_click_close_with_arrow_live_20261122.png",
-        "unregistered_click_close_with_arrow_second_live_20261122.png",
+    for filename, point, score in (
+        ("unregistered_click_close_with_arrow_live_20261122.png", (960, 832), .9026525020599365),
+        ("unregistered_click_close_with_arrow_second_live_20261122.png", (959, 841), .8982223868370056),
     ):
-        legacy = np.asarray(Image.open(root / "tests/fixtures/epic7_global" / filename).convert("RGB"))
+        screen = np.asarray(Image.open(root / "tests/fixtures/epic7_global" / filename).convert("RGB"))
         for backend in ("pc", "emulator"):
             with matching_backend(backend):
-                reference_match = find_generic_click_close(legacy, template)
-                original_match = find_generic_close_content(frame_geometry.render_view(legacy), template)
-                assert reference_match is not None and original_match is not None
-                assert original_match.center == frame_geometry.to_render_point(reference_match.center)
-                assert abs(original_match.score - reference_match.score) < 1e-5
+                match = find_generic_click_close(screen, template)
+                assert match is not None and match.center == point
+                assert match.score == pytest.approx(score, abs=1e-5)
 
 
 def test_unknown_popup_evidence_survives_later_route_snapshot_and_failed_run(tmp_path, monkeypatch):
@@ -106,13 +102,11 @@ def test_unknown_popup_evidence_survives_later_route_snapshot_and_failed_run(tmp
     monkeypatch.setenv(FAILURE_WINDOW_ENV, str(first))
     frame = np.zeros((1080, 1920, 3), np.uint8)
     frame[300:500, 200:400, 0] = 255
-    route1 = Runtime(lambda: frame, lambda _point: None, diagnostic_dir=tmp_path / "epic7_story",
-                     raw_landscape_capture=True)
+    route1 = Runtime(lambda: frame, lambda _point: None, diagnostic_dir=tmp_path / "epic7_story")
     route1.capture()
     assert route1.retain_unknown_popup("主线:等待结算", frame)
     route1.record_snapshot("completed")
-    route2 = Runtime(lambda: frame, lambda _point: None, diagnostic_dir=tmp_path / "epic7_arena",
-                     raw_landscape_capture=True)
+    route2 = Runtime(lambda: frame, lambda _point: None, diagnostic_dir=tmp_path / "epic7_arena")
     route2.capture()
     assert route2.retain_unknown_popup("竞技场:等待结果", frame)
     route2.record_snapshot("completed")
@@ -158,18 +152,16 @@ def test_runner_closes_only_after_ten_seconds_unknown_and_then_resumes(tmp_path,
     from PIL import Image
     from pathlib import Path
 
-    from auto_game_unified.core import frame_geometry
     from auto_game_unified.core.failure_history import FAILURE_WINDOW_ENV, read_unknown_popup_evidence
     from auto_game_unified.core.runtime import Runtime
-    from auto_game_unified.games.epic7.global_popups import find_generic_close_content
+    from auto_game_unified.games.epic7.global_popups import find_generic_click_close
     from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
     from auto_game_unified.games.epic7.unknown_screen import UnknownPage
 
     root = Path(__file__).resolve().parents[1]
-    legacy = np.asarray(Image.open(
+    screen = np.asarray(Image.open(
         root / "tests/fixtures/epic7_global/unregistered_click_close_with_arrow_live_20261122.png"
     ).convert("RGB"))
-    screen = frame_geometry.render_view(legacy)
     template = np.asarray(Image.open(
         root / "games/epic7/templates/navigation/worldboss_support_reward_close.png"
     ).convert("RGB"))
@@ -206,11 +198,10 @@ def test_runner_closes_only_after_ten_seconds_unknown_and_then_resumes(tmp_path,
         clicks.append((time[0], point))
 
     runtime = Runtime(
-        lambda: screen, click, raw_landscape_capture=True,
-        landscape_input_is_content=True,
+        lambda: screen, click,
         diagnostic_dir=tmp_path / "epic7_story", monotonic=lambda: time[0],
     )
-    runtime.set_unknown_popup_finder(lambda frame: find_generic_close_content(frame, template).center)
+    runtime.set_unknown_popup_finder(lambda frame: find_generic_click_close(frame, template).center)
     runner = ModeRunnerBase(machine, runtime, sleep=lambda seconds: time.__setitem__(0, time[0] + seconds))
     runner._TIMEOUT_SECONDS = {State.WAIT_RESULTS: 45}
     runner._ALLOW_UNKNOWN_SCREEN_WAKE = False
@@ -244,8 +235,7 @@ def test_known_incomplete_business_page_never_enters_generic_recovery(tmp_path, 
     first.parent.mkdir()
     monkeypatch.setenv(FAILURE_WINDOW_ENV, str(first))
     runtime = Runtime(
-        lambda: screen, click, raw_landscape_capture=True,
-        landscape_input_is_content=True,
+        lambda: screen, click,
         diagnostic_dir=tmp_path / "epic7_story", monotonic=lambda: time[0],
     )
     runtime.set_unknown_popup_finder(finder)

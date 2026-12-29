@@ -42,20 +42,16 @@ ARENA_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_arena"
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
 
 # 购买按钮在友情点报价弹窗上的落点 —— 探针实测 ``next_action`` 给的就是它。
-PURCHASE_POINT = (1126, 883)
+PURCHASE_POINT = (1126, 831)
 
 
 def canvas(path: Path) -> np.ndarray:
-    """读一张帧并按项目口径归一化到基准画布（1982×1132）。"""
+    """加载真实游戏原图。"""
     raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
     assert raw is not None, f"读不到帧 {path}"
     rgb = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
-    if rgb.shape[:2] == (1132, 1982):
-        return rgb
-    assert rgb.shape[:2] == (1080, 1920), f"未知尺寸 {rgb.shape}"
-    out = np.zeros((1132, 1982, 3), dtype=np.uint8)
-    out[52:, :1920] = rgb
-    return out
+    assert rgb.shape == (1080, 1920, 3), f"未知尺寸 {rgb.shape}"
+    return rgb
 
 
 class _Clock:
@@ -125,6 +121,7 @@ class PurchaseReceiptCaptureTimeoutTests(unittest.TestCase):
         machine = ArenaStateMachine(
             build_templates(TEMPLATES), initial_state=ArenaState.BATTLE
         )
+        runtime.capture()  # 真正的原图采集证明，随后才提交输入。
         return ArenaRunner(machine, runtime, sleep=clock.advance)
 
     def test_purchase_capture_timeout_stops_for_reconciliation(self):
@@ -136,7 +133,7 @@ class PurchaseReceiptCaptureTimeoutTests(unittest.TestCase):
             name="purchase-friendship-ticket",
             point=PURCHASE_POINT,
             source_state=ArenaState.BATTLE,
-            target_states=(ArenaState.TEAM,),
+            target_states=(ArenaState.TEAM,), frame_size=(1920, 1080),
         )
 
         with self.assertRaises(PurchaseReceiptUnclear) as caught:
@@ -160,7 +157,7 @@ class PurchaseReceiptCaptureTimeoutTests(unittest.TestCase):
             name="switch-to-quick-battle",
             point=PURCHASE_POINT,
             source_state=ArenaState.BATTLE,
-            target_states=(ArenaState.TEAM,),
+            target_states=(ArenaState.TEAM,), frame_size=(1920, 1080),
         )
 
         with self.assertRaises(subprocess.TimeoutExpired) as caught:
@@ -182,8 +179,8 @@ class NormalReceiptStillProceedsTests(unittest.TestCase):
 
     def test_normal_receipt_commits_and_does_not_raise(self):
         popup = canvas(ARENA_FIXTURES / "friendship_ticket_offer_live_20260826.png")
-        team = canvas(ARENA_FIXTURES / "team.png")
-        frames = [popup, team, team]
+        team = canvas(ARENA_FIXTURES / "normal_battle_ready_live_20260826.png")
+        frames = [popup, popup, team, team]
         clicks: list[tuple[int, int]] = []
         logs: list[str] = []
         clock = _Clock()
@@ -200,13 +197,14 @@ class NormalReceiptStillProceedsTests(unittest.TestCase):
         machine = ArenaStateMachine(
             build_templates(TEMPLATES), initial_state=ArenaState.BATTLE
         )
+        runtime.capture()
         runner = ArenaRunner(machine, runtime, sleep=clock.advance)
 
         action = Action(
             name="purchase-friendship-ticket",
             point=PURCHASE_POINT,
             source_state=ArenaState.BATTLE,
-            target_states=(ArenaState.TEAM,),
+            target_states=(ArenaState.TEAM,), frame_size=(1920, 1080),
         )
 
         runner._current_action = action

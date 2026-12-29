@@ -5,14 +5,14 @@
       "id": "pet-house",
       "route": "pet_adoption",
       "frame": "epic7_pet_adoption/house_pc_live_20261203.png",
-      "sha256": "a29c2be272e70a8a7e1f90dcaf8bc86636416eb8301a386161ad42d3a1d63d51",
+      "sha256": "e6287a6a584d57b72fcb634014ec90ddcc3b0dc461da504acf42e92d0466272e",
       "source_backend": "pc",
       "atom": "house_title",
       "literal": "宠物小屋",
       "role": "title",
       "expected_bounds": [
         95,
-        68,
+        16,
         165,
         62
       ]
@@ -21,14 +21,14 @@
       "id": "pet-adopt",
       "route": "pet_adoption",
       "frame": "epic7_pet_adoption/house_pc_live_20261203.png",
-      "sha256": "a29c2be272e70a8a7e1f90dcaf8bc86636416eb8301a386161ad42d3a1d63d51",
+      "sha256": "e6287a6a584d57b72fcb634014ec90ddcc3b0dc461da504acf42e92d0466272e",
       "source_backend": "pc",
       "atom": "house_adopt_button",
       "literal": "领养",
       "role": "button",
       "expected_bounds": [
         1305,
-        1015,
+        963,
         145,
         66
       ]
@@ -37,7 +37,7 @@
       "id": "pet-adopt-under-loading",
       "route": "pet_adoption",
       "frame": "epic7_pet_adoption/house_loading_pc_live_20261203.png",
-      "sha256": "95e4923a18a8fea30dc4e82c50cfa0808c0f941728f262d577f7e474f66ead11",
+      "sha256": "1ed27422bc48c0b2a4248c4bada7bf00a9273ed0d8e6464a607c441046b66c9d",
       "source_backend": "pc",
       "atom": "house_adopt_button",
       "literal": "领养",
@@ -48,7 +48,7 @@
       "id": "pet-shop-is-not-house",
       "route": "pet_adoption",
       "frame": "epic7_pet_adoption/shop_top.png",
-      "sha256": "d68a4c3f2353224c6bc9231b7f9ff7c819869aa0a74399f2a5e0a436dea5bd27",
+      "sha256": "2418c328135f73c10e0dd3c6e5ece810380f93b81713de49051f8aa6b3b95921",
       "source_backend": "unknown",
       "atom": "house_title",
       "literal": "宠物小屋",
@@ -59,14 +59,14 @@
       "id": "pet-shop-title",
       "route": "pet_adoption",
       "frame": "epic7_pet_adoption/shop_top.png",
-      "sha256": "d68a4c3f2353224c6bc9231b7f9ff7c819869aa0a74399f2a5e0a436dea5bd27",
+      "sha256": "2418c328135f73c10e0dd3c6e5ece810380f93b81713de49051f8aa6b3b95921",
       "source_backend": "unknown",
       "atom": "shop_title",
       "literal": "宠物商店",
       "role": "title",
       "expected_bounds": [
         95,
-        68,
+        16,
         170,
         63
       ]
@@ -75,14 +75,14 @@
       "id": "knights-request-title",
       "route": "knights_donation",
       "frame": "epic7_knights_donation_pc/request_popup_pc_live_20261108.png",
-      "sha256": "190b16b44e28fdbb4b2cd8d92e52f831a28c86510ed97188e64d9240313c913e",
+      "sha256": "0f67fd6bc161e37449d0cd9a6bb6bfa55d3894a89f923dcfa209267fe1bf811f",
       "source_backend": "pc",
       "atom": "popup_title",
       "literal": "请求支援",
       "role": "title",
       "expected_bounds": [
         227,
-        170,
+        118,
         180,
         60
       ]
@@ -91,14 +91,14 @@
       "id": "knights-request-submit",
       "route": "knights_donation",
       "frame": "epic7_knights_donation_pc/request_popup_pc_live_20261108.png",
-      "sha256": "190b16b44e28fdbb4b2cd8d92e52f831a28c86510ed97188e64d9240313c913e",
+      "sha256": "0f67fd6bc161e37449d0cd9a6bb6bfa55d3894a89f923dcfa209267fe1bf811f",
       "source_backend": "pc",
       "atom": "popup_confirm",
       "literal": "请求支援",
       "role": "button",
       "expected_bounds": [
         1430,
-        920,
+        868,
         205,
         70
       ]
@@ -107,7 +107,7 @@
       "id": "knights-resource-without-modal",
       "route": "knights_donation",
       "frame": "epic7_knights_donation_pc/resource_support_pc_live_20261102.png",
-      "sha256": "1b9cbbed25cd2c25e3079c86319f285043eced398f2e72a1074b468b1bd01aad",
+      "sha256": "a30a2d0dee9cf4d1fc2a9d72a868fcf25d1749dd87b21eda1d0a03756b32e33f",
       "source_backend": "pc",
       "atom": "popup_title",
       "literal": "请求支援",
@@ -118,7 +118,7 @@
       "id": "knights-greyed-request",
       "route": "knights_donation",
       "frame": "epic7_knights_donation_pc/resource_support_pc_live_20261102.png",
-      "sha256": "1b9cbbed25cd2c25e3079c86319f285043eced398f2e72a1074b468b1bd01aad",
+      "sha256": "a30a2d0dee9cf4d1fc2a9d72a868fcf25d1749dd87b21eda1d0a03756b32e33f",
       "source_backend": "pc",
       "atom": "request_support_button",
       "literal": "请求支援",
@@ -129,14 +129,14 @@
       "id": "knights-archived-request-title",
       "route": "knights_donation",
       "frame": "epic7_knights_donation/request_popup.png",
-      "sha256": "583bd73f0d5fd37c1a2675aed4625574a1b8025fda7a0ffdee9e0f0a9a08a81d",
+      "sha256": "5ab4c45183f459375888d720ed96d7cdd8b3483635ed3ef90df90139bf506701",
       "source_backend": "unknown",
       "atom": "popup_title",
       "literal": "请求支援",
       "role": "title",
       "expected_bounds": [
         227,
-        170,
+        118,
         180,
         60
       ]
@@ -145,14 +145,14 @@
       "id": "labyrinth-entry-live",
       "route": "labyrinth_stone",
       "frame": "epic7_labyrinth_stone_pc/labyrinth_list_pc_20261106_live.png",
-      "sha256": "c80df7b325e6434185bb56f5fd7740e0ed87e3325e53ada665c0dccda17bb388",
+      "sha256": "c7b1115e56faf0ccc26bd4dcfd57729c5fe6e6da8b427a8dab0128be2a57ce7e",
       "source_backend": "pc",
       "atom": "labyrinth_entry",
       "literal": "混乱的提雷尔城",
       "role": "label",
       "expected_bounds": [
         1550,
-        445,
+        393,
         275,
         85
       ]
@@ -161,14 +161,14 @@
       "id": "labyrinth-entry-toast",
       "route": "labyrinth_stone",
       "frame": "epic7_labyrinth_stone_pc/labyrinth_list_pc_20261104_toast.png",
-      "sha256": "5bb666f9ae29ddf6fc99902e820c3192d3b5f25c88e19e83e86b6562a51e62b7",
+      "sha256": "fd9dd0e6ca69dfa5163668a597d5f8d27579a093e071cbd3d3610c22e1a83568",
       "source_backend": "pc",
       "atom": "labyrinth_entry",
       "literal": "混乱的提雷尔城",
       "role": "label",
       "expected_bounds": [
         1540,
-        445,
+        393,
         270,
         88
       ]
@@ -177,14 +177,14 @@
       "id": "labyrinth-zone-one",
       "route": "labyrinth_stone",
       "frame": "epic7_labyrinth_stone_pc/region1_completed_pc_20261104.png",
-      "sha256": "c3c6a8ad04c398f51fcdbb532d7a18cf59b7a43cfd35266cde31e2a79af67f6d",
+      "sha256": "aa6b30ffd1de92eac751adaf886e77708fc0a18adf3f747488fb3bde39d956c8",
       "source_backend": "pc",
       "atom": "region_row1_label",
       "literal": "1区域",
       "role": "label",
       "expected_bounds": [
         1013,
-        439,
+        387,
         119,
         63
       ]
@@ -193,7 +193,7 @@
       "id": "labyrinth-season-not-list",
       "route": "labyrinth_stone",
       "frame": "epic7_labyrinth_stone_pc/season_menu_pc_20261104.png",
-      "sha256": "d4891017bf144f1703f71a34b5d7cbc9e75902476b53034de4909668c37aee7c",
+      "sha256": "9287e3f299b2f47689f84568a021a21a465ca3c275c096a3370b91b10decae85",
       "source_backend": "pc",
       "atom": "labyrinth_entry",
       "literal": "混乱的提雷尔城",
@@ -204,14 +204,14 @@
       "id": "labyrinth-archived-entry",
       "route": "labyrinth_stone",
       "frame": "epic7_labyrinth_stone/labyrinth_list.png",
-      "sha256": "458613bee6fb1cdd24b1a92da2f8d4263a060f3f689aae32daf15c56fc031e6b",
+      "sha256": "3cc5630cace9a23988ff0bc7a9d10f47fea89a7beae4daadbe0b6fe2960449da",
       "source_backend": "unknown",
       "atom": "labyrinth_entry",
       "literal": "混乱的提雷尔城",
       "role": "label",
       "expected_bounds": [
         1550,
-        445,
+        393,
         275,
         85
       ]

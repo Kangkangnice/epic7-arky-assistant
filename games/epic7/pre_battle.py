@@ -4,8 +4,8 @@ from pathlib import Path
 
 import numpy as np
 
-from auto_game_unified.core.frame_geometry import to_render_point, visible_reference_region
-from auto_game_unified.core.recognition_trace import trace_reference_window
+from auto_game_unified.core.frame_geometry import ContentSearchRegion, require_render_frame
+from auto_game_unified.core.recognition_trace import trace_content_search
 from auto_game_unified.core.matcher import (
     Match,
     load_template,
@@ -14,7 +14,6 @@ from auto_game_unified.core.matcher import (
 from auto_game_unified.games.epic7.evidence.pre_battle import (
     QUICK_BUTTON_THRESHOLD,
     QUICK_SWITCH_THRESHOLD,
-    REFERENCE_SIZE,
     REGION,
     PreBattleEvidenceState,
     classify_pre_battle_evidence,
@@ -71,7 +70,6 @@ def load_simulator_quick_battle_detector(
 class QuickBattleDetector:
     """Classify a simulator pre-battle page without inspecting animated heroes."""
 
-    _REFERENCE_SIZE = REFERENCE_SIZE
     _REGION = REGION
     _BUTTON_THRESHOLD = QUICK_BUTTON_THRESHOLD
     _SWITCH_THRESHOLD = QUICK_SWITCH_THRESHOLD
@@ -87,55 +85,37 @@ class QuickBattleDetector:
         threshold: float,
         *,
         text: bool = False,
-        content_pixels: bool = False,
     ):
-        # 与路线共用同一套兜底口径：模拟器仍是原样比对；PC 文字类锚点按
-        # AtomEvidence.text_fallback 的方式走低通 + 近原生尺度，阈值不放宽。
-        if content_pixels:
-            x, y, w, h = visible_reference_region(self._REGION)
-            with trace_reference_window(screen, screen, self._REGION) as roi:
-                match = locate_with_fallback(
-                    name, roi, template, threshold,
-                    region=(0, 0, w, h), reference_size=(w, h), text=text,
-                )
-            if match is None:
-                return None
-            point = (match.center[0] + x, match.center[1] + y)
-            if to_render_point(point) is None:
-                return None
-            return replace(match, center=point)
-        return locate_with_fallback(
-            name,
-            screen,
-            template,
-            threshold,
-            region=self._REGION,
-            reference_size=self._REFERENCE_SIZE,
-            text=text,
-        )
+        # PC 文字类锚点走低通及近原生尺度；两端共用同一搜索区域与阈值。
+        x, y, width, height = self._REGION
+        with trace_content_search(screen, ContentSearchRegion(self._REGION)) as roi:
+            match = locate_with_fallback(
+                name, roi, template, threshold,
+                region=(0, 0, width, height), reference_size=(width, height), text=text,
+            )
+        if match is None:
+            return None
+        return replace(match, center=(match.center[0] + x, match.center[1] + y))
 
     def observe(
         self,
         screen: np.ndarray,
         *,
         normal_start: Match | None,
-        content_pixels: bool = False,
     ) -> PreBattleObservation:
-        geometry = {"content_pixels": True} if content_pixels else {}
+        require_render_frame(screen)
         quick = self._locate(
             screen,
             "quick_battle_button",
             self.templates.quick_button,
             self._BUTTON_THRESHOLD,
             text=True,
-            **geometry,
         )
         switch = self._locate(
             screen,
             "quick_battle_switch",
             self.templates.quick_switch,
             self._SWITCH_THRESHOLD,
-            **geometry,
         )
         state = classify_pre_battle_evidence(
             normal_observed=normal_start is not None,
@@ -167,6 +147,7 @@ def observe_pre_battle(
     *,
     normal_start: Match | None,
 ) -> PreBattleObservation:
+    require_render_frame(screen)
     if detector is not None:
         return detector.observe(screen, normal_start=normal_start)
     if normal_start is not None:

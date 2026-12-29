@@ -48,7 +48,7 @@ def test_c1_icons_are_distinct_transparent_sprites_at_their_approved_sizes(qt_ap
 
     paths = list(brand.ICONS.glob("*.png"))
     controls = {
-        "check", "chevron", "close", "collapse", "copy", "crosshair", "error", "export",
+        "check", "chevron", "close", "collapse", "crosshair", "error", "export",
         "nav-about", "nav-logs", "nav-tasks", "nav-tools", "pending", "play", "refresh",
         "running", "settings", "stop", "warning",
     }

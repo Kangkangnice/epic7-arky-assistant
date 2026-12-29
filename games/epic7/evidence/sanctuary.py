@@ -14,20 +14,20 @@
 文字正例最低0.9744，负例最高0.5498（阈0.80）。
 模板只裁领取奖励四字，排除动态星饰。
 
-## 三行材料的位置（基准画布 1982×1132，实测）
+## 三行材料的位置（原图像素 1920×1080，实测）
 
-药丸底 y 353..491 / 528..662 / 699..820，**行距 173**；「领取奖励」文字带：
+药丸底 y 301..439 / 476..610 / 647..768，**行距 173**；「领取奖励」文字带：
 
 | 行 | 材料 | 可用时文字带 (x, y) | 不可用时那一位写什么 |
 |---|---|---|---|
-| 1 | 企鹅巢穴 | 1505..1610, 430..461 | 倒计时（实测 ``10:11:23``） |
-| 2 | 精灵之泉 | 1505..1610, 603..634 | 倒计时（实测 ``20:23:39``） |
-| 3 | 魔罗戈拉种植地 | 1505..1610, 776..807 | 倒计时（实测 ``96:08:55``） |
+| 1 | 企鹅巢穴 | 1505..1610, 378..409 | 倒计时（实测 ``10:11:23``） |
+| 2 | 精灵之泉 | 1505..1610, 551..582 | 倒计时（实测 ``20:23:39``） |
+| 3 | 魔罗戈拉种植地 | 1505..1610, 724..755 | 倒计时（实测 ``96:08:55``） |
 
 ⇒ 整条带子一次 ``find_all_templates`` 就能把「现在有几行可领」全找出来
 （``claimable_rows``），行距 173 远大于非极大值抑制半径 60。
 
-## 页面互斥的实测依据（本路线 30 张 1982×1132 真机帧 + 全库 275 张夹具扫描）
+## 页面互斥的实测依据（本路线 30 张真机帧 + 全库 275 张夹具扫描）
 
 扫描工具：``runtime_logs/_sanctuary_cut_templates.py verify``（gitignore，需要时重建）。
 ⚠️ 它用 ``cv2.imread`` 读帧后**必须 BGR→RGB** 再喂 matcher —— 口径不一致会拿到假分数
@@ -100,13 +100,13 @@
 照料后的实际覆盖层及转场仍待现行候选复验，见维护手册与 TODO。
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.battle_supervisor import valid_game_frame_content
+from auto_game_unified.core.battle_supervisor import valid_game_frame
 from auto_game_unified.core.matcher import (
     InvalidVisualMeasurement, Match, scan_repeated_with_fallback,
     scan_unique_template,
@@ -117,7 +117,7 @@ from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.games.epic7.shared_text import read_text_backed_atom, scan_repeated_by_literal
 from .common import AtomEvidence, EvidenceProfile, PageEvidence
 
-REFERENCE_SIZE = (1982, 1132)
+REFERENCE_SIZE = frame_geometry.RENDER_SIZE
 
 DEFAULT_THRESHOLD = 0.80
 
@@ -125,18 +125,18 @@ REGIONS = {
     # 圣域主页右侧第一行「精灵之森」。**身兼两职**：该页的页面判据 + 进入精灵之森页的点击目标。
     # ⚠️ 区域罩住三行入口的纵向范围（后续「欧勒毕斯之心」「炼金术师之塔」两条路线可复用本锚点，
     # 届时按各自的行再各裁一张）。本轮只认第一行，见 ``FOREST_ROW_Y``。
-    "forest_row": (1650, 280, 270, 70),
+    "forest_row": (1650, 228, 270, 70),
     # 精灵之森页左上标题。
-    "forest_title": (60, 55, 300, 95),
-    # 三行材料「领取奖励」的整条带子。y 从 418 起（第 1 行文字带 430..461 之上留 12px），
-    # 到 818 止（第 3 行文字带 776..807 之下留 11px）。
-    "claim_text": (1470, 418, 430, 400),
+    "forest_title": (60, 3, 300, 95),
+    # 三行材料「领取奖励」的整条带子。y 从 418 起（第 1 行文字带 378..409 之上留 12px），
+    # 到 818 止（第 3 行文字带 724..755 之下留 11px）。
+    "claim_text": (1470, 366, 430, 400),
     # 领取完成弹窗底部「点击关闭」。
-    "popup_close": (840, 800, 300, 70),
+    "popup_close": (840, 748, 300, 70),
     # 第三行「魔罗戈拉种植地」右下方的「照料」按钮：**区域罩住整颗药丸 + 余量**。
     # ⚠️ 它只当「这颗按钮在不在」的锚点；**「能不能点」另有一道判据**（近白占比），
     # 因为冷却中它仍然是同一颗按钮、只有变暗 —— 见 ``CARE_TEXT_WHITE_MIN_RATIO``。
-    "care_text": (1540, 840, 380, 110),
+    "care_text": (1540, 788, 380, 110),
 }
 
 THRESHOLDS = {key: DEFAULT_THRESHOLD for key in REGIONS}
@@ -157,24 +157,23 @@ _PAGES = (
 # ``target_pages`` 全部从它派生（``state_label``）。主循环的转场对账只做**字符串相等**，
 # 两处各留一张表迟早会漂移 —— 漂移的表现是「转场永远验收不通过」而不是报错。
 
-# ---- 三行材料的行中心（基准画布 y）------------------------------------------------
+# ---- 三行材料的行中心（原图 y）------------------------------------------------
 #
 # 由「领取奖励」文字带的实测值推出（第 1/2/3 行文字带中心 445 / 618.5 / 791）。
 #
 # ⚠️ 这是**归行用的名义中心**，不是模板命中框中心的逐像素值：模板裁的是第 1 行
-# 430..461 那 31px，命中框中心实测 445 / **619** / …（第 2 行比名义值多 1px，
+# 378..409 那 31px，命中框中心实测 445 / **619** / …（第 2 行比名义值多 1px，
 # 是「文字带中心 618.5 取整方向」与「模板边框」的差异）。差 1px 无所谓，
 # 因为归行容差是 80（见 ``CLAIM_ROW_TOLERANCE``），而**点击点一律用模板命中的
 # ``match.center``，不用这里的值** —— 这里只服务于日志里的「第几行」。
 #
 # ⚠️ 这三行**位置固定、不会重排**（与骑士团捐赠的支援列表不同 —— 那个每支援一次
 # 就重排、只能每轮重新认）。所以按 y 归行是安全的，日志里也据此写出「第 N 行」。
-CONTENT_CLAIM_CENTERS = (393, 566, 739)
-CLAIM_ROW_CENTERS = tuple(y + frame_geometry.LEGACY_TOP for y in CONTENT_CLAIM_CENTERS)
+CLAIM_ROW_CENTERS = (393, 566, 739)
 # 「这个命中属于哪一行」的纵向容差。取 80（< 行距 173 的一半 86.5），
 # 既不会把相邻行并进来，也容得下模板自身的纵向浮动。
 CLAIM_ROW_TOLERANCE = 80
-# ``find_all_templates`` 的非极大值抑制半径（基准画布像素）。
+# ``find_all_templates`` 的非极大值抑制半径（原图像素）。
 # 模板 110×31、行距 173 ⇒ 60 既不会把同一次命中报两次，也不会把相邻两行并成一个。
 CLAIM_MIN_GAP = 60
 
@@ -200,9 +199,9 @@ CLAIM_ROW_NAMES = ("第1行·企鹅巢穴", "第2行·精灵之泉", "第3行·�
 # 而那是会真点下去的。完整推导见模块 docstring「照料按钮」一节。
 #
 # 改用「文字自己白不白」：亮态文字纯白（峰值 255，饱和），灰态是灰的（峰值 147）。
-# 与 ``care_text`` 模板**同一块框**（x1622..1750 / y871..914，= x,y,w,h）；
+# 与 ``care_text`` 模板**同一块框**（x1622..1750 / y819..862，= x,y,w,h）；
 # 模板切片见 ``runtime_logs/_sanctuary_cut_templates.py``。
-CARE_BOX = (1622, 871, 128, 43)
+CARE_BOX = (1622, 819, 128, 43)
 CARE_TEXT_WHITE_LEVEL = 235
 # 实测：亮 15.92% / 灰 0.00%（全库 293 张夹具里只有森林页亮态那一帧非零）。
 CARE_TEXT_WHITE_MIN_RATIO = 0.02
@@ -217,22 +216,14 @@ SANCTUARY_FOREST_ROW = AtomEvidence(
     visual_kind=VisualKind.TEXT,
     text_fallback=True,
     title_literal="精灵之森",
-    prefer_content_view=True,
 )
 
 
 def sanctuary_home_score_content(render: np.ndarray, forest_row: np.ndarray) -> float | None:
     """原图上的主页锚点分数。未命中仅表示未知，不能据此授权输入或排除覆盖层。"""
-    if not valid_game_frame_content(render):
+    if not valid_game_frame(render):
         return None
-    visible = frame_geometry.clip_legacy_region_to_render(SANCTUARY_FOREST_ROW.region)
-    if visible is None:
-        return None
-    atom = replace(
-        SANCTUARY_FOREST_ROW, region=visible, reference_size=frame_geometry.RENDER_SIZE,
-        prefer_content_view=False,
-    )
-    match = read_text_backed_atom(render, atom, forest_row).candidate
+    match = read_text_backed_atom(render, SANCTUARY_FOREST_ROW, forest_row).candidate
     return match.score if match is not None else None
 
 
@@ -245,7 +236,6 @@ SANCTUARY_FOREST_TITLE = AtomEvidence(
     reference_size=REFERENCE_SIZE,
     visual_kind=VisualKind.TEXT,
     text_fallback=True,
-    prefer_content_view=True,
 )
 
 
@@ -276,7 +266,6 @@ def build_sanctuary_evidence(template_dir: Path) -> EvidenceProfile:
             cardinality="repeated" if key == "claim_text" else "single",
             visual_kind=_VISUAL_KINDS[key],
             text_fallback=key in _TEXT_FALLBACK_ATOMS,
-            prefer_content_view=key == "popup_close",
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }
@@ -289,9 +278,9 @@ def build_sanctuary_evidence(template_dir: Path) -> EvidenceProfile:
     )
 
 
-def claim_row_label(y: int, *, content_pixels: bool = False) -> str:
+def claim_row_label(y: int) -> str:
     """把一个命中点 / 点击点的画布 y 归到「第几行」，用于日志。"""
-    centers = CONTENT_CLAIM_CENTERS if content_pixels else CLAIM_ROW_CENTERS
+    centers = CLAIM_ROW_CENTERS
     index = min(
         range(len(centers)),
         key=lambda i: abs(centers[i] - y),
@@ -306,7 +295,6 @@ def claimable_rows(
     region: tuple[int, int, int, int] = REGIONS["claim_text"],
     reference_size: tuple[int, int] = REFERENCE_SIZE,
     threshold: float = DEFAULT_THRESHOLD,
-    content_pixels: bool = False,
 ) -> list[Match]:
     """精灵之森页上**所有**还能领的行，按**从上到下**排序（业务上就是人点过去的顺序）。
 
@@ -320,17 +308,11 @@ def claimable_rows(
     像素未过阈的候选须读出「领取奖励」才能确认身份。无法确认时抛
     ``InvalidVisualMeasurement``，由路线停止并留证，不视为没有可领奖励。
     """
-    if content_pixels:
-        if reference_size != REFERENCE_SIZE or region != REGIONS["claim_text"]:
-            raise ValueError("original claim rows require the registered search window")
-        frame_geometry.require_render_frame(screen)
-        region = frame_geometry.ContentSearchRegion.from_legacy(region).rect
-        reference_size = frame_geometry.RENDER_SIZE
+    frame_geometry.require_render_frame(screen)
     measured = scan_repeated_with_fallback(
         "claim_text", screen, template, threshold, region=region,
         reference_size=reference_size,
         min_gap=CLAIM_MIN_GAP, max_matches=len(CLAIM_ROW_CENTERS), text=True,
-        prefer_content_view=True,
     )
     if measured.rejection is not None:
         raise InvalidVisualMeasurement(f"Claim rows: {measured.rejection}")
@@ -338,7 +320,7 @@ def claimable_rows(
         screen, template, region=region, reference_size=reference_size,
         passed=measured.matches, probe_threshold=CLAIM_CANDIDATE_PROBE,
         min_gap=CLAIM_MIN_GAP, accept=CLAIM_ROW_LABEL,
-        max_matches=len(CLAIM_ROW_CENTERS), prefer_content_view=True,
+        max_matches=len(CLAIM_ROW_CENTERS),
     )
     if rows.rejection is not None:
         raise InvalidVisualMeasurement(f"Claim rows: {rows.rejection}")
@@ -439,37 +421,12 @@ def probe_care(
 ) -> CareProbe:
     """一帧上量全「照料」按钮：有没有 + 能不能点。"""
     search = REGIONS["care_text"] if region is None else region
-    legacy_dy = 0
-    if reference_size == frame_geometry.REFERENCE_SIZE:
-        search_content = frame_geometry.clip_legacy_region_to_render(search)
-        box_content = frame_geometry.clip_legacy_region_to_render(box)
-        if (search_content is not None and search_content[2:] == search[2:]
-                and box_content is not None and box_content[2:] == box[2:]):
-            try:
-                content = frame_geometry.render_view(screen)
-            except ValueError:
-                pass
-            else:
-                legacy_dy = search[1] - search_content[1]
-                screen, search, box = content, search_content, box_content
-                reference_size = frame_geometry.RENDER_SIZE
+    frame_geometry.require_render_frame(screen)
     scan = scan_unique_template(
         screen, template, threshold, region=search, reference_size=reference_size,
     )
     if scan.rejection is not None:
         raise InvalidVisualMeasurement(f"Care button: {scan.rejection}")
     match = scan.best if scan.best is not None and scan.best.score >= threshold else None
-    if match is not None and legacy_dy:
-        x, y = match.center
-        match = replace(match, center=(x, y + legacy_dy))
     ratio = care_text_white_ratio(screen, box=box, reference_size=reference_size)
     return CareProbe(match=match, white_ratio=ratio, white_min=white_min)
-
-
-def probe_care_content(render: np.ndarray, template: np.ndarray) -> CareProbe:
-    """Measure the visible care label and return its physical centre."""
-    frame_geometry.require_render_frame(render)
-    return probe_care(
-        render, template, region=frame_geometry.ContentSearchRegion.from_legacy(REGIONS["care_text"]).rect,
-        reference_size=frame_geometry.RENDER_SIZE, box=frame_geometry.ContentSearchRegion.from_legacy(CARE_BOX).rect,
-    )

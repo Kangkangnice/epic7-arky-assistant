@@ -40,7 +40,7 @@ def scene_without_arrow() -> np.ndarray:
 
 
 def map_default_view() -> np.ndarray:
-    # 默认视角地图（14_map）：骷髅 (1020,579)、摩罗戈拉 (165,308 雾态)、哥布林被顶栏挡住。
+    # 默认视角地图：骷髅可见、摩罗戈拉为雾态，哥布林被顶栏挡住。
     return _load(FIXTURES / "epic7_side_story" / "map_default_view.png")
 
 
@@ -50,12 +50,12 @@ def map_none_done() -> np.ndarray:
 
 
 def map_boss_selected() -> np.ndarray:
-    # 角色走到 BOSS 节点后的地图（02_map_boss）：骷髅 (1220,787)、「准备战斗」常显。
+    # 角色走到 BOSS 节点后的地图，骷髅及「准备战斗」可见。
     return _load(FIXTURES / "epic7_side_story" / "map_boss_selected.png")
 
 
 def map_goblin_selected() -> np.ndarray:
-    # 哥布林节点在视野内的地图（01_selected）：goblin (717,357)。
+    # 哥布林节点在视野内的地图，中心 (717,305)。
     return _load(FIXTURES / "epic7_side_story" / "map_goblin_selected.png")
 
 
@@ -65,12 +65,12 @@ def map_without_any_node() -> np.ndarray:
 
 
 def boss_helper_page() -> np.ndarray:
-    # 选择辅助英雄页（03_helper）：左下「变更」(155,1070) + 右下「选择队伍」。
+    # 选择辅助英雄页：左下「变更」与右下「选择队伍」。
     return _load(FIXTURES / "epic7_side_story" / "boss_helper_page.png")
 
 
 def boss_difficulty_list() -> np.ndarray:
-    # 难度列表页（04_difficulty）：中级行 (165,552) + 中下「变更」+ 右下「选择队伍」。
+    # 难度列表页：中级行、中下「变更」与右下「选择队伍」。
     return _load(FIXTURES / "epic7_side_story" / "boss_difficulty_list.png")
 
 
@@ -88,7 +88,7 @@ class _Runtime:
     """够 `SideStoryRunner` 构造用的最小替身。
 
     本文件只在**转场判定**这一层用它（`_transition_completed` 不碰 runtime），
-    不跑主循环，所以不需要点击 / 抓帧 / 诊断那几件本事。
+    不跑主循环。未知弹窗观察器在构造时绑定 click；提供若被调用就失败的只读替身。
     """
 
     diagnostic_dir = None
@@ -96,6 +96,9 @@ class _Runtime:
 
     def now(self) -> float:
         return 0.0
+
+    def click(self, point, action) -> None:
+        raise AssertionError(f"read-only transition inspection must not dispatch input: {action} {point}")
 
 
 class NormalToBossChainTests(unittest.TestCase):
@@ -130,7 +133,7 @@ class NormalToBossChainTests(unittest.TestCase):
         self.assertIsNotNone(action)
         self.assertEqual("pick_node_boss_node", action.name)
         # 骷髅本体40×40模板的中心。
-        self.assertEqual((1021, 586), action.point)
+        self.assertEqual((1021, 534), action.point)
         self.assertTrue(machine._node_clicked)
         # 节点双击可留在地图或直接进入难度页，使用 advance_any。
         self.assertTrue(action.advance_any)
@@ -272,7 +275,7 @@ class NormalToBossChainTests(unittest.TestCase):
             names.append(action.name)
         # 第一次平移 = 扫寻序列第 1 步（往下拖 340）：point = 起点 + 增量
         # （终点语义，由 Runner 的 _perform_action 换发成 swipe）。
-        self.assertEqual((990, 900), first_point)  # archived replay
+        self.assertEqual((990, 848), first_point)
         # 超过上限 ⇒ 返回 None（原地等状态超时兜底，绝不瞎点）。
         self.assertIsNone(machine.next_action(map_without_any_node()))
         self.assertEqual(len(set(names)), _PAN_LIMIT)  # 每次动作名都不同，防重发
@@ -287,11 +290,11 @@ class NormalToBossChainTests(unittest.TestCase):
 
         self.assertIsNotNone(action)
         self.assertEqual("pick_node_goblin_node", action.name)
-        self.assertEqual((717, 357), action.point)
+        self.assertEqual((717, 305), action.point)
 
 
 class PanSweepGeometryTests(unittest.TestCase):
-    """平移扫寻的每个终点须位于画布安全区。"""
+    """平移扫寻的每个终点须位于原图安全区。"""
 
     def test_every_pan_endpoint_stays_inside_the_canvas(self):
         for index, delta in enumerate(_PAN_SWEEPS, start=1):
@@ -405,6 +408,11 @@ class BossFirstEntryTests(unittest.TestCase):
         confirm = machine.next_action(boss_difficulty_list())
         self.assertIsNotNone(confirm)
         self.assertEqual("boss_confirm_team", confirm.name)
+        self.assertEqual((1682, 1018), confirm.point)
+        self.assertEqual((1920, 1080), confirm.frame_size)
+        self.assertEqual("选择难度", confirm.source_page)
+        self.assertEqual(("队伍准备", "助手选择"), confirm.target_pages)
+        self.assertFalse(confirm.starts_battle)
         self.assertTrue(machine._boss_entered)
 
     def test_no_check_at_all_means_judgement_broken(self):
@@ -412,8 +420,8 @@ class BossFirstEntryTests(unittest.TestCase):
 
         machine = build_side_story_machine(TEMPLATES)
         screen = boss_difficulty_list().copy()
-        bg = screen[300, 900].copy()  # 面板底色
-        for y0 in (288, 505):        # 抹掉初级/中级那两颗勾
+        bg = screen[248, 900].copy()  # 面板底色
+        for y0 in (236, 453):        # 抹掉初级/中级那两颗勾
             screen[y0 - 8 : y0 + 40, 925:990] = bg
 
         self.assertIsNone(machine._first_unchecked_tier(screen))
@@ -445,7 +453,7 @@ class LedgerHygieneTests(unittest.TestCase):
         self.assertIsNone(machine._prev_screen)
 
     def test_map_boss_selected_picks_boss_node_at_panned_position(self):
-        """平移后的地图帧（骷髅在 (1221,794)）同样能定位 —— 模板不依赖写死坐标。"""
+        """平移后的地图帧（骷髅在 (1221,742)）同样能定位，模板不依赖固定坐标。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_BOSS
@@ -454,7 +462,7 @@ class LedgerHygieneTests(unittest.TestCase):
 
         self.assertIsNotNone(action)
         self.assertEqual("pick_node_boss_node", action.name)
-        self.assertEqual((1221, 794), action.point)
+        self.assertEqual((1221, 742), action.point)
 
 
 class MapEntryWithoutCursorTests(unittest.TestCase):
@@ -483,7 +491,7 @@ class MapEntryWithoutCursorTests(unittest.TestCase):
         action = machine.next_action(screen)
 
         self.assertEqual("pick_stage", action.name)
-        self.assertEqual((1180, 605), action.point)
+        self.assertEqual((1180, 553), action.point)
 
 
 if __name__ == "__main__":

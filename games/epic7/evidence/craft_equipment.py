@@ -42,42 +42,42 @@ from auto_game_unified.games.epic7.evidence.common import (
     PageEvidence,
 )
 
-REFERENCE_SIZE = (1982, 1132)
+REFERENCE_SIZE = (1920, 1080)
 DEFAULT_THRESHOLD = 0.90
 
 REGIONS: dict[str, tuple[int, int, int, int]] = {
     # 未选部位时底部的「请选择要制作的装备。」。选中部位后这行消失（0.1058），
     # 是「还没选部位」最干净的判据。
-    "home_hint": (600, 980, 400, 90),
-    # 右侧绿色「制作」按钮（随部位出现）。
-    "craft_button": (1620, 1000, 330, 120),
+    "home_hint": (600, 928, 400, 90),
+    # 右侧绿色「制作」按钮（随部位出现）。右侧裁到原图边界内，不保留黑边。
+    "craft_button": (1620, 948, 300, 120),
     # 「制作次数」里的「10」白底选中态。反例：结果页同区域 0.8468。
-    "qty_10_selected": (1790, 750, 110, 90),
+    "qty_10_selected": (1790, 698, 110, 90),
     # 确认弹窗正文首句的固定词「消耗」，限定其实际出现区域。
-    "confirm_hint": (690, 420, 130, 60),
+    "confirm_hint": (690, 368, 130, 60),
     # 确认弹窗里的绿色「制作」。
-    "confirm_craft_button": (1130, 800, 190, 100),
+    "confirm_craft_button": (1130, 748, 190, 100),
     # 结果页标题「制作完毕」。
-    "result_title": (820, 170, 280, 100),
+    "result_title": (820, 118, 280, 100),
     # 未整理态左下的「重新制作」。
-    "again_button_plain": (1140, 990, 220, 90),
+    "again_button_plain": (1140, 938, 220, 90),
     # 结果页右中的「整理」按钮。
-    "tidy_button": (1500, 860, 300, 100),
+    "tidy_button": (1500, 808, 300, 100),
     # 整理态左下的「选择」，快速选择和自动选择共用末两字。
-    "quick_select_button": (100, 1000, 250, 100),
+    "quick_select_button": (100, 948, 250, 100),
     # 整理态工具栏的「出售」「萃取」（只认可用态的亮字）。
-    "sell_button": (520, 1000, 180, 90),
-    "extract_button": (840, 1000, 180, 90),
+    "sell_button": (520, 948, 180, 90),
+    "extract_button": (840, 948, 180, 90),
     # 整理态的「重新制作」。
-    "again_button_tidy": (1590, 1000, 220, 90),
+    "again_button_tidy": (1590, 948, 220, 90),
     # 出售弹窗正文「确定要出售选中的」。
-    "sell_confirm_hint": (740, 410, 320, 80),
+    "sell_confirm_hint": (740, 358, 320, 80),
     # 萃取弹窗正文「要萃取装备以获得装备根源吗?」。
-    "extract_confirm_hint": (750, 410, 420, 80),
+    "extract_confirm_hint": (750, 358, 420, 80),
     # 两种确认弹窗里的右按钮（出售是蓝「确认」，萃取是绿「萃取」，同一位置）。
-    "popup_confirm_button": (1030, 800, 180, 90),
+    "popup_confirm_button": (1030, 748, 180, 90),
     # 萃取弹窗的绿色「萃取」按钮（与出售弹窗的蓝「确认」同位置、不同控件）。
-    "extract_confirm_button": (1030, 800, 180, 90),
+    "extract_confirm_button": (1030, 748, 180, 90),
 }
 
 THRESHOLDS = {key: DEFAULT_THRESHOLD for key in REGIONS}

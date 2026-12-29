@@ -13,11 +13,9 @@ from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 
 
 def static_game_screen() -> np.ndarray:
-    gradient = np.linspace(20, 180, 1982, dtype=np.uint8)
-    gray = np.repeat(gradient[np.newaxis, :], 1132, axis=0)
+    gradient = np.linspace(20, 180, 1920, dtype=np.uint8)
+    gray = np.repeat(gradient[np.newaxis, :], 1080, axis=0)
     screen = np.repeat(gray[:, :, np.newaxis], 3, axis=2)
-    screen[:52] = 0
-    screen[:, 1920:] = 0
     return screen
 
 

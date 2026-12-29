@@ -19,7 +19,7 @@ from auto_game_unified.core.vision_session import current_tracker
 from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7.global_popups import SharedNoticeCloseUnconfirmed, find_season_commission_close
 from auto_game_unified.games.epic7.global_popups import Epic7GlobalPopupGuard
-from auto_game_unified.games.epic7.lobby_text_evidence import locate_battle_in_unpadded_render
+from auto_game_unified.games.epic7.lobby_text_evidence import locate_lobby_battle
 from auto_game_unified.games.epic7.modes import MODE_SPECS
 from auto_game_unified.games.epic7.navigation import Epic7Navigator
 from auto_game_unified.games.epic7.navigation_plan import NavigationStep
@@ -80,10 +80,10 @@ def make_lobby_battle_review(
         )
 
     def locate_original(render: np.ndarray) -> tuple[str, tuple[int, int]] | None:
-        raw = navigator._locate(render, step.anchor, content_render=render)
+        raw = navigator._locate(render, step.anchor)
         if raw is not None:
             return ("template", raw.center)
-        native = locate_battle_in_unpadded_render(render, navigator.templates.lobby_battle)
+        native = locate_lobby_battle(render, navigator.templates.lobby_battle)
         return ("text", native.center) if native is not None else None
 
     def observe_original(render: np.ndarray) -> tuple[str, tuple[int, int]] | None:
@@ -94,21 +94,21 @@ def make_lobby_battle_review(
     def full_evidence(render: np.ndarray):
         blocked = foreground.navigation_is_blocked(render)
         page = navigator._observe_page(render).name
-        old = navigator._locate(render, step.anchor)
+        standard = navigator._locate(render, step.anchor)
         fallback = None
-        if old is None:
+        if standard is None:
             fallback = navigator._locate(render, step.anchor, lobby_text_fallback=True)
-        return blocked, page, old, fallback
+        return blocked, page, standard, fallback
 
     def agrees_with_full_page(evidence, candidate: tuple[str, tuple[int, int]]) -> bool:
-        blocked, page, old, fallback = evidence
+        blocked, page, standard, fallback = evidence
         if blocked or page != step.source:
             return False
 
         kind, center = candidate
-        if (old is not None) != (kind == "template"):
+        if (standard is not None) != (kind == "template"):
             return False
-        match = old if old is not None else fallback
+        match = standard if standard is not None else fallback
         return match is not None and match.center == center
 
     def review(first: np.ndarray, second: np.ndarray) -> tuple[int, int] | None:
@@ -190,7 +190,7 @@ def verify_first_hop(backend: str) -> dict:
     guard = _complete_guard(backend, spec)
     if guard is None:
         raise SceneEvidenceUnconfirmed("完整弹窗守卫未装配")
-    navigator = _read_only_navigator(backend, battle_content_pilot=False, raw=True)
+    navigator = _read_only_navigator(backend)
     window = _build_window(backend)
     report = {"backend": backend, "scope": "lobby_to_battle_menu", "confirmed": False,
               "dispatch": "not_sent"}
@@ -224,7 +224,7 @@ def verify_first_hop(backend: str) -> dict:
                     return {**report, "status": "arrival_blocked"}
                 if (guard.navigation_is_blocked(frame)
                         or navigator.observe_navigation_blocker_content(frame) is not None
-                        or find_season_commission_close(frame, content_render=frame) is not None):
+                        or find_season_commission_close(frame) is not None):
                     return {**report, "status": "arrival_blocked"}
                 original = navigator.observe_battle_menu_anchors_content(frame).name
                 if navigator.observe(frame).name != original:

@@ -16,7 +16,9 @@
 
 ## 第三方组件
 
-- [adbutils](https://github.com/openatx/adbutils)（MIT）：仅用于模拟器环境检测的只读 ADB 通信，随分发包保留许可证。
+- [MaaFramework 6.0.0](https://github.com/MaaXYZ/MaaFramework/tree/v6.0.0)（LGPLv3）用于安卓模拟器自动发现与连接，随包提供 `LICENSE-MaaFramework.md`。原生库位于 `_internal/maa/bin`，可用兼容版本替换。参见[上游源码及构建说明](https://github.com/MaaXYZ/MaaFramework/tree/v6.0.0)、[发行包](https://pypi.org/project/MaaFw/6.0.0/)与 [GNU GPLv3](https://www.gnu.org/licenses/gpl-3.0.html)。
+
+- [adbutils](https://github.com/openatx/adbutils)（MIT）：用于模拟器环境只读检测和旧版 ADB 的持续连接，随分发包保留许可证。
 
 - 桌面界面的 [PySide6-Fluent-Widgets 源码](https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6)适用其独立许可。免安装版附有随构建所用发行包提供的 `LICENSE-Fluent-Widgets.txt`。[PySide6 的源代码与许可信息](https://pypi.org/project/PySide6/)见上游发行页。发行前按[发布手册](docs/howto/release.md)复核实际版本和分发条件。
 

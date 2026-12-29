@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from auto_game_unified.core.adb_detection_transport import DetectionRunner, confirmed_alias_query
-from auto_game_unified.core.emulator_adb import GAME_PACKAGES, reuse_confirmed_game_device
+from auto_game_unified.core.emulator_adb import GAME_PACKAGES, EmulatorNotFound, discover_game_device, reuse_confirmed_game_device
 
 
 class AdbHandler(socketserver.StreamRequestHandler):
@@ -35,6 +35,21 @@ class AdbHandler(socketserver.StreamRequestHandler):
             if command.startswith("host:transport:"):
                 self.wfile.write(b"OKAY")
                 continue
+            if command == "exec:sh":
+                import re
+                self.wfile.write(b"OKAY")
+                request = b""
+                while line := self.rfile.readline():
+                    request += line
+                    if match := re.search(rb"ARKY_DONE_[0-9a-f]{32}", line):
+                        self.server.scripts.append(request)
+                        if not self.server.responses:
+                            return
+                        data, status = self.server.responses.pop(0)
+                        self.wfile.write(data + b"\n" + match[0] + b":")
+                        self.wfile.write(str(status).encode() + b"\n")
+                        request = b""
+                return
             if command.startswith("shell,v2:"):
                 self.wfile.write(b"OKAY")
                 for kind, payload in ((1, b"Physical density: 280\n"), (2, b""), (3, b"\x00")):
@@ -53,6 +68,56 @@ def server():
         yield adb
         adb.shutdown()
         worker.join()
+
+
+@pytest.mark.parametrize("case", ["ok", "disconnect", "boot_changed", "guard_rejected", "modern_missing"])
+def test_legacy_adb_pins_one_live_stream_and_never_replays_input(server, monkeypatch, case):
+    import cv2
+    import numpy as np
+    from auto_game_unified.core import adb_detection_transport as transport
+    from auto_game_unified.core.emulator_adb import AdbDeviceSpec, AdbEmulatorClient
+    from auto_game_unified.core.environment_trace import ProbeError
+
+    for key in ("ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_ADB_SERVER_HOST", "ANDROID_ADB_SERVER_PORT"):
+        monkeypatch.delenv(key, raising=False)
+    existing = transport._existing_client
+    monkeypatch.setattr(transport, "_existing_client", lambda _: existing(server.server_address[1]))
+    server.version = b"0029" if case == "modern_missing" else b"0024"
+    server.scripts = []
+    png = cv2.imencode(".png", np.zeros((1080, 1920, 3), np.uint8))[1].tobytes()
+    server.responses = [(BOOT if case != "boot_changed" else b"broken", 0),
+                        (b"518|a11:42:u0a10178\n" + png, 0)]
+    if case == "ok":
+        server.responses.append((b"", 0))
+    elif case == "guard_rejected":
+        server.responses.append((b"ARKY_GUARD_46\n", 46))
+
+    def cli(path, args, **kwargs):
+        assert args == ["devices", "-l"]
+        return subprocess.CompletedProcess(args, 0, b"127.0.0.1:5555 device model:Android\n", b"")
+
+    device = AdbDeviceSpec("127.0.0.1:5555", 42, PKG)
+    client = AdbEmulatorClient(Path("HD-Adb.exe"), device, runner=cli)
+    client.boot_identity = DIGEST
+    try:
+        if case in ("modern_missing", "boot_changed"):
+            with pytest.raises((ProbeError, RuntimeError)):
+                client.content_target()
+            assert len(server.scripts) == (0 if case == "modern_missing" else 1)
+            return
+        frame, target = client.capture_content_target(client.content_target())
+        assert frame.shape == (1080, 1920, 3)
+        if case == "ok":
+            client.click_content_target(target, (1, 2), after_validation=lambda: None)
+        else:
+            with pytest.raises(RuntimeError):
+                client.click_content_target(target, (1, 2), after_validation=lambda: None)
+        assert len(server.scripts) == 3 and server.commands.count("exec:sh") == 1
+        assert b"mCurrentFocus" in server.scripts[-1] and b"518" in server.scripts[-1]
+        assert b"input touchscreen -d 0 tap 1 2" in server.scripts[-1]
+        assert client.png_file_binding() == ""
+    finally:
+        client.close()
 
 
 def test_real_adbutils_shell_v2_only_for_readonly(server, tmp_path):
@@ -202,6 +267,33 @@ def test_distinct_or_unproved_alias_requires_full_discovery(bad):
             output = alias_output() if args[1] == "one" else bad
         return subprocess.CompletedProcess(args, 0, output, b"")
     assert reuse_confirmed_game_device(Path("adb.exe"), "one", PKG, DIGEST, runner) is None
+
+
+@pytest.mark.parametrize("other, same", [("456 123", True), ("123 789", False), ("123", False)])
+def test_discovery_and_recheck_compare_the_complete_pid_set(other, same):
+    def runner(adb, args, **kwargs):
+        if args == ["devices"]:
+            output = b"one\tdevice\ntwo\tdevice\n"
+        else:
+            pid = "123 456" if args[1] == "one" else other
+            if args[-1] == confirmed_alias_query(PKG):
+                output = alias_output(pid=pid)
+            elif "boot_id" in args[-1]:
+                output = BOOT
+            else:
+                assert args[3:] == ["pidof", PKG]
+                output = pid.encode()
+        return subprocess.CompletedProcess(args, 0, output, b"")
+
+    adb = Path("adb.exe")
+    reused = reuse_confirmed_game_device(adb, "one", PKG, DIGEST, runner)
+    if same:
+        assert reused == discover_game_device(adb, game_packages=(PKG,), runner=runner)
+        assert reused.serial == "one"
+    else:
+        assert reused is None
+        with pytest.raises(EmulatorNotFound, match="多个"):
+            discover_game_device(adb, game_packages=(PKG,), runner=runner)
 
 
 def test_previously_confirmed_window_reuses_identity_and_keeps_runtime_cli(tmp_path, monkeypatch):

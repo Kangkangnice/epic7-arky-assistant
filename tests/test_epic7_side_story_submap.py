@@ -26,10 +26,10 @@ TEMPLATES = ROOT / "games" / "epic7" / "templates" / "side_story"
 
 
 def fixture(name: str) -> np.ndarray:
-    return read_rgb_fixture(FIXTURES / f"{name}.png", crop_to_reference=False)
+    return read_rgb_fixture(FIXTURES / f"{name}.png")
 
 
-def map_with_portal(name: str = "map_default_view", at=(420, 560)) -> np.ndarray:
+def map_with_portal(name: str = "map_default_view", at=(420, 508)) -> np.ndarray:
     """把传送门模板贴到地图夹具上，合成「这一层还有下一张小地图」的画面。"""
 
     frame = fixture(name).copy()
@@ -134,7 +134,7 @@ class SubMapPortalTests(unittest.TestCase):
 
         self.assertIsNotNone(action)
         self.assertEqual("pick_stage", action.name)
-        self.assertEqual((1180, 605), action.point)  # 关卡光标下移固定像素，不是右下按钮
+        self.assertEqual((1180, 553), action.point)  # 关卡光标下移固定像素，不是右下按钮
 
     def test_arriving_new_map_waits_instead_of_clicking_prepare_when_no_cursor(self):
         """刚进地图、节点还没画出来：前几帧等着，绝不按「准备战斗」。"""

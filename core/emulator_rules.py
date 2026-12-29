@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-RULESET_VERSION = 4
+RULESET_VERSION = 5
 
 
 @dataclass(frozen=True)
@@ -24,7 +24,7 @@ class EmulatorRule:
 # Executable names and relative installation layouts are discovery facts.
 # No guessed fixed port is contacted from this catalog.
 EMULATOR_RULES = (
-    EmulatorRule("ldplayer", ("dnplayer.exe", "ldvboxheadless.exe"),
+    EmulatorRule("ldplayer", ("dnplayer.exe", "ldplayer.exe", "ldvboxheadless.exe"),
                  ("adb.exe", "../adb.exe"), ("dnplayer.exe", "ldvboxheadless.exe")),
     EmulatorRule("mumu_legacy", ("nemuplayer.exe", "nemuheadless.exe", "mumuplayer.exe"),
                  ("adb.exe", "vmonitor/bin/adb_server.exe", "../vmonitor/bin/adb_server.exe",

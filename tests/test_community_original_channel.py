@@ -187,7 +187,7 @@ def _replay_community_original(monkeypatch, tmp_path):
         observed.append((action, coordinates))
         position += 1
 
-    class Window(cm.Epic7Window):
+    class Window(main.Epic7Window):
         adb_client = None
         def __init__(self):
             pass

@@ -9,6 +9,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+# 秘密商店实跑默认直接无损 Raw；0 显式关闭。其他模拟器路线仍用公共 PNG。
+SHOP_ADB_RAW_TRIAL_ENV = "EPIC7_SHOP_ADB_RAW_TRIAL"
+
 
 RULESET_VERSION = 5
 

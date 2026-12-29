@@ -826,7 +826,7 @@ def discover_game_device(
     note("adb_probe_started", executable=adb.name, registered_packages=list(game_packages))
     verified_ports = None
     verified_serials = None
-    if maa_candidates is not None:
+    if maa_candidates:
         verified_ports = _local_emulator_ports(adb, maa_candidates)
         verified_serials = {name for port in verified_ports
                             for name in (f"127.0.0.1:{port}", f"emulator-{port - 1}")}

@@ -1,6 +1,7 @@
 """MaaToolkit auto-discovery in a bounded subprocess, without game input."""
 from __future__ import annotations
 
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -56,21 +57,44 @@ def scan() -> Candidates:
             return ()
         payload = next((line[9:] for line in result.stdout.splitlines() if line.startswith(b"ARKY_MAA=")), b"")
         rows = json.loads(payload)
+        if not isinstance(rows, list):
+            raise ValueError("invalid Maa discovery result")
         candidates: dict[tuple[Path, int], None] = {}
-        for path, address in rows:
+        rejected: Counter[str] = Counter()
+        duplicates = 0
+        for row in rows:
+            if (not isinstance(row, list) or len(row) != 2
+                    or not all(isinstance(value, str) for value in row)):
+                rejected["invalid_row"] += 1
+                continue
+            path, address = row
             adb = Path(path)
-            if (not adb.is_absolute() or adb.name.casefold() not in discovery_executable_names("")
-                    or str(adb).startswith("\\\\") or not adb.is_file()):
+            if not adb.is_absolute() or str(adb).startswith("\\\\"):
+                rejected["non_local_path"] += 1
+                continue
+            if adb.name.casefold() not in discovery_executable_names(""):
+                rejected["executable_name"] += 1
+                continue
+            if not adb.is_file():
+                rejected["missing_executable"] += 1
                 continue
             if is_loopback_serial(address):
                 port = int(address.split(":")[1])
             elif match := re.fullmatch(r"emulator-([0-9]{1,5})", address):
                 port = int(match[1]) + 1
             else:
+                rejected["unsupported_address"] += 1
                 continue
-            if 1 <= port <= 65535 and port != 5037:
-                candidates[adb.resolve(), port] = None
-        note("maa_discovery", count=len(candidates), duration_ms=round((perf_counter() - started) * 1000))
+            if not 1 <= port <= 65535 or port == 5037:
+                rejected["invalid_port"] += 1
+                continue
+            candidate = (adb.resolve(), port)
+            if candidate in candidates:
+                duplicates += 1
+            candidates[candidate] = None
+        note("maa_discovery", raw_count=len(rows), count=len(candidates),
+             duplicates=duplicates, rejected=dict(rejected),
+             duration_ms=round((perf_counter() - started) * 1000))
         return tuple(candidates)
     except (OSError, subprocess.SubprocessError, ValueError, TypeError) as error:
         note("maa_discovery_failed", exception_type=type(error).__name__)
@@ -86,6 +110,7 @@ def auto_candidates() -> Candidates | None:
         return None
     try:
         if list(_existing_client(5037).list()):
+            note("maa_discovery_skipped", reason="existing_devices")
             return None
     except ConnectionRefusedError:
         pass

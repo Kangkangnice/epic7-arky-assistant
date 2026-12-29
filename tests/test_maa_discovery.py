@@ -173,3 +173,131 @@ def test_manager_conflict_not_overridden_by_framework(tmp_path, monkeypatch):
     monkeypatch.setattr(emulator_adb, "reported_ports", lambda *_: {
         "ldplayer": {ReportedPort(5555, owner_pid=3)}})
     assert emulator_adb._local_emulator_ports(adb, ((adb, 5555), (adb, 5557))) == [5557]
+
+
+def test_finder_trace_distinguishes_raw_and_rejected_without_paths(tmp_path, monkeypatch):
+    tool = tmp_path / "private-machine-path" / "adb.exe"
+    tool.parent.mkdir()
+    tool.touch()
+    rows = [[str(tool), "127.0.0.1:16384"], [str(tool), "127.0.0.1:16384"],
+            [str(tool), "192.168.1.1:16384"], [str(tool), "127.0.0.1:5037"],
+            [str(tool.parent / "missing.exe"), "127.0.0.1:5555"], [None, 1]]
+    monkeypatch.setattr(maa.subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(
+        [], 0, b"ARKY_MAA=" + json.dumps(rows).encode() + b"\n", b""))
+    trace = EnvironmentTrace("emulator", "manual")
+    with collect_environment(trace):
+        assert maa.scan() == ((tool, 16384),)
+    result = next(e for e in trace.events if e["event"] == "maa_discovery")
+    assert result["raw_count"] == 6 and result["count"] == 1
+    assert result["duplicates"] == 1
+    assert result["rejected"] == {
+        "unsupported_address": 1, "invalid_port": 1, "executable_name": 1, "invalid_row": 1,
+    }
+    assert str(tmp_path) not in str(trace.events)
+    assert "192.168.1.1" not in str(trace.events)
+
+
+def test_framework_no_candidates_restores_connected_device_detection(tmp_path, monkeypatch):
+    adb = tmp_path / "adb.exe"
+    serial = "127.0.0.1:16384"
+    # The ADB server can gain a device during the framework's discovery.
+    # An empty framework result is not negative evidence about that device.
+    monkeypatch.setattr(emulator_adb, "_local_emulator_ports",
+                        lambda *_: pytest.fail("an already online unique game needs no port scan"))
+
+    def run(path, args, **kwargs):
+        assert path == adb
+        if args == ["devices"]:
+            output = f"{serial} device"
+        elif "dumpsys" in args:
+            output = "mResumedActivity: ActivityRecord{123 u0 com.stove.epic7.google/.Main t1}"
+        elif "pidof" in args:
+            output = "22"
+        else:
+            pytest.fail(f"unexpected command: {args}")
+        return subprocess.CompletedProcess(args, 0, output.encode(), b"")
+
+    result = emulator_adb.discover_game_device(adb, runner=run, maa_candidates=())
+    assert result.serial == serial and result.game_package == "com.stove.epic7.google"
+
+
+def test_native_sdk_controller_contract_with_isolated_adb(tmp_path):
+    """Run the pinned native SDK against a local test executable, never a device."""
+    import sys
+
+    pytest.importorskip("maa")
+    helper = tmp_path / "fake_adb.py"
+    helper.write_text(
+        """import json
+from pathlib import Path
+import sys
+base = Path(__file__).parent
+args = sys.argv[1:]
+with (base / 'calls.jsonl').open('a', encoding='utf-8') as out:
+    out.write(json.dumps(args) + '\\n')
+if args == ['connect']:
+    print('connected to 127.0.0.1:16384')
+elif args == ['state']:
+    print('device')
+elif args == ['monitor']:
+    sys.stdin.buffer.read()
+elif args == ['uuid']:
+    print('0123456789abcdef')
+elif args == ['frame']:
+    sys.stdout.buffer.write((base / 'frame.png').read_bytes())
+elif args == ['shell', 'echo arky_probe']:
+    print('arky_probe')
+elif args[0] in {'click', 'swipe', 'key'}:
+    pass
+else:
+    sys.exit(2)
+""",
+        encoding="utf-8",
+    )
+    experiment = tmp_path / "experiment.py"
+    experiment.write_text(
+        """from pathlib import Path
+import sys
+import cv2
+import numpy as np
+from maa.controller import AdbController
+from maa.define import MaaAdbInputMethodEnum as Input, MaaAdbScreencapMethodEnum as Cap
+from maa.library import Library
+base = Path(__file__).parent
+assert Library.version() == 'v6.0.0'
+frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+frame[:100, :100] = [31, 91, 177]
+frame[1079, 1919] = [5, 10, 15]
+(base / 'frame.png').write_bytes(cv2.imencode('.png', frame)[1].tobytes())
+prefix = [sys.executable, str(base / 'fake_adb.py')]
+commands = {
+    'Connect': ['connect'], 'TestConnection': ['state'], 'Monitor': ['monitor'],
+    'UUID': ['uuid'], 'ScreencapEncode': ['frame'], 'Shell': ['shell', '{CMD}'],
+    'Click': ['click', '{X}', '{Y}'],
+    'Swipe': ['swipe', '{X1}', '{Y1}', '{X2}', '{Y2}', '{DURATION}'],
+    'ClickKey': ['key', '{KEY}'], 'KillServer': ['kill-server'],
+}
+controller = AdbController(
+    sys.executable, '127.0.0.1:16384',
+    screencap_methods=Cap.Encode, input_methods=Input.AdbShell,
+    config={'command': {key: prefix + args for key, args in commands.items()}},
+)
+assert controller.set_screenshot_use_raw_size(True)
+assert controller.post_connection().wait().succeeded
+shell = controller.post_shell('echo arky_probe', 3000).wait()
+assert shell.succeeded and shell.get().strip() == 'arky_probe'
+capture = controller.post_screencap().wait()
+assert capture.succeeded and np.array_equal(capture.get(), frame)
+assert controller.post_click(1800, 900).wait().succeeded
+assert controller.post_swipe(1200, 900, 1200, 200, 350).wait().succeeded
+assert controller.post_click_key(4).wait().succeeded
+del controller
+""",
+        encoding="utf-8",
+    )
+    result = subprocess.run([sys.executable, str(experiment)], cwd=tmp_path, capture_output=True, timeout=45)
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")[-3000:]
+    calls = [json.loads(line) for line in (tmp_path / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
+    inputs = [call for call in calls if call[0] in {"click", "swipe", "key"}]
+    assert inputs == [["click", "1800", "900"], ["swipe", "1200", "900", "1200", "200", "350"], ["key", "4"]]
+    assert ["kill-server"] not in calls

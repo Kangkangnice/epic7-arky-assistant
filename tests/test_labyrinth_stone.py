@@ -895,10 +895,12 @@ FULL_CHAIN = (
 )
 
 
-def replay_shop(*screens, entered=False):
+def replay_shop(*screens, entered=False, step=None):
     machine = build_machine(entered=entered, teleported=entered)
     initial = [] if entered else list(_script(*FULL_CHAIN[:11]))
-    runtime = FakeRuntime([*initial, *screens], step=5.0 if entered else 10.0)
+    if step is None:
+        step = 5.0 if entered else 10.0
+    runtime = FakeRuntime([*initial, *screens], step=step)
     runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
     return machine, runtime, runner
 
@@ -1068,7 +1070,11 @@ def test_runner_records_real_swipes_and_requires_verified_shop_bottom(movement):
     elif movement == "repeated":
         after = [shifted] * 2 + [shifted_shop(shifted)] * 10
         expected_moves = 2
-    machine, runtime, runner = replay_shop(first, first, *after)
+    # The no-movement case retains the entire map-to-shop chain. The other
+    # movement variants concern only the admitted shop state, with the same
+    # real shelf frames, clock step, scroll budget and failed scan contract.
+    entered = movement != "none"
+    machine, runtime, runner = replay_shop(first, first, *after, entered=entered, step=10.0)
 
     with pytest.raises(ShopScanUnconfirmed, match="无法确认已翻到底"):
         runner.run(max_cycles=1)
@@ -1077,11 +1083,19 @@ def test_runner_records_real_swipes_and_requires_verified_shop_bottom(movement):
     assert machine.shop_scrolls == 3
     assert machine.shop_scroll_verified == expected_moves
     names = [name for _, name in runtime.clicks]
-    assert names[-1] == "open-shop"
+    if entered:
+        assert names == []
+    else:
+        assert names[-1] == "open-shop"
     assert "leave-shop" not in names and "give-up" not in names
     assert [name for *_, name in runtime.swipes] == [
-        "labyrinth-map-pan", *(["labyrinth-shop-scroll"] * 3),
+        *([] if entered else ["labyrinth-map-pan"]),
+        "labyrinth-shop-scroll", "labyrinth-shop-scroll", "labyrinth-shop-scroll",
     ]
+    assert [entry[:3] for entry in runtime.swipes if entry[-1] == "labyrinth-shop-scroll"] == [
+        (labyrinth_stone.SHOP_SCROLL_START, labyrinth_stone.SHOP_SCROLL_END,
+         labyrinth_stone.SHOP_SCROLL_DURATION_MS),
+    ] * 3
 
 
 def friendship_confirmation(shop):

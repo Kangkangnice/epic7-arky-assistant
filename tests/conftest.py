@@ -145,3 +145,19 @@ def _isolate_matcher_backend():
         yield
     finally:
         matcher.set_active_backend("pc")
+
+
+@pytest.fixture(autouse=True)
+def _reuse_verified_source_scores(request):
+    """Exact test-only cache for measured real-image replay nodes."""
+    # Explicit research plugins (including off mode) own their experiment.
+    if request.config.getoption("--source-match", default=None) is not None:
+        yield
+        return
+    from auto_game_unified.tests.source_match_trial import scoped_source_match
+
+    mode = os.environ.get("EPIC7_TEST_SCOPED_SOURCE", "reuse")
+    if mode not in ("off", "reuse", "verify"):
+        raise ValueError("Invalid EPIC7_TEST_SCOPED_SOURCE mode")
+    with scoped_source_match(request.node.nodeid, mode):
+        yield

@@ -63,6 +63,17 @@ HERO_ROSTER_TESTS = ("hero_catalog", "hero_roster_check", "arena_hero_lists", "a
 # 本分支已删除的共享素材/维护图仍出现在主线差异中；审核探针只读、
 # 按实际生产判据或采集入口的独立消费者选择，不将维护素材视为游戏整帧。
 BOUNDED_BEHAVIOR_TESTS = {
+    **dict.fromkeys((
+        "android/.gitignore", "android/README.md", "android/build.gradle", "android/gradle.properties",
+        "android/settings.gradle", "android/install.py", "android/resources.py", "android/replay.py",
+        "android/src/main/AndroidManifest.xml", "android/src/main/python/phone.py",
+        "android/src/main/aidl/dev/arky/IConsent.aidl", "android/src/main/aidl/dev/arky/IGame.aidl",
+        "android/src/main/java/dev/arky/GameService.kt", "android/src/main/java/dev/arky/MainActivity.kt",
+        "android/src/test/java/dev/arky/GuardTest.kt",
+    ), (
+        "test_android_dev.py", "test_navigation.py", "test_home_return_original_contracts.py",
+        "test_manual_stop_propagation.py", "test_template_paths.py", "test_achievement.py",
+    )),
     "docs/maintenance/route_finish_points_arena_ticket_exhausted.png": (
         "test_docs_index.py", "test_finish_at_home.py", "test_arena_purchase_popup.py",
     ),

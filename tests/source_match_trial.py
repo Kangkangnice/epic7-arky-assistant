@@ -4,6 +4,7 @@ Use the existing bounded scalar LRU, never keep a second result cache or
 pixel buffers. No skipped business decisions or changed scan order.
 """
 from collections import Counter
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -153,6 +154,44 @@ class SourceMatch:
             (x + location[0] + width // 2, y + location[1] + height // 2),
             score, scale,
         )
+
+
+# Only Windows ABBA-qualified real-image nodes. Do not turn a test-file name
+# into permission to cache unrelated matcher, mutation, or tracing tests.
+QUALIFIED_SOURCE_NODES = frozenset({
+    "tests/test_default_raw_cutover_gate.py::test_default_labyrinth_purchase_scroll_and_return_in_original_pixels[emulator]",
+    "tests/test_default_raw_cutover_gate.py::test_default_labyrinth_purchase_scroll_and_return_in_original_pixels[pc]",
+    "tests/test_labyrinth_stone.py::test_runner_records_real_swipes_and_requires_verified_shop_bottom[none]",
+    "tests/test_labyrinth_stone.py::test_runner_records_real_swipes_and_requires_verified_shop_bottom[once]",
+    "tests/test_labyrinth_stone.py::test_runner_records_real_swipes_and_requires_verified_shop_bottom[repeated]",
+    "tests/test_shared_pc_business_replay.py::test_labyrinth_default_entry_from_team_with_verified_title[emulator]",
+    "tests/test_shared_pc_business_replay.py::test_labyrinth_default_entry_from_team_with_verified_title[pc]",
+})
+
+
+def qualified_source_node(nodeid: str) -> bool:
+    node = nodeid.replace("\\", "/").removeprefix("auto_game_unified/")
+    return node in QUALIFIED_SOURCE_NODES
+
+
+@contextmanager
+def scoped_source_match(nodeid: str, mode: str):
+    if (mode == "off" or not qualified_source_node(nodeid)
+            or not matcher.MATCH_CACHE_ENABLED
+            or matcher._SOURCE_MATCH_RESOLVER.get() is not None
+            or matcher._STRICT_SCAN_RESOLVER.get() is not None
+            or matcher._LADDER_FACTORY.get() is not None
+            or matcher._LADDER_RESIZE.get() is not None):
+        yield
+        return
+    trial = SourceMatch(verify=mode == "verify")
+    token = matcher._SOURCE_MATCH_RESOLVER.set(trial.resolve)
+    try:
+        yield
+    finally:
+        matcher._SOURCE_MATCH_RESOLVER.reset(token)
+        if mode == "verify":
+            assert trial.stats["hits"] == trial.stats["verified"]
 
 
 def pytest_addoption(parser):

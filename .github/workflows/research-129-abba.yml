@@ -7,11 +7,11 @@ permissions:
 jobs:
   measure:
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
-        experiment: [replay, source, trim]
+        experiment: [business, maze, gate, remaining]
     env:
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8
@@ -30,12 +30,12 @@ jobs:
           cache-dependency-path: auto_game_unified/requirements-dev.txt
       - name: Install project test dependencies
         run: python -m pip install -r auto_game_unified/requirements-dev.txt
-      - name: Measure paired test-only candidates, verify identical outcomes
+      - name: Qualify full-file exact source reuse with ABBA
         run: python auto_game_unified/.github/research/129_probe.py $env:EXPERIMENT
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: research-129-${{ matrix.experiment }}
+          name: research-129-expanded-${{ matrix.experiment }}
           path: research-129-results
           if-no-files-found: error
           retention-days: 14

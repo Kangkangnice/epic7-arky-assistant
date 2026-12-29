@@ -69,6 +69,24 @@ def test_opt_in_capture_timing_selects_producer_and_consumer_tests():
     assert not result.full and not result.unknown
 
 
+@pytest.mark.parametrize(("path", "symbol", "expected"), [
+    ("core/glyph_matching.py", "glyph_score", {"world_boss_evidence", "world_boss_resume", "world_boss_runner", "world_boss_content_team"}),
+    ("games/epic7/evidence/route_control_catalog.py", "ROUTE_CONTROL_KINDS", {"visual_control_catalog", "navigation", "template_paths"}),
+    ("games/epic7/evidence/navigation_control_catalog.py", "NAVIGATION_CONTROL_KINDS", {"visual_control_catalog", "navigation", "template_paths"}),
+    ("core/matcher.py", "render_compensation_enabled", {"vision_backend_scope", "vision_platform_budget", "arena_runner", "global_popups", "labyrinth_stone", "tower_evidence"}),
+])
+def test_shared_visual_governance_maps_actual_consumers(path, symbol, expected):
+    result = source(path, f"def {symbol}(): return 0", f"def {symbol}(): return 1")
+    assert expected <= result.tests
+    assert not result.unknown and not result.full
+    if path == "core/glyph_matching.py":
+        assert result.routes == {"world_boss"}
+        assert "shared_pc_business_replay::test_world_boss_default_two_battles_receipt_and_closeout" in result.tests
+    picked, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert {f"test_{name}.py" for name in expected} <= set(picked)
+    assert not warnings
+
+
 def test_same_file_different_outcomes():
     for name, targets in [
         ("scan_competing_templates", {"shop_refresh_evidence", "shop_refresh_runner"}),

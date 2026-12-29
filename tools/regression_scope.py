@@ -337,6 +337,9 @@ def _module(result, path, symbols):
             elif symbol in {"observe_match_entries", "_note_match_entry", "_notify_match_observer",
                             "observe_match_results", "experimental_match_policy", "MatchEntryCoverage"}:
                 result.add("recognition_trace vision_policy vision_shadow_replay")
+            elif symbol == "render_compensation_enabled":
+                result.add("navigation global_popups vision_backend_parity visual_evidence vision_text_mapping vision_platform_budget")
+                _routes(result, TEXT + " tower")
             elif symbol in {"_strict_scan_response", "_strict_image_pair_valid", "scan_unique_template",
                             "_scan_unique_uncached", "measure_template_score", "find_all_templates",
                             "white_mask", "WHITE_PIXEL_THRESHOLD", "SMOOTH_FALLBACK_ANCHORS",
@@ -442,7 +445,10 @@ def _module(result, path, symbols):
                   "games/epic7/activity_column.py"}:
         _routes(result, {"hero": "hero_synthesis", "knights": "knights_donation",
                          "arena": "arena"}.get(name.split("_")[0], "community"))
-    elif path.startswith("games/epic7/evidence/legacy_"):
+    elif path in {"games/epic7/evidence/route_control_catalog.py",
+                  "games/epic7/evidence/navigation_control_catalog.py",
+                  "games/epic7/evidence/legacy_controls.py",
+                  "games/epic7/evidence/legacy_navigation.py"}:
         result.add("visual_control_catalog navigation template_paths")
     elif path == "games/epic7/evidence/shop_purchase.py":
         _routes(result, "shop_refresh labyrinth_stone pet_adoption")
@@ -453,6 +459,8 @@ def _module(result, path, symbols):
         result.add("global_popups global_popup_original_contracts navigation shared_pc_safety_gates")
     elif path == "games/epic7/home_return.py":
         result.add("home_return_failure finish_at_home navigation home_return_original_contracts complete_story_popup")
+    elif path == "core/glyph_matching.py":
+        _routes(result, "world_boss")
     elif path == "core/visual_evidence.py":
         result.add(" ".join(check.VISUAL_EVIDENCE_TESTS))
     elif path == "core/supervisor.py":

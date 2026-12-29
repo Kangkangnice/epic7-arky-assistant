@@ -1,13 +1,11 @@
 package dev.arky
 
 import android.app.Activity
-import android.app.ActivityOptions
 import android.content.*
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.os.*
 import android.util.DisplayMetrics
@@ -25,11 +23,14 @@ class MainActivity : Activity(), ServiceConnection {
     private lateinit var preview: ImageView
     private lateinit var args: Shizuku.UserServiceArgs
     @Volatile private var service: IGame? = null
-    @Volatile private var screen: VirtualDisplay? = null
+    @Volatile private var screen: Display? = null
     @Volatile private var current: Run? = null
     @Volatile private var checkedWindow = ""
+    @Volatile private var opening = false
     private var busy = false
-    private var reader: ImageReader? = null
+    private var closing = false
+    private val supportedPages = android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE) == 4096L
+    @Volatile private var reader: ImageReader? = null
     private val dead = Shizuku.OnBinderDeadListener {
         runOnUiThread { disconnect() }
     }
@@ -44,20 +45,49 @@ class MainActivity : Activity(), ServiceConnection {
             .daemon(false).processNameSuffix("game")
         Shizuku.addBinderDeadListener(dead)
         Shizuku.addRequestPermissionResultListener(permission)
-        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
+        }
         fun button(text: String, action: () -> Unit) {
             panel.addView(Button(this).apply {
                 this.text = text
+                filterTouchesWhenObscured = true
                 setOnClickListener { runCatching(action).onFailure { event("操作失败 " + it.javaClass.simpleName) } }
             })
         }
+        if (!supportedPages) {
+            setContentView(TextView(this).apply { text = "当前图像库仅验证 4 KB 内存页，禁止运行" })
+            return
+        }
         button("1 连接 Shizuku 并授权") { connect() }
         button("2 打开国服独立屏（请先在游戏内登录）") { openGame() }
+        button("人工模式 · 仅本人点预览处理登录或返回，完成后点停止") { launch(false, true) }
         button("3 只读检查大厅") { launch(false) }
         button("4 开始无消耗导航") { launch(true) }
-        button("停止") { stop("已停止，需手动重新检查") }
+        button("停止") { stop("用户停止") }
         button("关闭独立屏") { closeScreen() }
-        preview = ImageView(this)
+        preview = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setOnTouchListener { view, touch ->
+                val job = current
+                if (job?.manual != true || touch.flags and
+                    (MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0)
+                    return@setOnTouchListener false
+                if (touch.action == MotionEvent.ACTION_UP) {
+                    val scale = minOf(view.width / 1920f, view.height / 1080f)
+                    val x = (touch.x - (view.width - scale * 1920) / 2) / scale
+                    val y = (touch.y - (view.height - scale * 1080) / 2) / scale
+                    if (x >= 0 && y >= 0 && x < 1920 && y < 1080)
+                        job.touch.offer(Triple(job.shown, x.toInt(), y.toInt()))
+                }
+                true
+            }
+        }
         panel.addView(preview, -1, 0)
         (preview.layoutParams as LinearLayout.LayoutParams).weight = 1f
         log = TextView(this).apply { setTextIsSelectable(false) }
@@ -88,72 +118,116 @@ class MainActivity : Activity(), ServiceConnection {
     override fun onServiceConnected(name: ComponentName, binder: IBinder) {
         service = IGame.Stub.asInterface(binder)
         event("已授权，设备服务已连接")
+        worker.execute {
+            runCatching {
+                if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
+                Python.getInstance().getModule("phone").callAttr("probe")
+            }.onSuccess { event(it.toString()) }.onFailure { event("Python 或图像库初始化失败") }
+        }
     }
 
     override fun onServiceDisconnected(name: ComponentName) = disconnect()
 
     private fun disconnect() {
         service = null
-        stop("授权服务已断开")
-    }
-
-    private fun stop(reason: String) {
-        current = null
-        checkedWindow = ""
-        event(reason)
-    }
-
-    private fun closeScreen() {
-        stop("独立屏已关闭")
-        screen?.release()
+        stop("授权服务已断开，远端状态未确认")
         screen = null
         reader?.close()
         reader = null
-        preview.setImageDrawable(null)
     }
 
-    private fun openGame() {
-        if (busy || !authorized() || service == null) return event("请先授权并等待空闲")
-        val intent = packageManager.getLaunchIntentForPackage(GAME) ?: return event("未找到国服官方包")
-        if (screen != null) return event("独立屏已存在")
-        val frames = ImageReader.newInstance(1920, 1080, PixelFormat.RGBA_8888, 3)
-        reader = frames
-        try {
-            val target = getSystemService(DisplayManager::class.java).createVirtualDisplay(
-                "Arky Dev", 1920, 1080, 280, frames.surface,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY)
-            screen = target
-            val id = target.display.displayId
-            check(id > 0)
-            startActivity(intent, ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle())
-            event("已请求启动游戏，目标屏 $id · 等大厅加载后只读检查")
-        } catch (e: Exception) {
-            closeScreen()
-            throw e
+    private fun stop(reason: String) {
+        opening = false
+        current = null
+        checkedWindow = ""
+        if (::log.isInitialized) event(if (busy) "$reason · 正在停止" else "$reason · 当前空闲")
+    }
+
+    private fun closeScreen() {
+        stop("请求关闭独立屏")
+        val remote = service
+        val old = reader
+        screen = null
+        reader = null
+        if (::preview.isInitialized) preview.setImageDrawable(null)
+        closing = true
+        worker.execute {
+            val released = runCatching { remote?.closeScreen() }.isSuccess
+            old?.close()
+            runOnUiThread {
+                closing = false
+                if (::log.isInitialized) event(if (released) "独立屏已关闭" else "独立屏释放未确认")
+            }
         }
     }
 
-    private fun launch(start: Boolean) {
-        if (busy) return event("上一任务尚未退出")
+    private fun openGame() {
+        if (busy || closing || !authorized()) return event("请先授权并等待空闲")
+        val remote = service ?: return event("请连接服务")
+        val component = packageManager.getLaunchIntentForPackage(GAME)?.component
+            ?: return event("未找到国服官方包")
+        if (screen != null) return event("独立屏已存在")
+        val frames = ImageReader.newInstance(1920, 1080, PixelFormat.RGBA_8888, 3)
+        reader = frames
+        opening = true
+        busy = true
+        event("正在由授权服务创建独立屏并核对国服窗口")
+        val consent = object : IConsent.Stub() {
+            override fun active() = opening && reader === frames && remote === service && authorized()
+        }
+        worker.execute {
+            val result = runCatching {
+                val id = remote.open(frames.surface, component.flattenToString(), consent)
+                check(id > 0 && consent.active())
+                checkNotNull(getSystemService(DisplayManager::class.java).getDisplay(id))
+            }
+            runOnUiThread {
+                busy = false
+                if (reader === frames) {
+                    screen = if (opening) result.getOrNull() else null
+                    opening = false
+                    if (screen == null) {
+                        event("建屏、启动或窗口核对失败 · " + result.exceptionOrNull()?.javaClass?.simpleName)
+                        closeScreen()
+                    } else event("已核对国服窗口 · 屏 ${screen?.displayId} · 请只读检查首帧")
+                }
+            }
+        }
+    }
+
+    private fun launch(start: Boolean, manual: Boolean = false) {
+        if (busy || closing) return event("上一任务尚未退出")
         val target = screen ?: return event("请先打开独立屏")
         val remote = service ?: return event("请先授权")
+        if ((manual || start) && Build.VERSION.SDK_INT < 33) return event("系统不支持应用定向输入，仅能只读")
         if (start && checkedWindow.isEmpty()) return event("请先只读检查大厅")
-        val job = Run(target, remote, reader!!, if (start) checkedWindow else "")
+        val job = Run(target, remote, reader!!, if (start) checkedWindow else "", manual)
         checkedWindow = ""
         current = job
         busy = true
         worker.execute {
             val result = runCatching {
-                if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
-                Python.getInstance().getModule("phone").callAttr("run", job, start)
+                job.task = remote.begin(target.displayId, object : IConsent.Stub() {
+                    override fun active() = !job.stopped()
+                })
+                if (manual) job.interact() else {
+                    if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
+                    Python.getInstance().getModule("phone").callAttr("run", job, start)
+                }
                 check(!job.stopped())
             }
+            val ended = runCatching { if (job.task != 0L) remote.end(job.task) }.isSuccess
             runOnUiThread {
                 busy = false
-                if (current === job) {
+                if (!ended || remote !== service || job.unconfirmed) {
+                    current = null
+                    event("服务或输入收尾未确认，需关闭独立屏")
+                    closeScreen()
+                } else if (current !== job) event("已停止，需重新检查")
+                else {
                     current = null
                     if (result.isSuccess) {
-                        if (!start) checkedWindow = job.owner
+                        if (!start && !manual) checkedWindow = job.owner
                         event(if (start) "已确认回到大厅" else "只读检查通过，请核对预览")
                     } else event("已中止 · " + job.reason)
                 }
@@ -161,20 +235,37 @@ class MainActivity : Activity(), ServiceConnection {
         }
     }
 
-    inner class Run(val target: VirtualDisplay, val remote: IGame, val frames: ImageReader,
-                    var owner: String) {
-        private val id = target.display.displayId
+    inner class Run(val target: Display, val remote: IGame, val frames: ImageReader,
+                    var owner: String, val manual: Boolean) {
+        var unconfirmed = false
+        var task = 0L
+        val touch = java.util.concurrent.ArrayBlockingQueue<Triple<Long, Int, Int>>(1)
+        @Volatile var shown = 0L
+
+        fun interact() {
+            event("android 人工模式，自动导航已禁用")
+            while (!stopped()) {
+                val pixels = frame()
+                check(Python.getInstance().getModule("phone").callAttr("valid", pixels).toBoolean())
+                val request = touch.poll(450, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+                check(request.first == stamp)
+                tap(request.second, request.third)
+                touch.clear()
+            }
+        }
+
+        private val id = target.displayId
         private var stamp = 0L
         private var captured = 0L
         var reason = "Python 或图像库加载失败"
 
         fun stopped(): Boolean {
             if (current !== this || screen !== target || service !== remote ||
-                !authorized() || !target.display.isValid || id <= 0) return true
+                !authorized() || !target.isValid || id <= 0) return true
             val metrics = DisplayMetrics()
-            target.display.getRealMetrics(metrics)
+            target.getRealMetrics(metrics)
             return metrics.widthPixels != 1920 || metrics.heightPixels != 1080 ||
-                metrics.densityDpi != 280 || target.display.rotation != Surface.ROTATION_0
+                metrics.densityDpi != 280 || target.rotation != Surface.ROTATION_0
         }
 
         fun event(message: String) {
@@ -185,7 +276,7 @@ class MainActivity : Activity(), ServiceConnection {
         fun frame(): ByteArray {
             reason = "授权、屏幕或窗口失效"
             check(!stopped())
-            val focus = remote.focus(id)
+            val focus = remote.focus(task)
             if (owner.isEmpty()) owner = focus
             check(focus.isNotEmpty() && focus == owner)
             reason = "没有新的标准游戏帧"
@@ -199,6 +290,7 @@ class MainActivity : Activity(), ServiceConnection {
                 }
                 image.use {
                     check(it.timestamp > stamp && it.width == 1920 && it.height == 1080)
+                    check(it.timestamp > 0L)
                     stamp = it.timestamp
                     val plane = it.planes.single()
                     check(plane.pixelStride == 4)
@@ -211,7 +303,13 @@ class MainActivity : Activity(), ServiceConnection {
                     bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
                     val small = Bitmap.createScaledBitmap(bitmap, 480, 270, true)
                     bitmap.recycle()
-                    runOnUiThread { if (screen === target) preview.setImageBitmap(small) }
+                    val capturedStamp = stamp
+                    runOnUiThread {
+                        if (current === this) {
+                            preview.setImageBitmap(small)
+                            shown = capturedStamp
+                        }
+                    }
                     reason = "页面、控件或落点未确认"
                     event("android 屏 $id 1920×1080 280dpi 帧 $stamp")
                     return pixels
@@ -223,19 +321,22 @@ class MainActivity : Activity(), ServiceConnection {
         fun tap(x: Int, y: Int) {
             reason = "派发检查失败或输入未确认"
             check(!stopped())
-            val consent = object : IConsent.Stub() {
-                override fun active() = !stopped() && SystemClock.elapsedRealtime() - captured in 0L..1800L
-            }
-            check(remote.tap(id, owner, x, y, captured, consent))
+            unconfirmed = true
+            val accepted = remote.tap(task, stamp, owner, x, y, captured)
+            unconfirmed = false
+            check(accepted)
+            event("android 屏 $id 帧 $stamp 输入已确认")
         }
     }
 
     override fun onDestroy() {
         closeScreen()
-        worker.shutdownNow()
+        worker.execute {
+            if (service != null) runCatching { Shizuku.unbindUserService(args, this, true) }
+        }
+        worker.shutdown()
         Shizuku.removeBinderDeadListener(dead)
         Shizuku.removeRequestPermissionResultListener(permission)
-        if (service != null) runCatching { Shizuku.unbindUserService(args, this, true) }
         super.onDestroy()
     }
 }

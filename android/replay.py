@@ -20,7 +20,7 @@ class AndroidTests(unittest.TestCase):
     def test_device(self):
         from install import select
 
-        devices = "127.0.0.1:5555 device model:Test\nABC device model:Test\nDEF unauthorized"
+        devices = "127.0.0.1:5555 device model:Test\nABC device model:Test transport_id:2\nDEF unauthorized"
         select(devices, "ABC", "Test")
         for serial in ("", "XYZ", "127.0.0.1:5555", "DEF"):
             with self.assertRaises(ValueError):
@@ -48,12 +48,40 @@ class AndroidTests(unittest.TestCase):
                 "epic7_achievement/reward_popup_sim_live_20261109",
             )
         ]
-        frames = [lobby, menu, page, menu, lobby]
+        # Independent fixture annotations. Never used by the production navigator.
+        transitions = [
+            (lobby, (1820, 12, 1900, 94), menu),
+            (menu, (1380, 694, 1489, 803), page),
+            (page, (1820, 12, 1900, 94), menu),
+            (menu, (1635, 844, 1744, 944), lobby),
+        ]
         sent = []
-        def click(point):
-            sent.append(point)
-            print("tap", point)
-        run = phone.Session(lambda: frames[len(sent)], click, print, lambda: False)
+
+        class Device:
+            current = lobby
+            def frame(self):
+                import cv2
+                return cv2.cvtColor(self.current, cv2.COLOR_RGB2RGBA).tobytes()
+
+            def tap(self, x, y):
+                if len(sent) >= len(transitions):
+                    raise AssertionError("extra input")
+                source, (left, top, right, bottom), target = transitions[len(sent)]
+                if self.current is not source or not (left <= x <= right and top <= y <= bottom):
+                    raise AssertionError(f"wrong target {x} {y}")
+                sent.append((x, y))
+                print("tap", x, y)
+                self.current = target
+
+            def stopped(self):
+                return False
+
+            def event(self, message):
+                print(message)
+
+        device = Device()
+        click = sent.append
+        run = phone.Session(lambda: lobby, click, print, lambda: False)
         for bad in (popup, lobby[:800], np.zeros_like(page), np.flip(page, 0).copy(), page):
             with self.assertRaises(RuntimeError):
                 run.check(bad)
@@ -67,8 +95,39 @@ class AndroidTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             run.verify(popup, "achievement")
         self.assertFalse(sent)
-        run.execute()
+        phone.run(device, True)
+        self.assertIs(device.current, lobby)
         self.assertEqual(len(sent), 4)
+        with self.assertRaises(AssertionError):
+            device.tap(*sent[-1])
+        sent.clear()
+        with self.assertRaises(AssertionError):
+            device.tap(1431, 758)
+        for fault in ("drop", "early", "popup", "wrong"):
+            sent.clear()
+            device = Device()
+            original = device.tap
+            def faulty(x, y, fault=fault, device=device, original=original):
+                source = device.current
+                original(x, y)
+                if fault == "drop":
+                    device.current = source
+                if fault == "early" and len(sent) == 3:
+                    device.current = lobby
+                if fault == "popup":
+                    device.current = popup
+                if fault == "wrong":
+                    device.current = page
+
+            device.tap = faulty
+            from unittest.mock import patch
+            from auto_game_unified.games.epic7.navigation import Epic7Navigator
+            init = Epic7Navigator.__init__
+            def fast(nav, *args, init=init, **kwargs):
+                init(nav, *args, transition_frames=3, sleep=lambda _: None, **kwargs)
+            with patch.object(Epic7Navigator, "__init__", fast), self.assertRaises(RuntimeError):
+                phone.run(device, True)
+            self.assertEqual(len(sent), 3 if fault == "early" else 1)
 
 
 if __name__ == "__main__":

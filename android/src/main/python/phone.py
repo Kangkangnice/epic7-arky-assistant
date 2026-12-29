@@ -3,6 +3,7 @@ import cv2
 import numpy as np
 
 from auto_game_unified.core.battle_supervisor import valid_game_frame
+from auto_game_unified.core.matcher import matching_backend
 from auto_game_unified.core.run_events import progress_line
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7 import home_return
@@ -77,15 +78,24 @@ class Session(Runtime):
             raise RuntimeError("导航过程不完整")
 
 
-def run(device, start):
-    def capture():
-        data = device.frame()
-        return cv2.cvtColor(np.frombuffer(data, np.uint8).reshape(1080, 1920, 4), cv2.COLOR_RGBA2RGB)
+def rgb(data):
+    return cv2.cvtColor(np.frombuffer(data, np.uint8).reshape(1080, 1920, 4), cv2.COLOR_RGBA2RGB)
 
-    session = Session(capture, lambda p: device.tap(int(p[0]), int(p[1])),
-                      device.event, device.stopped)
-    device.event(f"android NumPy {np.__version__} OpenCV {cv2.__version__}")
-    if start:
-        session.execute()
-    else:
-        session.check(session.capture())
+
+def valid(data):
+    return bool(valid_game_frame(rgb(data)))
+
+
+def probe():
+    return f"android Python 已加载 NumPy {np.__version__} OpenCV {cv2.__version__}"
+
+
+def run(device, start):
+    with matching_backend("emulator"):
+        session = Session(lambda: rgb(device.frame()), lambda p: device.tap(int(p[0]), int(p[1])),
+                          device.event, device.stopped)
+        device.event(probe())
+        if start:
+            session.execute()
+        else:
+            session.check(session.capture())

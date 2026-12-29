@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.tests.fixture_images import require_original_frame
 from auto_game_unified import main
 from auto_game_unified.core import matcher
 from auto_game_unified.core.runtime import Runtime
@@ -503,6 +504,8 @@ def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, f
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
 @pytest.mark.parametrize("from_lobby", [False, True], ids=["resume", "lobby"])
 def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, backend, from_lobby):
+    if from_lobby:
+        require_original_frame(monkeypatch)
     actions, points, result = _replay_achievement_business_completion(
         monkeypatch, tmp_path, backend, from_lobby=from_lobby,
     )

@@ -76,6 +76,21 @@ GATE = "check_gate cloud_scope full_regression full_regression_shards governance
 PACK = "arky_packaging packaging_build_gate packaging_entry packaging_self_check build_identity"
 MATCH = "matcher matcher_nonfinite scaled_template_matching vision_session vision_backend_scope"
 SAFETY = "manual_stop_propagation execution_safety safety_fail_closed transition_contracts"
+
+# Native frame assertions live with the canonical business replays, not a
+# separate replay of the same route. Select those owners when the guard changes.
+ORIGINAL_REPLAY_GUARDS = (
+    "shared_pc_business_replay::test_sanctuary_default_claim_receipts_and_closeout "
+    "shared_pc_business_replay::test_world_boss_default_two_battles_receipt_and_closeout "
+    "shared_pc_business_replay::test_story_battle_to_reward_and_next_stage "
+    "shared_pc_business_replay::test_repeat_battle_to_replay_receipt "
+    "shared_pc_business_replay::test_expedition_battle_to_result_receipt "
+    "shared_pc_business_replay::test_tower_resume_selected_card_to_floor_receipt_and_closeout "
+    "shared_pc_business_replay::test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns "
+    "shared_pc_daily_combo::test_real_daily_combo_waits_for_lobby_before_next_route "
+    "shared_pc_remaining_routes::test_moonlight_theater_default_free_ticket_watch_and_reward_receipt "
+    "shared_pc_scenarios::test_achievement_business_completion_offline_replay"
+)
 FILES = {
     ".gitignore": "check_gate governance_selfcheck telemetry_poc",
     "tools/gen_status.py": "status_doc docs_index",
@@ -146,7 +161,8 @@ FILES = {
     "tools/capture_release_screenshots.py": "desktop_qt_arky desktop_v65_assets",
     "tools/probe_background_input.py": "pc_window pc_window_background execution_safety",
     "tools/probe_pc_wgc.py": "pc_window pc_window_background pc_capture_wgc window_capture",
-    "requirements-build.txt": PACK, "tests/fixture_images.py": "fixture_images unicode_paths",
+    "requirements-build.txt": PACK,
+    "tests/fixture_images.py": "fixture_images unicode_paths default_raw_cutover_gate " + ORIGINAL_REPLAY_GUARDS,
     "core/telemetry_poc.py": "telemetry_poc daily_tasks desktop_worker desktop_qt_arky",
     "core/consent_state.py": "onboarding telemetry_poc daily_tasks desktop_worker desktop_qt_arky v65_desktop_window core_dependencies",
     "core/run_events.py": "run_progress runtime desktop_worker v65_run_strip v65_desktop_window",
@@ -215,7 +231,7 @@ GLOBAL = {
                         "_prepare _template_search _declared_original_rejection find_best_template find_template load_template "
                         "_imdecode_bytes best_match_with_fallback _legacy_best_match_with_fallback "
                         "locate_with_fallback SCALE_FALLBACK_STEPS active_backend matching_backend",
-                        MATCH + " frame_geometry content_search default_raw_cutover_gate"),
+                        MATCH + " frame_geometry content_search default_raw_cutover_gate " + ORIGINAL_REPLAY_GUARDS),
     "core/vision_session.py": ("F1", "invalidate note_capture vision_execution route_vision_execution", "vision_tracking"),
     "core/visual_evidence.py": ("F1", "evaluate evaluate_strict evaluate_pages truth", "visual_evidence"),
     "core/image_io.py": ("F1", "imread", "matcher unicode_paths"),

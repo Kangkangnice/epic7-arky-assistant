@@ -21,7 +21,7 @@ from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import PurchaseReceiptUnclear, SceneEvidenceUnconfirmed
 from auto_game_unified.core.vision_session import current_tracker
 from auto_game_unified.games.epic7.modes import get_mode
-from auto_game_unified.tests.fixture_images import read_rgb_fixture
+from auto_game_unified.tests.fixture_images import read_rgb_fixture, require_original_frame
 
 
 FIXTURES = main.ROOT / "tests" / "fixtures"
@@ -394,7 +394,7 @@ def _check_original_assembly(monkeypatch, tmp_path, backend, route):
     """The production entry selects the native runtime and registered route factory.
 
     Full business execution, including actions, receipts and closeout, belongs
-    to the corresponding default-cutover replay. Stop at the factory boundary
+    to the corresponding route business replay. Stop at the factory boundary
     here, after checking the real runtime assembly.
     """
     class ReachedNativeFactory(Exception):
@@ -496,6 +496,7 @@ def test_activity_story_default_manual_start(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_sanctuary_default_claim_receipts_and_closeout(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     _replay_sanctuary(monkeypatch, tmp_path, backend)
 
 
@@ -823,6 +824,7 @@ def _world_boss_battle() -> tuple[Stage, ...]:
 def test_world_boss_default_two_battles_receipt_and_closeout(
     monkeypatch, tmp_path, backend
 ):
+    require_original_frame(monkeypatch)
     _replay_world_boss(monkeypatch, tmp_path, backend)
 
 
@@ -887,6 +889,7 @@ def _replay_world_boss(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_story_battle_to_reward_and_next_stage(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     _replay_story_battle(monkeypatch, tmp_path, backend)
 
 
@@ -946,6 +949,7 @@ def _replay_story_battle(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_repeat_battle_to_replay_receipt(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     _replay_repeat_battle(monkeypatch, tmp_path, backend)
 
 
@@ -994,6 +998,7 @@ def _replay_repeat_battle(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_expedition_battle_to_result_receipt(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     _replay_expedition_battle_receipt(monkeypatch, tmp_path, backend)
 
 
@@ -1134,6 +1139,7 @@ def test_arena_default_battle_to_result_receipt(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     _replay_tower_receipt(monkeypatch, tmp_path, backend)
 
 
@@ -1237,6 +1243,8 @@ def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_return
     # The three shelf frames are one recorded top/peak/bottom sequence. The
     # lobby is an independent archive. Friendship is off; neither endpoint
     # contains a covenant or mystic purchase target in this sequence.
+    if start == "lobby":
+        require_original_frame(monkeypatch)
     lobby = _frame("epic7_shop_refresh", "lobby_shop_entry")
     top, peak, bottom = (
         _frame("epic7_shop_refresh", f"shop_scroll_{stage}_live_20260914_a")

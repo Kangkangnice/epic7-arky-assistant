@@ -69,7 +69,9 @@ from auto_game_unified.games.epic7.pre_battle import (
 )
 from auto_game_unified.games.epic7.resume_probe import ResumePoint
 from auto_game_unified.games.epic7.route_action import RouteAction
-from auto_game_unified.games.epic7.shared_text import confirm_text_template, find_exact_text
+from auto_game_unified.games.epic7.shared_text import (
+    confirm_text_template, find_exact_text, locate_scoped_modal_title,
+)
 from auto_game_unified.games.epic7.transactional_runner_base import (
     TransactionalRunnerBase,
 )
@@ -716,10 +718,10 @@ class ArenaStateMachine:
         self._reset_points()
         self._cycle_pending = state is ArenaState.CONFIRMING
 
-    #: PC 后端下按同类型映射补低通的锚点：快速结算的绿色确认键与「取消」按钮，
+    #: 已登记画像按同类型映射补低通的锚点：快速结算的绿色确认键与「取消」按钮，
     #: 与 ``confirm`` / ``purchase_cancel`` 同一类（PC 原样约 0.87 / 0.78，低通 ≥0.95）。
     #: PC 与已确认外服共用映射；仅命中登记锚点时执行补偿。
-    _PC_SHARED_SMOOTH = frozenset({"quick_result_confirm", "quick_count_cancel"})
+    _SHARED_RENDER_SMOOTH = frozenset({"quick_result_confirm", "quick_count_cancel"})
 
     def _locate(
         self, screen: np.ndarray, template_name: str,
@@ -738,6 +740,12 @@ class ArenaStateMachine:
         template = getattr(self.templates, template_name)
         if template_name == "auto_off":
             template = visible_auto_glyph(template)
+        # 同一购旗标题、同一阈值；公共近失文字补偿仅在已登记画像上启用。
+        # 即使取消按钮暂时不可见，也不能把浮层后面的开战按钮当作可用。
+        if template_name == "purchase_title":
+            return locate_scoped_modal_title(
+                template_name, screen, template, region, "购买旗帜", reference_size, threshold,
+            )
         match = locate_with_fallback(
             template_name, screen, template, threshold, region=region, reference_size=reference_size,
             text=template_name == "weekly_reward_title",
@@ -745,7 +753,7 @@ class ArenaStateMachine:
         if (
             match is None
             and render_compensation_enabled(self.templates.render_compensation)
-            and template_name in self._PC_SHARED_SMOOTH
+            and template_name in self._SHARED_RENDER_SMOOTH
         ):
             match = find_template(
                 screen, template, threshold, region=region,
@@ -818,11 +826,6 @@ class ArenaStateMachine:
         if cancel is None or not frame_geometry.is_content_point(cancel.center):
             return None
         title = self._locate(screen, "purchase_title")
-        if title is None and render_compensation_enabled(self.templates.render_compensation):
-            title = _refresh_confirm_text(
-                screen, self.templates.purchase_title, ARENA_REGIONS["purchase_title"],
-                "购买旗帜",
-            )
         return cancel if title is not None else None
 
     def _selected_challenge(self, screen: np.ndarray) -> Match | None:

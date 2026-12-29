@@ -831,8 +831,8 @@ class ShopRefreshObserver:
         layout, complete_layout = self._shelf_layout_evidence(screen)
         if (buy is None or buy.score < ROW_BUY_WHITE_THRESHOLD) and complete_layout is None:
             return ShopObservation(page=ShopPage.UNKNOWN)
-        # PC shared-only has no template title; white-mask OCR avoids running
-        # the detector over busy animated background in both label regions.
+        # Both read the same exact labels. The PC visual profile prefers the
+        # white-text representation over the animated background.
         fast_white = self.render_compensation
         title = _text_region(
             screen, REGIONS["shop_title"], "秘密商店",

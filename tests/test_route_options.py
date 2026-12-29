@@ -35,7 +35,6 @@ class OptionDeclarationTests(unittest.TestCase):
                 "refresh_mode": "free",
                 "max_gold_refreshes": 0,
                 "ticket_mode": "friendship",
-                "max_skystone_purchases": 0,
             },
             defaults_for("arena"),
         )
@@ -72,7 +71,7 @@ class OptionDeclarationTests(unittest.TestCase):
         )
         self.assertEqual("free", values["refresh_mode"])
         self.assertEqual(0, values["max_gold_refreshes"])
-        self.assertEqual(0, values["max_skystone_purchases"])
+        self.assertNotIn("max_skystone_purchases", values)
 
     def test_dependency_disabled_resets_count(self):
         values = clean("arena", {"refresh_mode": "free", "max_gold_refreshes": 5})
@@ -90,7 +89,7 @@ class OptionDeclarationTests(unittest.TestCase):
                 if option.kind != "count":
                     continue
                 with self.subTest(mode=mode, key=option.key):
-                    exceptions = {"hours": 99, "max_gold_refreshes": 30, "max_skystone_purchases": 10}
+                    exceptions = {"hours": 99, "max_gold_refreshes": 30}
                     if option.key in exceptions:
                         self.assertEqual(exceptions.get(option.key, 99), option.maximum)
                         continue
@@ -106,7 +105,7 @@ class OptionDeclarationTests(unittest.TestCase):
         self.assertNotIn("max_skystone_purchases", ordinary)
         legacy = clean("arena", {"ticket_mode": "skystone", "max_skystone_purchases": 10})
         self.assertEqual("skystone", legacy["ticket_mode"])
-        self.assertEqual(0, legacy["max_skystone_purchases"])
+        self.assertNotIn("max_skystone_purchases", legacy)
         legacy_keys = {option.key for option in options_for_ui("arena", legacy)}
         self.assertIn("ticket_mode", legacy_keys)
         self.assertNotIn("max_skystone_purchases", legacy_keys)

@@ -170,8 +170,8 @@ class DailyOutcome:
 
     @property
     def ok(self) -> bool:
-        # ``not_supported`` = 「当前运行环境不提供该产品功能，本轮按设计跳过」。
-        # 它不是失败：既没跑、也没出错，只是明确的产品运行范围限制。
+        # ``not_supported`` 是旧结果协议中的产品限制状态，保留展示/通知口径；
+        # 现行路线准入在任务执行前完成，该状态不分配业务权限。
         # ⚠️ 与 ``skipped`` 刻意分开：后者专指「上一段回不到首页，为避免连锁失败
         # 而放弃剩余任务」，那**是**一次失败（``ok`` 必须为 False）。
         return self.status in {"completed", "resource", "stopped", "not_supported"}

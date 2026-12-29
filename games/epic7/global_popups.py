@@ -9,7 +9,7 @@ import numpy as np
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.capture_timing import capture_part
 from auto_game_unified.core.matcher import (
-    MATCH_MODE_RAW, MATCH_MODE_SMOOTH, MATCH_MODE_WHITE_MASK, SCALE_FALLBACK_STEPS, Match,
+    MATCH_MODE_RAW, MATCH_MODE_SMOOTH, SCALE_FALLBACK_STEPS, Match,
     find_template, load_template, locate_with_fallback, render_compensation_enabled, scan_unique_template,
 )
 from auto_game_unified.core.failure_history import freeze_before_retry, retry_recovered
@@ -1028,6 +1028,108 @@ def find_reward_notice_close(
 
 
 
+def find_knights_signin_close(
+    screen: np.ndarray,
+    title_template: np.ndarray,
+    close_template: np.ndarray,
+) -> Match | None:
+    """Return the close anchor only when both knights-signin popup anchors exist.
+
+    这是「每天第一次进骑士团」的签到达成度奖励弹窗。它盖在骑士团主页上，
+    把底页的 ``worldboss_entry`` 锚点从 0.9890 压到 0.4477（低于 0.85 门槛），
+    所以弹窗期间页面识别必然失败 —— 必须先关掉它再识别，不能指望穿透。
+
+    两个锚点都命中才算，避免「点击关闭」这四个字在别的弹窗上撞车。
+    实测弹窗帧上双锚点都是 1.0000，弹窗关闭后标题掉到 0.1799、关闭点掉到 0.3012。
+    """
+    reader = _PopupRegionReader(screen)
+    title = reader.locate(title_template, _KNIGHTS_SIGNIN_THRESHOLD, _KNIGHTS_SIGNIN_TITLE_REGION)
+    if title is not None:
+        close = reader.locate(close_template, _KNIGHTS_SIGNIN_THRESHOLD, _KNIGHTS_SIGNIN_CLOSE_REGION)
+        if close is not None:
+            return Match(close.center, min(title.score, close.score))
+    # 双端共用精确文字兜底；两项文字证据均须成立。
+    close = reader.confirm(close_template, _KNIGHTS_SIGNIN_CLOSE_REGION, "点击关闭")
+    if close is not None and reader.exact(_KNIGHTS_SIGNIN_TITLE_REGION, "骑士团签到达成度奖励") is not None:
+        return close
+    return None
+
+
+def find_gift_support_close(
+    screen: np.ndarray,
+    title_template: np.ndarray,
+    close_template: np.ndarray,
+) -> Match | None:
+    """Return the close anchor only when both gift-support popup anchors exist.
+
+    这是「进骑士团时团员赠送的支援资源到账」弹窗（标题「领取支援物品」）。
+    它和签到弹窗一样盖在骑士团主页上，会把底页锚点压暗 ⇒ 弹窗期间页面识别必然失败，
+    必须先关掉它再识别，不能指望穿透。
+
+    两个锚点都命中才算：标题锚点排他（跨页最高 0.3240），
+    但「点击关闭」这四个字单独不排他（hero/reward_popup 上 0.9996），
+    所以必须靠标题把「点击关闭」的乱命中挡掉。
+    实测弹窗帧双锚点都是 1.0000。
+    """
+    reader = _PopupRegionReader(screen)
+    title = reader.locate(title_template, _GIFT_SUPPORT_THRESHOLD, _GIFT_SUPPORT_TITLE_REGION)
+    if title is None:
+        return None
+    close = reader.locate(close_template, _GIFT_SUPPORT_THRESHOLD, _GIFT_SUPPORT_CLOSE_REGION)
+    if close is None:
+        return None
+    return Match(close.center, min(title.score, close.score))
+
+
+def find_knights_weekly_reward_close(
+    screen: np.ndarray,
+    title_template: np.ndarray,
+    close_template: np.ndarray,
+) -> Match | None:
+    """Return the close anchor only when both weekly-reward popup anchors exist.
+
+    这是「每周一骑士团点数结算」弹窗（标题「获得每周骑士团点数奖励」）。
+    它和签到/支援弹窗一样盖在骑士团主页上，会把底页锚点压暗 ⇒ 弹窗期间页面
+    识别必然失败，必须先关掉它再识别，不能指望穿透。
+
+    两个锚点都命中才算：标题锚点排他（跨页最高 0.3376），
+    但「点击关闭」这四个字单独不排他（hero/reward_popup 上 0.9996），
+    所以必须靠标题把「点击关闭」的乱命中挡掉。实测弹窗帧双锚点都是 1.0000。
+    """
+    reader = _PopupRegionReader(screen)
+    title = reader.locate(title_template, _KNIGHTS_WEEKLY_REWARD_THRESHOLD, _KNIGHTS_WEEKLY_REWARD_TITLE_REGION)
+    if title is None:
+        return None
+    close = reader.locate(close_template, _KNIGHTS_WEEKLY_REWARD_THRESHOLD, _KNIGHTS_WEEKLY_REWARD_CLOSE_REGION)
+    if close is None:
+        return None
+    return Match(close.center, min(title.score, close.score))
+
+
+def find_worldboss_support_reward_close(
+    screen: np.ndarray,
+    title_template: np.ndarray,
+    close_template: np.ndarray,
+) -> Match | None:
+    """认「世界首领辅助队伍奖励」弹窗，命中就返回底部「点击关闭」那行灰字的中心。
+
+    这是**每天都会遇到**的一层：同僚团员借你的辅助队伍出战并拿到奖励后，进
+    「世界首领战主页」时可弹出并压暗底页，需独立识别。
+
+    为什么必须双锚点：标题排他（跨页最高 0.3320），但「点击关闭」这四个字在
+    ``reward_popup`` 上是 0.8993、``popup_spring`` / ``popup_penguin_*`` 都是 0.8991
+    —— 那是游戏里通用的一条灰字控件，**单独用会在别的领奖弹窗上乱点**。
+    """
+    reader = _PopupRegionReader(screen)
+    title = reader.locate(title_template, _WORLDBOSS_SUPPORT_THRESHOLD, _WORLDBOSS_SUPPORT_TITLE_REGION)
+    if title is None:
+        return None
+    close = reader.locate(close_template, _WORLDBOSS_SUPPORT_THRESHOLD, _WORLDBOSS_SUPPORT_CLOSE_REGION)
+    if close is None:
+        return None
+    return Match(close.center, min(title.score, close.score))
+
+
 # 未知页面恢复模块在业务页面连续未知后调用此关闭控件判据。
 # 通用关闭字样不排他：515张夹具中22张过0.85、27张过0.80，均为弹窗或结果框。
 # 关闭 y 跨弹窗约770~1040，故全屏搜索；正例0.9025，落点(902,820)。
@@ -1797,8 +1899,7 @@ class Epic7GlobalPopupGuard:
         if (
             self.gift_claim_templates is not None
             and (
-                self.gift_claim_templates.title is not None
-                or self.gift_support_templates is None
+                self.gift_support_templates is None
                 or find_gift_support_close(
                     screen, self.gift_support_templates.title, self.gift_support_templates.close,
                 ) is None

@@ -312,7 +312,6 @@ class LabyrinthStoneAction(RouteAction):
 class LabyrinthStoneTemplates:
     labyrinth_card: np.ndarray
     labyrinth_entry: np.ndarray
-    # 迷宫列表卡片的可选共享候选；缺图时两端均不装配。
     # 列表页固定的「进行中的迷宫」标题栏：条目滚出视口后仍能认出这一页。
     labyrinth_list_header: np.ndarray
     select_team_button: np.ndarray

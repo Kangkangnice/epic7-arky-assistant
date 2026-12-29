@@ -32,7 +32,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified.core import frame_geometry
-from auto_game_unified.core.matcher import matching_backend
+from auto_game_unified.core.matcher import configure_overseas_text, matching_backend, overseas_text_scope
 from auto_game_unified.games.epic7.arena import (
     Action,
     ArenaRunner,
@@ -213,6 +213,29 @@ def test_ticket_purchase_keeps_existing_recognition_profile(backend):
         else:
             # Only a dry decision on the archived fixture, no click or purchase dispatched.
             assert machine.next_action(missing_cancel).name == "purchase-friendship-ticket"
+
+
+@pytest.mark.parametrize(("backend", "overseas"), [("pc", False), ("emulator", True)])
+def test_mapped_ticket_title_blocks_underlying_battle_when_cancel_is_obscured(backend, overseas):
+    """Existing purchase-title evidence must veto the underlying battle action."""
+    original = canvas(ARENA_FIXTURES / "ticket_purchase_popup_pc_live_20261101.png")
+    with matching_backend(backend), overseas_text_scope():
+        configure_overseas_text(overseas)
+        machine = ArenaStateMachine(build_templates(resolve_template_dir(TEMPLATES, backend)),
+                                    initial_state=ArenaState.TEAM)
+        assert machine._locate(original, "purchase_title") is not None
+        assert machine.next_action(original).name == "purchase-friendship-ticket"
+        # Only obscure the Cancel ROI; keep the real popup title and underlying battle artwork.
+        x, y, w, h = REGIONS["purchase_cancel"]
+        masked = original.copy()
+        masked[y:y+h, x:x+w] = 0
+        assert machine._locate(masked, "purchase_title") is not None
+        assert machine._has_overlay(masked)
+        assert detect_resume_state(machine, masked) is None
+        from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
+        with pytest.raises(UnrecognizedScreen):
+            machine.next_action(masked)
+        assert machine.observe_battle(masked, None).allowed_action is None
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])

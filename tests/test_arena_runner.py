@@ -1389,8 +1389,8 @@ class NpcTabTests(unittest.TestCase):
                 self.assertTrue(machine._npc_fallback)
                 self.assertFalse(machine._player_preferences_active(fixture(frame)))
 
-    def test_missing_npc_title_still_requires_positive_tab_evidence(self):
-        """原图页签亮条独立确证 NPC；没有标题模板也不把 NPC 当成玩家。"""
+    def test_npc_requires_positive_tab_evidence(self):
+        """原图页签亮条独立确证 NPC；证据不足不把 NPC 当成玩家。"""
         templates = build_templates(TEMPLATES)
         machine = ArenaStateMachine(templates)
         screen = fixture("npc_list")

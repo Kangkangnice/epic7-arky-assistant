@@ -26,7 +26,7 @@ import cv2
 import numpy as np
 import psutil
 
-from . import frame_geometry
+from . import frame_geometry, maa_discovery
 from .adb_bound_stream import BoundAdbStream
 from .adb_connection import PNG_FILE_BINDING_PATTERN, WINDOW_SESSION_PATTERN, is_loopback_serial
 from .adb_detection_transport import CONFIRMED_MARKER, confirmed_alias_query
@@ -565,7 +565,18 @@ def _probe_devices(
         matched_package = ""
         pids: tuple[int, ...] = ()
         for package in packages:
-            pid_result = runner(adb, ["-s", serial, "shell", "pidof", package])
+            try:
+                pid_result = runner(adb, ["-s", serial, "shell", "pidof", package])
+            except subprocess.TimeoutExpired as error:
+                raise ProbeError("查询游戏进程超时。", "ENV-ADB-006") from error
+            except (OSError, subprocess.SubprocessError) as error:
+                raise ProbeError("无法查询游戏进程。", "ENV-ADB-002") from error
+            # pidof returns 1 with empty output for an absent package.
+            reply = _output_bytes(pid_result).strip().lower()
+            if (pid_result.returncode not in (0, 1) or (pid_result.returncode and pid_result.stderr)
+                    or b"permission denied" in reply or any(marker in reply for marker in _INPUT_FAILURE_MARKERS)):
+                note("game_process_query_failed", device=device_alias(serial), returncode=pid_result.returncode)
+                raise ProbeError("模拟器未能返回游戏进程状态。", "ENV-ADB-002")
             pids = _game_pids(pid_result.stdout or b"") if pid_result.returncode == 0 else ()
             note("game_process_query", device=device_alias(serial), package=package,
                  returncode=pid_result.returncode, numeric_pid_count=len(pids))
@@ -606,7 +617,7 @@ def _repair_adb(
 
 
 def _local_emulator_ports(
-    adb: Path | None = None, maa_candidates: tuple[tuple[Path, int], ...] = (),
+    adb: Path | None = None, maa_candidates: maa_discovery.Candidates = (),
 ) -> list[int]:
     """Resolve current vendor endpoints against live local listener ownership."""
     emulator_names = listener_process_names()
@@ -723,7 +734,11 @@ def _local_emulator_ports(
 
     # A framework-only layout needs a unique listener from the same installation.
     # A vendor PID or installation conflict always wins over this weaker hint.
-    for tool, port in maa_candidates:
+    for candidate in maa_candidates:
+        if not is_loopback_serial(candidate.address):
+            continue
+        tool = candidate.adb_path
+        port = int(candidate.address.split(":")[1])
         pids = live_ports.get(port, set())
         if len(pids) != 1 or port in disputed or port in root_mismatch:
             continue
@@ -735,6 +750,9 @@ def _local_emulator_ports(
                 and path.parent == tool.parent and current_owner(pid)):
             preferred.add(port)
     preferred.difference_update(disputed)
+    # MuMu NX exposes extra compatibility listeners on the same VM process.
+    # Keep all independently reported endpoints and all other VM processes.
+    confirmed_owners = {pid for port in preferred for pid in live_ports[port]}
     # Preserve bounded legacy discovery only where no manager evidence disputes
     # ownership. Exact conflict and PID reuse cannot be overridden by old names.
     for port, pids in live_ports.items():
@@ -743,6 +761,8 @@ def _local_emulator_ports(
         pid = next(iter(pids))
         owner_family = owners.get(pid)
         if owner_family is None or not current_owner(pid):
+            continue
+        if owner_family == "mumu_nx" and pid in confirmed_owners:
             continue
         if owner_family == "androws":
             if port == 5555:
@@ -812,13 +832,12 @@ def discover_game_device(
     allow_global_repair: bool = False,
     selected_serial: str = "",
     expected_package: str = "",
-    maa_candidates: tuple[tuple[Path, int], ...] | None = None,
+    maa_candidates: maa_discovery.Candidates | None = None,
 ) -> AdbDeviceSpec:
     """找到唯一一个「正在跑第七史诗」的 adb 设备（国服与外服包名都认）。
 
-    MuMu 单实例会监听多个端口（7555 / 16384 / 5555 / emulator-5554），
-    ``adb devices`` 因此列出多个设备号；它们指向同一个游戏进程（pidof 同 PID）。
-    游戏 PID 相同时再比对安卓启动标识，避免把不同实例误当成同一个。
+    同一模拟器可能有多个设备号。只有游戏包、完整 PID 集合和安卓启动标识
+    同时一致，才能合并别名。设备编号与 TCP 端口不互相推算。
 
     默认不执行影响共享 ADB 服务的全局重连或重建；仅经明确授权的调用方可启用。
     未识别到游戏时，有限尝试厂商证据或已知模拟器进程确认拥有的本机回环端口。只支持单开。
@@ -826,10 +845,15 @@ def discover_game_device(
     note("adb_probe_started", executable=adb.name, registered_packages=list(game_packages))
     verified_ports = None
     verified_serials = None
+    reported = {d.address for d in maa_candidates or ()}
     if maa_candidates:
         verified_ports = _local_emulator_ports(adb, maa_candidates)
-        verified_serials = {name for port in verified_ports
-                            for name in (f"127.0.0.1:{port}", f"emulator-{port - 1}")}
+        verified_serials = {f"127.0.0.1:{port}" for port in verified_ports}
+        verified_serials.update(d.address for d in maa_candidates if d.address.startswith("emulator-"))
+        for candidate in maa_candidates:
+            note("maa_candidate", device=device_alias(candidate.address),
+                 kind="tcp" if is_loopback_serial(candidate.address) else "emulator",
+                 accepted=candidate.address in verified_serials)
     game_devices, offline, output, online = _probe_devices(adb, game_packages, runner, selected_serial, verified_serials)
     repairs = 0
 
@@ -861,35 +885,35 @@ def discover_game_device(
         # emulator. Only use verified live loopback listener ownership.
         unauthorized = {fields[0] for line in output.splitlines()
                         if len(fields := line.split()) >= 2 and fields[1] == "unauthorized"}
-        known = set(online) | unauthorized
+        known = set(online) | unauthorized | set(offline)
         available = verified_ports if verified_ports is not None else _local_emulator_ports(adb)
         if game_devices:
             # Check remaining framework candidates for a second game instance.
-            reported = {port for _, port in maa_candidates or ()}
-            available = [port for port in available if port in reported]
-        ports = [port for port in available
-                 if f"127.0.0.1:{port}" not in known
-                 and f"emulator-{port - 1}" not in known]
+            available = [port for port in available if f"127.0.0.1:{port}" in reported]
+        ports = [port for port in available if f"127.0.0.1:{port}" not in known]
         note("adb_local_ports", ports=ports[:32], total=len(ports))
         if len(ports) > _MAX_LOCAL_CONNECTS:
             raise EmulatorNotFound("发现过多模拟器监听端口，无法安全确定连接目标。请关闭不用的模拟器后重试。",
                                    "ENV-ADB-007")
         commands = tuple(["connect", f"127.0.0.1:{port}"] for port in ports)
+        timed_out: tuple[str, ...] = ()
         if commands:
             timed_out = _repair_adb(adb, runner, commands)
             repairs += 1
             game_devices, offline, output, online = _probe_devices(adb, game_packages, runner, selected_serial, verified_serials)
-            if timed_out:
-                observed = {fields[0] for line in output.splitlines() if len(fields := line.split()) >= 2
-                            and fields[1] in {"device", "offline", "unauthorized", "recovery", "bootloader"}}
-                unresolved = [port for port in ports
-                              if f"127.0.0.1:{port}" in timed_out
-                              and f"127.0.0.1:{port}" not in observed
-                              and f"emulator-{port - 1}" not in observed]
-                if unresolved:
-                    note("adb_local_connect_incomplete", unresolved_count=len(unresolved))
-                    raise EmulatorNotFound(
-                        "本机候选连接超时，无法确认唯一设备。请重新检测。", "ENV-ADB-006")
+        if timed_out or reported:
+            observed = {fields[0] for line in output.splitlines() if len(fields := line.split()) >= 2
+                        and fields[1] in {"device", "offline", "unauthorized", "recovery", "bootloader"}}
+            unresolved = set(timed_out) - observed
+            if unresolved:
+                note("adb_local_connect_incomplete", unresolved_count=len(unresolved))
+                raise EmulatorNotFound(
+                    "本机候选连接超时，无法确认唯一设备。请重新检测。", "ENV-ADB-006")
+            missing = reported.intersection(verified_serials or ()) - observed
+            if missing:
+                note("maa_candidate_missing", count=len(missing))
+                if game_devices:
+                    raise EmulatorNotFound("模拟器候选已失联，无法确认唯一游戏实例。", "ENV-ADB-008")
 
     note("adb_probe_finished", game_candidates=len(game_devices), online=len(online),
          offline=len(offline), repair_rounds=repairs)

@@ -1,21 +1,34 @@
-"""MaaToolkit auto-discovery in a bounded subprocess, without game input."""
+"""Bounded MaaToolkit discovery and read-only AdbController connection probes."""
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+from tempfile import TemporaryFile
 from time import perf_counter
 
 from .adb_connection import is_loopback_serial
-from .adb_detection_transport import _existing_client
+from .adb_detection_transport import BOOT_QUERY, _existing_client
 from .emulator_rules import discovery_executable_names
-from .environment_trace import note
+from .environment_trace import device_alias, note
 
-Candidates = tuple[tuple[Path, int], ...]
+
+@dataclass(frozen=True)
+class MaaDevice:
+    adb_path: Path
+    address: str
+    name: str
+    screencap_methods: int
+    input_methods: int
+    config: dict = field(repr=False)
+
+
+Candidates = tuple[MaaDevice, ...]
 
 
 def verify_installation() -> str:
@@ -36,38 +49,93 @@ def run_finder() -> int:
     from maa.toolkit import Toolkit
 
     verify_installation()
-    rows = [(str(d.adb_path), d.address) for d in Toolkit.find_adb_devices()]
+    rows = [(str(d.adb_path), d.address, d.name, d.screencap_methods, d.input_methods, d.config)
+            for d in Toolkit.find_adb_devices()]
     print("\nARKY_MAA=" + json.dumps(rows), flush=True)
     return 0
 
 
-def scan() -> Candidates:
-    started = perf_counter()
+def run_connector() -> int:
+    """Only the parent selects a verified TCP endpoint. No capture or input helpers."""
+    from maa.controller import AdbController
+    from .emulator_adb import _boot_identity_digest
+
+    verify_installation()
+    path, address, extras = json.load(sys.stdin)
+    adb = Path(path)
+    if (not adb.is_absolute() or str(adb).startswith("\\\\") or adb.name.casefold() not in discovery_executable_names("")
+            or not is_loopback_serial(address) or int(address.split(":")[1]) == 5037):
+        raise ValueError("invalid local endpoint")
+    controller = AdbController(path, address, screencap_methods=0, input_methods=0, config={
+        "extras": extras,
+        "command": {"KillServer": ["{ADB}", "version"],
+                    "UUID": ["{ADB}", "-s", "{ADB_SERIAL}", "get-serialno"]},
+    })
+    connected = controller.post_connection().wait().succeeded
+    boot = ""
+    if connected:
+        job = controller.post_shell(BOOT_QUERY, 3000).wait()
+        if job.succeeded:
+            boot = _boot_identity_digest(subprocess.CompletedProcess([], 0, (job.get() or "").encode(), b""))
+    print("\nARKY_MAA=" + json.dumps([connected, boot]), flush=True)
+    return 0
+
+
+def _invoke(mode: str, timeout: int, data: bytes | None = None) -> subprocess.CompletedProcess:
     command = [sys.executable]
     if not getattr(sys, "frozen", False):
         command.append(str(Path(__file__).resolve().parents[1] / "packaging" / "entry.py"))
-    command.append("--maa-find")
     env = os.environ.copy()
     env.pop("MAAFW_BINARY_PATH", None)
-    try:
-        result = subprocess.run(command, env=env, capture_output=True, timeout=10,
+    # A long-lived ADB process can inherit a pipe. Waiting for EOF on Windows
+    # would then outlive even subprocess.run's timeout after killing the finder.
+    with TemporaryFile() as output:
+        result = subprocess.run([*command, mode], env=env, input=data, stdout=output,
+                                stderr=subprocess.DEVNULL, timeout=timeout,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        output.seek(0)
+        result.stdout = next((line[9:] for line in output if line.startswith(b"ARKY_MAA=")), b"")
+        return result
+
+
+def connect(device: MaaDevice) -> tuple[bool, str]:
+    started = perf_counter()
+    request = json.dumps([str(device.adb_path), device.address, device.config.get("extras", {})]).encode()
+    result = _invoke("--maa-connect", 20, request)
+    response = json.loads(result.stdout)
+    if not isinstance(response, list) or len(response) != 2:
+        raise ValueError("invalid Maa connection result")
+    connected, boot = response
+    if result.returncode or type(connected) is not bool or not isinstance(boot, str) or (
+        boot and not re.fullmatch("[a-f0-9]{64}", boot)
+    ):
+        raise ValueError("invalid Maa connection result")
+    note("maa_connection", device=device_alias(device.address), connected=connected,
+         boot_available=bool(boot), duration_ms=round((perf_counter() - started) * 1000))
+    return connected, boot
+
+
+def scan() -> Candidates:
+    started = perf_counter()
+    try:
+        result = _invoke("--maa-find", 10)
         if result.returncode:
             note("maa_discovery_failed", returncode=result.returncode)
             return ()
-        payload = next((line[9:] for line in result.stdout.splitlines() if line.startswith(b"ARKY_MAA=")), b"")
-        rows = json.loads(payload)
+        rows = json.loads(result.stdout)
         if not isinstance(rows, list):
             raise ValueError("invalid Maa discovery result")
-        candidates: dict[tuple[Path, int], None] = {}
+        candidates: dict[tuple[Path, str], MaaDevice] = {}
         rejected: Counter[str] = Counter()
         duplicates = 0
         for row in rows:
-            if (not isinstance(row, list) or len(row) != 2
-                    or not all(isinstance(value, str) for value in row)):
+            if (not isinstance(row, list) or len(row) != 6
+                    or not all(isinstance(value, str) for value in row[:3])
+                    or not all(type(value) is int and value >= 0 for value in row[3:5])
+                    or not isinstance(row[5], dict)):
                 rejected["invalid_row"] += 1
                 continue
-            path, address = row
+            path, address, name, caps, inputs, config = row
             adb = Path(path)
             if not adb.is_absolute() or str(adb).startswith("\\\\"):
                 rejected["non_local_path"] += 1
@@ -80,22 +148,21 @@ def scan() -> Candidates:
                 continue
             if is_loopback_serial(address):
                 port = int(address.split(":")[1])
-            elif match := re.fullmatch(r"emulator-([0-9]{1,5})", address):
-                port = int(match[1]) + 1
-            else:
+                if port == 5037 or address != f"127.0.0.1:{port}":
+                    rejected["invalid_port"] += 1
+                    continue
+            elif not re.fullmatch(r"emulator-[0-9]{1,5}", address):
                 rejected["unsupported_address"] += 1
                 continue
-            if not 1 <= port <= 65535 or port == 5037:
-                rejected["invalid_port"] += 1
-                continue
-            candidate = (adb.resolve(), port)
-            if candidate in candidates:
+            key = (adb.resolve(), address)
+            if key in candidates:
                 duplicates += 1
-            candidates[candidate] = None
+                continue
+            candidates[key] = MaaDevice(key[0], address, name, caps, inputs, config)
         note("maa_discovery", raw_count=len(rows), count=len(candidates),
              duplicates=duplicates, rejected=dict(rejected),
              duration_ms=round((perf_counter() - started) * 1000))
-        return tuple(candidates)
+        return tuple(candidates.values())
     except (OSError, subprocess.SubprocessError, ValueError, TypeError) as error:
         note("maa_discovery_failed", exception_type=type(error).__name__)
         return ()

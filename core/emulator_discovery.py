@@ -167,20 +167,20 @@ def _json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def _mumu_port_records(text: str) -> tuple[dict[str, int], set[str], set[str]] | None:
+def _mumu_port_records(text: str) -> tuple[dict[str, int], dict[str, bool], set[str]] | None:
     """Separate established endpoints, missing fields and observed instances."""
     try:
         payload = json.loads(text, object_pairs_hook=_json_object)
     except _AmbiguousReport:
         return None
     except (ValueError, RecursionError):
-        return {}, set(), set()
+        return {}, {}, set()
     if not isinstance(payload, dict):
-        return {}, set(), set()
+        return {}, {}, set()
     single = any(key in payload for key in ("adb_port", "adb_host_ip", "adb_host", "index"))
     rows = [(str(payload.get("index", "")), payload)] if single else list(payload.items())
     valid: dict[str, int] = {}
-    missing: set[str] = set()
+    missing: dict[str, bool] = {}
     seen: set[str] = set()
     for key, row in rows[:_MAX_INSTANCES]:
         if not isinstance(row, dict):
@@ -190,7 +190,7 @@ def _mumu_port_records(text: str) -> tuple[dict[str, int], set[str], set[str]] |
             return None
         if index in seen:
             valid.pop(index, None)
-            missing.discard(index)
+            missing.pop(index, None)
             continue
         seen.add(index)
         hosts = [row.get(key) for key in ("adb_host_ip", "adb_host") if row.get(key) not in (None, "")]
@@ -204,7 +204,7 @@ def _mumu_port_records(text: str) -> tuple[dict[str, int], set[str], set[str]] |
             (host is None and _port(raw_port) is not None)
             or raw_port is None or raw_port == "" or (type(raw_port) is int and raw_port == 0)
         ):
-            missing.add(index)
+            missing[index] = row.get("is_process_started") is True
     return valid, missing, seen
 
 
@@ -214,7 +214,7 @@ def parse_mumu_ports(text: str) -> set[int]:
     return set(records[0].values()) if records is not None else set()
 
 
-def _mumu_manager_ports(info: str, fallback: Callable[[], str]) -> set[int]:
+def _mumu_manager_ports(info: str, fallback: Callable[[str], str]) -> set[int]:
     records = _mumu_port_records(info)
     if records is None:
         return set()
@@ -224,13 +224,27 @@ def _mumu_manager_ports(info: str, fallback: Callable[[], str]) -> set[int]:
     ports = set(valid.values())
     if not missing and seen:
         return ports
-    other = _mumu_port_records(fallback())
+    aggregate = fallback("all")
+    if not aggregate:
+        # Some managers fail the aggregate call. Only ask about running
+        # instances named by info, using the same shared vendor query budget.
+        for index, running in missing.items():
+            if not index or not running:
+                continue
+            record = _mumu_port_records(fallback(index))
+            if record is None:
+                continue
+            endpoints, _, indices = record
+            if len(indices) == 1 and indices <= {index, ""}:
+                ports.update(endpoints.values())
+        return ports
+    other = _mumu_port_records(aggregate)
     if other is None:
         return ports
     additional, _, _ = other
     if not seen:
         return set(additional.values())
-    ports.update(additional[index] for index in missing & additional.keys())
+    ports.update(additional[index] for index in missing.keys() & additional.keys())
     if len(seen) == 1 and len(missing) == 1 and len(additional) == 1 and ("" in additional or "" in missing):
         ports.update(additional.values())
     return ports
@@ -317,6 +331,7 @@ def _query(executable: Path, args: tuple[str, ...], *, timeout: float = 3.0) -> 
         return ""
     output = result.stdout or b""
     note("vendor_query_result", executable=executable.name, returncode=result.returncode,
+         query=args[0], single_instance=args[:2] == ("adb", "--vmindex") and args[-1] != "all",
          stdout_bytes=len(output), duration_ms=round((perf_counter() - started) * 1000))
     if result.returncode != 0 or len(output) > _MAX_QUERY:
         return ""
@@ -415,6 +430,9 @@ def reported_ports(processes: Mapping[str, set[Path]]) -> dict[str, set[Reported
             return ""
         return _query(tool, args, timeout=min(3.0, remaining))
 
+    def query_mumu(tool: Path, index: str) -> str:
+        return query(tool, ("adb", "--vmindex", index))
+
     for family, executables in processes.items():
         ports: set[ReportedPort] = set()
         if family == "bluestacks":
@@ -435,7 +453,7 @@ def reported_ports(processes: Mapping[str, set[Path]]) -> dict[str, set[Reported
                     ports.update(_ldplayer_report(query(tool, ("list2",))))
                 else:
                     found = _mumu_manager_ports(query(tool, ("info", "--vmindex", "all")),
-                                                partial(query, tool, ("adb", "--vmindex", "all")))
+                                                partial(query_mumu, tool))
                     root = _mumu_install_root(tool, executables)
                     if root is not None:
                         ports.update(ReportedPort(port, install_root=root) for port in found)

@@ -178,7 +178,8 @@ def test_vendor_query_records_elapsed_on_success_and_timeout(tmp_path, monkeypat
 def test_mumu_manager_only_completes_reliably_missing_instances(info, fallback, expected, queries):
     calls = []
 
-    def query():
+    def query(index):
+        assert index == "all"
         calls.append("adb")
         return fallback
 
@@ -309,6 +310,35 @@ def test_mumu_owner_rejection_explains_which_evidence_failed(tmp_path, monkeypat
     assert str(tmp_path) not in str(event)
 
 
+@pytest.mark.parametrize("reply,expected", [
+    ('{"adb_host":"127.0.0.1","adb_port":16448}', [16448]),
+    ('{"3":{"adb_host":"127.0.0.1","adb_port":16448}}', []),
+    ('{"adb_host":"10.0.0.2","adb_port":16448}', []),
+    ("", []),
+])
+def test_mumu_failed_all_query_only_retries_known_running_index(tmp_path, monkeypatch, reply, expected):
+    root = tmp_path / "MuMu"
+    tool = root / "nx_main" / "MuMuManager.exe"
+    tool.parent.mkdir(parents=True)
+    tool.touch()
+    exe = root / "nx_device" / "15.0" / "shell" / "MuMuNxDevice.exe"
+    _snapshot(monkeypatch, [_process(1, exe.name, exe), _process(2, "engine.exe", root / "engine.exe")],
+              [_listener(2, 16448)])
+    calls = []
+
+    def query(path, args, **kwargs):
+        assert path == tool
+        calls.append(args)
+        if args[0] == "info":
+            return ('{"0":{"is_process_started":false},"2":{"index":"2","is_process_started":true},'
+                    '"3":{"adb_host":"10.0.0.2","adb_port":16448}}')
+        return "" if args[-1] == "all" else reply
+
+    monkeypatch.setattr(discovery, "_query", query)
+    assert emulator_adb._local_emulator_ports(_adb_file(tmp_path)) == expected
+    assert calls == [("info", "--vmindex", "all"), ("adb", "--vmindex", "all"), ("adb", "--vmindex", "2")]
+
+
 def test_mumu_partial_manager_and_installation_owner(tmp_path, monkeypatch):
     adb = _adb_file(tmp_path)
     root = tmp_path / "MuMu"
@@ -423,7 +453,7 @@ def test_slow_owned_port_retains_complete_discovery(tmp_path, monkeypatch, slow_
     [
         ("missing", "127.0.0.1:5557", False, "ENV-ADB-006"),
         ("device", "127.0.0.1:5557", False, "ok"),
-        ("device", "emulator-5556", False, "ok"),
+        ("device", "emulator-5556", False, "ENV-ADB-006"),
         ("device", "127.0.0.1:5557", True, "ENV-GAME-003"),
         ("offline", "127.0.0.1:5557", False, "ok"),
         ("unauthorized", "127.0.0.1:5557", False, "ok"),

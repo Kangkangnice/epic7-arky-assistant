@@ -109,7 +109,7 @@ class Epic7Window:
             candidates: maa_discovery.Candidates | None = None
             if adb_path is None and device is None and config == AdbConnection():
                 candidates = maa_discovery.auto_candidates()
-                for candidate in list(dict.fromkeys(path for path, _ in candidates or ()))[:8]:
+                for candidate in list(dict.fromkeys(d.adb_path for d in candidates or ()))[:8]:
                     version = _adb_version(candidate)
                     if version:
                         adb_path = candidate
@@ -121,7 +121,7 @@ class Epic7Window:
                 if config.discovery_brand or config.install_directory else find_adb()
             )
             runner = partial(_run, server_port=config.server_port) if config.server_port is not None else _run
-            self._detection_runner = DetectionRunner(runner, config.server_port)
+            self._detection_runner = DetectionRunner(runner, config.server_port, candidates or ())
             reused = None
             if device is None and config.expected_boot_identity and adb.is_file():
                 reused = reuse_confirmed_game_device(
@@ -136,7 +136,8 @@ class Epic7Window:
             )
             self._client = AdbEmulatorClient(adb, chosen, runner=runner, server_port=config.server_port)
             if reused is None:
-                self._client.confirm_boot_identity(config.expected_boot_identity, runner=self._detection_runner)
+                expected = config.expected_boot_identity or self._detection_runner.connected_boot.get(chosen.serial, "")
+                self._client.confirm_boot_identity(expected, runner=self._detection_runner)
             else:
                 self._client.boot_identity = config.expected_boot_identity
             if config.png_file_target:

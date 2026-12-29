@@ -13,6 +13,7 @@ from .environment_trace import note
 
 if TYPE_CHECKING:
     from adbutils import AdbClient, AdbDevice
+    from .maa_discovery import Candidates
 
 # Match only the explicitly supported read-only queries. Mutating commands and
 # binary capture always use the original transport.
@@ -85,19 +86,35 @@ def _existing_client(port: int) -> AdbClient:
 
 
 class DetectionRunner:
-    """One probe scope, using standard ADB CLI for discovery/repair and fallback."""
+    """Connect verified Maa targets and keep all read-only probes on the selected ADB service."""
 
-    def __init__(self, fallback: Callable[..., subprocess.CompletedProcess], port: int | None = None):
+    def __init__(self, fallback: Callable[..., subprocess.CompletedProcess], port: int | None = None,
+                 candidates: Candidates = ()):
+        self.connected_boot: dict[str, str] = {}
         self._fallback = fallback
         self._port = port or 5037
         # Do not guess which service the existing CLI is using with custom env.
         self._disabled = port is None and any(os.environ.get(key) for key in (
             "ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_ADB_SERVER_PORT", "ANDROID_ADB_SERVER_HOST",
         ))
+        self._maa = {(d.adb_path, d.address): d for d in candidates} if port is None and not self._disabled else {}
         self._client: AdbClient | None = None
         self._devices: dict[str, AdbDevice | None] = {}
 
     def __call__(self, adb: Path, args: list[str], *, timeout: float | None = None) -> subprocess.CompletedProcess:
+        if len(args) == 2 and args[0] == "connect" and (device_info := self._maa.get((adb, args[1]))):
+            from .maa_discovery import connect
+            try:
+                connected, boot = connect(device_info)
+            except subprocess.TimeoutExpired:
+                note("maa_connection_failed", reason="timeout")
+                raise
+            except (OSError, ValueError, TypeError) as error:
+                note("maa_connection_failed", exception_type=type(error).__name__)
+                return self._fallback(adb, args)
+            if connected and boot:
+                self.connected_boot[args[1]] = boot
+            return subprocess.CompletedProcess(args, 0 if connected else 1, b"", b"")
         command = _read_only_shell(args)
         started = perf_counter()
         if command is not None and not self._disabled and adb.is_file():

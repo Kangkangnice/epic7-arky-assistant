@@ -235,6 +235,10 @@ def _use_utf8_stdio() -> None:
 def main() -> int:
     argv = sys.argv[1:]
     _use_utf8_stdio()
+    if argv == ["--maa-connect"]:
+        from auto_game_unified.core.maa_discovery import run_connector
+
+        return run_connector()
     if argv == ["--maa-find"]:
         from auto_game_unified.core.maa_discovery import run_finder
 

@@ -84,16 +84,6 @@ class DailyShopMachine:
     def next_action(self, screen):
         r = self.reader
         self._confirmed_page = ""
-        if self.pending:
-            close = r.reward(screen, self.pending)
-            if close:
-                self._page(ShopState.RESULT)
-                return self._action(
-                    "dismiss-" + NAMES[self.pending],
-                    close,
-                    (ShopState.SHELF,),
-                    self.pending + " 领取结果",
-                )
         if self.pending == ENERGY and self.buy_energy and not self.submitted:
             confirm = r.dialog(screen, self.pending)
             if confirm:
@@ -113,7 +103,7 @@ class DailyShopMachine:
             tab = r.category(screen)
             if tab:
                 return self._action("select-store", tab.center, (ShopState.SHELF,), "商店分类")
-            if self.menu_scrolls >= 3 or r.locate(screen, "selected", (6, 138, 232, 922)):
+            if self.menu_scrolls >= 3:
                 raise SceneEvidenceUnconfirmed("未确认一般商店页签")
             return self._scroll("menu", self.menu_scrolls)
         self._page(ShopState.SHELF)

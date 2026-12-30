@@ -250,7 +250,6 @@ class ModeSpec:
     emulator_raw_capture_trial_env: str | None = None
     # 横屏网页、竖屏社区共同使用同一模拟器的既有双通道。
     emulator_dual_channel: bool = False
-    stove_zh_only: bool = False
 
     def resolve_state(self, requested: str | None) -> str:
         state = requested or self.default_state
@@ -1544,7 +1543,7 @@ MODE_SPECS = {
         states=frozenset(s.value for s in daily_shop.ShopState),
         build_machine=daily_shop.DailyShopMachine,
         runner_type=daily_shop.DailyShopRunner, runner_options=_daily_shop_options,
-        cycles_editable=False, stove_zh_only=True, reward_notice_guard=False,
+        cycles_editable=False,
         player_result_unit=None, player_result_evidence="逐项报告已确认的限购状态。",
         resume_probe=_resume_probe(daily_shop.detect_resume_point),
         original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
@@ -2071,7 +2070,7 @@ def _assert_route_contract_declared() -> None:
 
 # PC_ONLY_ROUTES 表示模拟器侧缺少该路线资源，供编排和界面选择阶段使用。
 # 当前路线的开放与实际验收另以 catalog、STATUS 和 TODO 为准。
-PC_ONLY_ROUTES: frozenset[str] = frozenset({"daily_shop"})
+PC_ONLY_ROUTES: frozenset[str] = frozenset()
 
 # OFFLINE_ROUTES：暂时停用的路线。任务中心、命令行模式选项与现状页不再展示，也不进入打包模板自检；
 # 实现、回归与维护手册保留；正式退役则从路线注册及专属文件移除。

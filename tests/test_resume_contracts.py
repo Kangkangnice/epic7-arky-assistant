@@ -244,7 +244,7 @@ RESUME_WITNESSES = {
         ('forest_with_altar.png', None, '精灵之森'),
         ('sanctuary_home.png', None, '圣域主页'),
     ),
-    'daily_shop': (('shelf.png', None, '商店'), ('intro.png', None, '商店')),
+    'daily_shop': (('emu_shelf.png', None, '商店'), ('emu_intro.png', None, '商店')),
     'pet_adoption': (
         ('adopt_popup_free.png', None, '领养宠物'),
         ('adopt_result.png', None, '领养结果'),

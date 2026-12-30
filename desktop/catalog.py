@@ -435,7 +435,7 @@ ROUTES = (
     RouteInfo(
         "daily_shop",
         "自动领取普琳每日免费商品，可选花100友情点购买40点行动力。\n"
-        "· 仅支持 STOVE PC 简体中文，行动力已满仍可购买",
+        "· 行动力已满仍可购买",
         group=GROUP_DAILY,
     ),
     RouteInfo(

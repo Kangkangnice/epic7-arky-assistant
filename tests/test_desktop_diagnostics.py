@@ -1,5 +1,10 @@
 import json
+import subprocess
+import sys
+from types import SimpleNamespace
 from zipfile import ZipFile
+
+import pytest
 
 from auto_game_unified.desktop.diagnostics import append_preflight_log, export_diagnostics
 
@@ -271,22 +276,63 @@ def test_environment_log_lines_use_exact_detection_and_actual_events(tmp_path):
     assert environment_log_lines(tmp_path, "pc", "older") == []
 
 
-def test_environment_trace_events_drive_connection_hint(tmp_path):
-    from auto_game_unified.core.environment_trace import note, stage
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows emulator discovery")
+@pytest.mark.parametrize(("scenario", "code", "event_name", "expected"), [
+    ("query_failed", "ENV-ADB-003", "maa_compat_query_failed", "本次查询模拟器连接信息失败"),
+    ("listener_unconfirmed", "ENV-ADB-003", "maa_compat_mumu_listener", "未核实到该模拟器实例的可用本机 ADB 监听地址"),
+    ("conflict", "ENV-ADB-008", "maa_compat_endpoint_conflict", "不同模拟器报告了相同的本机 ADB 地址"),
+])
+def test_environment_trace_events_drive_connection_hint(tmp_path, monkeypatch, scenario, code, event_name, expected):
+    import psutil
+    from auto_game_unified.core import emulator_adb, maa_compat, maa_discovery
+    from auto_game_unified.core.adb_connection import AdbConnection
     from auto_game_unified.desktop.diagnostics import environment_trace_events, recorded_preflight
-    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus, preflight_failure_hint
+    from auto_game_unified.desktop.preflight import preflight_failure_hint, run_preflight
 
-    def probe():
-        stage("emulator_discovery")
-        note("adb_vendor_endpoint_evidence", family="mumu_nx", reported=[16448],
-             matched=[], no_listener=[], ownership_mismatch=[16448])
-        return PreflightReport(PreflightStatus.BLOCK, "未发现已连接的模拟器。", error_code="ENV-ADB-003")
+    # Only OS / SDK subprocess boundaries are substituted. Real discovery,
+    # manager parsing, source error code, persistence and UI hint all execute.
+    for key in ("ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS",
+                "ANDROID_ADB_SERVER_PORT", "ANDROID_ADB_SERVER_HOST"):
+        monkeypatch.delenv(key, raising=False)
+    processes = []
+    for index in range(2 if scenario == "conflict" else 1):
+        folder = tmp_path / f"MuMu-{index}" / "nx_main"
+        folder.mkdir(parents=True)
+        for name in ("adb.exe", "MuMuManager.exe", "MuMuNxMain.exe"):
+            (folder / name).touch()
+        exe = folder / "MuMuNxMain.exe"
+        processes.append(SimpleNamespace(info={"name": exe.name}, pid=100 + index, exe=lambda p=exe: str(p)))
+    monkeypatch.setattr(psutil, "process_iter", lambda *_: processes)
+    monkeypatch.setattr(maa_discovery, "_existing_client", lambda _: SimpleNamespace(list=lambda: []))
+    monkeypatch.setattr(maa_discovery, "_invoke",
+                        lambda *_: subprocess.CompletedProcess([], 0, b"[]", b""))
+    monkeypatch.setattr(maa_discovery, "active_server_protocol", lambda *_: None)
+    monkeypatch.setattr(maa_compat, "_mumu_owned_ports", lambda *_: set())
 
-    result = recorded_preflight(tmp_path, "emulator", "manual", probe)
+    def manager_result(args, timeout):
+        assert args[1:] == ["info", "--vmindex", "all"]
+        if scenario == "query_failed":
+            return subprocess.CompletedProcess(args, 1, b"", b"")
+        host = "0.0.0.0" if scenario == "listener_unconfirmed" else "127.0.0.1"
+        output = json.dumps({"index": "2", "adb_host_ip": host, "adb_port": 16448})
+        return subprocess.CompletedProcess(args, 0, output.encode(), b"")
+
+    monkeypatch.setattr(emulator_adb, "_run_probe", manager_result)
+    result = recorded_preflight(tmp_path, "emulator", "manual", lambda: run_preflight(
+        platform_name="Windows", adb_connection=AdbConnection()))
+    assert result.error_code == code and not result.can_start
     events = environment_trace_events(tmp_path, "emulator", result.detection_id)
+    assert any(event["event"] == event_name for event in events)
     hint = preflight_failure_hint(result.message, error_code=result.error_code, events=events)
-    assert "由其他软件或另一份模拟器占用" in hint
+    assert expected in hint and "占用" not in hint
     assert environment_trace_events(tmp_path, "emulator", "older") == []
+
+    # Incomplete/truncated evidence cannot justify a more specific diagnosis.
+    latest = tmp_path / "runtime_logs" / "environment-emulator-latest.json"
+    evidence = json.loads(latest.read_text(encoding="utf-8"))
+    evidence["omitted_events"] = 1
+    latest.write_text(json.dumps(evidence), encoding="utf-8")
+    assert environment_trace_events(tmp_path, "emulator", result.detection_id) == []
 
 
 def test_managed_environment_and_runtime_reports_share_count_and_bytes(tmp_path):

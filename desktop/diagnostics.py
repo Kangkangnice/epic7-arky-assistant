@@ -215,9 +215,12 @@ def environment_log_lines(root: Path, backend: str, detection_id: str | None) ->
 def environment_trace_events(root: Path, backend: str, detection_id: str | None) -> list[dict]:
     """Return observed events from the exact completed check, without re-probing."""
     payload, _ = _read_trace(_trace_path(root, backend))
-    if not detection_id or payload is None or payload["detection_id"] != detection_id:
+    if (not detection_id or payload is None or payload["detection_id"] != detection_id
+            or payload.get("backend") != backend or payload.get("status") != "blocked"
+            or payload.get("omitted_events") != 0
+            or not all(isinstance(event, dict) for event in payload["events"])):
         return []
-    return [event for event in payload["events"] if isinstance(event, dict)]
+    return payload["events"]
 
 
 def environment_entries(root: Path, home: Path) -> tuple[dict[str, str], list[tuple[str, bytes]]]:

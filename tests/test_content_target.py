@@ -373,7 +373,8 @@ def test_adb_generated_remote_guard_checks_boot_window_session_and_foreground_be
         ({"display": "missing", "rotation": "2"}, 45),
     ):
         rejected = run(**kwargs)
-        assert (rejected.returncode, rejected.stdout) == (code, f"ARKY_GUARD_{code}\n")
+        assert (rejected.returncode, rejected.stdout.splitlines()[0]) == (code, f"ARKY_GUARD_{code}")
+        assert rejected.stdout.splitlines()[1].startswith("ARKY_CHECK_")
     if action == "read":
         assert (good.returncode, good.stdout) == (0, "518|a11:4321:u0a10178\nSIM_PNG")
         compact = ("Viewport INTERNAL:displayId=0,uniqueId=local:518,port=0,orientation=0,"
@@ -382,14 +383,16 @@ def test_adb_generated_remote_guard_checks_boot_window_session_and_foreground_be
         assert (result.returncode, result.stdout) == (0, good.stdout)
         for invalid in (compact.replace("physicalFrame=[0,0,1920", "physicalFrame=[0,0,1280"),
                         compact + "\n" + compact.replace("INTERNAL", "EXTERNAL")):
-            assert run(viewport=invalid).stdout == "ARKY_GUARD_45\n"
+            assert run(viewport=invalid).stdout.splitlines() == ["ARKY_GUARD_45",
+                "ARKY_CHECK_viewport_count" if "\n" in invalid else "ARKY_CHECK_viewport_geometry"]
         # The first read learns the actual owner, independent of discovery order.
         new = run(pid="9876", session="b22")
         assert (new.returncode, new.stdout) == (0, "518|b22:9876:u0a10178\nSIM_PNG")
         for kwargs, code in (({"keep_window": "0"}, 46), ({"owner_pkg": "com.other"}, 46),
                              ({"focus": "com.other"}, 44), ({"display": "2"}, 44)):
             rejected = run(**kwargs)
-            assert (rejected.returncode, rejected.stdout) == (code, f"ARKY_GUARD_{code}\n")
+            assert (rejected.returncode, rejected.stdout.splitlines()[0]) == (code, f"ARKY_GUARD_{code}")
+            assert rejected.stdout.splitlines()[1].startswith("ARKY_CHECK_")
         return
     expected = {
         "back": "keyboard -d 0 keyevent 4",
@@ -407,10 +410,11 @@ def test_adb_generated_remote_guard_checks_boot_window_session_and_foreground_be
                          ({"focus": "com.example.other"}, 44), ({"display": "2"}, 44),
                          ({"multi": "1"}, 44), ({"rotation": "2"}, 45), ({"physical": "519"}, 45)):
         rejected = run(**kwargs)
-        assert (rejected.returncode, rejected.stdout) == (code, f"ARKY_GUARD_{code}\n")
+        assert (rejected.returncode, rejected.stdout.splitlines()[0]) == (code, f"ARKY_GUARD_{code}")
+        assert rejected.stdout.splitlines()[1].startswith("ARKY_CHECK_")
     boot.write_bytes(b"aaaaaaaa-9be6-4332-a53b-829be93e2ec5\n")
     wrong_boot = run()
-    assert (wrong_boot.returncode, wrong_boot.stdout) == (42, "ARKY_GUARD_42\n")
+    assert (wrong_boot.returncode, wrong_boot.stdout) == (42, "ARKY_GUARD_42\nARKY_CHECK_boot_mismatch\n")
 
 def test_pc_window_recycled_after_down_does_not_send_up_to_new_owner(pc):
     game, state, _ = pc

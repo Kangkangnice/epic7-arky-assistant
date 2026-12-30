@@ -302,7 +302,7 @@ def test_managed_environment_export_does_not_collect_legacy_png(tmp_path):
         assert not any(name.endswith(".png") for name in archive.namelist())
 
 
-def test_setup_guidance_uses_only_unambiguous_brand(tmp_path):
+def test_setup_guidance_does_not_infer_brand_from_retired_process_events(tmp_path):
     from auto_game_unified.core.environment_trace import note
     from auto_game_unified.desktop.diagnostics import recorded_preflight
     from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus
@@ -312,7 +312,7 @@ def test_setup_guidance_uses_only_unambiguous_brand(tmp_path):
         return PreflightReport(PreflightStatus.BLOCK, "未连接", error_code="ENV-ADB-003")
 
     families = ["mumu_nx", "mumu_legacy"]
-    assert recorded_preflight(tmp_path, "emulator", "manual", probe).brand == "mumu"
+    assert not recorded_preflight(tmp_path, "emulator", "manual", probe).brand
     families.append("ldplayer")
     assert not recorded_preflight(tmp_path, "emulator", "manual", probe).brand
 
@@ -331,7 +331,7 @@ def test_recorded_preflight_exposes_only_admitted_telemetry_client(tmp_path):
     assert result.pc_client == "steam"
 
 
-def test_recorded_preflight_brand_requires_selected_endpoint_proof(tmp_path):
+def test_recorded_preflight_does_not_infer_brand_from_retired_vendor_events(tmp_path):
     from auto_game_unified.core.adb_connection import AdbConnection
     from auto_game_unified.core.environment_trace import note
     from auto_game_unified.desktop.diagnostics import recorded_preflight
@@ -345,4 +345,4 @@ def test_recorded_preflight_brand_requires_selected_endpoint_proof(tmp_path):
         ))
 
     result = recorded_preflight(tmp_path, "emulator", "manual", probe)
-    assert result.brand == "mumu"
+    assert not result.brand

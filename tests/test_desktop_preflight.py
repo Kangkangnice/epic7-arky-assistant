@@ -517,10 +517,10 @@ def test_preflight_error_code_comes_from_source():
 
 
 @pytest.mark.parametrize(("code", "message", "expected"), [
-    ("ENV-ADB-001", "未在指定模拟器线索中找到连接工具；可选择实际安装目录或使用高级连接设置。",
-     "未在指定模拟器线索中找到连接工具。"),
-    ("ENV-ADB-003", "未确认指定设备连接，请核对高级连接设置。",
-     "未确认指定设备连接。"),
+    ("ENV-ADB-001", "未在指定模拟器安装目录中找到可用的 ADB 程序。",
+     "未在指定模拟器安装目录中找到可用的 ADB 程序。"),
+    ("ENV-ADB-003", "未确认指定设备连接，请核对指定的 ADB 地址。",
+     "未确认指定设备连接，请核对指定的 ADB 地址。"),
 ])
 def test_desktop_reports_connection_fact_without_removed_settings(code, message, expected):
     from auto_game_unified.core.environment_trace import ProbeError

@@ -112,7 +112,7 @@ def preflight_failure_hint(
     """Use source error codes when available; preserve legacy message fallback."""
     hints = {
         "ENV-ADB-001": "未找到模拟器连接工具。确认模拟器已安装并启动后重新检测；仍失败时导出环境诊断包。",
-        "ENV-ADB-002": "模拟器连接工具执行或验证失败。重启模拟器后重新检测；仍失败时导出环境诊断包。",
+        "ENV-ADB-002": "模拟器连接工具执行或验证失败。请根据本次错误检查连接后重新检测，仍失败时导出环境诊断包。",
         "ENV-ADB-INIT": "模拟器连接初始化失败。请确认模拟器已启动，打开游戏后重新检测。仍失败请到日志页导出诊断包。",
         "ENV-PC-INIT": "PC 窗口检测初始化失败。确认游戏已启动并进入大厅后重新检测。仍失败可在日志页导出诊断包。",
         "ENV-PC-001": "未找到 PC 游戏窗口。请启动独立版或 Steam 版游戏，等游戏窗口出现后重新检测。",
@@ -124,7 +124,7 @@ def preflight_failure_hint(
         "ENV-ADB-004": "设备处于离线状态，请重启对应模拟器后重新检测。",
         "ENV-ADB-005": "设备等待授权。请查看模拟器内的「允许 USB 调试」弹窗，仅在确认是自己信任的电脑时点「允许」，再重新检测。",
         "ENV-ADB-006": "ADB 查询超时，请确认模拟器响应正常，重新检测。",
-        "ENV-ADB-007": "发现过多本机监听端口，请关闭不用的模拟器后重新检测；仍失败时导出环境诊断包。",
+        "ENV-ADB-007": "发现过多模拟器候选设备，请关闭不用的模拟器后重新检测；仍失败时导出环境诊断包。",
         "ENV-ADB-008": "无法确认模拟器的唯一连接会话。请保留一个游戏实例并重新检测。若仍失败，请导出环境诊断包并注明模拟器版本。",
         "ENV-ADB-009": "当前 ADB 未提供连接会话编号，也未能通过持续连接锁定游戏实例。请检查模拟器更新，仍失败时导出环境诊断包并注明模拟器版本。",
         "ENV-GAME-001": "ADB 已连接，但未确认游戏正在运行。请打开游戏并进入大厅后重试。",
@@ -137,7 +137,7 @@ def preflight_failure_hint(
         return "指定设备未连接，请重新检测环境；仍失败时导出环境诊断包。"
     if error_code == "ENV-ADB-003":
         step = _ADB_STEPS.get(brand, "确认模拟器已启动、游戏已打开，并检查 ADB 本地连接是否开启。")
-        return f"未连上模拟器。{step}之后点击「检测环境」。"
+        return f"未连上模拟器。{step}之后点击「检测环境」；仍失败时导出环境诊断包。"
     if error_code in hints:
         return hints[error_code]
     if "模拟器截图解码失败" in detail:
@@ -218,11 +218,6 @@ def validate_start_plan(
 def _blocked(message: str, code: str, error: Exception | None = None) -> PreflightReport:
     if isinstance(error, ProbeError):
         code = error.code
-    # Display factual connection failures without referring to removed desktop settings.
-    if code == "ENV-ADB-001" and message == "未在指定模拟器线索中找到连接工具；可选择实际安装目录或使用高级连接设置。":
-        message = "未在指定模拟器线索中找到连接工具。"
-    elif code == "ENV-ADB-003" and message == "未确认指定设备连接，请核对高级连接设置。":
-        message = "未确认指定设备连接。"
     source = None
     if error is not None and error.__traceback__:
         frame = error.__traceback__

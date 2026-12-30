@@ -5,7 +5,7 @@ from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
 
-from auto_game_unified.core.emulator_adb import SHOP_ADB_RAW_TRIAL_ENV
+from auto_game_unified.core.emulator_rules import SHOP_ADB_RAW_TRIAL_ENV
 
 from auto_game_unified.games.epic7.arena import (
     ARENA_ENTRY_PAGE,

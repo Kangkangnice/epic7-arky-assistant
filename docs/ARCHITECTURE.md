@@ -74,7 +74,7 @@ auto_game_unified/
 │  ├─ autoclicker.py        # 固定点连点器：单线程调度、用户选定的固定内容点与独立前台模式
 │  ├─ qqbot.py             # 官方 QQ 机器人开放平台 C2C 私聊推送
 │  ├─ window.py             # 模拟器窗口捕获与局部坐标点击（统一走标准 ADB，不认品牌）
-│  ├─ emulator_rules.py     # 模拟器进程与 ADB 安装路径候选清单（不是支持声明）
+│  ├─ emulator_rules.py     # 显式安装目录内的 ADB 文件名提示（不是支持声明）
 │  ├─ emulator_adb.py       # 候选版本验证、标准 ADB 设备发现、screencap 和输入
 │  ├─ pc_window.py          # PC 客户端窗口 I/O（后台 WGC 与窗口消息；前台可见客户区取图与系统输入）
 │  ├─ content_target.py     # 任务原图输入目标及显式试验的一次性限时抓帧凭据
@@ -119,7 +119,7 @@ auto_game_unified/
 | 图像与文字 | NumPy、OpenCV、Pillow；OCR 由 `core/vision_ocr.py` 管理 RapidOCR ONNX Runtime 实例，`core/vision_numbers.py` 负责分数和百分比的区域映射与读取，`core/glyph_matching.py` 提供与路线无关的原图数字字形算子；业务条件由路线判断。Unicode 路径统一使用 `core/image_io.py`。 |
 | 平台 I/O | 模拟器采用 ADB 设备发现、screencap 与输入；PC 后台通过 WGC 读取窗口帧，只投递窗口输入消息；遇到不支持的动作停止。前台模式读取可见客户区并使用系统输入。 |
 
-模拟器发现规则由 `core/emulator_rules.py` 统一维护；文件名和相对目录线索参考 [MaaFramework Windows 发现源码](https://github.com/MaaXYZ/MaaFramework/blob/52fbc7384f431d6490fafab71d04e60b785c1be9/source/MaaToolkit/AdbDevice/AdbDeviceWin32Finder.cpp) 及项目既有进程清单，独立实现。候选只代表发现线索，雷电、MuMu、蓝叠、夜神、逍遥、AVD、Androws 的实机支持仍以验收记录为准。发现优先使用 PATH，再通过 Windows 标准进程快照筛选已知程序名、查询候选实际路径，失败回退完整旧进程枚举，之后继续匹配厂商布局及有界安装根搜索；版本验证通过才进入标准连接。Windows 自动检测在共享服务没有设备时优先调用 MaaFramework 的设备发现与连接，显式配置和已有设备不触发全局发现。框架连接的端口仍需核实本机归属，并检查其他候选有无第二个游戏实例。仅未发现游戏时，从实际运行的厂商前端查询管理器和活动配置，以现存回环监听与进程身份核对候选；已知进程监听作为有界兜底，确切归属冲突不降级。默认不重建共享 ADB 服务，候选过多或有连接超时且最终设备列表无法确认其状态时安全阻止，所有已确认候选沿用原 ADB 命令有界超时并完整尝试。后续仍需通过游戏包名、有效进程查询、实例唯一性和画面检查。已确认连接的复检优先合并同一别名的只读身份查询，保留全部在线别名核验与异常完整发现；使用 adbutils 的现有服务通信，检测专用 socket 等待上限 3 秒，异常保留原 CLI，旧服务缺少会话编号时，仅在能锁定持续连接和启动身份的情况下允许在同一连接中执行受保护的截图与输入。详见[环境兼容性与验收边界](ENVIRONMENT_COMPATIBILITY.md)。
+Windows 默认模拟器发现和新连接统一使用 [MaaFramework v6.0.0](https://github.com/MaaXYZ/MaaFramework/tree/v6.0.0)。不存在标准服务或标准服务设备列表为空时执行官方发现；已有设备时保留会话，以 adbutils 标准接口读取完整设备状态和当前服务协议。候选工具或当前服务实际执行程序须与已确认协议一致；只在官方正常零候选且标准服务仍无设备时，读取蓝叠的自定义端口配置、MuMu 未完成实例单查及同安装实际监听核实、雷电旧管理器及特殊名称记录或应用宝同安装的已知端口；官方雷电实例编号尚未在线时只复用官方 VM 证据核实对应 TCP 监听；不做通用监听端口扫描，不在 SDK 连接异常后重发另一套命令。前台、PID、DPI 和启动身份由标准 adbutils Shell v2 一次读取；能力不支持时在查询前选择原匹配 CLI，异常直接报告。手动选择目录或设备是显式入口，不是自动兜底。额外地址仅按完整游戏包、PID 集合和启动身份一致性合并，禁止改选已绑定目标。连接总预算 20 秒；已有会话不主动重启服务，空默认服务的发现交由 MaaToolkit。截图与输入保护不变，旧服务缺少会话编号时仍须锁定持续连接和目标身份。详见[环境兼容性与验收边界](ENVIRONMENT_COMPATIBILITY.md)。
 
 完整的环境适配范围、来源和验收边界见 [环境兼容性](ENVIRONMENT_COMPATIBILITY.md)。
 | 运行与开发依赖 | [requirements.txt](../requirements.txt) 为运行依赖声明；[requirements-dev.txt](../requirements-dev.txt) 引入 pytest、Ruff、mypy。开发、视觉 CI 和源码运行使用 [.python-version](../.python-version) 声明的 Python 3.13.14。 |
@@ -390,4 +390,3 @@ auto_game_unified/
 终端和滚动文件日志记录模式、轮次、页面、动作、重试、等待、恢复和停止原因。只保留当前监控帧，失败诊断按上限轮换，避免内存和磁盘无限增长。
 
 已定义的资源耗尽返回退出码 `2`；未知页面、黑屏、转场失败或绝对超时返回 `1`；P 键停止返回 `130`。故障定位流程见 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)。
-

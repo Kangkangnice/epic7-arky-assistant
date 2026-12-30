@@ -46,6 +46,7 @@ def test_emulator_device_discovery_does_not_depend_on_window_title(monkeypatch, 
         return subprocess.CompletedProcess(args, 0, stdout, b"")
 
     monkeypatch.setattr(window, "_adb_version", lambda _: "1.0.41")
+    monkeypatch.setattr(window.maa_discovery, "active_server_protocol", lambda *_: None)
     monkeypatch.setattr(window, "_run", runner)
     adb = Path("adb.exe").resolve()
     connection = AdbConnection(adb_path=str(adb), serial=serial)

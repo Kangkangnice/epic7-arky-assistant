@@ -1,5 +1,7 @@
 from dataclasses import replace
 from pathlib import Path
+import subprocess
+import sys
 import unittest
 
 import cv2
@@ -33,6 +35,27 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "epic7_navigation"
 ARENA_FIXTURES = ROOT / "tests" / "fixtures" / "epic7_arena"
 TEMPLATES = ROOT / "games" / "epic7" / "templates"
+
+
+def test_navigation_import_does_not_load_desktop_backends():
+    # 测试收集会提前导入桌面后端，用独立进程检查手机端首次加载导航的依赖。
+    subprocess.run(
+        [sys.executable, "-I", "-c", """
+import os
+import sys
+
+sys.path.insert(0, os.getcwd())
+from auto_game_unified.games.epic7.navigation import Epic7Navigator, MODE_SPECS
+
+assert "achievement" in MODE_SPECS
+desktop = {"auto_game_unified.core.window", "auto_game_unified.core.emulator_adb"}
+loaded = desktop.intersection(sys.modules)
+assert not loaded, loaded
+"""],
+        cwd=ROOT.parent,
+        check=True,
+        timeout=30,
+    )
 
 
 def _read_fixture(path: Path):

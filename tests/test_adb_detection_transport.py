@@ -239,6 +239,80 @@ def alias_output(*, boot=BOOT, package=PKG, pid=123):
             + f"ARKY_DISCOVERY_PID\n{pid}\nARKY_DISCOVERY_END\n".encode())
 
 
+@pytest.mark.parametrize("path,rc,output,error", [
+    ("cli", 0, b"7744 77?", b""),
+    ("reversed", 0, b"7744 77?", b""),
+    ("manual", 0, b"7744 77?", b""),
+    ("cli", 1, b"pidof: not found", b""),
+    ("cli", 1, b"7744", b""),
+    ("cli", 0, b"7744", b"unexpected failure"),
+    ("cli", 0, b"0", b""),
+    ("cli", 0, b"2147483648", b""),
+    ("maa", 0, b"7744 77?", b""),
+    ("maa", 0, b"/system/bin/sh: pidof: inaccessible or not found", b""),
+    ("startup", 0, b"7744 77?", b""),
+])
+def test_unknown_second_game_blocks_selection(tmp_path, monkeypatch, path, rc, output, error):
+    from types import SimpleNamespace
+    from auto_game_unified.core import adb_detection_transport as transport, maa_discovery, window
+    from auto_game_unified.core.adb_connection import AdbConnection
+    from auto_game_unified.core.environment_trace import ProbeError
+
+    adb = tmp_path / "adb.exe"
+    adb.touch()
+    first, second = "emulator-5554", "emulator-5556"
+    order = (second, first) if path == "reversed" else (first, second)
+    calls = []
+
+    def read(serial, command):
+        calls.append((serial, command))
+        if command == confirmed_alias_query(PKG):
+            assert path == "startup"
+            return alias_output(pid=123 if serial == first else "123 77?")
+        if command == transport.FOREGROUND_QUERY:
+            return f"mResumedActivity: ActivityRecord{{77 u0 {PKG}/.Game t42}}".encode()
+        if command == transport.BOOT_QUERY:
+            return BOOT
+        assert command == f"pidof {PKG}"
+        return b"3231" if serial == first else output
+
+    def cli(_, args, **kwargs):
+        if args == ["devices"]:
+            return subprocess.CompletedProcess(args, 0, "".join(f"{s} device\n" for s in order).encode(), b"")
+        assert path != "maa" and args[0] == "-s" and args[2] == "shell"
+        data = read(args[1], " ".join(args[3:]))
+        if args[1] == second and args[3] == "pidof":
+            return subprocess.CompletedProcess(args, rc, data, error)
+        return subprocess.CompletedProcess(args, 0, data, b"")
+
+    def controller(_, serial, extras):
+        def shell(command, timeout):
+            data = read(serial, command)
+            return SimpleNamespace(done=True, succeeded=True, get=lambda: data.decode())
+        return SimpleNamespace(post_shell=shell)
+
+    monkeypatch.setattr(transport, "_existing_client", lambda *_: pytest.fail("unexpected socket"))
+    monkeypatch.setattr(maa_discovery, "read_only_controller", controller)
+    with pytest.raises(ProbeError, match="重新检测") as caught:
+        if path == "startup":
+            monkeypatch.setenv("ADB_SERVER_SOCKET", "tcp:127.0.0.1:5037")
+            monkeypatch.setattr(window, "_run", cli)
+            monkeypatch.setattr(window, "_adb_version", lambda _: "1.0.41")
+            config = AdbConnection(str(adb), first, expected_package=PKG, expected_boot_identity=DIGEST)
+            window.Epic7Window(connection=config)
+        else:
+            runner = cli
+            if path == "maa":
+                runner = DetectionRunner(cli)
+                runner._disabled = False
+                runner._native_shell = True
+            discover_game_device(adb, runner=runner, selected_serial=first if path == "manual" else "")
+    assert caught.value.code == "ENV-ADB-002"
+    assert (second, f"pidof {PKG}") in calls
+    if path == "startup":
+        assert calls[:2] == [(s, confirmed_alias_query(PKG)) for s in order]
+
+
 @pytest.mark.parametrize("count", [1, 2, 4])
 def test_recheck_one_list_and_one_grouped_query_per_alias(count):
     calls = []

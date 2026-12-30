@@ -483,11 +483,11 @@ def _foreground_package(
     return match[1].decode("ascii") if match else None
 
 
-def _game_pids(output: bytes) -> tuple[int, ...]:
-    """Compare all processes independent of the order returned by pidof."""
+def _game_pids(output: bytes) -> tuple[int, ...] | None:
+    """完整进程号集合用于别名比对。空元组表示无进程，None 表示输出不可信。"""
     tokens = output.split()
     if not all(p.isdigit() and len(p) <= 10 and 0 < int(p) <= 2147483647 for p in tokens):
-        return ()
+        return None
     return tuple(sorted({int(p) for p in tokens}))
 
 
@@ -559,13 +559,13 @@ def _probe_devices(
                 raise ProbeError("查询游戏进程超时。", "ENV-ADB-006") from error
             except (OSError, subprocess.SubprocessError) as error:
                 raise ProbeError("无法查询游戏进程。", "ENV-ADB-002") from error
-            # pidof returns 1 with empty output for an absent package.
-            reply = _output_bytes(pid_result).strip().lower()
-            if (pid_result.returncode not in (0, 1) or (pid_result.returncode and pid_result.stderr)
-                    or b"permission denied" in reply or any(marker in reply for marker in _INPUT_FAILURE_MARKERS)):
+            # 无进程时 pidof 返回 1，旧 ADB 也可能返回 0。两者都必须没有错误或异常输出。
+            observed = _game_pids(pid_result.stdout or b"")
+            if (observed is None or pid_result.stderr or pid_result.returncode not in (0, 1)
+                    or (pid_result.returncode == 1 and observed)):
                 note("game_process_query_failed", device=device_alias(serial), returncode=pid_result.returncode)
-                raise ProbeError("模拟器未能返回游戏进程状态。", "ENV-ADB-002")
-            pids = _game_pids(pid_result.stdout or b"") if pid_result.returncode == 0 else ()
+                raise ProbeError("无法确认模拟器的游戏进程，已停止选择设备。请重新检测。", "ENV-ADB-002")
+            pids = observed
             note("game_process_query", device=device_alias(serial), package=package,
                  returncode=pid_result.returncode, numeric_pid_count=len(pids))
             if pids:

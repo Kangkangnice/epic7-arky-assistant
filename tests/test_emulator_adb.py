@@ -831,7 +831,26 @@ def test_online_unrelated_device_does_not_prevent_local_discovery(monkeypatch):
 
 
 def test_failed_pidof_cannot_select_game(monkeypatch):
-    import pytest
+    from auto_game_unified.core import emulator_adb as mod
+
+    # A nonzero status contradicts the PID. Neither a running game nor absence is proven.
+    monkeypatch.setattr(mod, "_local_emulator_ports", lambda *_: pytest.fail("unexpected port search"))
+
+    def runner(_adb, args):
+        if args == ["devices"]:
+            return _result(b"target\tdevice\n")
+        if "dumpsys" in args:
+            return _result(f"mResumedActivity: ActivityRecord{{77 u0 {GAME_PACKAGES[0]}/.Game t42}}".encode())
+        assert args[3:] == ["pidof", GAME_PACKAGES[0]]
+        return _result(b"123\n", returncode=1)
+
+    with pytest.raises(ProbeError, match="重新检测") as caught:
+        discover_game_device(Path("adb.exe"), runner=runner)
+    assert caught.value.code == "ENV-ADB-002"
+
+
+@pytest.mark.parametrize("status", [0, 1])
+def test_empty_pidof_without_errors_confirms_absence(monkeypatch, status):
     from auto_game_unified.core import emulator_adb as mod
 
     monkeypatch.setattr(mod, "_local_emulator_ports", lambda *_: [])
@@ -839,7 +858,7 @@ def test_failed_pidof_cannot_select_game(monkeypatch):
     def runner(_adb, args):
         if args == ["devices"]:
             return _result(b"target\tdevice\n")
-        return _result(b"123\n", returncode=1)
+        return _result(returncode=status)
 
     with pytest.raises(EmulatorNotFound) as caught:
         discover_game_device(Path("adb.exe"), runner=runner)

@@ -13,7 +13,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING
 
 from .adb_connection import is_loopback_serial
-from .adb_detection_transport import BOOT_QUERY, _existing_client
+from .adb_detection_transport import BOOT_QUERY, _existing_client, maa_shell_command, maa_shell_result
 from .emulator_rules import discovery_executable_names
 from .environment_trace import device_alias, note
 
@@ -21,6 +21,14 @@ if TYPE_CHECKING:
     from maa.toolkit import AdbDevice
 
 Candidates = tuple["AdbDevice", ...]
+
+
+def is_discovery_serial(address: str) -> bool:
+    """Canonical local emulator serials accepted by the discovery boundary."""
+    if is_loopback_serial(address):
+        port = int(address.split(":")[1])
+        return port != 5037 and address == f"127.0.0.1:{port}"
+    return re.fullmatch(r"emulator-[0-9]{1,5}", address) is not None
 
 
 def verify_installation() -> str:
@@ -75,14 +83,14 @@ def run_connector() -> int:
     connected = controller.post_connection().wait().succeeded
     boot = ""
     if connected:
-        job = controller.post_shell(BOOT_QUERY, 3000).wait()
-        if job.succeeded:
-            boot = _boot_identity_digest(subprocess.CompletedProcess([], 0, (job.get() or "").encode(), b""))
+        job = controller.post_shell(maa_shell_command(BOOT_QUERY), 3000).wait()
+        if job.succeeded and (result := maa_shell_result([], job.get() or "")) is not None:
+            boot = _boot_identity_digest(result)
     print("\nARKY_MAA=" + json.dumps([connected, boot]), flush=True)
     return 0
 
 
-def _invoke(mode: str, timeout: int, data: bytes | None = None) -> subprocess.CompletedProcess:
+def _invoke(mode: str, timeout: float, data: bytes | None = None) -> subprocess.CompletedProcess:
     command = [sys.executable]
     if not getattr(sys, "frozen", False):
         command.append(str(Path(__file__).resolve().parents[1] / "packaging" / "entry.py"))
@@ -99,10 +107,16 @@ def _invoke(mode: str, timeout: int, data: bytes | None = None) -> subprocess.Co
         return result
 
 
-def connect(device: AdbDevice) -> tuple[bool, str]:
+def connect(device: AdbDevice, *, timeout: float = 20.0) -> tuple[bool, str]:
+    return connect_endpoint(device.adb_path, device.address, extras=device.config.get("extras", {}), timeout=timeout)
+
+
+def connect_endpoint(adb: Path, address: str, *, extras: dict | None = None,
+                     timeout: float = 20.0) -> tuple[bool, str]:
+    """Use Maa's controller also for an explicit compatibility-proven endpoint."""
     started = perf_counter()
-    request = json.dumps([str(device.adb_path), device.address, device.config.get("extras", {})]).encode()
-    result = _invoke("--maa-connect", 20, request)
+    request = json.dumps([str(adb), address, extras or {}]).encode()
+    result = _invoke("--maa-connect", min(20.0, timeout), request)
     response = json.loads(result.stdout)
     if not isinstance(response, list) or len(response) != 2:
         raise ValueError("invalid Maa connection result")
@@ -111,7 +125,7 @@ def connect(device: AdbDevice) -> tuple[bool, str]:
         boot and not re.fullmatch("[a-f0-9]{64}", boot)
     ):
         raise ValueError("invalid Maa connection result")
-    note("maa_connection", device=device_alias(device.address), connected=connected,
+    note("maa_connection", device=device_alias(address), connected=connected,
          boot_available=bool(boot), duration_ms=round((perf_counter() - started) * 1000))
     return connected, boot
 
@@ -149,13 +163,8 @@ def scan() -> Candidates:
             if not adb.is_file():
                 rejected["missing_executable"] += 1
                 continue
-            if is_loopback_serial(address):
-                port = int(address.split(":")[1])
-                if port == 5037 or address != f"127.0.0.1:{port}":
-                    rejected["invalid_port"] += 1
-                    continue
-            elif not re.fullmatch(r"emulator-[0-9]{1,5}", address):
-                rejected["unsupported_address"] += 1
+            if not is_discovery_serial(address):
+                rejected["invalid_port" if is_loopback_serial(address) else "unsupported_address"] += 1
                 continue
             key = (adb.resolve(), address)
             if key in candidates:
@@ -171,6 +180,23 @@ def scan() -> Candidates:
         return ()
 
 
+def active_server_protocol(port: int | None = None) -> int | None:
+    """Read a live local server's wire version without launching an executable."""
+    if sys.platform != "win32" or (port is None and any(os.environ.get(key) for key in (
+        "ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_ADB_SERVER_PORT", "ANDROID_ADB_SERVER_HOST",
+    ))):
+        return None
+    try:
+        version = _existing_client(port or 5037).server_version()
+        note("adb_server_protocol", version=version)
+        return version
+    except ConnectionRefusedError:
+        return None
+    except Exception as error:
+        note("adb_server_protocol_unavailable", exception_type=type(error).__name__)
+        return None
+
+
 def auto_candidates() -> Candidates | None:
     # Global discovery can issue adb connect. Leave explicit servers and any
     # existing devices (including authorization prompts) to the current service.
@@ -179,9 +205,11 @@ def auto_candidates() -> Candidates | None:
     )):
         return None
     try:
-        if list(_existing_client(5037).list()):
-            note("maa_discovery_skipped", reason="existing_devices")
-            return None
+        devices = _existing_client(5037).list()
+        # Toolkit may invoke another vendor's adb binary, which can replace an
+        # incompatible active server even if that server currently has no devices.
+        note("maa_discovery_skipped", reason="existing_devices" if devices else "existing_empty_server")
+        return None
     except ConnectionRefusedError:
         pass
     except TimeoutError:

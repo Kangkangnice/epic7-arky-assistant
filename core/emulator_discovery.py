@@ -218,36 +218,43 @@ def parse_mumu_ports(text: str) -> set[int]:
 def _mumu_manager_ports(info: str, fallback: Callable[[str], str]) -> set[int]:
     records = _mumu_port_records(info)
     if records is None:
+        note("mumu_manager_evidence", reason="ambiguous_info")
         return set()
     valid, missing, seen = records
-    # Never replace valid info, or assign one unindexed result to multiple
-    # missing instances. Conflicting/remote fields are not missing fields.
     ports = set(valid.values())
+    note("mumu_manager_evidence", observed=len(seen), valid=len(valid), missing=len(missing),
+         running_missing=sum(missing.values()))
     if not missing and seen:
         return ports
+
     aggregate = fallback("all")
-    if not aggregate:
-        # Some managers fail the aggregate call. Only ask about running
-        # instances named by info, using the same shared vendor query budget.
-        for index, running in missing.items():
-            if not index or not running:
-                continue
-            record = _mumu_port_records(fallback(index))
-            if record is None:
-                continue
-            endpoints, _, indices = record
-            if len(indices) == 1 and indices <= {index, ""}:
-                ports.update(endpoints.values())
-        return ports
     other = _mumu_port_records(aggregate)
-    if other is None:
-        return ports
-    additional, _, _ = other
+    additional, aggregate_missing, aggregate_seen = other if other is not None else ({}, {}, set())
+    note("mumu_manager_aggregate", observed=len(aggregate_seen), valid=len(additional),
+         missing=len(aggregate_missing), ambiguous=other is None)
     if not seen:
+        # No reliable original index: use only explicit aggregate endpoints.
         return set(additional.values())
-    ports.update(additional[index] for index in missing.keys() & additional.keys())
+
+    resolved = missing.keys() & additional.keys()
+    ports.update(additional[index] for index in resolved)
     if len(seen) == 1 and len(missing) == 1 and len(additional) == 1 and ("" in additional or "" in missing):
         ports.update(additional.values())
+        resolved = set(missing)
+
+    # Only query an originally reported, running instance whose address is
+    # unresolved after the aggregate reply. Explicit conflicting/remote or
+    # no-longer-running rows do not get overwritten by another response.
+    for index, running in missing.items():
+        if (not index or not running or index in resolved
+                or (index in aggregate_seen and not aggregate_missing.get(index, False))):
+            continue
+        record = _mumu_port_records(fallback(index))
+        endpoints, _, indices = record if record is not None else ({}, {}, set())
+        accepted = len(indices) == 1 and indices <= {index, ""} and bool(endpoints)
+        note("mumu_manager_indexed", accepted=accepted)
+        if accepted:
+            ports.update(endpoints.values())
     return ports
 
 

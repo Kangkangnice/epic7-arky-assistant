@@ -1241,3 +1241,13 @@ def test_bound_png_decode_failure_recovers_only_on_same_session(monkeypatch):
     with pytest.raises(SceneEvidenceUnconfirmed):
         client.capture_content_target(AdbContentTarget(target.serial, 12, target.boot, target.package))
     assert len(saved) == 2
+
+def test_adb_selection_avoids_restarting_live_incompatible_server(tmp_path, monkeypatch):
+    from auto_game_unified.core import emulator_adb as mod
+    old, compatible = tmp_path / "HD-Adb.exe", tmp_path / "adb.exe"
+    monkeypatch.setattr(mod, "_adb_candidates", lambda *_: iter(((old, "old"), (compatible, "new"))))
+    monkeypatch.setattr(mod, "_adb_version", lambda path: "1.0.36" if path == old else "1.0.41")
+    assert mod.find_adb(protocol=41) == compatible
+    with pytest.raises(mod.EmulatorNotFound) as caught:
+        mod.find_adb(protocol=39)
+    assert caught.value.code == "ENV-ADB-002"

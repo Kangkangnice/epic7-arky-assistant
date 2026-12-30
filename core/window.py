@@ -109,27 +109,45 @@ class Epic7Window:
             candidates: maa_discovery.Candidates | None = None
             if adb_path is None and device is None and config == AdbConnection():
                 candidates = maa_discovery.auto_candidates()
-                for candidate in list(dict.fromkeys(d.adb_path for d in candidates or ()))[:8]:
-                    version = _adb_version(candidate)
-                    if version:
-                        adb_path = candidate
-                        note("adb_selected", source="maafw", executable=candidate.name, version=version)
-                        break
-            adb = adb_path or (
-                Path(config.adb_path) if config.adb_path else
-                find_adb(brand=config.discovery_brand, directory=config.install_directory)
-                if config.discovery_brand or config.install_directory else find_adb()
-            )
+            # Avoid a client that silently kills an incompatible shared ADB
+            # server. Bound worker connections continue using their pinned tool.
+            protocol = None
+            if device is None and not config.expected_boot_identity:
+                protocol = (maa_discovery.active_server_protocol(config.server_port)
+                            if config.server_port is not None else maa_discovery.active_server_protocol())
+            for candidate in list(dict.fromkeys(d.adb_path for d in candidates or ()))[:8]:
+                version = _adb_version(candidate)
+                if version and (protocol is None or int(version.rsplit(".", 1)[1]) == protocol):
+                    adb_path = candidate
+                    note("adb_selected", source="maafw", executable=candidate.name, version=version)
+                    break
+                if version:
+                    note("adb_candidate_rejected", executable=candidate.name, reason="server_protocol_mismatch")
+            if adb_path is not None:
+                adb = adb_path
+            elif config.adb_path:
+                adb = Path(config.adb_path)
+            elif protocol is not None:
+                adb = find_adb(brand=config.discovery_brand, directory=config.install_directory, protocol=protocol)
+            elif config.discovery_brand or config.install_directory:
+                adb = find_adb(brand=config.discovery_brand, directory=config.install_directory)
+            else:
+                adb = find_adb()
             runner = partial(_run, server_port=config.server_port) if config.server_port is not None else _run
-            self._detection_runner = DetectionRunner(runner, config.server_port, candidates or ())
+            self._detection_runner = DetectionRunner(runner, config.server_port, candidates or (),
+                                                     existing_service=protocol is not None)
             reused = None
             if device is None and config.expected_boot_identity and adb.is_file():
                 reused = reuse_confirmed_game_device(
                     adb, config.serial, config.expected_package, config.expected_boot_identity,
                     self._detection_runner,
                 )
-            if reused is None and config.adb_path and _adb_version(adb) is None:
-                raise EmulatorNotFound("指定的 ADB 程序未通过版本验证。", "ENV-ADB-002")
+            if reused is None and config.adb_path:
+                version = _adb_version(adb)
+                if version is None:
+                    raise EmulatorNotFound("指定的 ADB 程序未通过版本验证。", "ENV-ADB-002")
+                if protocol is not None and int(version.rsplit(".", 1)[1]) != protocol:
+                    raise EmulatorNotFound("指定的 ADB 工具与正在运行的服务版本不一致，请更换连接工具后重新检测。", "ENV-ADB-002")
             chosen = device or reused or discover_game_device(
                 adb, runner=self._detection_runner, selected_serial=config.serial, expected_package=config.expected_package,
                 maa_candidates=candidates,

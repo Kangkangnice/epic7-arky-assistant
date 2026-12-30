@@ -26,6 +26,10 @@ class AdbHandler(socketserver.StreamRequestHandler):
                 content = getattr(self.server, "features", b"shell_v2")
                 self.wfile.write(b"OKAY" + f"{len(content):04x}".encode() + content)
                 return
+            if command == "host:devices":
+                content = getattr(self.server, "devices", b"")
+                self.wfile.write(b"OKAY" + f"{len(content):04x}".encode() + content)
+                return
             if command == "host:version":
                 self.wfile.write(b"OKAY0004" + getattr(self.server, "version", b"0029"))
                 return
@@ -118,6 +122,18 @@ def test_legacy_adb_pins_one_live_stream_and_never_replays_input(server, monkeyp
         assert client.png_file_binding() == ""
     finally:
         client.close()
+
+
+def test_existing_server_device_list_preserves_all_states_without_cli(server, tmp_path):
+    adb = tmp_path / "adb.exe"
+    adb.touch()
+    server.devices = b"emulator-5554\tdevice\n127.0.0.1:16416\toffline\n127.0.0.1:16448\tunauthorized\n"
+    run = DetectionRunner(lambda *_: pytest.fail("must not spawn adb for live service list"),
+                          server.server_address[1], existing_service=True)
+    result = run(adb, ["devices"])
+    assert result.returncode == 0
+    assert result.stdout.splitlines() == server.devices.splitlines()
+    assert server.commands == ["host:devices"]
 
 
 def test_real_adbutils_shell_v2_only_for_readonly(server, tmp_path):
@@ -287,8 +303,13 @@ def test_unknown_second_game_blocks_selection(tmp_path, monkeypatch, path, rc, o
 
     def controller(_, serial, extras):
         def shell(command, timeout):
-            data = read(serial, command)
-            return SimpleNamespace(done=True, succeeded=True, get=lambda: data.decode())
+            originals = (transport.FOREGROUND_QUERY, transport.BOOT_QUERY, f"pidof {PKG}", confirmed_alias_query(PKG))
+            original = next(cmd for cmd in originals if transport.maa_shell_command(cmd) == command)
+            data = read(serial, original)
+            status = rc if serial == second and original.startswith("pidof ") else 0
+            stderr = error if serial == second and original.startswith("pidof ") else b""
+            wire = data + f"\nARKY_READ_STATUS={status}\n".encode() + stderr
+            return SimpleNamespace(done=True, succeeded=True, get=lambda: wire.decode())
         return SimpleNamespace(post_shell=shell)
 
     monkeypatch.setattr(transport, "_existing_client", lambda *_: pytest.fail("unexpected socket"))

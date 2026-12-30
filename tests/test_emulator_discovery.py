@@ -272,7 +272,7 @@ def test_ldplayer_manager_restores_discovery_with_unknown_backend_name(tmp_path,
     assert str(vendor) not in str(event)
 
 
-@pytest.mark.parametrize("case", ["wrong_pid", "reused_pid", "no_time", "not_loopback", "multiple_owners",
+@pytest.mark.parametrize("case", ["wrong_pid", "reused_pid", "no_time", "not_local", "multiple_owners",
                                   "different_vendor", "conflicting_reports"])
 def test_exact_manager_owner_cannot_be_reinterpreted_as_fallback(tmp_path, monkeypatch, case):
     adb = _adb_file(tmp_path)
@@ -280,7 +280,7 @@ def test_exact_manager_owner_cannot_be_reinterpreted_as_fallback(tmp_path, monke
     processes = [_process(100, "dnplayer.exe", tmp_path / "dnplayer.exe"),
                  _process(200, name, tmp_path / name, created=None if case == "no_time" else 1.0),
                  _process(300, "unrelated.exe", tmp_path / "other.exe")]
-    listeners = [_listener(200, 5555, "0.0.0.0" if case == "not_loopback" else "127.0.0.1")]
+    listeners = [_listener(200, 5555, "192.168.1.2" if case == "not_local" else "127.0.0.1")]
     if case == "multiple_owners":
         listeners.append(_listener(300, 5555))
     _snapshot(monkeypatch, processes, listeners, current={200: 2.0} if case == "reused_pid" else None)
@@ -289,6 +289,26 @@ def test_exact_manager_owner_cannot_be_reinterpreted_as_fallback(tmp_path, monke
         endpoints = discovery._ldplayer_report("0,雷电,10,20,1,100,200\n0,雷电,10,20,1,100,300")
     monkeypatch.setattr(emulator_adb, "reported_ports", lambda *_: {"ldplayer": endpoints})
     assert emulator_adb._local_emulator_ports(adb) == []
+
+
+@pytest.mark.parametrize("host,reported,correct_owner,expected", [
+    ("127.0.0.1", True, True, [16448]),
+    ("0.0.0.0", True, True, [16448]),
+    ("0.0.0.0", False, True, []),
+    ("0.0.0.0", True, False, []),
+    ("192.168.1.2", True, True, []),
+])
+def test_fallback_wildcard_listener_needs_exact_vendor_evidence(tmp_path, monkeypatch, host, reported,
+                                                               correct_owner, expected):
+    adb = _adb_file(tmp_path)
+    root = tmp_path / "MuMu"
+    owner = root if correct_owner else tmp_path / "unrelated"
+    _snapshot(monkeypatch, [_process(1, "MuMuNxMain.exe", root / "nx_main" / "MuMuNxMain.exe"),
+                            _process(2, "engine.exe", owner / "engine.exe")],
+              [_listener(2, 16448, host)])
+    monkeypatch.setattr(emulator_adb, "reported_ports", lambda *_: {
+        "mumu_nx": {discovery.ReportedPort(16448, install_root=root)} if reported else set()})
+    assert emulator_adb._local_emulator_ports(adb) == expected
 
 
 @pytest.mark.parametrize("reason", ["owner_path_missing", "outside_installation", "owner_lifetime_unconfirmed"])
@@ -337,6 +357,29 @@ def test_mumu_failed_all_query_only_retries_known_running_index(tmp_path, monkey
     monkeypatch.setattr(discovery, "_query", query)
     assert emulator_adb._local_emulator_ports(_adb_file(tmp_path)) == expected
     assert calls == [("info", "--vmindex", "all"), ("adb", "--vmindex", "all"), ("adb", "--vmindex", "2")]
+
+
+@pytest.mark.parametrize("aggregate,expected_calls,expected", [
+    ("not JSON", ["all", "0", "1"], {16384, 16416}),
+    ('{"0":{"adb_host":"127.0.0.1","adb_port":16384}}', ["all", "1"], {16384, 16416}),
+    ('{"0":{"adb_host":"192.168.1.2","adb_port":16384}}', ["all", "1"], {16416}),
+])
+def test_mumu_aggregate_invalid_or_partial_retries_only_unresolved_running_instances(
+        aggregate, expected_calls, expected):
+    calls = []
+    info = ('{"0":{"index":"0","is_process_started":true},'
+            '"1":{"index":"1","is_process_started":true},'
+            '"2":{"index":"2","is_process_started":false}}')
+
+    def fallback(index):
+        calls.append(index)
+        if index == "all":
+            return aggregate
+        assert index in {"0", "1"}
+        return '{"adb_host":"127.0.0.1","adb_port":%d}' % (16384 if index == "0" else 16416)
+
+    assert discovery._mumu_manager_ports(info, fallback) == expected
+    assert calls == expected_calls
 
 
 def test_mumu_partial_manager_and_installation_owner(tmp_path, monkeypatch):

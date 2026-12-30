@@ -208,12 +208,13 @@ def test_guided_window_reuses_shared_identity_validation(tmp_path, monkeypatch):
         calls.append(kwargs)
         return emulator_adb.AdbDeviceSpec("emulator-5554", 123, emulator_adb.GAME_PACKAGES[0])
 
+    monkeypatch.setattr(window.maa_discovery, "active_server_protocol", lambda *_: 41)
     monkeypatch.setattr(window, "find_adb", find)
     monkeypatch.setattr(window, "discover_game_device", discover)
     monkeypatch.setattr(window, "_run", lambda *args, **kwargs:
                         subprocess.CompletedProcess(args, 0, b"12345678-1234-1234-1234-123456789abc", b""))
     result = window.Epic7Window(connection=config).connection
-    assert calls[0] == {"brand": "ldplayer", "directory": directory}
+    assert calls[0] == {"brand": "ldplayer", "directory": directory, "protocol": 41}
     assert calls[1]["selected_serial"] == ""
     assert result.serial == "emulator-5554" and result.expected_boot_identity
     assert not result.discovery_brand and not result.install_directory

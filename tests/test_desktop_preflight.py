@@ -285,6 +285,9 @@ def test_pc_preflight_uses_the_real_permission_gate(
         assert dpi.call_args_list[1].args == (default_context,)
     else:
         assert "客户端以管理员权限运行" in report.message
+        assert report.error_code == "ENV-PC-003"
+        hint = preflight_module.preflight_failure_hint(report.message, error_code=report.error_code)
+        assert hint == "游戏已使用管理员权限运行。请关闭亚卡助手，右键点击程序，选择「以管理员身份运行」，然后重新检测。"
         dpi.assert_not_called()
 
 
@@ -582,6 +585,14 @@ def test_connection_failure_hints_offer_available_actions(code):
     hint = preflight_module.preflight_failure_hint("", error_code=code)
     assert "重新检测" in hint or "检测环境" in hint
     assert "模拟器连接助手" not in hint and "高级连接设置" not in hint
+
+
+def test_pc_permission_hint_is_actionable_by_code_and_legacy_detail():
+    expected = "游戏已使用管理员权限运行。请关闭亚卡助手，右键点击程序，选择「以管理员身份运行」，然后重新检测。"
+    assert preflight_module.preflight_failure_hint("", error_code="ENV-PC-003") == expected
+    assert preflight_module.preflight_failure_hint(
+        "PC 客户端以管理员权限运行，而当前自动化未提升权限；Windows 会拦截键鼠输入。"
+    ) == expected
 
 
 def test_adb_help_distinguishes_authorization_from_connection():

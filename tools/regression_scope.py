@@ -214,7 +214,8 @@ FILES = {
     "tools/analyze_shop_timing.py": "analyze_shop_timing",
     "core/adb_bound_stream.py": "adb_detection_transport emulator_adb desktop_preflight content_target default_input_guards "
                                 "home_bound_adb fixed_point_targets autoclicker shop_refresh_runner",
-    "core/maa_discovery.py": "maa_single_path adb_service_owner maa_discovery emulator_discovery emulator_adb desktop_preflight adb_connection packaging_self_check",
+    "core/maa_compat.py": "maa_compat maa_single_path maa_discovery emulator_discovery emulator_adb desktop_preflight",
+    "core/maa_discovery.py": "maa_compat maa_single_path adb_service_owner maa_discovery emulator_discovery emulator_adb desktop_preflight adb_connection packaging_self_check",
     "core/emulator_adb.py": "maa_discovery adb_detection_transport adb_service_owner maa_single_path emulator_adb emulator_discovery desktop_preflight content_target default_input_guards "
                             "home_bound_adb fixed_point_targets autoclicker shop_refresh_runner benchmark_shop_adb_capture",
     "core/emulator_rules.py": "emulator_discovery emulator_adb adb_connection desktop_preflight desktop_diagnostics",

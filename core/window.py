@@ -120,7 +120,9 @@ class Epic7Window:
                 version = _adb_version(candidate)
                 if version and (protocol is None or int(version.rsplit(".", 1)[1]) == protocol):
                     adb_path = candidate
-                    note("adb_selected", source="maafw", executable=candidate.name, version=version)
+                    source = "vendor_compat" if any(d.adb_path == candidate and d.name.startswith("compat:")
+                                                    for d in candidates or ()) else "maafw"
+                    note("adb_selected", source=source, executable=candidate.name, version=version)
                     break
                 if version:
                     note("adb_candidate_rejected", executable=candidate.name, reason="server_protocol_mismatch")

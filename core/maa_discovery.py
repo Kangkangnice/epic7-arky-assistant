@@ -223,24 +223,12 @@ def active_adb_executable(port: int = 5037) -> Path | None:
     return None
 
 
-def auto_candidates() -> Candidates | None:
-    # Global discovery can issue adb connect. Leave explicit servers and any
-    # existing devices (including authorization prompts) to the current service.
-    if sys.platform != "win32" or any(os.environ.get(key) for key in (
-        "ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_ADB_SERVER_PORT", "ANDROID_ADB_SERVER_HOST",
-    )):
-        return None
+def _default_service_has_devices() -> bool:
+    """Distinguish an absent service from an occupied or unreadable service."""
     try:
-        devices = _existing_client(5037).list()
-        # Do not disturb a service with existing sessions (including offline
-        # and pending authorization). An empty default service has no devices
-        # to protect; let Toolkit perform its normal vendor discovery.
-        if devices:
-            note("maa_discovery_skipped", reason="existing_devices")
-            return None
-        note("maa_discovery_started", reason="existing_empty_server")
+        return bool(_existing_client(5037).list())
     except ConnectionRefusedError:
-        pass
+        return False
     except TimeoutError:
         # Windows may time out before reporting a refused loopback connection.
         import psutil
@@ -250,7 +238,30 @@ def auto_candidates() -> Candidates | None:
                 raise ProbeError("当前 ADB 服务的设备列表查询超时，请导出环境诊断包。", "ENV-ADB-006")
         except (psutil.Error, OSError) as error:
             raise ProbeError("无法确认当前 ADB 服务状态，请导出环境诊断包。", "ENV-ADB-002") from error
+        return False
     except Exception as error:
         note("maa_discovery_skipped", exception_type=type(error).__name__)
         raise ProbeError("当前 ADB 服务的设备状态无法读取，请导出环境诊断包。", "ENV-ADB-002") from error
-    return scan()
+
+
+def auto_candidates() -> Candidates | None:
+    # Global discovery can issue adb connect. Leave explicit servers and any
+    # existing devices (including authorization prompts) to the current service.
+    if sys.platform != "win32" or any(os.environ.get(key) for key in (
+        "ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_ADB_SERVER_PORT", "ANDROID_ADB_SERVER_HOST",
+    )):
+        return None
+    if _default_service_has_devices():
+        note("maa_discovery_skipped", reason="existing_devices")
+        return None
+    note("maa_discovery_started", reason="no_known_devices")
+    candidates = scan()
+    if candidates:
+        return candidates
+    # A successful empty result is distinct from a broken SDK. The scan itself
+    # may establish an ADB session but omit its descriptor; preserve it.
+    if _default_service_has_devices():
+        note("maa_compat_skipped", reason="existing_devices")
+        return None
+    from .maa_compat import missing_candidates
+    return missing_candidates()

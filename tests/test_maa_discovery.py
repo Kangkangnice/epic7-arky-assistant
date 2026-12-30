@@ -25,6 +25,8 @@ def _finder_output(monkeypatch, rows):
 
 @pytest.mark.parametrize("listening", [False, True])
 def test_timeout_scans_only_if_server_is_absent(monkeypatch, listening):
+    from auto_game_unified.core import maa_compat
+    monkeypatch.setattr(maa_compat, "missing_candidates", lambda: ())
     import psutil
 
     def timeout(_):

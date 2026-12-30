@@ -10,7 +10,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
-from auto_game_unified.desktop.update_install import CNB_RELEASES_PAGE, Release  # noqa: E402
+from auto_game_unified.desktop.update_install import Release  # noqa: E402
 from auto_game_unified.desktop_qt import update_dialog as dialog_module  # noqa: E402
 
 
@@ -46,15 +46,17 @@ def test_only_explicit_click_in_frozen_app_starts_preparing(monkeypatch, tmp_pat
     dlg.close()
 
 
-def test_trust_label_offers_manual_cnb_but_explains_github_verification(monkeypatch, tmp_path):
+def test_update_source_label_uses_generic_name_and_no_mirror_link(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(dialog_module.UpdateDialog, "_check", lambda self: None)
     dlg = dialog_module.UpdateDialog(None, "0.1.9", tmp_path)
-    trust = next(label for label in dlg.findChildren(QLabel) if CNB_RELEASES_PAGE in label.text())
-    assert trust.openExternalLinks()
-    assert "SHA-256" in trust.text() and "GitHub" in trust.text()
+    trust = next(label for label in dlg.findChildren(QLabel) if "国内下载源" in label.text())
+    assert not trust.openExternalLinks()
+    assert "GitHub" in trust.text() and "校验" in trust.text()
+    assert "CNB" not in trust.text() and "href=" not in trust.text()
     dlg._checked(None, TimeoutError())
-    assert "CNB" in dlg.status.text()
+    assert "GitHub" in dlg.status.text() and "百度网盘" in dlg.status.text()
+    assert "CNB" not in dlg.status.text()
     app.processEvents()
     dlg.close()
 

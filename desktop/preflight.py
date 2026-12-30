@@ -7,7 +7,7 @@ import platform
 import re
 import struct
 from time import sleep
-from typing import Any, Callable
+from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 
@@ -90,6 +90,35 @@ _ADB_STEPS = {
 }
 
 
+def _adb_evidence_hint(error_code: str, events: Sequence[Mapping[str, Any]] | None) -> str | None:
+    """Describe observed discovery failures, not inferred port ownership."""
+    if not events:
+        return None
+    if error_code == "ENV-ADB-008":
+        if any(event.get("event") == "maa_compat_endpoint_conflict" and event.get("count") == 1
+               for event in events):
+            return ("不同模拟器报告了相同的本机 ADB 地址，无法确认连接目标。"
+                    "请退出不使用的模拟器，只保留一个游戏实例后重新检测；仍失败时导出环境诊断包。")
+        return None
+    if error_code != "ENV-ADB-003":
+        return None
+    # A recovered address or a selected ADB tool means discovery alone is no
+    # longer the reason for the final failure. Keep the ordinary guidance.
+    if (not any(event.get("event") == "maa_discovery" and event.get("count") == 0 for event in events)
+            or not any(event.get("event") == "maa_compat_discovery" and event.get("count") == 0
+                       for event in events)
+            or any(event.get("event") == "adb_selected" for event in events)):
+        return None
+    if any(event.get("event") == "maa_compat_query_failed" for event in events):
+        return ("未连上模拟器。本次查询模拟器连接信息失败，未取得可用连接地址。"
+                "请重启游戏所在的模拟器实例后重新检测；仍失败时导出环境诊断包。")
+    if any(event.get("event") == "maa_compat_mumu_listener" and event.get("matched") is False
+           for event in events):
+        return ("未连上模拟器。本次未核实到该模拟器实例的可用本机 ADB 监听地址。"
+                "请确认模拟器实例正常运行并检查 ADB 设置，然后重新检测；仍失败时导出环境诊断包。")
+    return None
+
+
 _DENSITY_FACTS_PREFIX = "所选模拟器实例：基础 DPI "
 
 
@@ -108,6 +137,7 @@ def _density_mismatch(density: DisplayDensity) -> str:
 
 def preflight_failure_hint(
     detail: str, *, recheck: bool = False, error_code: str | None = None, brand: str = "",
+    events: Sequence[Mapping[str, Any]] | None = None,
 ) -> str:
     """Use source error codes when available; preserve legacy message fallback."""
     hints = {
@@ -133,11 +163,18 @@ def preflight_failure_hint(
     }
     if error_code == "ENV-DPI-002" and detail.startswith(_DENSITY_FACTS_PREFIX):
         return detail
-    if error_code == "ENV-ADB-003" and detail.startswith("未确认指定设备连接"):
-        return "指定设备未连接，请重新检测环境；仍失败时导出环境诊断包。"
     if error_code == "ENV-ADB-003":
+        if detail.startswith("未确认指定设备连接"):
+            return "指定设备未连接，请重新检测环境；仍失败时导出环境诊断包。"
+        evidence_hint = _adb_evidence_hint(error_code, events)
+        if evidence_hint is not None:
+            return evidence_hint
         step = _ADB_STEPS.get(brand, "确认模拟器已启动、游戏已打开，并检查 ADB 本地连接是否开启。")
         return f"未连上模拟器。{step}之后点击「检测环境」；仍失败时导出环境诊断包。"
+    if error_code == "ENV-ADB-008":
+        evidence_hint = _adb_evidence_hint(error_code, events)
+        if evidence_hint is not None:
+            return evidence_hint
     if error_code in hints:
         return hints[error_code]
     if "模拟器截图解码失败" in detail:

@@ -1120,3 +1120,21 @@ def test_adb_selection_avoids_restarting_live_incompatible_server(tmp_path, monk
     with pytest.raises(mod.EmulatorNotFound) as caught:
         mod.find_adb(protocol=39)
     assert caught.value.code == "ENV-ADB-002"
+
+def test_capture_guard_reports_exact_subcondition_without_raw_window_data():
+    from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
+
+    def runner(adb, args):
+        if args == ["devices", "-l"]:
+            return _result(b"one device transport_id:11")
+        if args[2] == "shell":
+            return _result(b"12345678-1234-1234-1234-123456789abc")
+        return _result(b"ARKY_GUARD_45\nARKY_CHECK_viewport_geometry\n")
+
+    client = AdbEmulatorClient(Path("adb.exe"), AdbDeviceSpec("one", 42, GAME_PACKAGES[0]), runner=runner)
+    trace = EnvironmentTrace("emulator", "test")
+    with collect_environment(trace), pytest.raises(SceneEvidenceUnconfirmed):
+        stage("capture")
+        client.capture_content_target(client.content_target())
+    assert trace.events[-1]["reason"] == "物理显示器或画布"
+    assert trace.events[-1]["subreason"] == "viewport_geometry"

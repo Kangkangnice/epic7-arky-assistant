@@ -143,7 +143,7 @@ def test_explicit_report_accepts_wildcard_listener(monkeypatch, tmp_path):
     import psutil
     def conn(ip, port, status):
         return SimpleNamespace(status=status, laddr=SimpleNamespace(port=port, ip=ip))
-    process = SimpleNamespace(exe=lambda: str(tmp_path / "HD-Player.exe"), net_connections=lambda **_: [
+    process = SimpleNamespace(exe=lambda: str(tmp_path / "HD-Player.exe"), connections=lambda **_: [
         conn("0.0.0.0", 16448, psutil.CONN_LISTEN),
         conn("127.0.0.1", 16449, psutil.CONN_LISTEN),
         conn("192.168.1.8", 16450, psutil.CONN_LISTEN),
@@ -151,3 +151,170 @@ def test_explicit_report_accepts_wildcard_listener(monkeypatch, tmp_path):
     monkeypatch.setattr(psutil, "Process", lambda _: process)
     assert maa_compat._owned_ports(123, tmp_path) == {16448, 16449}
     assert not maa_compat._owned_ports(123, tmp_path / "other-install")
+
+def test_mumu_unknown_running_state_queries_index_but_explicit_stop_does_not():
+    from auto_game_unified.core import maa_compat
+    calls = []
+
+    def query(args):
+        calls.append(args)
+        if args[0] == "info":
+            return json.dumps({"2": {"index": "2", "adb_port": 0},
+                               "3": {"index": "3", "is_process_started": False}})
+        assert args == ("adb", "--vmindex", "2")
+        return '{"index":"2","adb_host":"127.0.0.1","adb_port":16448}'
+
+    assert maa_compat.mumu_ports(query) == {16448}
+    assert calls == [("info", "--vmindex", "all"), ("adb", "--vmindex", "2")]
+
+
+def test_mumu_manager_failure_recovers_only_live_instance_port():
+    from auto_game_unified.core import maa_compat
+    from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
+
+    def query(args):
+        if args[0] == "info":
+            return json.dumps({"2": {"index": "2", "is_process_started": True},
+                               "3": {"index": "3", "is_process_started": False}})
+        assert args == ("adb", "--vmindex", "2")
+        return ""
+
+    trace = EnvironmentTrace("emulator", "test")
+    with collect_environment(trace):
+        ports = maa_compat.mumu_ports(query, listener_ports=lambda: {16448, 16449, 16480, 5037})
+    assert ports == {16448}
+    events = [e for e in trace.events if e["event"] == "maa_compat_mumu_listener"]
+    assert [(e["index"], e["port"], e["matched"]) for e in events] == [("2", 16448, True)]
+
+
+def test_mumu_listener_recovery_is_not_performed_for_valid_manager_report():
+    from auto_game_unified.core import maa_compat
+    assert maa_compat.mumu_ports(
+        lambda _: '{"index":"2","adb_host_ip":"127.0.0.1","adb_port":16448}',
+        listener_ports=lambda: pytest.fail("manager already gave address"),
+    ) == {16448}
+
+
+def test_mumu_recovery_uses_actual_live_loopback_listener(tmp_path):
+    import os
+    import socket
+    import psutil
+    from pathlib import Path
+    from auto_game_unified.core import maa_compat
+
+    # Isolated socket, no actual emulator/ADB service and no game action.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        for index in range(1000, 1100):
+            port = 16384 + 32 * index
+            try:
+                listener.bind(("0.0.0.0", port))
+                break
+            except OSError:
+                continue
+        else:
+            pytest.skip("no isolated port in test range")
+        listener.listen(1)
+        def query(args):
+            return json.dumps({str(index): {"index": str(index), "is_process_started": True}}) if args[0] == "info" else ""
+        assert maa_compat.mumu_ports(query, listener_ports=lambda: maa_compat._owned_ports(
+            os.getpid(), Path(psutil.Process().exe()).parent)) == {port}
+
+
+def test_mumu_conflicting_single_reply_does_not_use_listener():
+    from auto_game_unified.core import maa_compat
+
+    def query(args):
+        if args[0] == "info":
+            return '{"2":{"index":"2","is_process_started":true}}'
+        return '{"index":"2","adb_host":"192.168.1.5","adb_port":16448}'
+
+    assert maa_compat.mumu_ports(query, listener_ports=lambda: pytest.fail("conflicting report")) == set()
+
+@pytest.mark.parametrize("listener_present", [True, False])
+def test_empty_maa_and_failed_manager_can_recover_this_instance(monkeypatch, tmp_path, listener_present):
+    import subprocess
+    import psutil
+    from auto_game_unified.core import maa_compat, emulator_adb
+
+    install = tmp_path / "MuMu"
+    nx_main = install / "nx_main"
+    nx_main.mkdir(parents=True)
+    adb = nx_main / "adb.exe"
+    manager = nx_main / "MuMuManager.exe"
+    exe = nx_main / "MuMuNxMain.exe"
+    for file in (adb, manager, exe):
+        file.touch()
+    process = SimpleNamespace(info={"name": exe.name}, pid=123, exe=lambda: str(exe),
+                              children=lambda **_: [])
+    monkeypatch.setattr(psutil, "process_iter", lambda *_: [process])
+    monkeypatch.setattr(psutil, "Process", lambda _: process)
+    monkeypatch.setattr(maa_compat, "_owned_ports", lambda pid, root: ({16448, 16449}
+                        if listener_present and pid == 123 and root == install else set()))
+    monkeypatch.setattr(maa_compat, "_query", lambda path, args, deadline: (
+        '{"2":{"index":"2","is_process_started":true}}' if args == ("info", "--vmindex", "all") else ""
+    ) if path == manager else pytest.fail("unexpected manager"))
+    monkeypatch.setattr(maa_discovery, "_existing_client", lambda _: SimpleNamespace(list=lambda: []))
+    monkeypatch.setattr(maa_discovery, "scan", lambda: ())
+    candidates = maa_discovery.auto_candidates()
+    if not listener_present:
+        assert candidates == ()
+        return
+    assert [(d.adb_path, d.address) for d in candidates] == [(adb, "127.0.0.1:16448")]
+    calls = []
+    connected = False
+    pkg = emulator_adb.GAME_PACKAGES[0]
+
+    def runner(_, args):
+        nonlocal connected
+        calls.append(args)
+        if args == ["devices"]:
+            output = b"127.0.0.1:16448\tdevice\n" if connected else b""
+        elif args == ["connect", "127.0.0.1:16448"]:
+            connected = True
+            output = b"connected"
+        elif "dumpsys" in args:
+            output = f"mResumedActivity: ActivityRecord{{123 u0 {pkg}/.Main t1}}\n".encode()
+        elif "pidof" in args:
+            output = b"1234"
+        else:
+            pytest.fail(f"unexpected action {args}")
+        return subprocess.CompletedProcess(args, 0, output, b"")
+
+    result = emulator_adb.discover_game_device(adb, runner=runner, maa_candidates=candidates)
+    assert result.serial == "127.0.0.1:16448"
+    assert calls.count(["connect", "127.0.0.1:16448"]) == 1
+
+def test_mumu_config_specific_instance_can_recover_nonstandard_port(tmp_path):
+    from auto_game_unified.core import maa_compat
+
+    vm = tmp_path / "vms" / "MuMuPlayer-12.0-2"
+    vm.mkdir(parents=True)
+    (vm / "instance.nemu").write_text(
+        '<VirtualBox><Machine><Hardware><Network><Adapter enabled="true"><NAT>'
+        '<Forwarding proto="1" hostip="127.0.0.1" hostport="19123" guestport="5555"/>'
+        '<Forwarding proto="1" hostip="192.168.1.5" hostport="19124" guestport="5555"/>'
+        '<Forwarding proto="1" hostip="127.0.0.1" hostport="19125" guestport="22"/>'
+        '</NAT></Adapter></Network></Hardware></Machine></VirtualBox>', encoding="utf-8")
+    assert maa_compat._mumu_config_ports(tmp_path, "2") == {19123}
+    assert maa_compat._mumu_config_ports(tmp_path, "3") == set()
+
+    def query(args):
+        return '{"2":{"index":"2","is_process_started":true}}' if args[0] == "info" else ""
+
+    assert maa_compat.mumu_ports(query, listener_ports=lambda: {19123, 16448},
+                                configured_ports=lambda idx: maa_compat._mumu_config_ports(tmp_path, idx)) == {19123}
+    # Explicit config evidence is not silently replaced by another live port.
+    assert maa_compat.mumu_ports(query, listener_ports=lambda: {16448},
+                                configured_ports=lambda idx: maa_compat._mumu_config_ports(tmp_path, idx)) == set()
+
+def test_mumu_wildcard_host_is_only_admitted_with_same_install_listener():
+    from auto_game_unified.core import maa_compat
+    calls = []
+
+    def query(args):
+        calls.append(args)
+        return '{"index":"2","adb_host_ip":"0.0.0.0","adb_port":19123,"is_process_started":true}'
+
+    assert maa_compat.mumu_ports(query, listener_ports=lambda: {19123}) == {19123}
+    assert calls == [("info", "--vmindex", "all")]
+    assert maa_compat.mumu_ports(query, listener_ports=lambda: {19124}) == set()

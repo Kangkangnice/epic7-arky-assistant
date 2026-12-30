@@ -16,6 +16,8 @@ superseded_by:
 
 助手修改窗口前记录原始样式和位置；标记随具体 HWND 存续，另核对进程启动时间、客户端及物理显示器。无边框转换须稳定达到原图尺寸，并通过首张有效截图检测。任务进程只读桌面会话已确认的记录；不能接管外来无边框或恢复窗口。游戏重启或用户恢复有边框窗口后，只有手动环境检测可重新建立授权；旧窗口已经失效时只清理记录，不向新窗口应用旧样式或位置。启动复检和任务只认已检测的窗口，目标变化即停止。检测完成、停止任务和收起界面均不恢复；助手真正退出才恢复。有记录且原窗口仍可确认时，异常结束后的下次启动可以尝试恢复；不能保证强制结束时立即恢复。
 
+启动时若另一助手持有窗口恢复权限，当前助手仍不得调窗。原锁释放后，用户显式重新检测时可以尝试取得原权限锁，并按同一窗口恢复契约处理；不在后台自动重试，不解除其他进程的锁。
+
 实现依据：[SetWindowLongW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowlongw)、[SetWindowPlacement](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowplacement)、[SetPropW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setpropw)。不提升权限、不绕过系统限制。
 
 ## 发布门槛

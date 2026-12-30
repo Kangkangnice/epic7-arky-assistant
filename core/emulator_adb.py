@@ -1057,7 +1057,12 @@ class AdbEmulatorClient:
             else:
                 self._numbered_transport = True
                 return int(ids[0].split(b":")[1])
-        note("adb_transport_rejected", reason=reason)
+        note("adb_transport_rejected", reason=reason, matching_rows=len(matches),
+             listed_rows=sum(len(row) >= 2 and row[1] in (b"device", b"offline", b"unauthorized") for row in rows),
+             matching_state=(matches[0][1].decode("ascii", errors="replace")
+                             if len(matches) == 1 and matches[0][1:2] in ([b"device"], [b"offline"], [b"unauthorized"])
+                             else None),
+             transport_fields=sum(field.startswith(b"transport_id:") for row in matches for field in row[2:]))
         if reason == "missing_transport_id":
             raise ProbeError("当前 ADB 未提供模拟器连接会话编号。", "ENV-ADB-009")
         raise ProbeError("无法唯一确认原模拟器的 ADB 连接会话", "ENV-ADB-008")
@@ -1101,10 +1106,10 @@ class AdbEmulatorClient:
         # The operation and identity checks share one shell and transport.
         # ADB exec-out does not reliably carry a remote shell exit status.
         guard = (
-            'guard_fail() { printf "ARKY_GUARD_%s\\n" "$1"; exit "$1"; }; '
-            'read -r boot < /proc/sys/kernel/random/boot_id || guard_fail 41; '
-            'sum=$(printf "%s" "$boot" | sha256sum) || guard_fail 41; '
-            f'[ "${{sum%% *}}" = "{target.boot}" ] || guard_fail 42; '
+            'guard_fail() { printf "ARKY_GUARD_%s\\nARKY_CHECK_%s\\n" "$1" "$2"; exit "$1"; }; '
+            'read -r boot < /proc/sys/kernel/random/boot_id || guard_fail 41 boot_read; '
+            'sum=$(printf "%s" "$boot" | sha256sum) || guard_fail 41 boot_hash; '
+            f'[ "${{sum%% *}}" = "{target.boot}" ] || guard_fail 42 boot_mismatch; '
         )
         # Task input requires one unscaled landscape default display.
         # Refuse absent or conflicting display/focus records rather than guessing
@@ -1112,16 +1117,16 @@ class AdbEmulatorClient:
         # When the optional top-focus field is absent, require the same unique
         # focused WindowState on display 0 and the single viewport below.
         guard += (
-            'window_dump=$(dumpsys window) || guard_fail 44; '
-            'focus=$(printf "%s\\n" "$window_dump" | grep -E "^ *mCurrentFocus=") || guard_fail 44; '
+            'window_dump=$(dumpsys window) || guard_fail 44 window_query; '
+            'focus=$(printf "%s\\n" "$window_dump" | grep -E "^ *mCurrentFocus=") || guard_fail 44 focus_missing; '
             'top=$(printf "%s\\n" "$window_dump" | grep -E "^ *mTopFocusedDisplayId="); top_status=$?; '
             'case "$top_status" in '
-            '0) case "$top" in *mTopFocusedDisplayId=0) ;; *) guard_fail 44;; esac; '
-            '[ "$(printf "%s\\n" "$top" | wc -l)" -eq 1 ] || guard_fail 44;; '
+            '0) case "$top" in *mTopFocusedDisplayId=0) ;; *) guard_fail 44 top_display;; esac; '
+            '[ "$(printf "%s\\n" "$top" | wc -l)" -eq 1 ] || guard_fail 44 top_count;; '
             '1) ;; '
-            '*) guard_fail 44;; esac; '
-            '[ "$(printf "%s\\n" "$focus" | wc -l)" -eq 1 ] || guard_fail 44; '
-            f'case "$focus" in *" {target.package}/"*) ;; *) guard_fail 44;; esac; '
+            '*) guard_fail 44 top_query;; esac; '
+            '[ "$(printf "%s\\n" "$focus" | wc -l)" -eq 1 ] || guard_fail 44 focus_count; '
+            f'case "$focus" in *" {target.package}/"*) ;; *) guard_fail 44 focus_package;; esac; '
         )
         # Reuse the already-read WindowManager dump. The focus window ID
         # selects its own display, Session and package records (AOSP WindowState.dump).
@@ -1129,57 +1134,57 @@ class AdbEmulatorClient:
         # legitimate activity/window changes within the same app process.
         guard += (
             'focused=${focus#*=}; win=${focused#Window\\{}; win=${win%% *}; '
-            'case "$win" in ""|*[!0-9a-fA-F]*) guard_fail 46;; esac; '
+            'case "$win" in ""|*[!0-9a-fA-F]*) guard_fail 46 window_id;; esac; '
             'record=$(printf "%s\\n" "$window_dump" | grep -A 2 -E '
-            '"^[[:space:]]*Window #[0-9]+ Window\\{$win ") || guard_fail 46; '
+            '"^[[:space:]]*Window #[0-9]+ Window\\{$win ") || guard_fail 46 window_record; '
             'nl=\'\n\'; header=${record%%"$nl"*}; tail=${record#*"$nl"}; '
-            '[ "$tail" != "$record" ] || guard_fail 46; '
+            '[ "$tail" != "$record" ] || guard_fail 46 window_header_missing; '
             'session_line=${tail%%"$nl"*}; owner_line=${tail#*"$nl"}; '
-            '[ "$owner_line" != "$tail" ] || guard_fail 46; '
-            'case "$owner_line" in *"$nl"*) guard_fail 46;; esac; '
+            '[ "$owner_line" != "$tail" ] || guard_fail 46 window_owner_missing; '
+            'case "$owner_line" in *"$nl"*) guard_fail 46 window_owner_multiple;; esac; '
             'header=${header#"${header%%[![:space:]]*}"}; header=Window${header#* Window}; '
-            '[ "$header" = "$focused:" ] || guard_fail 46; '
+            '[ "$header" = "$focused:" ] || guard_fail 46 window_header; '
             'session_line=${session_line#"${session_line%%[![:space:]]*}"}; '
-            'case "$session_line" in "mDisplayId=0 "*"mSession=Session{"*"} "*) ;; *) guard_fail 46;; esac; '
+            'case "$session_line" in "mDisplayId=0 "*"mSession=Session{"*"} "*) ;; *) guard_fail 46 window_session_display;; esac; '
             'session=${session_line#*mSession=Session\\{}; session=${session%%\\}*}; '
-            'case "$session" in *" "*) ;; *) guard_fail 46;; esac; '
+            'case "$session" in *" "*) ;; *) guard_fail 46 window_session_format;; esac; '
             'session="${session%% *}:${session#* }"; '
             'owner_line=${owner_line#"${owner_line%%[![:space:]]*}"}; '
-            f'case "$owner_line" in "mOwnerUid="*" package={target.package} "*) ;; *) guard_fail 46;; esac; '
+            f'case "$owner_line" in "mOwnerUid="*" package={target.package} "*) ;; *) guard_fail 46 window_owner_package;; esac; '
         )
         if target.window_session:
-            guard += f'[ "$session" = "{target.window_session}" ] || guard_fail 46; '
+            guard += f'[ "$session" = "{target.window_session}" ] || guard_fail 46 window_session_changed; '
         # 同一显示器可重复出现，原生竖屏设备可旋转成横屏；实际画布和唯一视口仍须严格一致。
         guard += (
             'viewports=$(dumpsys input | grep -E "^[[:blank:]]*Viewport [A-Z]+:[[:blank:]]*displayId=" | '
-            'sed "s/^[[:blank:]]*//;s/:[[:blank:]]*displayId=/: displayId=/;s/,[[:blank:]]*/, /g") || guard_fail 45; '
-            'viewports=$(printf "%s\\n" "$viewports" | sort -u) || guard_fail 45; '
-            '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || guard_fail 45; '
+            'sed "s/^[[:blank:]]*//;s/:[[:blank:]]*displayId=/: displayId=/;s/,[[:blank:]]*/, /g") || guard_fail 45 viewport_read; '
+            'viewports=$(printf "%s\\n" "$viewports" | sort -u) || guard_fail 45 viewport_sort; '
+            '[ "$(printf "%s\\n" "$viewports" | wc -l)" -eq 1 ] || guard_fail 45 viewport_count; '
             'vp_ok=0; for o in 0 1 3; do '
             'case "$viewports" in *"Viewport INTERNAL: displayId=0, "*'
             '"orientation=$o, logicalFrame=[0, 0, 1920, 1080], "'
             '"physicalFrame=[0, 0, 1920, 1080], "*) vp_ok=1;; esac; '
-            'done; [ "$vp_ok" = 1 ] || guard_fail 45; '
+            'done; [ "$vp_ok" = 1 ] || guard_fail 45 viewport_geometry; '
         )
         guard += (
-            'case "$viewports" in *"uniqueId=local:"*) ;; *) guard_fail 45;; esac; '
+            'case "$viewports" in *"uniqueId=local:"*) ;; *) guard_fail 45 physical_id_missing;; esac; '
             'physical=${viewports#*uniqueId=local:}; physical=${physical%%,*}; '
-            'case "$physical" in ""|*[!0-9]*) guard_fail 45;; esac; '
+            'case "$physical" in ""|*[!0-9]*) guard_fail 45 physical_id_format;; esac; '
         )
         if not read or ((shop_trial or fixed_point or png_recovery) and target.physical_display):
             if not re.fullmatch(r"[0-9]+", target.physical_display):
                 raise RuntimeError("模拟器缺少同一内容显示器的抓图证明")
-            guard += f'[ "$physical" = "{target.physical_display}" ] || guard_fail 45; '
+            guard += f'[ "$physical" = "{target.physical_display}" ] || guard_fail 45 physical_id_changed; '
         if fixed_point:
             # The user picks from the approved 280-DPI image. Reject a later
             # Android density change before sending to that fixed pixel.
             guard += (
-                'density=$(wm density) || guard_fail 45; '
+                'density=$(wm density) || guard_fail 45 density_query; '
                 'base=$(printf "%s\\n" "$density" | sed -n "s/^Physical density: //p"); '
                 'over=$(printf "%s\\n" "$density" | sed -n "s/^Override density: //p"); '
-                'case "$base" in ""|*[!0-9]*) guard_fail 45;; esac; '
-                'case "$over" in *[!0-9]*) guard_fail 45;; esac; '
-                f'[ "${{over:-$base}}" = "{REQUIRED_DISPLAY_DENSITY}" ] || guard_fail 45; '
+                'case "$base" in ""|*[!0-9]*) guard_fail 45 density_base_format;; esac; '
+                'case "$over" in *[!0-9]*) guard_fail 45 density_override_format;; esac; '
+                f'[ "${{over:-$base}}" = "{REQUIRED_DISPLAY_DENSITY}" ] || guard_fail 45 density_mismatch; '
             )
         if read:
             guard += 'printf "%s|%s\\n" "$physical" "$session"; '
@@ -1202,7 +1207,8 @@ class AdbEmulatorClient:
             )
         # Some exec-out transports report success even when the guard stopped.
         # A stage marker is emitted only on rejection, never with valid pixels.
-        marker = (result.stdout or b"")[:32].partition(b"\n")[0].removesuffix(b"\r")
+        receipt = (result.stdout or b"")[:128].splitlines()
+        marker = receipt[0] if receipt else b""
         stages = {
             b"ARKY_GUARD_41": "启动身份读取",
             b"ARKY_GUARD_42": "启动身份不一致",
@@ -1211,10 +1217,26 @@ class AdbEmulatorClient:
             b"ARKY_GUARD_46": "前台窗口会话",
         }
         if marker in stages:
-            note("adb_content_guard_rejected", reason=stages[marker])
+            detail = receipt[1].removeprefix(b"ARKY_CHECK_").decode("ascii", errors="replace") if (
+                len(receipt) > 1 and receipt[1].startswith(b"ARKY_CHECK_")
+            ) else ""
+            known_details = (
+                'boot_read', 'boot_hash', 'boot_mismatch', 'window_query',
+                'focus_missing', 'top_display', 'top_count', 'top_query',
+                'focus_count', 'focus_package', 'window_id', 'window_record',
+                'window_header_missing', 'window_owner_missing', 'window_owner_multiple', 'window_header',
+                'window_session_display', 'window_session_format', 'window_owner_package', 'window_session_changed',
+                'viewport_read', 'viewport_sort', 'viewport_count', 'viewport_geometry',
+                'physical_id_missing', 'physical_id_format', 'physical_id_changed', 'density_query',
+                'density_base_format', 'density_override_format', 'density_mismatch',
+            )
+            note("adb_content_guard_rejected", reason=stages[marker],
+                 subreason=detail if detail in known_details else "unspecified")
             raise SceneEvidenceUnconfirmed(f"模拟器同会话操作失败，校验阶段={stages[marker]}，未重试")
         # Do not leak boot identity, script text, or client stderr from this path.
         if result.returncode in (41, 42, 43, 44, 45, 46):
+            note("adb_content_guard_rejected", reason="guard_exit", subreason="receipt_missing",
+                 guard_code=result.returncode)
             raise SceneEvidenceUnconfirmed("模拟器同会话操作失败，无法确认原模拟器、游戏进程或横屏显示区域，未重试")
         if result.returncode != 0 or (not read and any(
             marker in _output_bytes(result).lower() for marker in _INPUT_FAILURE_MARKERS

@@ -60,6 +60,8 @@ CONTROLS = {
 CONTROLS.update({
     key: routes for routes, keys in (
         ("arena", "lobby_arena arena_ready list_ready challenge"),
+        ("community", "activity_more_row_label activity_more_selected_arrow activity_web_entry_expanded_arrow "
+                      "activity_web_entry_fold_arrow activity_web_entry_label"),
         ("tower", "team_battle_start prepare_title card_hint card_decide battle_failed conquer_title "
                   "season_tower_title tower_home home_enter"),
         ("story side_story activity_story", "next_stage lobby_story"),

@@ -542,6 +542,8 @@ def _asset(result, path):
         result.add("navigation_original_regions")
     if folder == "navigation":
         result.add("navigation navigation_plans navigation_original_regions")
+        if not path.startswith("tests/"):
+            result.add("visual_control_catalog")
         if stem in CONTROLS:
             _routes(result, CONTROLS[stem])
         elif "season" in stem or "battle_menu" in stem:

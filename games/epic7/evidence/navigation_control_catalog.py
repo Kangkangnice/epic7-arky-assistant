@@ -108,6 +108,11 @@ NAVIGATION_CONTROL_KINDS: dict[str, dict[str, VisualKind]] = {
         "activity_more_selected_white": VisualKind.STATE,
         "activity_more_text_white": VisualKind.STATE,  # White text attests selection.
         "activity_web_entry": VisualKind.TEXT,
+        "activity_more_row_label": VisualKind.TEXT,
+        "activity_more_selected_arrow": VisualKind.STATE,
+        "activity_web_entry_label": VisualKind.TEXT,
+        "activity_web_entry_fold_arrow": VisualKind.STATE,
+        "activity_web_entry_expanded_arrow": VisualKind.STATE,
         "web_activity_gate": VisualKind.TEXT,
         "web_community": VisualKind.TEXT,
     },

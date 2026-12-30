@@ -48,6 +48,12 @@ def test_known_controls_are_classified_using_their_actual_cues():
     assert routes["side_story"]["countdown_ended"] is VisualKind.ICON
     assert routes["side_story"]["period_countdown"] is VisualKind.NUMERIC
     assert routes["tower"]["stamina_confirm"] is routes["story"]["stamina_confirm"]
+    navigation = routes["navigation"]
+    for key in ("activity_more_row_label", "activity_web_entry_label"):
+        assert navigation[key] is VisualKind.TEXT
+    for key in ("activity_more_selected_arrow", "activity_web_entry_fold_arrow",
+                "activity_web_entry_expanded_arrow"):
+        assert navigation[key] is VisualKind.STATE
 
 
 def test_global_popup_loader_templates_are_classified():

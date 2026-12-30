@@ -164,7 +164,7 @@ def test_community_activity_navigation_assets_select_actual_consumers(stem):
     result = scope.select([f"games/epic7/templates/navigation/{stem}.png"])
     assert not result.unknown and not result.full
     assert result.routes == {"community"}
-    assert {"navigation", "navigation_original_regions", "navigation_plans",
+    assert {"navigation", "navigation_original_regions", "navigation_plans", "visual_control_catalog",
             "community", "community_pages", "community_original_channel",
             "shared_pc_business_replay::test_community_original_assembly"} <= result.tests
 

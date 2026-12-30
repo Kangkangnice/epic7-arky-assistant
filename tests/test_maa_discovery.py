@@ -600,12 +600,15 @@ def test_native_sdk_controller_contract_with_isolated_adb(tmp_path):
     helper = tmp_path / "fake_adb.py"
     helper.write_text(
         """import json
+import os
 from pathlib import Path
 import sys
+import time
 base = Path(__file__).parent
 args = sys.argv[1:]
-with (base / 'calls.jsonl').open('a', encoding='utf-8') as out:
-    out.write(json.dumps(args) + '\\n')
+# The monitor and probes may run concurrently. Never share an append handle.
+record = base / f'call-{time.monotonic_ns():020d}-{os.getpid()}.json'
+record.write_text(json.dumps(args), encoding='utf-8')
 if args == ['connect']:
     print('connected to 127.0.0.1:16384')
 elif args == ['state']:
@@ -668,7 +671,7 @@ del controller
     )
     result = subprocess.run([sys.executable, str(experiment)], cwd=tmp_path, capture_output=True, timeout=45)
     assert result.returncode == 0, result.stderr.decode("utf-8", "replace")[-3000:]
-    calls = [json.loads(line) for line in (tmp_path / "calls.jsonl").read_text(encoding="utf-8").splitlines()]
+    calls = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(tmp_path.glob("call-*.json"))]
     inputs = [call for call in calls if call[0] in {"click", "swipe", "key"}]
     assert inputs == [["click", "1800", "900"], ["swipe", "1200", "900", "1200", "200", "350"], ["key", "4"]]
     assert ["kill-server"] not in calls

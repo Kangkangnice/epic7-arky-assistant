@@ -2026,13 +2026,18 @@ class NavigationTests(unittest.TestCase):
 
 
     def test_missing_community_anchor_fails_closed(self):
-        """逐一移除五个必要锚点，构造期必须报错并点名缺失锚点；资源缺失不能与当前画面未命中混淆。"""
+        """必要锚点及相对状态素材缺失时，构造期必须报错并点名。"""
         from dataclasses import replace
 
         for anchor in (
             "lobby_activity",
             "activity_more",
             "activity_more_selected",
+            "activity_more_row_label",
+            "activity_more_selected_arrow",
+            "activity_web_entry_label",
+            "activity_web_entry_fold_arrow",
+            "activity_web_entry_expanded_arrow",
             "web_activity_gate",
             "web_community",
         ):
@@ -4401,8 +4406,8 @@ def test_original_activity_scan_rechecks_page_before_every_swipe(backend, transi
 @pytest.mark.parametrize(
     ("name", "center"),
     [
-        ("activity_web_promo_arrow_top_live_20261230", (118, 258)),
-        ("activity_web_promo_arrow_scrolled_live_20261230", (118, 128)),
+        ("activity_web_promo_arrow_top_live_20261230", (137, 258)),
+        ("activity_web_promo_arrow_scrolled_live_20261230", (137, 128)),
     ],
 )
 def test_new_arrow_activity_promo(name, center):
@@ -4465,3 +4470,100 @@ def test_arrow_activity_selected_template_rejects_other_pages(name):
     frame = fixture(name)
     nav = Epic7Navigator(build_navigation_templates(TEMPLATES), Runtime(lambda: frame, lambda _: None))
     assert nav._locate(frame, "activity_more_selected_arrow") is None
+
+
+@pytest.mark.parametrize("name", [
+    "activity_menu_arrow_unselected_winter_live_20261231",
+    "activity_menu_arrow_unselected_dragon_live_20261231",
+])
+def test_current_activity_row_gray_without_arrow_is_unselected(name):
+    frame = fixture(name)
+    nav = Epic7Navigator(build_navigation_templates(TEMPLATES), Runtime(lambda: frame, lambda _: None))
+    assert nav.observe(frame).name == "activity_menu"
+    assert nav._locate(frame, "activity_more_selected") is None
+    match = nav._locate(frame, "activity_more")
+    assert match is not None and abs(match.center[0] - 137) <= 3 and abs(match.center[1] - 258) <= 3
+
+
+@pytest.mark.parametrize(
+    ("collapsed", "expanded", "selected"),
+    [
+        ("activity_menu_web_group_collapsed_live_20261231", "activity_menu_arrow_unselected_winter_live_20261231", False),
+        ("activity_promo_web_group_collapsed_live_20261231", "activity_web_promo_arrow_top_live_20261230", True),
+    ],
+)
+def test_current_activity_expands_only_web_group_before_selecting(collapsed, expanded, selected):
+    before = fixture(collapsed)
+    after = fixture(expanded)
+    clicks = []
+    nav = NavigationTests().navigator([before, after], clicks=clicks)
+    group = nav._locate(before, "activity_web_entry_label")
+    assert group is not None
+    assert nav._activity_fold_marker(before, group) is not None
+    assert nav._locate(before, "activity_more") is None
+    out, match, reached = nav._scan_activity_column(
+        "activity_more", ("activity_web_promo",), "activity_menu", "select"
+    )
+    assert len(clicks) == 1 and abs(clicks[0][0] - 315) <= 3 and abs(clicks[0][1] - 164) <= 3
+    assert np.array_equal(out, after)
+    assert reached is selected
+    if selected:
+        assert match is None
+    else:
+        assert match is not None and abs(match.center[0] - 137) <= 3
+
+
+def test_current_activity_failed_expand_does_not_repeat_or_swipe():
+    from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
+
+    before = fixture("activity_menu_web_group_collapsed_live_20261231")
+    clicks = []
+    nav = NavigationTests().navigator([before] * 12, clicks=clicks)
+    with pytest.raises(SceneEvidenceUnconfirmed, match="展开"):
+        nav._scan_activity_column("activity_more", ("activity_web_promo",), "activity_menu", "select")
+    assert len(clicks) == 1
+
+
+def test_current_activity_web_list_still_uses_existing_community_anchor():
+    frame = fixture("web_activity_list_live_20261231")
+    nav = Epic7Navigator(build_navigation_templates(TEMPLATES), Runtime(lambda: frame, lambda _: None))
+    assert nav.observe(frame).name == "web_activity_list"
+    match = nav._locate(frame, "web_community")
+    assert match is not None and 1600 <= match.center[0] <= 1760 and 160 <= match.center[1] <= 255
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_current_activity_shared_layout_reuses_existing_regions_and_state(backend):
+    from auto_game_unified.games.epic7.template_paths import resolve_template_dir
+
+    unselected = fixture("activity_menu_arrow_unselected_dragon_live_20261231")
+    selected = fixture("activity_web_promo_arrow_top_live_20261230")
+    folded = fixture("activity_promo_web_group_collapsed_live_20261231")
+    nav = Epic7Navigator(
+        build_navigation_templates(resolve_template_dir(TEMPLATES, backend)),
+        Runtime(lambda: unselected, lambda _: pytest.fail("observe must not click")),
+    )
+    assert nav.observe(unselected).name == "activity_menu"
+    assert nav.observe(selected).name == "activity_web_promo"
+    assert nav.observe(folded).name == "activity_menu"
+    group = nav._locate(folded, "activity_web_entry_label")
+    assert group is not None and nav._activity_fold_marker(folded, group) is not None
+    # Real matched gray/white text state must not be inferred from correlation alone.
+    for frame_, expected in ((selected, "activity_more_selected"), (unselected, "activity_more")):
+        assert nav._locate(frame_, expected) is not None
+        assert nav._locate(frame_, "activity_more" if expected == "activity_more_selected" else "activity_more_selected") is None
+
+
+def test_current_activity_conflicting_arrow_and_text_brightness_do_not_authorize():
+    gray = fixture("activity_menu_arrow_unselected_dragon_live_20261231")
+    white = fixture("activity_web_promo_arrow_top_live_20261230")
+    nav = Epic7Navigator(build_navigation_templates(TEMPLATES), Runtime(lambda: gray, lambda _: None))
+    # Controlled contradictory-state cases derived from real pixels, not live fixtures.
+    gray_arrow = gray.copy()
+    gray_arrow[239:278, 8:46] = white[239:278, 8:46]
+    white_without_arrow = white.copy()
+    white_without_arrow[239:278, 8:46] = gray[239:278, 8:46]
+    for frame_ in (gray_arrow, white_without_arrow):
+        assert nav._locate(frame_, "activity_more_row_label") is not None
+        assert nav._locate(frame_, "activity_more") is None
+        assert nav._locate(frame_, "activity_more_selected") is None

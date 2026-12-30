@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 import pytest
 
+from auto_game_unified.tests.fixture_images import require_original_frame
 from auto_game_unified import main
 from auto_game_unified.core import matcher
 from auto_game_unified.core.runtime import Runtime
@@ -138,121 +139,6 @@ def test_achievement_reward_segment(monkeypatch, tmp_path, backend, recording):
     assert sum("发起点击 动作=close-reward-popup " in line for line in logs) == 1
     assert reads
     assert not [path for path in reads if "pc" in path.parts]
-
-
-@pytest.mark.parametrize("backend", ["emulator", "pc"])
-def test_achievement_normal_lobby_entry_business_completion(monkeypatch, tmp_path, backend):
-    """正常大厅入口：快捷菜单 → 成就 → 领取 → 四类 → 回大厅。
-
-    **帧是输入驱动的**：每一格只在收到预期点击之后才换（换帧次数不代表业务进度，
-    也不许用换帧代替点击）。成就灰页保留真实底图，合成各目标行的选中高亮，
-    覆盖三次点击、三次高亮确认和完成一轮的运行器过程。各分类真实奖励另有实机验收要求。
-    """
-    templates = (main.ROOT / "games" / "epic7" / "templates").resolve()
-    sim_dir = main.ROOT / "tests" / "fixtures" / "epic7_achievement"
-    page = cv2.cvtColor(
-        cv2.imread(str(sim_dir / "page_sim_live_20261109.png")), cv2.COLOR_BGR2RGB
-    )
-    reward = cv2.cvtColor(
-        cv2.imread(str(sim_dir / "reward_popup_sim_live_20261109.png")), cv2.COLOR_BGR2RGB
-    )
-    lobby = load("lobby_pc_live_20261108")
-    quick_menu = load("quick_menu_pc_live_20261108")
-    grey = load("page_grey_pc_live_20261108")
-    greys = [category_frame(grey, index) for index in range(4)]
-
-    steps = [
-        (lobby, (1795, 3, 1919, 113)),          # 打开快捷菜单
-        (quick_menu, (1395, 698, 1485, 798)),    # 进入成就
-        (page, (1696, 989, 1720, 1013)),        # claim-all
-        (reward, (959, 841, 983, 865)),          # close-reward-popup
-        (greys[0], (83, 280, 99, 296)),          # switch-class → 第 2 个分类 (91, 340)
-        (greys[1], (83, 400, 99, 416)),          # switch-class → 第 3 个分类 (91, 460)
-        (greys[2], (83, 520, 99, 536)),          # switch-class → 第 4 个分类 (91, 580)
-        (greys[3], None),                         # 已收工：只观察，不再点
-    ]
-    clicks = []
-    logs = []
-    reads = []
-    actions = []
-    ticks = 0
-    stage = 0
-
-    def track_read(image, filename):
-        path = Path(filename).absolute()
-        if path.is_relative_to(templates):
-            reads.append(path.relative_to(templates))
-        return register_source(image, filename)
-
-    def capture():
-        nonlocal ticks
-        ticks += 1
-        assert ticks < 200, f"回放停滞在第 {stage} 格：{logs[-12:]}"
-        # 收尾要求画面已经在大厅：这一格等**生产回执**（完成一轮）再换，
-        # 不是按抓帧次数倒计时。
-        if stage == len(steps) - 1 and any(
-            "模式=成就领取 状态=完成一轮" in line for line in logs
-        ):
-            return lobby.copy()
-        return steps[stage][0].copy()
-
-    def click(point):
-        nonlocal stage
-        assert stage < len(steps), f"收工后仍有点击 {point}：{logs[-8:]}"
-        region = steps[stage][1]
-        assert region is not None, f"这一格不该有点击 {point}：{logs[-8:]}"
-        left, top, right, bottom = region
-        assert left <= point[0] <= right and top <= point[1] <= bottom, (
-            f"第 {stage} 格点击落点不对 {point}：{logs[-8:]}"
-        )
-        match = re.search(r"发起点击 动作=(\S+)", logs[-1])
-        assert match is not None, logs[-1]
-        actions.append(match.group(1))
-        clicks.append(point)
-        stage += 1
-
-    def unexpected_input(*args):
-        pytest.fail(f"非预期窗口输入：{args}")
-
-    runtime = Runtime(
-        capture=capture, click=click, back=unexpected_input, swipe=unexpected_input,
-        emit=logs.append, monotonic=lambda: ticks * 5.0,
-        diagnostic_dir=tmp_path,
-    )
-    monkeypatch.setattr(runtime, "_write_image", lambda path, frame: None)
-    register_source = matcher.register_template_source
-    monkeypatch.setattr(matcher, "register_template_source", track_read)
-    monkeypatch.setattr(matcher, "_TEMPLATE_CACHE", {})
-    monkeypatch.setattr(main, "_build_runtime", lambda *args, **kwargs: runtime)
-
-    spec = get_mode("achievement")
-    result = main.run_mode(
-        spec=spec, dry_run=False, max_cycles=1,
-        start_state=spec.default_state, window_backend=backend,
-        sleep=lambda _seconds: None,
-    )
-
-    assert [line for line in logs if "模式=导航 页面=" in line and "动作=打开快捷菜单" in line]
-    assert any("模式=成就领取 状态=导航完成" in line for line in logs)
-    assert actions == [
-        "打开快捷菜单", "进入成就", "claim-all", "close-reward-popup",
-        "switch-class", "switch-class", "switch-class",
-    ], actions
-    assert len(clicks) == len(steps) - 1
-    switch_clicks = [
-        point
-        for point, name in zip(clicks, actions, strict=True)
-        if name == "switch-class"
-    ]
-    assert len(switch_clicks) == 3
-    assert len(set(switch_clicks)) == 3, f"三次切换落在同一个点上：{switch_clicks}"
-    assert sum("发起点击 动作=claim-all " in line for line in logs) == 1
-    assert sum("发起点击 动作=close-reward-popup " in line for line in logs) == 1
-    assert result.completed_cycles == 1
-    assert result.note == "成就领取决策 1 次"
-    assert result.closeout_warning is None
-    assert any("收尾=已回到首页" in line for line in logs)
-    assert reads and not [path for path in reads if "pc" in path.parts]
 
 
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
@@ -479,6 +365,9 @@ def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, f
         sleep=lambda _seconds: None,
     )
 
+    if from_lobby:
+        assert any("模式=导航 页面=" in line and "动作=打开快捷菜单" in line for line in logs)
+        assert any("模式=成就领取 状态=导航完成" in line for line in logs)
     entry_actions = ["打开快捷菜单", "进入成就"] if from_lobby else []
     assert actions == [*entry_actions, "claim-all", "close-reward-popup",
                        "switch-class", "switch-class", "switch-class"], actions
@@ -503,6 +392,8 @@ def _replay_achievement_business_completion(monkeypatch, tmp_path, backend, *, f
 @pytest.mark.parametrize("backend", ["emulator", "pc"])
 @pytest.mark.parametrize("from_lobby", [False, True], ids=["resume", "lobby"])
 def test_achievement_business_completion_offline_replay(monkeypatch, tmp_path, backend, from_lobby):
+    if from_lobby:
+        require_original_frame(monkeypatch)
     actions, points, result = _replay_achievement_business_completion(
         monkeypatch, tmp_path, backend, from_lobby=from_lobby,
     )

@@ -21,7 +21,7 @@ from auto_game_unified.core import frame_geometry, matcher
 from auto_game_unified.core.runtime import PurchaseReceiptUnclear, SceneEvidenceUnconfirmed
 from auto_game_unified.core.vision_session import current_tracker
 from auto_game_unified.games.epic7.modes import get_mode
-from auto_game_unified.tests.fixture_images import read_rgb_fixture
+from auto_game_unified.tests.fixture_images import read_rgb_fixture, require_original_frame
 
 
 FIXTURES = main.ROOT / "tests" / "fixtures"
@@ -164,6 +164,7 @@ def _run_replay(
     max_cycles=1,
     expect_closeout: bool = True,
     params=None,
+    verify_failed_purchase=False,
 ):
     # Decode every fixture before installing the template source spy: only production
     # template reads belong in the evidence ledger.
@@ -319,16 +320,26 @@ def _run_replay(
     spec = get_mode(route)
     if spec.emulator_raw_capture_trial_env is not None:
         monkeypatch.delenv(spec.emulator_raw_capture_trial_env, raising=False)
-    result = main.run_mode(
-        spec=spec,
-        dry_run=False,
-        max_cycles=max_cycles,
-        start_state=spec.default_state,
-        window_backend=backend,
-        params=params,
-        # 回放不花真实时间等待：虚拟时钟由帧数推进，sleep 不参与任何判断。
-        sleep=lambda _seconds: None,
-    )
+    try:
+        result = main.run_mode(
+            spec=spec,
+            dry_run=False,
+            max_cycles=max_cycles,
+            start_state=spec.default_state,
+            window_backend=backend,
+            params=params,
+            # 回放不花真实时间等待：虚拟时钟由帧数推进，sleep 不参与任何判断。
+            sleep=lambda _seconds: None,
+        )
+    except PurchaseReceiptUnclear:
+        if verify_failed_purchase:
+            # Real buy and confirm must have occurred before the failed receipt.
+            # An early or unrelated error cannot satisfy this evidence check.
+            assert observed == [("shop", "buy-stone"), ("buy_confirm", "confirm-buy")]
+            assert stage_index == len(stages) - 1
+            assert stages[stage_index].name == "shop_unconfirmed"
+            assert reads
+        raise
     assert window.capture_content.call_count + window.capture_shop_trial.call_count == ticks
     if route == "shop_refresh" and backend == "emulator":
         assert window.capture_shop_trial.call_count > 0
@@ -394,7 +405,7 @@ def _check_original_assembly(monkeypatch, tmp_path, backend, route):
     """The production entry selects the native runtime and registered route factory.
 
     Full business execution, including actions, receipts and closeout, belongs
-    to the corresponding default-cutover replay. Stop at the factory boundary
+    to the corresponding route business replay. Stop at the factory boundary
     here, after checking the real runtime assembly.
     """
     class ReachedNativeFactory(Exception):
@@ -496,6 +507,7 @@ def test_activity_story_default_manual_start(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_sanctuary_default_claim_receipts_and_closeout(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     _replay_sanctuary(monkeypatch, tmp_path, backend)
 
 
@@ -823,6 +835,7 @@ def _world_boss_battle() -> tuple[Stage, ...]:
 def test_world_boss_default_two_battles_receipt_and_closeout(
     monkeypatch, tmp_path, backend
 ):
+    require_original_frame(monkeypatch)
     _replay_world_boss(monkeypatch, tmp_path, backend)
 
 
@@ -887,6 +900,7 @@ def _replay_world_boss(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_story_battle_to_reward_and_next_stage(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     _replay_story_battle(monkeypatch, tmp_path, backend)
 
 
@@ -946,6 +960,7 @@ def _replay_story_battle(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_repeat_battle_to_replay_receipt(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     _replay_repeat_battle(monkeypatch, tmp_path, backend)
 
 
@@ -994,6 +1009,7 @@ def _replay_repeat_battle(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_expedition_battle_to_result_receipt(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     _replay_expedition_battle_receipt(monkeypatch, tmp_path, backend)
 
 
@@ -1134,6 +1150,7 @@ def test_arena_default_battle_to_result_receipt(monkeypatch, tmp_path, backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_tower_resume_selected_card_to_floor_receipt_and_closeout(monkeypatch, tmp_path, backend):
+    require_original_frame(monkeypatch)
     _replay_tower_receipt(monkeypatch, tmp_path, backend)
 
 
@@ -1237,6 +1254,8 @@ def test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_return
     # The three shelf frames are one recorded top/peak/bottom sequence. The
     # lobby is an independent archive. Friendship is off; neither endpoint
     # contains a covenant or mystic purchase target in this sequence.
+    if start == "lobby":
+        require_original_frame(monkeypatch)
     lobby = _frame("epic7_shop_refresh", "lobby_shop_entry")
     top, peak, bottom = (
         _frame("epic7_shop_refresh", f"shop_scroll_{stage}_live_20260914_a")
@@ -1343,7 +1362,7 @@ def _replay_knights_donation(monkeypatch, tmp_path, backend):
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("receipt", [False], ids=["unchanged-row"])
 def test_labyrinth_original_purchase_scroll_and_return(monkeypatch, tmp_path, backend, receipt):
-    _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, receipt=receipt)
+    _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, receipt=receipt, shop_resumed=True)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -1390,7 +1409,7 @@ def test_labyrinth_default_entry_from_team_with_verified_title(monkeypatch, tmp_
     _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, receipt=True, resumed=True)
 
 
-def _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, *, receipt, resumed=False):
+def _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, *, receipt, resumed=False, shop_resumed=False):
     from auto_game_unified.games.epic7 import labyrinth_stone as maze
     from auto_game_unified.tests.test_labyrinth_stone import sold_row
 
@@ -1437,6 +1456,10 @@ def _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, *, receipt, resum
     )
     if resumed:
         stages = stages[4:]
+    if shop_resumed:
+        assert not receipt and not resumed
+        # Supported real shop resume, not a fake state or simulated recognition.
+        stages = stages[-2:]
     if not receipt:
         # Returning to an unchanged shelf cannot confirm a debit or authorize
         # another input, including a second purchase or premature closeout.
@@ -1445,6 +1468,7 @@ def _replay_labyrinth_purchase(monkeypatch, tmp_path, backend, *, receipt, resum
         with pytest.raises(PurchaseReceiptUnclear, match="购买已提交"):
             _run_replay(
                 monkeypatch, tmp_path, "labyrinth_stone", stages, backend=backend,
+                verify_failed_purchase=shop_resumed,
             )
         return
 

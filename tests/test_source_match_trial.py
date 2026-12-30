@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified.core import matcher
-from auto_game_unified.tests.source_match_trial import SourceMatch
+from auto_game_unified.tests.source_match_trial import SourceMatch, qualified_source_node, scoped_source_match
 
 
 @pytest.fixture
@@ -97,3 +97,25 @@ def test_installed_resolver_keeps_public_match_and_skips_native_on_hit(fresh):
         assert trial.stats["misses"] == 1
     finally:
         matcher._SOURCE_MATCH_RESOLVER.reset(token)
+
+
+def test_scoped_source_is_exact_and_restores_explicit_resolver(fresh):
+    node = ("tests/test_labyrinth_stone.py::"
+            "test_runner_records_real_swipes_and_requires_verified_shop_bottom[none]")
+    assert qualified_source_node(node)
+    assert qualified_source_node("auto_game_unified/" + node)
+    assert not qualified_source_node(node.replace("[none]", "[unknown]"))
+    assert not qualified_source_node(node.replace("[none]", "[once]"))
+    assert qualified_source_node("tests/test_shared_pc_business_replay.py::"
+                                 "test_arena_default_battle_to_result_receipt[pc]")
+    assert not qualified_source_node("tests/test_shared_pc_remaining_routes.py::"
+                                     "test_world_boss_resume_last_attempt_exhaustion_receipt[pc]")
+    assert not qualified_source_node("tests/test_matcher.py::test_match_cache")
+    with scoped_source_match(node, "off"):
+        assert matcher._SOURCE_MATCH_RESOLVER.get() is None
+    with scoped_source_match(node, "verify"):
+        resolver = matcher._SOURCE_MATCH_RESOLVER.get()
+        assert resolver is not None
+        with scoped_source_match(node, "reuse"):
+            assert matcher._SOURCE_MATCH_RESOLVER.get() is resolver
+    assert matcher._SOURCE_MATCH_RESOLVER.get() is None

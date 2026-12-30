@@ -348,6 +348,26 @@ def test_default_raw_cutover_gate_is_collected_and_selected():
     assert ci.decision(result, "develop") == "targeted"
 
 
+def test_original_guard_selection_follows_canonical_replays():
+    result = scope.select(["tests/fixture_images.py"])
+    assert not result.unknown
+    assert not result.full
+    assert set(scope.ORIGINAL_REPLAY_GUARDS.split()) <= result.tests
+    assert "default_raw_cutover_gate" in result.tests
+    for target in scope.ORIGINAL_REPLAY_GUARDS.split():
+        filename, test_name = target.split("::")
+        assert f"def {test_name}(" in (
+            scope.check.PACKAGE_DIR / "tests" / f"test_{filename}.py"
+        ).read_text(encoding="utf-8")
+    source_reuse = scope.select(["tests/source_match_trial.py"])
+    assert not source_reuse.unknown
+    assert {
+        "source_match_trial", "source_ladder_combination", "research_full_tests",
+        "default_raw_cutover_gate::test_default_labyrinth_purchase_scroll_and_return_in_original_pixels",
+        "labyrinth_stone", "shared_pc_business_replay", "shared_pc_remaining_routes",
+    } <= source_reuse.tests
+
+
 def test_test_file_and_known_route_are_both_included():
     result = scope.select(["tests/test_navigation.py", "tests/test_epic7_tower.py"])
     assert result.tests == {"navigation", "epic7_tower"}

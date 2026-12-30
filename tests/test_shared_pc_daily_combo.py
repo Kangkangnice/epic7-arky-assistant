@@ -13,7 +13,7 @@ import pytest
 
 from auto_game_unified import main
 from auto_game_unified.core import frame_geometry, matcher
-from auto_game_unified.tests.fixture_images import read_rgb_fixture
+from auto_game_unified.tests.fixture_images import read_rgb_fixture, require_original_frame
 from auto_game_unified.tests.test_achievement import category_frame, load
 from auto_game_unified.tests.test_epic7_side_story_countdown import (
     list_page,
@@ -46,6 +46,8 @@ def test_daily_original_assembly(monkeypatch, backend):
 def test_real_daily_combo_waits_for_lobby_before_next_route(
     monkeypatch, tmp_path, capfd, backend, bad_probe, reminder,
 ):
+    if not bad_probe and reminder == "on":
+        require_original_frame(monkeypatch)
     monkeypatch.setenv("EPIC7_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(main, "read_account", lambda frame: None)
     monkeypatch.setattr(main, "_notify_daily", lambda **kwargs: None)

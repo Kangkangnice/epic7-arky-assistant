@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main
-from auto_game_unified.tests.fixture_images import read_rgb_fixture
+from auto_game_unified.tests.fixture_images import read_rgb_fixture, require_original_frame
 from auto_game_unified.core import matcher
 from auto_game_unified.games.epic7.modes import get_mode
 
@@ -455,6 +455,7 @@ def test_moonlight_theater_default_free_ticket_watch_and_reward_receipt(
     与上一条（无票取消路径）互补：这条走的是"有免费票"的主干，``completed_cycles=1``
     由真实状态机在「离开剧场」那一步给出。
     """
+    require_original_frame(monkeypatch)
     stages = (
         Stage(
             "lobby",
@@ -651,29 +652,15 @@ def _world_boss_battle() -> tuple[Stage, ...]:
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_world_boss_default_two_battle_receipts(monkeypatch, tmp_path, backend):
+def test_world_boss_resume_last_attempt_exhaustion_receipt(monkeypatch, tmp_path, backend):
+    """Real HOME resume, one committed fight, then independently recognize 0/2.
+
+    The other full shared PC/emulator replay still proves two consecutive
+    battles from the lobby and the management-support-team terminal. Here the
+    distinct natural-exhaustion screen and back closeout remain real.
+    """
+    require_original_frame(monkeypatch)
     stages = (
-        Stage(
-            "lobby",
-            _frame("epic7_navigation", "lobby_activity_updated_live_20261105_1909"),
-            (_click("打开快捷菜单", LOBBY_MENU),),
-        ),
-        Stage(
-            "quick_menu",
-            _frame("epic7_navigation", "quick_menu_over_lobby"),
-            (_click("进入骑士团", (1540, 488, 1690, 638)),),
-        ),
-        Stage(
-            "knights_home",
-            _frame("epic7_world_boss", "knights_home"),
-            (_click("进入世界首领战", (370, 568, 530, 718)),),
-        ),
-        Stage(
-            "world_boss_home_two_attempts",
-            _frame("epic7_world_boss", "worldboss_home_2of2_live_20261127"),
-            (_click("open-team-select", (1710, 938, 1840, 1058)),),
-        ),
-    ) + _world_boss_battle() + (
         Stage(
             "world_boss_home_one_attempt",
             _frame("epic7_world_boss", "worldboss_home"),
@@ -688,17 +675,20 @@ def test_world_boss_default_two_battle_receipts(monkeypatch, tmp_path, backend):
         Stage("knights_home", _frame("epic7_world_boss", "knights_home"), (_back(),)),
         Stage("closeout_lobby", _frame("epic7_navigation", "lobby_activity_updated_live_20261105_1909")),
     )
-
     result, logs, observed, _ = _run_replay(
         monkeypatch, tmp_path, "world_boss", stages, backend=backend
     )
-    assert result.completed_cycles == 2
+    assert result.completed_cycles == 1
     assert result.resource_exhausted is True
     assert result.natural_end is True
-    assert result.note == "完成首领战 2 场"
-    assert [action for _, action in observed].count("confirm-result") == 2
-    assert [action for _, action in observed].count("open-all-chests") == 2
-    assert [action for _, action in observed].count("confirm-level-reward") == 2
+    assert result.note == "完成首领战 1 场"
+    assert result.resource_reason and "0/2" in result.resource_reason
+    assert [action for _, action in observed] == [
+        "open-team-select", "build-team", "auto-configure", "battle-start",
+        "skip-battle", "open-level-reward", "open-all-chests",
+        "confirm-level-reward", "confirm-result",
+        "受控返回大厅", "受控返回大厅",
+    ]
     assert any("停止=今日次数已用完" in line for line in logs)
 
 
@@ -719,68 +709,10 @@ def test_tower_default_conquered_terminal(monkeypatch, tmp_path, backend):
     assert any("征服欧多马顿塔" in line or "已经征服" in line for line in logs)
 
 
-@pytest.mark.parametrize("backend", ["emulator"])
-def test_hero_synthesis_default_verified_empty_scan(monkeypatch, tmp_path, backend):
-    """英雄合成的空扫描默认闭环（**只有模拟器**）。
-
-    PC 侧 2026-12-01 起改判为「本路线不可用」：共享素材里没有列表页的满 SSS 判据图，
-    缺了它列表页上的 SSS 英雄会被当材料合掉（不可逆），所以正常入口在装配期就失败
-    关闭，见下一条 `test_hero_synthesis_pc_normal_entry_is_refused_before_any_frame`。
-    """
-    stages = (
-        Stage(
-            "lobby",
-            _frame("epic7_navigation", "lobby_activity_updated_live_20261105_1909"),
-            (_click("打开快捷菜单", LOBBY_MENU),),
-        ),
-        Stage(
-            "quick_menu",
-            _frame("epic7_navigation", "quick_menu_over_lobby"),
-            (_click("进入英雄列表", HERO_MENU_ENTRY),),
-        ),
-        Stage(
-            "hero_list",
-            _frame("epic7_hero", "list_end_of_cards"),
-            (_click("open_filter", (1450, 68, 1650, 228)),),
-        ),
-        Stage(
-            "filter_open",
-            _frame("epic7_hero", "filter_open"),
-            (_click("select_grade_sort", (1500, 198, 1700, 278)),),
-        ),
-        Stage(
-            "hero_list_after_sort",
-            _frame("epic7_hero", "list_unfiltered"),
-            (_click("open_filter", (1450, 68, 1650, 228)),),
-        ),
-        Stage(
-            "filter_grade_sort",
-            _frame("epic7_hero", "filter_open_star3_grade_sort"),
-            (_click("close_filter", (1450, 68, 1650, 228)),),
-        ),
-    ) + _closeout(Stage("hero_list_end", _frame("epic7_hero", "list_end_of_cards")))
-
-    result, logs, observed, _ = _run_replay(
-        monkeypatch, tmp_path, "hero_synthesis", stages, backend=backend
-    )
-    assert result.completed_cycles == 1
-    assert result.resource_exhausted is False
-    assert [action for _, action in observed] == [
-        "打开快捷菜单",
-        "进入英雄列表",
-        "open_filter",
-        "select_grade_sort",
-        "open_filter",
-        "close_filter",
-        "open-quick-menu",
-        "go-tavern",
-    ]
-    assert not any("confirm_synthesis" in line or "confirm_transmit" in line for line in logs)
-
-
 @pytest.mark.parametrize("backend", ("emulator", "pc"))
 @pytest.mark.parametrize("synthesize", (False,), ids=("empty",))
 def test_hero_synthesis_original_scan_and_receipt(monkeypatch, tmp_path, backend, synthesize):
+    require_original_frame(monkeypatch)
     replay_hero_synthesis(monkeypatch, tmp_path, backend, synthesize=synthesize)
 
 
@@ -867,6 +799,8 @@ def replay_hero_synthesis(monkeypatch, tmp_path, backend, *, synthesize):
         "go-tavern",
     ]
     assert not any("confirm_transmit" in line for line in logs)
+    if not synthesize:
+        assert not any("confirm_synthesis" in line for line in logs)
 
 
 def test_hero_synthesis_pc_normal_entry_assembles_and_classifies_unknown(monkeypatch):

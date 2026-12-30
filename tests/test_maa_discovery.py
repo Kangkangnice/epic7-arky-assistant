@@ -726,6 +726,12 @@ elif args == ['shell', 'echo arky_probe']:
     print('arky_probe')
 elif args[0] == 'shell' and args == ['shell', (base / 'wrapped-query.txt').read_text(encoding='utf-8')]:
     sys.stdout.buffer.write(b'42\\n\\nARKY_READ_STATUS=0\\nPermission denied')
+elif args[0] == 'swipe' and (base / 'block').exists():
+    (base / 'block').rename(base / 'running')
+    deadline = time.monotonic() + 10
+    while not (base / 'release').exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    (base / 'completed').touch()
 elif args[0] == 'swipe' and (base / 'interrupt').exists():
     (base / 'interrupt').rename(base / 'stopped')
     time.sleep(0.35)
@@ -804,7 +810,8 @@ del controller
     assert (receipt.returncode, receipt.stdout, receipt.stderr) == (0, b"42\n", b"Permission denied")
 
 
-def test_runtime_with_isolated_sdk(tmp_path):
+@pytest.mark.parametrize("mode", ["replay", "cancel"])
+def test_runtime_with_isolated_sdk(tmp_path, mode):
     import os
     from pathlib import Path
     import sys
@@ -813,16 +820,21 @@ def test_runtime_with_isolated_sdk(tmp_path):
     _write_isolated_adb(tmp_path)
     script = Path(__file__).with_name("maa_sdk_replay.py")
     result = subprocess.run(
-        [sys.executable, str(script)], cwd=tmp_path, capture_output=True, timeout=90,
+        [sys.executable, str(script), mode], cwd=tmp_path, capture_output=True, timeout=90,
         env={**os.environ, "PYTHONPATH": str(script.parents[2]), "PYTHONUTF8": "1"},
     )
     print(result.stdout.decode("utf-8", "replace")[-1500:])
     assert result.returncode == 0, result.stderr.decode("utf-8", "replace")[-2000:]
     calls = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(tmp_path.glob("call-*.json"))]
-    assert [c for c in calls if c[0] in {"click", "swipe", "key"}] == [
-        ["key", "4"], ["click", "1862", "54"], ["click", "1431", "758"],
-        ["click", "1858", "51"], ["click", "1689", "893"],
-        ["swipe", "1200", "900", "1200", "200", "350"],
-    ]
-    assert calls.count(["connect"]) == 2
+    inputs = [c for c in calls if c[0] in {"click", "swipe", "key"}]
     assert ["kill-server"] not in calls
+    if mode == "cancel":
+        assert inputs == [["swipe", "100", "900", "100", "300", "350"]]
+        assert calls.count(["connect"]) == 1
+    else:
+        assert inputs == [
+            ["key", "4"], ["click", "1862", "54"], ["click", "1431", "758"],
+            ["click", "1858", "51"], ["click", "1689", "893"],
+            ["swipe", "1200", "900", "1200", "200", "350"],
+        ]
+        assert calls.count(["connect"]) == 2

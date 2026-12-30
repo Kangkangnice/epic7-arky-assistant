@@ -13,6 +13,7 @@ import numpy as np
 import psutil
 from maa.controller import AdbController
 from maa.define import LoggingLevelEnum, MaaAdbInputMethodEnum as Input, MaaAdbScreencapMethodEnum as Cap
+from maa.resource import Resource
 from maa.tasker import Tasker
 from maa.toolkit import AdbDevice
 
@@ -164,9 +165,41 @@ def replay(method):
             print("bad RAW accepted", len(bad), same)
 
 
+def cancel_queue():
+    """The Tasker stop receipt can precede completion of an in-flight shell command."""
+    PNG.write_bytes(SHOP.read_bytes())
+    controller = connect(Cap.Encode).controller
+    tasker = Tasker()
+    assert tasker.bind(Resource(), controller)
+    assert controller.post_screencap().wait().succeeded
+    Path("block").touch()
+    swipe = controller.post_swipe(100, 900, 100, 300, 350)
+    try:
+        while not Path("running").exists():
+            assert not swipe.done
+            sleep(0.01)
+        queued = controller.post_click(1862, 54)
+        assert queued.job_id and not queued.done
+        start = perf_counter()
+        assert tasker.post_stop().wait().succeeded
+        assert not swipe.done and not Path("completed").exists()
+        print("stop receipt before release ms", round(1000 * (perf_counter() - start), 2))
+    finally:
+        Path("release").touch()
+    while not Path("completed").exists():
+        assert perf_counter() - start < 5
+        sleep(0.01)
+    swipe.wait()
+    print("swipe reported success after release", swipe.succeeded)
+
+
 if __name__ == "__main__":
     assert verify_installation() == "v6.0.0"
     assert Tasker.set_stdout_level(LoggingLevelEnum.Off) and Tasker.set_log_dir("")
+    if sys.argv[1:] == ["cancel"]:
+        cancel_queue()
+        gc.collect()
+        sys.exit(0)
     with matching_backend("emulator"):
         replay(Cap.RawWithGzip)
         gc.collect()

@@ -4396,3 +4396,72 @@ def test_original_activity_scan_rechecks_page_before_every_swipe(backend, transi
             (ACTIVITY_SCROLL_X, ACTIVITY_SCROLL_END_Y),
             ACTIVITY_SCROLL_MS,
         )]
+
+
+@pytest.mark.parametrize(
+    ("name", "center"),
+    [
+        ("activity_web_promo_arrow_top_live_20261230", (118, 258)),
+        ("activity_web_promo_arrow_scrolled_live_20261230", (118, 128)),
+    ],
+)
+def test_new_arrow_activity_promo(name, center):
+    frame = fixture(name)
+    nav = Epic7Navigator(build_navigation_templates(TEMPLATES), Runtime(lambda: frame, lambda _: None))
+    assert nav.observe(frame).name == "activity_web_promo"
+    row = nav._locate(frame, "activity_more_selected")
+    assert row is not None
+    assert abs(row.center[0] - center[0]) <= 3 and abs(row.center[1] - center[1]) <= 3
+    assert nav._locate(frame, "activity_more") is None
+    gate = nav._locate(frame, "web_activity_gate")
+    assert gate is not None and gate.center == (1722, 933)
+    _, match, reached = nav._scan_activity_column(
+        "activity_more", ("activity_web_promo",), "activity_menu", "select"
+    )
+    assert match is None and reached
+
+
+def test_arrow_promo_uses_current_gate_location():
+    # Controlled displacement of the real gate pixels: not a new live sample.
+    frame = fixture("activity_web_promo_arrow_top_live_20261230").copy()
+    frame[868:1008, 1500:1880] = frame[868:1008, 1540:1920].copy()
+    frame[868:1008, 1880:1920] = 0
+    clicks = []
+    nav = NavigationTests().navigator([fixture("web_activity_list_live_20261006")] * 4, clicks=clicks)
+    assert nav.observe(frame).name == "activity_web_promo"
+    expected = nav._locate(frame, "web_activity_gate")
+    assert expected is not None and expected.center == (1682, 933)
+    nav._transition(
+        "activity_web_promo", "web_activity_list", "web_activity_gate", "open",
+        source_screen=capture_replayed_source(nav, frame), fixed_point=(1722, 933),
+    )
+    assert clicks == [(1682, 933)]
+
+
+def test_arrow_promo_does_not_click_historical_gate_point_if_missing():
+    frame = fixture("activity_web_promo_arrow_top_live_20261230").copy()
+    frame[868:1008, 1500:1920] = 0
+    clicks = []
+    nav = NavigationTests().navigator([frame] * 20, clicks=clicks)
+    assert nav.observe(frame).name == "activity_web_promo"
+    assert nav._locate(frame, "web_activity_gate") is None
+    with pytest.raises(RuntimeError, match="web_activity_gate"):
+        nav._transition(
+            "activity_web_promo", "web_activity_list", "web_activity_gate", "open",
+            source_screen=capture_replayed_source(nav, frame), fixed_point=(1722, 933),
+        )
+    assert clicks == []
+
+
+@pytest.mark.parametrize("name", [
+    "activity_menu_live_20261006",
+    "activity_menu_shifted_live_20261007",
+    "activity_menu_detail_live_20261030",
+    "activity_menu_scrolled_live_20261122",
+    "lobby_activity_updated_live_20261105_1909",
+    "web_activity_list_live_20261006",
+])
+def test_arrow_activity_selected_template_rejects_other_pages(name):
+    frame = fixture(name)
+    nav = Epic7Navigator(build_navigation_templates(TEMPLATES), Runtime(lambda: frame, lambda _: None))
+    assert nav._locate(frame, "activity_more_selected_arrow") is None

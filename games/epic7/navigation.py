@@ -484,6 +484,8 @@ class NavigationTemplates:
     # 369帧标定：选中0.8924~1.0000，未选中0.2482/0.3435，其他最高0.3732。
     # 前往活动页按钮受光球遮挡可降至0.7282，不作为选中态判据。
     activity_more_selected: np.ndarray
+    # Stable arrow and white row label identify the selected promotional row.
+    activity_more_selected_arrow: np.ndarray
     # 同一选中态模板的白掩膜候选，原样优先；跨底色匹配白色笔画。
     activity_more_selected_white: np.ndarray
     # 蓝底活动列表白字候选：338×43，白像素占比0.1487。
@@ -702,6 +704,9 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         activity_more_selected=load_template(
             str(navigation / "activity_more_selected.png")
         ),
+        activity_more_selected_arrow=load_template(
+            str(navigation / "activity_more_selected_arrow.png")
+        ),
         activity_more_selected_white=load_template(
             str(navigation / "activity_more_selected.png")
         ),
@@ -819,6 +824,7 @@ class Epic7Navigator:
         "activity_more_text_white": (0, 98, 420, 982),
         "activity_web_entry": (0, 98, 470, 982),
         "activity_more_selected": (0, 98, 420, 982),
+        "activity_more_selected_arrow": (0, 98, 420, 982),
         "web_activity_gate": (1500, 868, 420, 140),
         "web_community": WEB_COMMUNITY_CONTENT_REGION.rect,
     }
@@ -978,6 +984,11 @@ class Epic7Navigator:
                     scale=best.scale,
                 )
             return best
+
+        if name == "activity_more_selected":
+            selected_arrow = self._locate(screen, "activity_more_selected_arrow", threshold)
+            if selected_arrow is not None:
+                return selected_arrow
 
         for extra_name in EXTRA_WHITE_CANDIDATES.get(name, ()):
             template = getattr(self.templates, extra_name)
@@ -1897,7 +1908,16 @@ class Epic7Navigator:
         commission_close_at: float | None = None
         for attempt in range(1, 5):
             threshold = 0.80 if anchor == "lobby_story" else 0.82
-            if fixed_point is not None:
+            gate_match = None
+            current_activity_layout = False
+            if fixed_point is not None and anchor == "web_activity_gate":
+                # Follow the current button; only the established non-arrow layout
+                # permits the validated literal point when its glow obscures the template.
+                gate_match = locate_anchor(source_screen, threshold)
+                current_activity_layout = gate_match is None and self._locate(
+                    source_screen, "activity_more_selected_arrow"
+                ) is not None
+            if fixed_point is not None and gate_match is None and not current_activity_layout:
                 # 固定点适用于已确认来源页的控件；动态遮挡可能压低模板分数
                 # （活动按钮光球遮挡样本为 0.7282）。仍按同一目标页验收与重试预算执行。
                 offset = self._click_offset(anchor)
@@ -1906,7 +1926,7 @@ class Epic7Navigator:
                 if not frame_geometry.is_content_point(click_point):
                     raise ValueError("导航固定点不在原图内")
             else:
-                match = locate_anchor(source_screen, threshold)
+                match = gate_match or locate_anchor(source_screen, threshold)
                 if match is None:
                     # 过渡帧可能已能确认来源页，但入口控件尚未渲染完成。
                     # 锚点未命中时先等来源页稳定，再匹配一次。

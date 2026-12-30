@@ -21,6 +21,7 @@ import numpy as np
 
 from auto_game_unified.core import frame_geometry, maa_discovery
 from auto_game_unified.core.adb_detection_transport import DetectionRunner
+from auto_game_unified.core.maa_discovery import active_adb_executable
 from auto_game_unified.core.adb_connection import AdbConnection, environment_connection
 from auto_game_unified.core.content_target import (
     BoundContentFrame, ContentFrameSlot, ContentObservationPair, observe_content_pair,
@@ -112,7 +113,7 @@ class Epic7Window:
             # Avoid a client that silently kills an incompatible shared ADB
             # server. Bound worker connections continue using their pinned tool.
             protocol = None
-            if device is None and not config.expected_boot_identity:
+            if device is None:
                 protocol = (maa_discovery.active_server_protocol(config.server_port)
                             if config.server_port is not None else maa_discovery.active_server_protocol())
             for candidate in list(dict.fromkeys(d.adb_path for d in candidates or ()))[:8]:
@@ -127,27 +128,38 @@ class Epic7Window:
                 adb = adb_path
             elif config.adb_path:
                 adb = Path(config.adb_path)
-            elif protocol is not None:
-                adb = find_adb(brand=config.discovery_brand, directory=config.install_directory, protocol=protocol)
             elif config.discovery_brand or config.install_directory:
-                adb = find_adb(brand=config.discovery_brand, directory=config.install_directory)
+                adb = find_adb(brand=config.discovery_brand, directory=config.install_directory, protocol=protocol)
+            elif protocol is not None:
+                owner = active_adb_executable(config.server_port or 5037)
+                if owner is None:
+                    raise EmulatorNotFound("无法确认活动 ADB 服务的程序路径，请提交环境检测诊断包。", "ENV-ADB-002")
+                version = _adb_version(owner)
+                if version is None or int(version.rsplit(".", 1)[1]) != protocol:
+                    raise EmulatorNotFound("活动 ADB 服务的程序版本无法核实，请提交环境检测诊断包。", "ENV-ADB-002")
+                adb = owner
+                note("adb_selected", source="active_service", executable=adb.name, version=version)
+            elif candidates is None:
+                raise EmulatorNotFound("当前 ADB 服务或连接配置无法确认，请导出环境诊断包。", "ENV-ADB-002")
             else:
-                adb = find_adb()
+                raise EmulatorNotFound("MaaFramework 未发现可连接的模拟器，请确认模拟器 ADB 调试已开启；仍失败请提交环境检测诊断包。", "ENV-ADB-003")
             runner = partial(_run, server_port=config.server_port) if config.server_port is not None else _run
             self._detection_runner = DetectionRunner(runner, config.server_port, candidates or (),
                                                      existing_service=protocol is not None)
+            if device is None and config.adb_path and protocol is not None:
+                version = _adb_version(adb)
+                if version is None or int(version.rsplit(".", 1)[1]) != protocol:
+                    raise EmulatorNotFound("指定的 ADB 工具与正在运行的服务版本不一致，请重新检测环境。", "ENV-ADB-002")
             reused = None
             if device is None and config.expected_boot_identity and adb.is_file():
                 reused = reuse_confirmed_game_device(
                     adb, config.serial, config.expected_package, config.expected_boot_identity,
                     self._detection_runner,
                 )
-            if reused is None and config.adb_path:
+            if reused is None and config.adb_path and protocol is None:
                 version = _adb_version(adb)
                 if version is None:
                     raise EmulatorNotFound("指定的 ADB 程序未通过版本验证。", "ENV-ADB-002")
-                if protocol is not None and int(version.rsplit(".", 1)[1]) != protocol:
-                    raise EmulatorNotFound("指定的 ADB 工具与正在运行的服务版本不一致，请更换连接工具后重新检测。", "ENV-ADB-002")
             chosen = device or reused or discover_game_device(
                 adb, runner=self._detection_runner, selected_serial=config.serial, expected_package=config.expected_package,
                 maa_candidates=candidates,

@@ -14,8 +14,7 @@ from typing import TYPE_CHECKING
 
 from .adb_connection import is_loopback_serial
 from .adb_detection_transport import BOOT_QUERY, _existing_client, maa_shell_command, maa_shell_result
-from .emulator_rules import discovery_executable_names
-from .environment_trace import device_alias, note
+from .environment_trace import ProbeError, device_alias, note
 
 if TYPE_CHECKING:
     from maa.toolkit import AdbDevice
@@ -76,7 +75,7 @@ def run_connector() -> int:
 
     path, address, extras = json.load(sys.stdin)
     adb = Path(path)
-    if (not adb.is_absolute() or str(adb).startswith("\\\\") or adb.name.casefold() not in discovery_executable_names("")
+    if (not adb.is_absolute() or str(adb).startswith("\\\\") or adb.suffix.casefold() != ".exe"
             or not is_loopback_serial(address) or int(address.split(":")[1]) == 5037):
         raise ValueError("invalid local endpoint")
     controller = read_only_controller(adb, address, extras)
@@ -136,7 +135,7 @@ def scan() -> Candidates:
         result = _invoke("--maa-find", 10)
         if result.returncode:
             note("maa_discovery_failed", returncode=result.returncode)
-            return ()
+            raise ProbeError("MaaFramework 设备发现组件执行失败，请导出环境诊断包。", "ENV-ADB-002")
         rows = json.loads(result.stdout)
         if not isinstance(rows, list):
             raise ValueError("invalid Maa discovery result")
@@ -157,7 +156,7 @@ def scan() -> Candidates:
             if not adb.is_absolute() or str(adb).startswith("\\\\"):
                 rejected["non_local_path"] += 1
                 continue
-            if adb.name.casefold() not in discovery_executable_names(""):
+            if adb.suffix.casefold() != ".exe":
                 rejected["executable_name"] += 1
                 continue
             if not adb.is_file():
@@ -175,9 +174,12 @@ def scan() -> Candidates:
              duplicates=duplicates, rejected=dict(rejected),
              duration_ms=round((perf_counter() - started) * 1000))
         return tuple(candidates.values())
+    except subprocess.TimeoutExpired as error:
+        note("maa_discovery_failed", exception_type=type(error).__name__)
+        raise ProbeError("MaaFramework 设备发现超时，请导出环境诊断包。", "ENV-ADB-006") from error
     except (ImportError, OSError, subprocess.SubprocessError, ValueError, TypeError) as error:
         note("maa_discovery_failed", exception_type=type(error).__name__)
-        return ()
+        raise ProbeError("MaaFramework 设备发现结果无法读取，请导出环境诊断包。", "ENV-ADB-002") from error
 
 
 def active_server_protocol(port: int | None = None) -> int | None:
@@ -197,6 +199,30 @@ def active_server_protocol(port: int | None = None) -> int | None:
         return None
 
 
+def active_adb_executable(port: int = 5037) -> Path | None:
+    """Resolve the actual listening ADB service executable; never probe device ports."""
+    if sys.platform != "win32":
+        return None
+    import psutil
+
+    try:
+        owners = {c.pid for c in psutil.net_connections(kind="tcp")
+                  if c.status == psutil.CONN_LISTEN and c.laddr.port == port
+                  and c.laddr.ip in {"127.0.0.1", "0.0.0.0", "::1", "::"}}
+        if len(owners) != 1 or None in owners:
+            note("adb_service_owner_unconfirmed", owners=len(owners), missing_pid=None in owners)
+            return None
+        pid = next(iter(owners))
+        assert pid is not None
+        path = Path(psutil.Process(pid).exe()).resolve()
+        if path.is_file() and path.suffix.casefold() == ".exe":
+            return path
+        note("adb_service_owner_unconfirmed", reason="invalid_executable")
+    except (OSError, psutil.Error) as error:
+        note("adb_service_owner_unconfirmed", exception_type=type(error).__name__)
+    return None
+
+
 def auto_candidates() -> Candidates | None:
     # Global discovery can issue adb connect. Leave explicit servers and any
     # existing devices (including authorization prompts) to the current service.
@@ -206,10 +232,13 @@ def auto_candidates() -> Candidates | None:
         return None
     try:
         devices = _existing_client(5037).list()
-        # Toolkit may invoke another vendor's adb binary, which can replace an
-        # incompatible active server even if that server currently has no devices.
-        note("maa_discovery_skipped", reason="existing_devices" if devices else "existing_empty_server")
-        return None
+        # Do not disturb a service with existing sessions (including offline
+        # and pending authorization). An empty default service has no devices
+        # to protect; let Toolkit perform its normal vendor discovery.
+        if devices:
+            note("maa_discovery_skipped", reason="existing_devices")
+            return None
+        note("maa_discovery_started", reason="existing_empty_server")
     except ConnectionRefusedError:
         pass
     except TimeoutError:
@@ -218,10 +247,10 @@ def auto_candidates() -> Candidates | None:
         try:
             if any(c.status == psutil.CONN_LISTEN and c.laddr.port == 5037
                    for c in psutil.net_connections(kind="tcp")):
-                return None
-        except (psutil.Error, OSError):
-            return None
+                raise ProbeError("当前 ADB 服务的设备列表查询超时，请导出环境诊断包。", "ENV-ADB-006")
+        except (psutil.Error, OSError) as error:
+            raise ProbeError("无法确认当前 ADB 服务状态，请导出环境诊断包。", "ENV-ADB-002") from error
     except Exception as error:
         note("maa_discovery_skipped", exception_type=type(error).__name__)
-        return None
+        raise ProbeError("当前 ADB 服务的设备状态无法读取，请导出环境诊断包。", "ENV-ADB-002") from error
     return scan()

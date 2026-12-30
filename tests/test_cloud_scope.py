@@ -28,10 +28,10 @@ def test_desktop_window_io_consumer_mapping(path, expected):
 
 @pytest.mark.parametrize(("path", "expected"), [
     ("core/adb_bound_stream.py", {"adb_detection_transport", "emulator_adb", "content_target", "default_input_guards"}),
-    ("core/maa_discovery.py", {"maa_discovery", "emulator_discovery", "emulator_adb", "desktop_preflight"}),
+    ("core/maa_discovery.py", {"maa_single_path", "adb_service_owner", "maa_discovery", "emulator_discovery", "emulator_adb", "desktop_preflight"}),
     ("core/emulator_adb.py", {"maa_discovery", "emulator_adb", "adb_detection_transport", "emulator_discovery",
                               "desktop_preflight", "content_target"}),
-    ("core/emulator_discovery.py", {"emulator_discovery", "emulator_adb", "desktop_preflight"}),
+    ("core/adb_detection_transport.py", {"maa_single_path", "adb_detection_transport", "emulator_adb", "desktop_preflight"}),
     ("core/emulator_rules.py", {"emulator_discovery", "emulator_adb", "adb_connection",
                                 "desktop_preflight", "desktop_diagnostics"}),
 ])
@@ -723,3 +723,20 @@ def test_home_return_contract_maps_actual_cross_route_sources(path):
     assert "home_return_original_contracts" in result.tests and not result.unknown
     selected, _, warnings = scope.check.plan_tests([path], scope._suite())
     assert "test_home_return_original_contracts.py" in selected and not warnings
+
+def test_retired_emulator_scanner_deletion_requires_complete_migration():
+    retired = {"core/emulator_discovery.py", "tests/test_adb_process_snapshot.py"}
+    replacements = {"core/emulator_adb.py", "core/maa_discovery.py",
+                    "tests/test_maa_single_path.py", "tests/test_adb_service_owner.py"}
+    files = sorted(retired | replacements)
+    def contents(path):
+        return ("def retired(): pass", "") if path in retired else ("", "def replacement(): pass")
+    result = scope.select(files, contents, deleted_files=retired)
+    assert not result.unknown
+    assert result.full
+    assert {"maa_single_path", "adb_service_owner", "emulator_adb", "maa_discovery"} <= result.tests
+    # A missing replacement or a path merely emptied rather than deleted must not pass.
+    incomplete = scope.select([p for p in files if p != "tests/test_adb_service_owner.py"],
+                              contents, deleted_files=retired)
+    assert incomplete.unknown
+    assert scope.select(files, contents, deleted_files=set()).unknown

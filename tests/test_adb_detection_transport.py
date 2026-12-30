@@ -158,7 +158,7 @@ def test_real_adbutils_shell_v2_only_for_readonly(server, tmp_path):
     assert len(calls) == 3
 
 
-def test_feature_handshake_timeout_keeps_cli_fallback_bounded(server, tmp_path, monkeypatch):
+def test_feature_handshake_timeout_stops_without_cli(server, tmp_path, monkeypatch):
     import socket
 
     adb = tmp_path / "adb.exe"
@@ -191,10 +191,9 @@ def test_feature_handshake_timeout_keeps_cli_fallback_bounded(server, tmp_path, 
     try:
         run = DetectionRunner(cli, server.server_address[1])
         cmd = ["-s", "emulator-5554", "shell", "wm density"]
-        other = ["-s", "emulator-5556", "shell", "wm density"]
-        assert run(adb, cmd).stdout == b"cli"
-        assert run(adb, other).stdout == b"cli"
-        assert calls == [cmd, other]
+        with pytest.raises((subprocess.TimeoutExpired, OSError)):
+            run(adb, cmd)
+        assert not calls
         assert requested_timeouts == [3.0]
         assert server.commands == ["host-serial:emulator-5554:features"]
     finally:
@@ -228,7 +227,7 @@ def test_legacy_server_with_shell_v2_uses_transport_without_extra_cli(server, tm
     assert "host:transport:emulator-5554" in server.commands
 
 
-def test_socket_unavailable_falls_back_without_starting_other_adb(tmp_path, monkeypatch):
+def test_socket_unavailable_fails_without_starting_other_adb(tmp_path, monkeypatch):
     adb = tmp_path / "adb.exe"
     adb.touch()
     calls = []
@@ -240,8 +239,9 @@ def test_socket_unavailable_falls_back_without_starting_other_adb(tmp_path, monk
     monkeypatch.setattr(socket, "create_connection", lambda *a, **k: (_ for _ in ()).throw(ConnectionRefusedError()))
     run = DetectionRunner(cli, 5038)
     for _ in range(2):
-        assert run(adb, ["-s", "emulator-5554", "shell", "wm density"]).stdout == b"cli"
-    assert len(calls) == 2
+        with pytest.raises(OSError):
+            run(adb, ["-s", "emulator-5554", "shell", "wm density"])
+    assert not calls
 
 
 BOOT = b"12345678-1234-1234-1234-123456789abc"
@@ -264,13 +264,13 @@ def alias_output(*, boot=BOOT, package=PKG, pid=123):
     ("cli", 0, b"7744", b"unexpected failure"),
     ("cli", 0, b"0", b""),
     ("cli", 0, b"2147483648", b""),
-    ("maa", 0, b"7744 77?", b""),
-    ("maa", 0, b"/system/bin/sh: pidof: inaccessible or not found", b""),
+    ("adbutils", 0, b"7744 77?", b""),
+    ("adbutils", 0, b"/system/bin/sh: pidof: inaccessible or not found", b""),
     ("startup", 0, b"7744 77?", b""),
 ])
 def test_unknown_second_game_blocks_selection(tmp_path, monkeypatch, path, rc, output, error):
     from types import SimpleNamespace
-    from auto_game_unified.core import adb_detection_transport as transport, maa_discovery, window
+    from auto_game_unified.core import adb_detection_transport as transport, window
     from auto_game_unified.core.adb_connection import AdbConnection
     from auto_game_unified.core.environment_trace import ProbeError
 
@@ -295,25 +295,22 @@ def test_unknown_second_game_blocks_selection(tmp_path, monkeypatch, path, rc, o
     def cli(_, args, **kwargs):
         if args == ["devices"]:
             return subprocess.CompletedProcess(args, 0, "".join(f"{s} device\n" for s in order).encode(), b"")
-        assert path != "maa" and args[0] == "-s" and args[2] == "shell"
+        assert path != "adbutils" and args[0] == "-s" and args[2] == "shell"
         data = read(args[1], " ".join(args[3:]))
         if args[1] == second and args[3] == "pidof":
             return subprocess.CompletedProcess(args, rc, data, error)
         return subprocess.CompletedProcess(args, 0, data, b"")
 
-    def controller(_, serial, extras):
-        def shell(command, timeout):
-            originals = (transport.FOREGROUND_QUERY, transport.BOOT_QUERY, f"pidof {PKG}", confirmed_alias_query(PKG))
-            original = next(cmd for cmd in originals if transport.maa_shell_command(cmd) == command)
-            data = read(serial, original)
-            status = rc if serial == second and original.startswith("pidof ") else 0
-            stderr = error if serial == second and original.startswith("pidof ") else b""
-            wire = data + f"\nARKY_READ_STATUS={status}\n".encode() + stderr
-            return SimpleNamespace(done=True, succeeded=True, get=lambda: wire.decode())
-        return SimpleNamespace(post_shell=shell)
+    def make_device(serial):
+        def shell(command, **kwargs):
+            data = read(serial, command)
+            status = rc if serial == second and command.startswith("pidof ") else 0
+            stderr = error if serial == second and command.startswith("pidof ") else b""
+            return SimpleNamespace(returncode=status, stdout=data, stderr=stderr)
+        return SimpleNamespace(get_features=lambda: "shell_v2", shell2=shell)
 
-    monkeypatch.setattr(transport, "_existing_client", lambda *_: pytest.fail("unexpected socket"))
-    monkeypatch.setattr(maa_discovery, "read_only_controller", controller)
+    monkeypatch.setattr(transport, "_existing_client", lambda *_: SimpleNamespace(
+        device=lambda **kw: make_device(kw["serial"])))
     with pytest.raises(ProbeError, match="重新检测") as caught:
         if path == "startup":
             monkeypatch.setenv("ADB_SERVER_SOCKET", "tcp:127.0.0.1:5037")
@@ -323,10 +320,9 @@ def test_unknown_second_game_blocks_selection(tmp_path, monkeypatch, path, rc, o
             window.Epic7Window(connection=config)
         else:
             runner = cli
-            if path == "maa":
+            if path == "adbutils":
                 runner = DetectionRunner(cli)
                 runner._disabled = False
-                runner._native_shell = True
             discover_game_device(adb, runner=runner, selected_serial=first if path == "manual" else "")
     assert caught.value.code == "ENV-ADB-002"
     assert (second, f"pidof {PKG}") in calls

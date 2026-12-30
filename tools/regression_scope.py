@@ -202,10 +202,10 @@ FILES = {
     "core/pc_window_fit.py": "pc_window_fit pc_window desktop_preflight",
     "core/pc_window_recovery.py": "pc_window_fit pc_window desktop_preflight desktop_worker desktop_qt_arky",
     "core/pc_window.py": "pc_window pc_window_background pc_live_precondition manual_stop_propagation window_capture content_target default_input_guards desktop_preflight",
-    "core/window.py": "maa_discovery window_capture emulator_adb manual_stop_propagation content_target default_input_guards",
+    "core/window.py": "maa_single_path adb_service_owner maa_discovery window_capture emulator_adb manual_stop_propagation content_target default_input_guards",
     "core/pc_capture_wgc.py": "pc_capture_wgc pc_window window_capture manual_stop_propagation",
     "core/pc_capture_gdi.py": "pc_capture_gdi pc_window window_capture",
-    "core/adb_detection_transport.py": "adb_detection_transport adb_connection emulator_adb desktop_preflight window_capture",
+    "core/adb_detection_transport.py": "maa_single_path adb_detection_transport adb_connection emulator_adb desktop_preflight window_capture",
     "core/adb_png_recovery.py": "emulator_adb desktop_preflight",
     "core/adb_connection.py": "adb_connection emulator_adb desktop_preflight desktop_controller desktop_session desktop_worker",
     "core/adb_raw_frame.py": "emulator_adb benchmark_shop_adb_capture",
@@ -214,10 +214,9 @@ FILES = {
     "tools/analyze_shop_timing.py": "analyze_shop_timing",
     "core/adb_bound_stream.py": "adb_detection_transport emulator_adb desktop_preflight content_target default_input_guards "
                                 "home_bound_adb fixed_point_targets autoclicker shop_refresh_runner",
-    "core/maa_discovery.py": "maa_discovery emulator_discovery emulator_adb desktop_preflight adb_connection packaging_self_check",
-    "core/emulator_adb.py": "maa_discovery adb_detection_transport adb_process_snapshot emulator_adb emulator_discovery desktop_preflight content_target default_input_guards "
+    "core/maa_discovery.py": "maa_single_path adb_service_owner maa_discovery emulator_discovery emulator_adb desktop_preflight adb_connection packaging_self_check",
+    "core/emulator_adb.py": "maa_discovery adb_detection_transport adb_service_owner maa_single_path emulator_adb emulator_discovery desktop_preflight content_target default_input_guards "
                             "home_bound_adb fixed_point_targets autoclicker shop_refresh_runner benchmark_shop_adb_capture",
-    "core/emulator_discovery.py": "maa_discovery emulator_discovery adb_process_snapshot emulator_adb desktop_preflight",
     "core/emulator_rules.py": "emulator_discovery emulator_adb adb_connection desktop_preflight desktop_diagnostics",
     "core/pc_client_rules.py": "pc_client_rules desktop_preflight",
     "desktop/controller.py": "desktop_controller desktop_session desktop_worker desktop_preflight desktop_qt_arky",
@@ -694,17 +693,37 @@ def _retired_route_deletions(files, contents, deleted_files):
     return owned
 
 
+def _retired_emulator_scanner(files, contents, deleted_files):
+    """Bounded removal of the old scanner, only together with replacement code/tests."""
+    retired = {"core/emulator_discovery.py", "tests/test_adb_process_snapshot.py"}
+    replacements = {"core/emulator_adb.py", "core/maa_discovery.py",
+                    "tests/test_maa_single_path.py", "tests/test_adb_service_owner.py"}
+    if (not contents or not retired <= set(deleted_files)
+            or not retired | replacements <= set(files)):
+        return set()
+    if any(not contents(path)[0].strip() or contents(path)[1].strip() for path in retired):
+        return set()
+    if any(not contents(path)[1].strip() for path in replacements):
+        return set()
+    return retired
+
+
 def select(files, contents=None, deleted_files=()):
     result = Scope()
     suite = _suite()
     retired_deletions = _retired_route_deletions(files, contents, set(deleted_files))
+    retired_scanner = _retired_emulator_scanner(files, contents, deleted_files)
+    if retired_scanner:
+        result.full.append("F4 模拟器公共自动发现退役并迁移至 MAA")
+        result.add(GATE + " maa_single_path adb_service_owner maa_discovery emulator_discovery "
+                   "emulator_adb adb_detection_transport adb_connection desktop_preflight desktop_diagnostics")
     if retired_deletions:
         result.full.append("F4 正式移除已下线路线及专属测试")
         result.add(GATE + " " + PACK + " modes desktop_catalog desktop_session desktop_controller "
                    "desktop_worker route_contract_wiring project_layout template_paths "
                    "status_doc docs_index desktop_v65_assets v65_desktop_window")
     for path in files:
-        if path in retired_deletions:
+        if path in retired_deletions or path in retired_scanner:
             continue
         p = PurePosixPath(path)
         if check.is_project_doc(path) or check.bounded_behavior_tests(path) or (

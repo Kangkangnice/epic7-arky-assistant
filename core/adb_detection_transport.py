@@ -1,4 +1,4 @@
-"""Read-only emulator detection with MaaFramework and ADB compatibility transports."""
+"""MaaFramework connection and standard ADB read-only queries."""
 from __future__ import annotations
 
 import os
@@ -7,14 +7,13 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
-from time import perf_counter, sleep
+from time import perf_counter
 from typing import Callable, TYPE_CHECKING
 
 from .environment_trace import note
 
 if TYPE_CHECKING:
     from adbutils import AdbClient, AdbDevice
-    from maa.controller import AdbController
     from maa.toolkit import AdbDevice as MaaDevice
     from .maa_discovery import Candidates
 
@@ -111,24 +110,31 @@ def _existing_client(port: int) -> AdbClient:
     return ExistingClient(host="127.0.0.1", port=port)
 
 
+def _is_adb_timeout(error: Exception) -> bool:
+    if isinstance(error, TimeoutError):
+        return True
+    try:
+        from adbutils.errors import AdbTimeout
+    except ImportError:
+        return False
+    return isinstance(error, AdbTimeout)
+
+
 class DetectionRunner:
     """Connect verified Maa targets and keep all read-only probes on the selected ADB service."""
 
-    def __init__(self, fallback: Callable[..., subprocess.CompletedProcess], port: int | None = None,
+    def __init__(self, cli: Callable[..., subprocess.CompletedProcess], port: int | None = None,
                  candidates: Candidates = (), *, existing_service: bool = False):
         self.connected_boot: dict[str, str] = {}
-        self._fallback = fallback
+        self._cli = cli
         self._port = port or 5037
         # Do not guess which service the existing CLI is using with custom env.
         self._disabled = port is None and any(os.environ.get(key) for key in (
             "ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_ADB_SERVER_PORT", "ANDROID_ADB_SERVER_HOST",
         ))
         self._maa = {(d.adb_path, d.address): d for d in candidates} if port is None and not self._disabled else {}
-        self._native_shell = (sys.platform == "win32" and port is None and not self._disabled
-                              and not os.environ.get("MAAFW_BINARY_PATH"))
-        self._native_connect = self._native_shell
+        self._native_connect = sys.platform == "win32" and port is None and not self._disabled
         self._existing_service = existing_service and not self._disabled
-        self._controllers: dict[tuple[Path, str], AdbController] = {}
         self._client: AdbClient | None = None
         self._devices: dict[str, AdbDevice | None] = {}
 
@@ -149,15 +155,16 @@ class DetectionRunner:
                      duration_ms=round((perf_counter()-started)*1000))
                 return subprocess.CompletedProcess(args, 0, data, b"")
             except Exception as error:
-                self._existing_service = False
-                note("adb_detection_transport", transport="cli_fallback", command="devices",
+                note("adb_detection_transport", transport="adbutils_failed", command="devices",
                      exception_type=type(error).__name__)
+                if _is_adb_timeout(error):
+                    raise subprocess.TimeoutExpired(args, min(timeout or 3.0, 3.0)) from error
+                raise OSError("ADB device list query failed") from error
         from .maa_discovery import connect, connect_endpoint, is_discovery_serial
         device_info = self._maa_device(adb, args[1]) if len(args) == 2 and args[0] == "connect" else None
         if len(args) == 2 and args[0] == "connect" and (device_info is not None or (
             self._native_connect and adb.is_file() and is_discovery_serial(args[1]) and ":" in args[1]
         )):
-            started = perf_counter()
             try:
                 limit = timeout if timeout is not None else 20.0
                 connected, boot = (connect(device_info, timeout=limit) if device_info is not None
@@ -165,14 +172,9 @@ class DetectionRunner:
             except subprocess.TimeoutExpired:
                 note("maa_connection_failed", reason="timeout")
                 raise
-            except (OSError, ValueError, TypeError) as error:
+            except (OSError, ValueError, TypeError, RuntimeError) as error:
                 note("maa_connection_failed", exception_type=type(error).__name__)
-                if timeout is not None:
-                    remaining = timeout - (perf_counter() - started)
-                    if remaining <= 0:
-                        raise subprocess.TimeoutExpired(args, timeout) from error
-                    return self._fallback(adb, args, timeout=remaining)
-                return self._fallback(adb, args)
+                raise OSError("Maa connection component failed") from error
             if connected and boot:
                 self.connected_boot[args[1]] = boot
             return subprocess.CompletedProcess(args, 0 if connected else 1, b"", b"")
@@ -183,35 +185,6 @@ class DetectionRunner:
                     else "shell foreground activity" if command == FOREGROUND_QUERY
                     else "shell boot identity" if command == BOOT_QUERY
                     else "shell pidof" if command.startswith("pidof ") else "shell wm density")
-            if self._native_shell:
-                from .maa_discovery import read_only_controller
-                key = (adb, args[1])
-                try:
-                    if key not in self._controllers:
-                        info = self._maa_device(adb, args[1])
-                        extras = info.config.get("extras", {}) if info else {}
-                        self._controllers[key] = read_only_controller(adb, args[1], extras)
-                    limit = min(timeout or 3.0, 3.0)
-                    job = self._controllers[key].post_shell(maa_shell_command(command), max(1, int(limit * 1000)))
-                    while perf_counter() - started < limit:
-                        if job.done:
-                            break
-                        sleep(0.01)
-                    else:
-                        raise TimeoutError("Maa shell query timed out")
-                    result = maa_shell_result(args, job.get() or "") if job.succeeded else None
-                    if result is not None:
-                        note("adb_command_result", command=kind, transport="maafw",
-                             duration_ms=round((perf_counter()-started)*1000), returncode=result.returncode,
-                             stdout_bytes=len(result.stdout), stderr_bytes=len(result.stderr))
-                        return result
-                    # A failed job or missing receipt cannot prove an empty result.
-                    # Only replay the same allowlisted, read-only query.
-                    note("adb_detection_transport", transport="maa_read_failed", command=kind)
-                except (ImportError, OSError, RuntimeError, ValueError) as error:
-                    self._native_shell = False
-                    note("adb_detection_transport", transport="maa_unavailable", exception_type=type(error).__name__)
-                started = perf_counter()
             try:
                 if self._client is None:
                     self._client = _existing_client(self._port)
@@ -227,11 +200,15 @@ class DetectionRunner:
                          stdout_bytes=len(result.stdout or b""), stderr_bytes=len(result.stderr or b""))
                     return subprocess.CompletedProcess(args, result.returncode, result.stdout, result.stderr)
             except Exception as error:
-                # Only idempotent reads may fall back to the original CLI. Disable
-                # the socket path for the rest of this detection on transport failure.
-                self._disabled = True
-                note("adb_detection_transport", transport="cli_fallback", exception_type=type(error).__name__,
+                if _is_adb_timeout(error):
+                    note("adb_detection_transport", transport="adbutils_failed", reason="timeout")
+                    raise subprocess.TimeoutExpired(args, min(timeout or 3.0, 3.0)) from error
+                note("adb_detection_transport", transport="adbutils_failed", exception_type=type(error).__name__,
                      duration_ms=round((perf_counter()-started)*1000))
+                raise OSError("ADB shell query failed") from error
+            # A device without shell_v2 is an explicitly negotiated capability,
+            # so the original matching ADB CLI is selected before any query.
+            note("adb_detection_transport", transport="cli", reason="shell_v2_unsupported")
         if timeout is not None:
-            return self._fallback(adb, args, timeout=timeout)
-        return self._fallback(adb, args)
+            return self._cli(adb, args, timeout=timeout)
+        return self._cli(adb, args)

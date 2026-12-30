@@ -74,7 +74,7 @@ auto_game_unified/
 │  ├─ autoclicker.py        # 固定点连点器：单线程调度、用户选定的固定内容点与独立前台模式
 │  ├─ qqbot.py             # 官方 QQ 机器人开放平台 C2C 私聊推送
 │  ├─ window.py             # 模拟器窗口捕获与局部坐标点击（统一走标准 ADB，不认品牌）
-│  ├─ emulator_rules.py     # 模拟器进程与 ADB 安装路径候选清单（不是支持声明）
+│  ├─ emulator_rules.py     # 显式安装目录内的 ADB 文件名提示（不是支持声明）
 │  ├─ emulator_adb.py       # 候选版本验证、标准 ADB 设备发现、screencap 和输入
 │  ├─ pc_window.py          # PC 客户端窗口 I/O（后台 WGC 与窗口消息；前台可见客户区取图与系统输入）
 │  ├─ content_target.py     # 任务原图输入目标及显式试验的一次性限时抓帧凭据
@@ -119,7 +119,7 @@ auto_game_unified/
 | 图像与文字 | NumPy、OpenCV、Pillow；OCR 由 `core/vision_ocr.py` 管理 RapidOCR ONNX Runtime 实例，`core/vision_numbers.py` 负责分数和百分比的区域映射与读取，`core/glyph_matching.py` 提供与路线无关的原图数字字形算子；业务条件由路线判断。Unicode 路径统一使用 `core/image_io.py`。 |
 | 平台 I/O | 模拟器采用 ADB 设备发现、screencap 与输入；PC 后台通过 WGC 读取窗口帧，只投递窗口输入消息；遇到不支持的动作停止。前台模式读取可见客户区并使用系统输入。 |
 
-Windows 默认模拟器发现与连接优先调用 [MaaFramework v6.0.0](https://github.com/MaaXYZ/MaaFramework/tree/v6.0.0)。活动共享 ADB 服务（即使暂无在线设备）和显式配置不触发全局扫描；已确认服务器版本时只选择相同协议的 ADB 工具，使用 adbutils 标准服务接口列出全部真实设备状态。MaaToolkit 有候选时使用原始本机地址，不再重复执行本地发现；MaaController 负责新连接及只读通信，异源候选通过经验证的通用控制而不串用厂商配置。额外本机在线地址只读验证，实际游戏包、完整 PID 集合与安卓启动身份一致才合并别名；未知候选不作为游戏目标。Maa Shell 保留设备退出状态及两路输出，缺少可信回执才重查同一只读命令。无框架候选且未找到游戏时，core/emulator_rules.py 和 core/emulator_discovery.py 保留有界厂商工具/安装线索及监听归属回退；明确报告端口允许本地通配绑定，但仍连接回环地址。连接总预算 20 秒，单次使用剩余时间，未完成候选不能当作无游戏。禁止自动重启共享服务；真实支持范围以实机验收为准。已确认连接的复检共用只读身份查询与完整异常处理。旧服务缺少会话编号时，仅在能绑定持续连接和启动身份时允许受保护的截图与输入。详见[环境兼容性与验收边界](ENVIRONMENT_COMPATIBILITY.md)。
+Windows 默认模拟器发现和新连接统一使用 [MaaFramework v6.0.0](https://github.com/MaaXYZ/MaaFramework/tree/v6.0.0)。不存在标准服务或标准服务设备列表为空时执行官方发现；已有设备时保留会话，以 adbutils 标准接口读取完整设备状态和当前服务协议。候选工具或当前服务实际执行程序须与已确认协议一致；不自行扫描模拟器监听端口、进程或安装根，也不在 SDK 连接异常后重发另一套命令。前台、PID、DPI 和启动身份由标准 adbutils Shell v2 一次读取；能力不支持时在查询前选择原匹配 CLI，异常直接报告。手动选择目录或设备是显式入口，不是自动兜底。额外地址仅按完整游戏包、PID 集合和启动身份一致性合并，禁止改选已绑定目标。连接总预算 20 秒；已有会话不主动重启服务，空默认服务的发现交由 MaaToolkit。截图与输入保护不变，旧服务缺少会话编号时仍须锁定持续连接和目标身份。详见[环境兼容性与验收边界](ENVIRONMENT_COMPATIBILITY.md)。
 
 完整的环境适配范围、来源和验收边界见 [环境兼容性](ENVIRONMENT_COMPATIBILITY.md)。
 | 运行与开发依赖 | [requirements.txt](../requirements.txt) 为运行依赖声明；[requirements-dev.txt](../requirements-dev.txt) 引入 pytest、Ruff、mypy。开发、视觉 CI 和源码运行使用 [.python-version](../.python-version) 声明的 Python 3.13.14。 |
@@ -390,4 +390,3 @@ Windows 默认模拟器发现与连接优先调用 [MaaFramework v6.0.0](https:/
 终端和滚动文件日志记录模式、轮次、页面、动作、重试、等待、恢复和停止原因。只保留当前监控帧，失败诊断按上限轮换，避免内存和磁盘无限增长。
 
 已定义的资源耗尽返回退出码 `2`；未知页面、黑屏、转场失败或绝对超时返回 `1`；P 键停止返回 `130`。故障定位流程见 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)。
-

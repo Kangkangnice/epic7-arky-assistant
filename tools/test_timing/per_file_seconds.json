@@ -4,7 +4,6 @@
  "test_action_coordinates.py": 0.245899,
  "test_adb_connection.py": 1.237376,
  "test_adb_detection_transport.py": 5.015307,
- "test_adb_process_snapshot.py": 4.321013,
  "test_add_hero.py": 0.105156,
  "test_analyze_shop_timing.py": 0.045309,
  "test_anchor_ledger.py": 0.338062,

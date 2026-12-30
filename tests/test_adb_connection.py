@@ -28,8 +28,6 @@ def test_explicit_server_does_not_inherit_socket(monkeypatch):
 
 
 def test_manual_target_never_falls_back_to_other_game(monkeypatch):
-    monkeypatch.setattr(emulator_adb, "_local_emulator_ports",
-                        lambda *_: pytest.fail("manual selection must not scan"))
     def runner(adb, args):
         output = b"other\tdevice\n" if args == ["devices"] else b"123\n"
         return subprocess.CompletedProcess(args, 0, output, b"")
@@ -211,6 +209,10 @@ def test_guided_window_reuses_shared_identity_validation(tmp_path, monkeypatch):
     monkeypatch.setattr(window.maa_discovery, "active_server_protocol", lambda *_: 41)
     monkeypatch.setattr(window, "find_adb", find)
     monkeypatch.setattr(window, "discover_game_device", discover)
+    from auto_game_unified.core import adb_detection_transport
+    from types import SimpleNamespace
+    monkeypatch.setattr(adb_detection_transport, "_existing_client", lambda _: SimpleNamespace(
+        device=lambda **kw: SimpleNamespace(get_features=lambda: "")))
     monkeypatch.setattr(window, "_run", lambda *args, **kwargs:
                         subprocess.CompletedProcess(args, 0, b"12345678-1234-1234-1234-123456789abc", b""))
     result = window.Epic7Window(connection=config).connection

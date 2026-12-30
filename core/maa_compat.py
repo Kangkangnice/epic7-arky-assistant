@@ -393,6 +393,63 @@ def _mumu_owned_ports(pids: set[int], root: Path, deadline: float) -> set[int]:
     return ports
 
 
+def complete_ld_serials(candidates: tuple[AdbDevice, ...]) -> tuple[AdbDevice, ...]:
+    """Complete an official LD instance descriptor that has no connected serial.
+
+    Use its own toolkit index, VM PID and installation evidence, not another
+    manager query. Only an actual listener may turn the descriptor into TCP.
+    """
+    from maa.toolkit import AdbDevice
+
+    result: list[AdbDevice] = []
+    existing = {(d.adb_path, d.address) for d in candidates}
+    for device in candidates:
+        extras = device.config.get("extras", {})
+        ld = extras.get("ld", {}) if isinstance(extras, dict) else {}
+        if not device.name.endswith("LDPlayer") or not isinstance(ld, dict):
+            result.append(device)
+            continue
+        index, pid, path = ld.get("index"), ld.get("pid"), ld.get("path")
+        if (type(index) is not int or not 0 <= index < 1000 or type(pid) is not int or pid <= 0
+                or not isinstance(path, str) or device.address != f"emulator-{5554 + 2 * index}"):
+            result.append(device)
+            continue
+        root = Path(path)
+        port = 5555 + 2 * index
+        if (not root.is_absolute() or str(root).startswith("\\\\")
+                or not device.adb_path.is_relative_to(root) or port not in _owned_ports(pid, root)):
+            result.append(device)
+            note("maa_compat_ld_serial", index=index, matched=False)
+            continue
+        address = f"127.0.0.1:{port}"
+        if any(serial == address and tool != device.adb_path for tool, serial in existing):
+            result.append(device)
+            note("maa_compat_ld_serial", index=index, matched=False, reason="tool_conflict")
+            continue
+        if (device.adb_path, address) not in existing:
+            result.append(AdbDevice(device.name, device.adb_path, address, device.screencap_methods,
+                                    device.input_methods, device.config))
+            existing.add((device.adb_path, address))
+        note("maa_compat_ld_serial", index=index, matched=True, port=port)
+    return tuple(result)
+
+
+def _androws_tools() -> tuple[tuple[Path, Path], ...]:
+    """Registry tool and installation root, only for the documented live port."""
+    key = r"SOFTWARE\Tencent\Androws"
+    result: list[tuple[Path, Path]] = []
+    for value in _registry_string(key, "InstallPath"):
+        root = Path(value)
+        if not root.is_absolute() or str(root).startswith("\\\\"):
+            continue
+        for version in _registry_string(key + r"\Androws", "Version"):
+            if re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,5}", version):
+                adb = root / "Application" / version / "adb.exe"
+                if adb.is_file():
+                    result.append((adb.resolve(), root.resolve()))
+    return tuple(dict.fromkeys(result))
+
+
 def missing_candidates() -> tuple[AdbDevice, ...]:
     """Read explicit vendor evidence only; do not guess host-wide port numbers."""
     if sys.platform != "win32":
@@ -403,11 +460,24 @@ def missing_candidates() -> tuple[AdbDevice, ...]:
     started = monotonic()
     deadline = started + 6.0
     installations: dict[tuple[str, Path, Path], set[int]] = {}
+    androws_tools: tuple[tuple[Path, Path], ...] | None = None
     try:
         for process in psutil.process_iter(["name"]):
             if monotonic() >= deadline:
                 break
-            rule = _PATH_HINTS.get((process.info.get("name") or "").casefold())
+            name = (process.info.get("name") or "").casefold()
+            if name.startswith("androws"):
+                try:
+                    exe = Path(process.exe()).resolve()
+                    if androws_tools is None:
+                        androws_tools = _androws_tools()
+                    for adb, root in androws_tools:
+                        if exe.is_relative_to(root):
+                            installations.setdefault(("androws", adb, root), set()).add(process.pid)
+                except (OSError, psutil.Error):
+                    pass
+                continue
+            rule = _PATH_HINTS.get(name)
             if rule is None:
                 continue
             family, hints = rule
@@ -445,6 +515,10 @@ def missing_candidates() -> tuple[AdbDevice, ...]:
             reported = bluestacks_ports() - _BLUE_COMMON_PORTS
             for pid in pids:
                 ports.update(reported & _owned_ports(pid, root))
+        elif family == "androws":
+            for pid in pids:
+                if 5555 in _owned_ports(pid, root):
+                    ports.add(5555)
         elif family == "ld":
             manager = adb.parent / "ldconsole.exe"
             if not manager.is_file():

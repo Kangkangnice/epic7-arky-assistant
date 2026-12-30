@@ -318,3 +318,60 @@ def test_mumu_wildcard_host_is_only_admitted_with_same_install_listener():
     assert maa_compat.mumu_ports(query, listener_ports=lambda: {19123}) == {19123}
     assert calls == [("info", "--vmindex", "all")]
     assert maa_compat.mumu_ports(query, listener_ports=lambda: {19124}) == set()
+
+def test_ld_official_descriptor_with_unconnected_serial_uses_known_live_tcp_port(monkeypatch, tmp_path):
+    from auto_game_unified.core import maa_compat
+    adb = tmp_path / "adb.exe"
+    adb.touch()
+    config = {"extras": {"ld": {"enable": True, "path": str(tmp_path), "index": 1, "pid": 123}}}
+    native = AdbDevice("instance-LDPlayer", adb, "emulator-5556", 64, 1, config)
+    monkeypatch.setattr(maa_compat, "_owned_ports", lambda pid, root: {5557, 5558}
+                        if pid == 123 and root == tmp_path else set())
+    monkeypatch.setattr(maa_discovery, "_existing_client", lambda _: SimpleNamespace(list=lambda: []))
+    monkeypatch.setattr(maa_discovery, "scan", lambda: (native,))
+    monkeypatch.setattr(maa_compat, "missing_candidates", lambda: pytest.fail("do not use whole fallback"))
+    results = maa_discovery.auto_candidates()
+    assert [(d.address, d.config) for d in results] == [("127.0.0.1:5557", config)]
+
+
+def test_ld_descriptor_without_live_tcp_never_guesses(monkeypatch, tmp_path):
+    from auto_game_unified.core import maa_compat
+    adb = tmp_path / "adb.exe"
+    adb.touch()
+    native = AdbDevice("instance-LDPlayer", adb, "emulator-5556", 64, 1,
+                       {"extras": {"ld": {"path": str(tmp_path), "index": 1, "pid": 123}}})
+    monkeypatch.setattr(maa_compat, "_owned_ports", lambda *_: {5558})
+    assert maa_compat.complete_ld_serials((native,)) == (native,)
+
+
+def test_androws_uses_registry_tool_and_only_own_documented_listening_endpoint(monkeypatch, tmp_path):
+    import psutil
+    from auto_game_unified.core import maa_compat
+    root = tmp_path / "Androws"
+    app = root / "Application" / "1.2.3"
+    app.mkdir(parents=True)
+    adb = app / "adb.exe"
+    adb.touch()
+    exe = app / "AndrowsService.exe"
+    exe.touch()
+    monkeypatch.setattr(maa_compat, "_registry_string", lambda key, field: (str(root),)
+                        if field == "InstallPath" else ("1.2.3",))
+    monkeypatch.setattr(psutil, "process_iter", lambda *_: [
+        SimpleNamespace(info={"name": exe.name}, pid=123, exe=lambda: str(exe)),
+        SimpleNamespace(info={"name": "notepad.exe"}, pid=456, exe=lambda: pytest.fail("unrelated process"))
+    ])
+    monkeypatch.setattr(maa_compat, "_owned_ports", lambda pid, path: {5555, 12345}
+                        if pid == 123 and path == root else set())
+    results = maa_compat.missing_candidates()
+    assert [(d.adb_path, d.address) for d in results] == [(adb, "127.0.0.1:5555")]
+
+def test_ld_existing_session_after_scan_never_runs_endpoint_supplement(monkeypatch, tmp_path):
+    from auto_game_unified.core import maa_compat
+    adb = tmp_path / "adb.exe"
+    adb.touch()
+    native = AdbDevice("instance-LDPlayer", adb, "emulator-5556", 0, 0, {})
+    responses = iter([[], [object()]])
+    monkeypatch.setattr(maa_discovery, "_existing_client", lambda _: SimpleNamespace(list=lambda: next(responses)))
+    monkeypatch.setattr(maa_discovery, "scan", lambda: (native,))
+    monkeypatch.setattr(maa_compat, "complete_ld_serials", lambda _: pytest.fail("do not replace existing session"))
+    assert maa_discovery.auto_candidates() == (native,)

@@ -257,6 +257,14 @@ def auto_candidates() -> Candidates | None:
     note("maa_discovery_started", reason="no_known_devices")
     candidates = scan()
     if candidates:
+        # Toolkit's LD manager describes emulator-N before it necessarily
+        # appears in the standard device list. Complete only that exact
+        # descriptor using its index and verified VM listener if still empty.
+        if any(getattr(d, "name", "").endswith("LDPlayer") and
+               getattr(d, "address", "").startswith("emulator-") for d in candidates):
+            if not _default_service_has_devices():
+                from .maa_compat import complete_ld_serials
+                return complete_ld_serials(candidates)
         return candidates
     # A successful empty result is distinct from a broken SDK. The scan itself
     # may establish an ADB session but omit its descriptor; preserve it.

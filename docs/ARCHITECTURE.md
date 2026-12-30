@@ -119,7 +119,7 @@ auto_game_unified/
 | 图像与文字 | NumPy、OpenCV、Pillow；OCR 由 `core/vision_ocr.py` 管理 RapidOCR ONNX Runtime 实例，`core/vision_numbers.py` 负责分数和百分比的区域映射与读取，`core/glyph_matching.py` 提供与路线无关的原图数字字形算子；业务条件由路线判断。Unicode 路径统一使用 `core/image_io.py`。 |
 | 平台 I/O | 模拟器采用 ADB 设备发现、screencap 与输入；PC 后台通过 WGC 读取窗口帧，只投递窗口输入消息；遇到不支持的动作停止。前台模式读取可见客户区并使用系统输入。 |
 
-Windows 默认模拟器发现和新连接统一使用 [MaaFramework v6.0.0](https://github.com/MaaXYZ/MaaFramework/tree/v6.0.0)。不存在标准服务或标准服务设备列表为空时执行官方发现；已有设备时保留会话，以 adbutils 标准接口读取完整设备状态和当前服务协议。候选工具或当前服务实际执行程序须与已确认协议一致；只在官方正常零候选且标准服务仍无设备时，读取蓝叠的自定义端口配置、MuMu 未完成实例单查及同安装实际监听核实或雷电旧管理器及特殊名称记录；不做通用监听端口扫描，不在 SDK 连接异常后重发另一套命令。前台、PID、DPI 和启动身份由标准 adbutils Shell v2 一次读取；能力不支持时在查询前选择原匹配 CLI，异常直接报告。手动选择目录或设备是显式入口，不是自动兜底。额外地址仅按完整游戏包、PID 集合和启动身份一致性合并，禁止改选已绑定目标。连接总预算 20 秒；已有会话不主动重启服务，空默认服务的发现交由 MaaToolkit。截图与输入保护不变，旧服务缺少会话编号时仍须锁定持续连接和目标身份。详见[环境兼容性与验收边界](ENVIRONMENT_COMPATIBILITY.md)。
+Windows 默认模拟器发现和新连接统一使用 [MaaFramework v6.0.0](https://github.com/MaaXYZ/MaaFramework/tree/v6.0.0)。不存在标准服务或标准服务设备列表为空时执行官方发现；已有设备时保留会话，以 adbutils 标准接口读取完整设备状态和当前服务协议。候选工具或当前服务实际执行程序须与已确认协议一致；只在官方正常零候选且标准服务仍无设备时，读取蓝叠的自定义端口配置、MuMu 未完成实例单查及同安装实际监听核实、雷电旧管理器及特殊名称记录或应用宝同安装的已知端口；官方雷电实例编号尚未在线时只复用官方 VM 证据核实对应 TCP 监听；不做通用监听端口扫描，不在 SDK 连接异常后重发另一套命令。前台、PID、DPI 和启动身份由标准 adbutils Shell v2 一次读取；能力不支持时在查询前选择原匹配 CLI，异常直接报告。手动选择目录或设备是显式入口，不是自动兜底。额外地址仅按完整游戏包、PID 集合和启动身份一致性合并，禁止改选已绑定目标。连接总预算 20 秒；已有会话不主动重启服务，空默认服务的发现交由 MaaToolkit。截图与输入保护不变，旧服务缺少会话编号时仍须锁定持续连接和目标身份。详见[环境兼容性与验收边界](ENVIRONMENT_COMPATIBILITY.md)。
 
 完整的环境适配范围、来源和验收边界见 [环境兼容性](ENVIRONMENT_COMPATIBILITY.md)。
 | 运行与开发依赖 | [requirements.txt](../requirements.txt) 为运行依赖声明；[requirements-dev.txt](../requirements-dev.txt) 引入 pytest、Ruff、mypy。开发、视觉 CI 和源码运行使用 [.python-version](../.python-version) 声明的 Python 3.13.14。 |

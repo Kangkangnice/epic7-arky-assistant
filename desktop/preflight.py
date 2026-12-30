@@ -7,7 +7,7 @@ import platform
 import re
 import struct
 from time import sleep
-from typing import Any, Callable
+from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 
@@ -90,6 +90,25 @@ _ADB_STEPS = {
 }
 
 
+def _adb_evidence_hint(events: Sequence[Mapping[str, Any]] | None) -> str | None:
+    if not events:
+        return None
+    evidence = [event for event in events if event.get("event") == "adb_vendor_endpoint_evidence"]
+    if any(isinstance(event.get("ownership_mismatch"), list) and event["ownership_mismatch"]
+           for event in evidence):
+        return ("未连上模拟器。模拟器已提供连接地址，但该地址由其他软件或另一份模拟器占用。"
+                "请关闭多余模拟器与其他连接软件，只保留一个游戏实例后重新检测；仍失败时导出环境诊断包。")
+    reported = [event for event in evidence
+                if isinstance(event.get("reported"), list) and event["reported"]]
+    failed_query = any(event.get("event") == "vendor_query_result"
+                       and type(event.get("returncode")) is int and event["returncode"] != 0
+                       for event in events)
+    if evidence and not reported and failed_query:
+        return ("未连上模拟器。模拟器未提供可用连接地址。请重启正在运行的游戏实例后重新检测；"
+                "仍失败时导出环境诊断包。")
+    return None
+
+
 _DENSITY_FACTS_PREFIX = "所选模拟器实例：基础 DPI "
 
 
@@ -108,6 +127,7 @@ def _density_mismatch(density: DisplayDensity) -> str:
 
 def preflight_failure_hint(
     detail: str, *, recheck: bool = False, error_code: str | None = None, brand: str = "",
+    events: Sequence[Mapping[str, Any]] | None = None,
 ) -> str:
     """Use source error codes when available; preserve legacy message fallback."""
     hints = {
@@ -133,9 +153,12 @@ def preflight_failure_hint(
     }
     if error_code == "ENV-DPI-002" and detail.startswith(_DENSITY_FACTS_PREFIX):
         return detail
-    if error_code == "ENV-ADB-003" and detail.startswith("未确认指定设备连接"):
-        return "指定设备未连接，请重新检测环境；仍失败时导出环境诊断包。"
     if error_code == "ENV-ADB-003":
+        if detail.startswith("未确认指定设备连接"):
+            return "指定设备未连接，请重新检测环境；仍失败时导出环境诊断包。"
+        evidence_hint = _adb_evidence_hint(events)
+        if evidence_hint is not None:
+            return evidence_hint
         step = _ADB_STEPS.get(brand, "确认模拟器已启动、游戏已打开，并检查 ADB 本地连接是否开启。")
         return f"未连上模拟器。{step}之后点击「检测环境」；仍失败时导出环境诊断包。"
     if error_code in hints:

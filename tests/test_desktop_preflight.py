@@ -580,6 +580,21 @@ def test_adb_help_identifies_brand_without_assuming_switch_is_off(brand, step):
     assert "需开启" not in hint
 
 
+@pytest.mark.parametrize(("events", "expected"), [
+    ([{"event": "adb_vendor_endpoint_evidence", "family": "mumu_nx", "reported": [16448],
+       "matched": [], "no_listener": [], "ownership_mismatch": [16448]}],
+     "由其他软件或另一份模拟器占用"),
+    ([{"event": "vendor_query_result", "executable": "MuMuManager.exe", "returncode": 4294967094},
+      {"event": "adb_vendor_endpoint_evidence", "family": "mumu_nx", "reported": [],
+       "matched": [], "no_listener": [], "ownership_mismatch": []}],
+     "未提供可用连接地址"),
+])
+def test_adb_help_uses_observed_connection_evidence(events, expected):
+    hint = preflight_module.preflight_failure_hint("", error_code="ENV-ADB-003", events=events)
+    assert expected in hint
+    assert "ADB 本地连接是否开启" not in hint
+
+
 @pytest.mark.parametrize("code", ["ENV-ADB-001", "ENV-ADB-002", "ENV-ADB-003", "ENV-ADB-007", "ENV-GAME-002"])
 def test_connection_failure_hints_offer_available_actions(code):
     hint = preflight_module.preflight_failure_hint("", error_code=code)

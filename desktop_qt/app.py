@@ -92,7 +92,8 @@ from auto_game_unified.desktop.controller import DesktopController
 from auto_game_unified.core.pc_window import Epic7PcWindow, PC_INPUT_BACKGROUND
 from auto_game_unified.core.pc_window_recovery import WindowSession, configure_desktop_session, current_session
 from auto_game_unified.desktop.diagnostics import (
-    append_preflight_log, environment_log_lines, environment_summary, export_diagnostics, recorded_preflight,
+    append_preflight_log, environment_log_lines, environment_summary, environment_trace_events,
+    export_diagnostics, recorded_preflight,
 )
 from auto_game_unified.desktop.environment_selection import (
     EnvironmentCandidate,
@@ -2097,6 +2098,7 @@ class QtDesktopWindow(FluentWindow):
             self._set_log_expanded(True)
             hint = preflight_failure_hint(
                 result.message, recheck=recheck, error_code=result.error_code, brand=result.brand,
+                events=environment_trace_events(self.data_root, self.controller.selected_backend, result.detection_id),
             )
             if result.error_code:
                 hint = f"[{result.error_code}] {hint}"

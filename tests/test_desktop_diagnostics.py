@@ -271,6 +271,24 @@ def test_environment_log_lines_use_exact_detection_and_actual_events(tmp_path):
     assert environment_log_lines(tmp_path, "pc", "older") == []
 
 
+def test_environment_trace_events_drive_connection_hint(tmp_path):
+    from auto_game_unified.core.environment_trace import note, stage
+    from auto_game_unified.desktop.diagnostics import environment_trace_events, recorded_preflight
+    from auto_game_unified.desktop.preflight import PreflightReport, PreflightStatus, preflight_failure_hint
+
+    def probe():
+        stage("emulator_discovery")
+        note("adb_vendor_endpoint_evidence", family="mumu_nx", reported=[16448],
+             matched=[], no_listener=[], ownership_mismatch=[16448])
+        return PreflightReport(PreflightStatus.BLOCK, "未发现已连接的模拟器。", error_code="ENV-ADB-003")
+
+    result = recorded_preflight(tmp_path, "emulator", "manual", probe)
+    events = environment_trace_events(tmp_path, "emulator", result.detection_id)
+    hint = preflight_failure_hint(result.message, error_code=result.error_code, events=events)
+    assert "由其他软件或另一份模拟器占用" in hint
+    assert environment_trace_events(tmp_path, "emulator", "older") == []
+
+
 def test_managed_environment_and_runtime_reports_share_count_and_bytes(tmp_path):
     from auto_game_unified.desktop.report import export_failure_report
 

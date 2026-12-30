@@ -210,6 +210,8 @@ FILES = {
     "core/adb_connection.py": "adb_connection emulator_adb desktop_preflight desktop_controller desktop_session desktop_worker",
     "core/adb_raw_frame.py": "emulator_adb benchmark_shop_adb_capture",
     "core/capture_timing.py": "runtime emulator_adb pc_window pc_capture_wgc shop_refresh_runner analyze_shop_timing",
+    "tools/maa_control_probe.py": "maa_control maa_discovery",
+    "tests/maa_sdk_replay.py": "maa_discovery",
     "tools/benchmark_shop_adb_capture.py": "benchmark_shop_adb_capture",
     "tools/analyze_shop_timing.py": "analyze_shop_timing",
     "core/adb_bound_stream.py": "adb_detection_transport emulator_adb desktop_preflight content_target default_input_guards "

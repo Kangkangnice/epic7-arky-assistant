@@ -850,6 +850,7 @@ def test_guided_directory_does_not_scan_sibling_installation(tmp_path, monkeypat
     "fast", "slow", "animated", "raw-fallback", "first-invalid", "lost-source",
     "lost-after", "raw-timeout", "raw-empty", "changed-window", "changed-fallback",
     "stopped-before-fallback",
+    "bad-format", "bad-alpha", "one-pixel-short",
 ])
 def test_shop_raw_direct_binds_every_frame_and_fallback(monkeypatch, outcome):
     from auto_game_unified.core import emulator_adb as mod
@@ -901,6 +902,12 @@ def test_shop_raw_direct_binds_every_frame_and_fallback(monkeypatch, outcome):
             return _result(b"8|a11:9876:u0a10178\n" + raw)
         if outcome in ("first-invalid", "changed-fallback", "stopped-before-fallback"):
             return _result(marker + header + b"short")
+        if outcome == "bad-format":
+            return _result(marker + raw[:8] + pack("<I", 5) + raw[12:])
+        if outcome == "bad-alpha":
+            return _result(marker + raw[:19] + b"\x00" + raw[20:])
+        if outcome == "one-pixel-short":
+            return _result(marker + raw[:-4])
         if outcome == "raw-fallback" and len(raw_calls) == 2:
             return _result(marker + header + b"short")
         if outcome == "animated" and len(raw_calls) == 2:

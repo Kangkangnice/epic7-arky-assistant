@@ -127,7 +127,9 @@ def test_only_readonly_action_is_declared():
         readonly.reject_input((0, 0))
 
 
-@pytest.mark.parametrize("issue", ["good", "missing", "changed", "case", "wrong-arch"])
+@pytest.mark.parametrize("issue", [
+    "good", "missing", "changed", "case", "wrong-arch", "bundle-case", "wrong-entry", "extra-agent",
+])
 def test_verify_package(tmp_path, issue):
     template = tmp_path / "原图.png"
     template.write_bytes(b"fixture")
@@ -141,12 +143,18 @@ def test_verify_package(tmp_path, issue):
     with ZipFile(runtime, "w") as bundle:
         core = {"abi": "arm64-v8a", "pyAbiTag": "cp313", "provides": {"maafw": "6.0.0"}}
         bundle.writestr("arm64-v8a/agent-core.json", json.dumps(core))
+        if issue == "bundle-case":
+            bundle.writestr("arm64-v8a/Agent-Core.json", json.dumps(core))
         for name in ("bin/python3", "site-packages/cv2/cv2.abi3.so",
                      "site-packages/numpy/_core/_multiarray_umath.cpython-313-aarch64-linux-android.so"):
             machine = b"\x3e\0" if issue == "wrong-arch" else b"\xb7\0"
             bundle.writestr("arm64-v8a/" + name, b"\x7fELF\x02\x01" + bytes(12) + machine)
     apk = tmp_path / "验证.apk"
     with ZipFile(apk, "w") as outer:
+        entry = "agent/other.py" if issue == "wrong-entry" else "agent/readonly.py"
+        agent = {"location": "bundle", "executable": "bin/python3", "args": ["-u", entry]}
+        runtimes = [agent, agent] if issue == "extra-agent" else [agent]
+        outer.writestr("assets/agent/agent-runtime.json", json.dumps({"runtimes": runtimes}))
         outer.writestr("assets/pi.zip", raw.getvalue())
         outer.writestr("assets/agent/bundle.zip", runtime.getvalue())
     if issue == "good":

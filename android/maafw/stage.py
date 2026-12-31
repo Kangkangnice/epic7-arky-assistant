@@ -32,11 +32,22 @@ def sources():
     return files
 
 
+def check_names(archive):
+    names = archive.namelist()
+    if len(names) != len({name.casefold() for name in names}):
+        raise ValueError("压缩包内存在重名文件")
+
+
 def verify(files, package):
     with ZipFile(package) as apk:
-        if len(apk.namelist()) != len({name.casefold() for name in apk.namelist()}):
-            raise ValueError("APK 内存在重名文件")
+        check_names(apk)
+        # 宿主按构建生成的描述文件启动 Agent，不使用 interface.json 的 child_args。
+        agent, = json.loads(apk.read("assets/agent/agent-runtime.json"))["runtimes"]
+        if (agent["location"] != "bundle" or agent["executable"] != "bin/python3"
+                or agent["args"] != ["-u", "agent/readonly.py"]):
+            raise ValueError("宿主启动入口与只读回放不一致")
         with ZipFile(io.BytesIO(apk.read("assets/agent/bundle.zip"))) as bundle:
+            check_names(bundle)
             core = json.loads(bundle.read("arm64-v8a/agent-core.json"))
             if core["abi"] != "arm64-v8a" or core["pyAbiTag"] != "cp313" or core["provides"]["maafw"] != "6.0.0":
                 raise ValueError("宿主运行环境不匹配")
@@ -48,9 +59,10 @@ def verify(files, package):
             print(core)
         data = apk.read("assets/pi.zip")
     with ZipFile(io.BytesIO(data)) as archive:
-        names = [item.filename for item in archive.infolist() if not item.is_dir()]
-        if len(names) != len({name.casefold() for name in names}) or set(names) != files.keys():
-            raise ValueError("包内清单不一致或有重名文件")
+        check_names(archive)
+        names = {item.filename for item in archive.infolist() if not item.is_dir()}
+        if names != files.keys():
+            raise ValueError("包内清单不一致")
         for name, source in files.items():
             if archive.read(name) != source.read_bytes():
                 raise ValueError("资源内容不一致 " + name)

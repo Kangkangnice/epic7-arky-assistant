@@ -138,8 +138,7 @@ class DailySummonMachine:
             return self._finish("圣约单抽和十连均显示付费，跳过")
         self.remaining, self.total = offer.remaining, offer.total
         if not self.allow_ten and self.remaining > 1:
-            prefix = f"已确认免费召唤{self.confirmed}次，" if self.confirmed else ""
-            return self._finish(f"{prefix}剩余免费{self.remaining}次，未开启免费十连，跳过活动额度")
+            return self._finish(f"剩余免费{self.remaining}次，未开启活动免费召唤，跳过")
         if not self.pending:
             self.before = r.balances(screen)
             if self.before is None:
@@ -236,6 +235,11 @@ class DailySummonRunner(ModeRunnerBase):
 
     def route_note(self):
         return self.machine.note
+
+    def _close_out(self):
+        if self.machine.pending:
+            raise PurchaseReceiptUnclear(f"圣约召唤结果待确认，停止输入。{self.resource_reason or ''}")
+        super()._close_out()
 
     def run(self, max_cycles=None):
         try:

@@ -195,6 +195,34 @@ def test_error_after_submission(machine, exception):
     assert machine.pending and not machine.completed_cycles
 
 
+@pytest.mark.parametrize("name,point", [("offer", (1399, 993)), ("eleven", (1788, 993))])
+def test_blocking_popup_after_summon_preserves_pending_receipt(machine, name, point):
+    calls = []
+    offer = frame(name)
+
+    def click(target):
+        calls.append(target)
+        runtime.note_blocking_popup("装备背包已满")
+
+    runtime = Runtime(lambda: offer, click)
+    runner = DailySummonRunner(machine, runtime, allow_ten=True, sleep=lambda _: None)
+    runner._finish_home = lambda: calls.append("home")
+    with pytest.raises(PurchaseReceiptUnclear, match="装备背包已满"):
+        runner.run()
+    assert calls == [point]
+    assert machine.pending and machine.confirmed == machine.completed_cycles == 0
+
+
+def test_blocking_popup_before_summon_keeps_normal_closeout(machine):
+    calls = []
+    runtime = Runtime(lambda: frame("offer"), calls.append)
+    runtime.note_blocking_popup("装备背包已满")
+    runner = DailySummonRunner(machine, runtime)
+    runner._finish_home = lambda: calls.append("home")
+    assert runner.run() == 0
+    assert calls == ["home"] and not machine.pending
+
+
 def test_balance_changes_require_review(machine):
     paid = frame("paid")
     machine.before = ("90", "190", "212")
@@ -639,5 +667,5 @@ def test_default_stops_normally_on_extra_free_quota(machine, name, left, total):
     calls = []
     assert replay(machine, lambda: image, calls.append) == 1
     assert not calls and not machine.pending and machine.confirmed == 0
-    assert "未开启免费十连" in machine.note and f"剩余免费{left}次" in machine.note
+    assert "未开启活动免费召唤" in machine.note and f"剩余免费{left}次" in machine.note
     assert machine.original_closeout_page(image) == "圣约召唤"

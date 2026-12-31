@@ -373,7 +373,7 @@ def test_foreground_modal_is_not_store_resume(shop, backend, scene):
 
 
 def test_material_sources_and_public_visual_kinds():
-    """11 new crops are exact simulator pixels; three controls reuse shared assets."""
+    """13 new crops are exact simulator pixels; three controls reuse shared assets."""
     import numpy as np
     from auto_game_unified.core.visual_evidence import VisualKind
     from auto_game_unified.games.epic7.evidence.daily_shop import build_daily_shop_evidence
@@ -384,7 +384,9 @@ def test_material_sources_and_public_visual_kinds():
         "category": ("emu_intro", (103, 789, 72, 41), VisualKind.TEXT),
         "general": ("emu_shelf", (540, 150, 70, 42), VisualKind.STATE),
         "free_name": ("emu_shelf", (508, 243, 190, 34), VisualKind.TEXT),
+        "free_available": ("emu_shelf", (472, 243, 258, 99), VisualKind.COMPOSITE),
         "energy_name": ("emu_shelf", (539, 609, 130, 34), VisualKind.TEXT),
+        "energy_available": ("emu_shelf", (539, 609, 191, 84), VisualKind.COMPOSITE),
         "free_price": ("emu_shelf", (576, 522, 56, 32), VisualKind.TEXT),
         "quota": ("emu_shelf", (672, 293, 39, 23), VisualKind.NUMERIC),
         "quota_zero": ("emu_dismiss_free", (1583, 661, 34, 22), VisualKind.NUMERIC),
@@ -409,6 +411,8 @@ def test_material_sources_and_public_visual_kinds():
         atom = profile.atoms[key]
         assert atom.visual_kind is kind
         assert atom.text_fallback is (kind is VisualKind.TEXT)
+        if key in ("free_available", "energy_available"):
+            assert atom.threshold == 0.83
         assert atom.template_path == f"daily_shop/{key}.png"
         assert np.array_equal(load_template(str(TEMPLATES / atom.template_path)), originals[name][y:y+h, x:x+w])
 
@@ -424,7 +428,7 @@ def test_pc_historical_full_receipt_flow_with_public_popup_guard():
         ("intro", (140, 928)),
         ("shelf", (604, 537)),
         ("open-free3", (962, 791)),
-        ("dismiss-free3", (603, 537)),
+        ("dismiss-free3", (604, 537)),  # 复合图中心换算，仍为同一绿色购买按钮
         ("open-energy3", (1229, 763)),
     ]
     phase = [0]
@@ -470,6 +474,24 @@ def test_pc_historical_full_receipt_flow_with_public_popup_guard():
     assert captures.count("bought") >= 2
     assert machine.done == (FREE + "已确认售罄", ENERGY + "已确认售罄")
     assert not machine.pending
+
+
+def test_pc_same_row_energy_receipt_and_eighty_are_distinguished(shop):
+    """真实图拼合反例：售罄40点与可买80点在同行，不误购且能确认回执。"""
+    from auto_game_unified.core.matcher import matching_backend
+
+    shelf = load_template(str(ROOT / "tests/fixtures/epic7_daily_shop/shelf.png")).copy()
+    bought = load_template(str(ROOT / "tests/fixtures/epic7_daily_shop/bought.png"))
+    # 从真实PC售罄帧复制40点卡片到80点所在的上行；原40点卡片替换为已有其他商品。
+    shelf[226:580, 470:710] = bought[592:946, 1680:1920]
+    shelf[592:946, 460:750] = shelf[592:946, 763:1053].copy()
+    with matching_backend("pc"):
+        card = shop.templates.card(shelf, ENERGY)
+        assert card is not None and card.sold
+        assert card.button[1] == 537
+        shop.done = (FREE + "已购",)
+        shop.buy_energy = True
+        assert shop.next_action(shelf) is None
 
 
 def test_known_receipt_is_committed_before_next_item_error(shop):
@@ -553,6 +575,22 @@ def test_pc_both_items_already_bought_need_no_input(shop):
         assert DailyShopRunner(shop, runtime, buy_energy=True, sleep=lambda _: None).run(1) == 1
     assert shop.done == (FREE + "已购", ENERGY + "已购")
     assert calls == []
+
+
+def test_emulator_actual_paid_receipt_same_row_eighty_no_input(shop):
+    """12/31 MuMu国服实机购买后原图，两件均售罄，80点与40点同排。"""
+    from auto_game_unified.core.matcher import matching_backend
+
+    pixels = load_template(str(ROOT / "tests/fixtures/epic7_daily_shop/emu_bought_20261231.png"))
+    calls = []
+    with matching_backend("emulator"):
+        for item in (FREE, ENERGY):
+            card = shop.templates.card(pixels, item)
+            assert card is not None and card.sold
+        runtime = Runtime(lambda: pixels.copy(), calls.append)
+        assert DailyShopRunner(shop, runtime, buy_energy=True, sleep=lambda _: None).run(1) == 1
+    assert not calls
+    assert shop.done == (FREE + "已购", ENERGY + "已购")
 
 
 def test_energy_dialog_failure_before_confirmation_is_not_purchase_unclear(shop):

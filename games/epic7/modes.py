@@ -1555,7 +1555,7 @@ MODE_SPECS = {
         ),
         contract=RouteContract(
             mode="daily_shop", terminal=daily_shop.ShopState.SHELF.value,
-            finish_at_home=True, overlays=frozenset(), empty_states=(),
+            finish_at_home=True, overlays=frozenset({"reward_notice"}), empty_states=(),
             action_evidence="transition_contract",
         ),
     ),

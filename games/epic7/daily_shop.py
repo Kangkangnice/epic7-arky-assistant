@@ -22,7 +22,6 @@ class ShopState(Enum):
     MENU = "商店分类"
     SHELF = "一般商店"
     CONFIRM = "购买确认"
-    RESULT = "购买结果"
 
 
 # 商店列表两行之间的空隙，先复位再向后逐屏检查。
@@ -62,12 +61,13 @@ class DailyShopMachine:
             return ShopState.SHELF.value
         return None
 
-    def _action(self, name, point, targets, reason):
+    def _action(self, name, point, targets, reason, *, in_page_evidence=""):
         return RouteAction(
             name,
             point,
             source_page=self._confirmed_page,
             target_pages=tuple(s.value for s in targets),
+            in_page_evidence=in_page_evidence,
             reason=reason,
         )
 
@@ -91,7 +91,7 @@ class DailyShopMachine:
                 return self._action(
                     "confirm-" + NAMES[self.pending],
                     confirm,
-                    (ShopState.SHELF, ShopState.RESULT),
+                    (ShopState.SHELF,),
                     self.pending + " 100友情点",
                 )
         if not r.general(screen):
@@ -110,14 +110,21 @@ class DailyShopMachine:
         items = (FREE, ENERGY) if self.buy_energy else (FREE,)
         for item in items[len(self.done) :]:
             card = r.card(screen, item)
+            if self.pending:
+                # 未决交易只能由本商品提交后的售罄回执结算。
+                # 余额、按钮禁用和商品移出视野都不证明提交结果。
+                if self.pending == item and self.submitted and card and card.item == item and card.sold:
+                    self._finish_item(item, "已确认售罄")
+                    continue
+                raise RuntimeError(f"等待{self.pending}购买结果")
             if card and card.sold:
-                self._finish_item(item, "已确认售罄" if self.pending else "已购")
+                self._finish_item(item, "已购")
                 continue
             if card and card.blocked:
                 self._finish_item(item, f"显示{card.blocked}，跳过")
                 continue
-            # 余额不足时价格可能变灰。已发起的交易仍须核对回执。
-            balance = r.balance(screen) if item == ENERGY and not self.pending else None
+            # 余额不足时价格可能变灰，只在发起交易前判断。
+            balance = r.balance(screen) if item == ENERGY else None
             if balance is not None and balance < 100:
                 self._finish_item(item, "友情点不足，跳过")
                 continue
@@ -125,8 +132,6 @@ class DailyShopMachine:
                 if self.scrolls >= 6:
                     raise SceneEvidenceUnconfirmed(f"未确认{item}的商品或限购状态")
                 return self._scroll("reset" if self.scrolls < 2 else "next", self.scrolls)
-            if self.pending:
-                raise RuntimeError(f"等待{item}购买结果")
             reason = item + " 每日1/1 免费"
             if item == ENERGY:
                 if balance is None:
@@ -135,15 +140,19 @@ class DailyShopMachine:
             return self._action(
                 "open-" + NAMES[item],
                 card.button,
-                (ShopState.CONFIRM, ShopState.RESULT, ShopState.SHELF),
+                (ShopState.SHELF,) if item == FREE else (ShopState.CONFIRM,),
                 reason,
+                in_page_evidence="同卡限购由1/1变为0/1" if item == FREE else "",
             )
+        if self.pending:
+            raise RuntimeError(f"等待{self.pending}购买结果")
         self.completed_cycles = 1
         return None
 
     def _scroll(self, key, number):
         return self._action(
-            f"scroll-{key}-{number}", SWIPES[key][0], (self.state,), "继续查找商品或分类"
+            f"scroll-{key}-{number}", SWIPES[key][0], (), "继续查找商品或分类",
+            in_page_evidence="下一帧重新确认分类或同卡商品状态",
         )
 
 
@@ -176,13 +185,27 @@ class DailyShopRunner(ModeRunnerBase):
             if action.name.startswith("open-"):
                 machine.scrolls = 0
                 machine.pending = FREE if action.name == "open-free" else ENERGY
+                # 免费按钮直接提交；行动力须在确认框再次授权后才提交。
+                machine.submitted = action.name == "open-free"
             elif action.name.startswith("confirm-"):
                 machine.submitted = True
         super()._perform_action(action)
 
+    def _close_out(self):
+        if self.machine.pending:
+            raise PurchaseReceiptUnclear(
+                f"{self.machine.pending}结果待确认，请核对限购状态。"
+            )
+        super()._close_out()
+
     def run(self, max_cycles=None):
         try:
-            return super().run(1)
+            result = super().run(1)
+            if self.machine.pending:
+                raise PurchaseReceiptUnclear(
+                    f"{self.machine.pending}结果待确认，请核对限购状态。"
+                )
+            return result
         except (ManualStop, PurchaseReceiptUnclear):
             raise
         except Exception as exc:  # 交易未决时读图、解码、OCR 异常均需保留现场。

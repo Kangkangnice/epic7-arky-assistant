@@ -5,9 +5,9 @@ from pathlib import Path
 import pytest
 
 from auto_game_unified.core.matcher import load_template
-from auto_game_unified.core.runtime import Runtime, SceneEvidenceUnconfirmed
+from auto_game_unified.core.runtime import PurchaseReceiptUnclear, Runtime, SceneEvidenceUnconfirmed
 from auto_game_unified.games.epic7.daily_shop import DailyShopMachine, DailyShopRunner, ShopState
-from auto_game_unified.games.epic7.evidence.daily_shop import ENERGY, FREE
+from auto_game_unified.games.epic7.evidence.daily_shop import Card, ENERGY, FREE
 from auto_game_unified.games.epic7.modes import MODE_SPECS
 from auto_game_unified.games.epic7.unknown_screen import UnknownPage
 
@@ -127,8 +127,10 @@ def test_balance_boundary_with_disabled_price(shop, monkeypatch):
     shop.done = ("免费已购",)
     shop.pending = ENERGY
     shop.submitted = True
-    assert shop.next_action(screen).name.startswith("scroll-")
+    with pytest.raises(RuntimeError, match="等待"):
+        shop.next_action(screen)
     assert shop.pending == ENERGY
+    assert shop.done == ("免费已购",)
 
 
 def test_guarded_dry_run(shop):
@@ -280,3 +282,55 @@ def test_disabled_buy_button(shop):
     button = screen[710:815, 890:1360]
     button[:] = cv2.cvtColor(cv2.cvtColor(button, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
     assert shop.reader.dialog(screen, ENERGY) is None
+
+
+@pytest.mark.parametrize("item", [FREE, ENERGY])
+@pytest.mark.parametrize("card_state", ["missing", "available", "blocked", "wrong-item"])
+def test_pending_transaction_never_skips_scrolls_or_reopens(shop, monkeypatch, item, card_state):
+    shop.buy_energy = item == ENERGY
+    if item == ENERGY:
+        shop.done = (FREE + "已购",)
+    before = shop.done
+    shop.pending = item
+    shop.submitted = True
+    monkeypatch.setattr(shop.reader, "general", lambda _: True)
+    monkeypatch.setattr(shop.reader, "balance", lambda _: 0)
+    cards = {
+        "missing": None,
+        "available": Card(item, (1, 1), False),
+        "blocked": Card(item, (1, 1), False, "超过持有上限"),
+        "wrong-item": Card(ENERGY if item == FREE else FREE, (1, 1), True),
+    }
+    monkeypatch.setattr(shop.reader, "card", lambda *_: cards[card_state])
+    with pytest.raises(RuntimeError, match="等待"):
+        shop.next_action(None)
+    assert shop.pending == item and shop.submitted
+    assert shop.done == before and shop.scrolls == 0 and shop.completed_cycles == 0
+
+
+def test_energy_receipt_only_after_confirm_input(shop, monkeypatch):
+    shop.buy_energy = True
+    shop.done = (FREE + "已购",)
+    shop.pending = ENERGY
+    monkeypatch.setattr(shop.reader, "dialog", lambda *_: None)
+    monkeypatch.setattr(shop.reader, "general", lambda _: True)
+    monkeypatch.setattr(shop.reader, "card", lambda *_: Card(ENERGY, (1, 1), True))
+    with pytest.raises(RuntimeError, match="等待"):
+        shop.next_action(None)
+    assert shop.pending == ENERGY and not shop.submitted
+    shop.submitted = True
+    assert shop.next_action(None) is None
+    assert shop.pending == "" and shop.done[-1] == ENERGY + "已确认售罄"
+    assert shop.completed_cycles == 1
+
+
+def test_pending_disallows_normal_home_closeout(shop):
+    returns = []
+    runtime = Runtime(lambda: frame("shelf"), lambda _: None)
+    runner = DailyShopRunner(shop, runtime)
+    runner._finish_home = lambda: returns.append(True)
+    shop.pending = FREE
+    shop.submitted = True
+    with pytest.raises(PurchaseReceiptUnclear, match="结果待确认"):
+        runner._close_out()
+    assert not returns and shop.pending == FREE

@@ -1,22 +1,6 @@
 name: research-performance
 on:
   workflow_dispatch:
-  push:
-    branches: ["chore/test-performance-main-integration"]
-    paths:
-      - '.python-version'
-      - 'tools/research_full_tests.py'
-      - 'core/matcher.py'
-      - 'core/vision_session.py'
-      - 'tests/source_match_trial.py'
-      - 'tests/ladder_preparation_trial.py'
-      - 'tests/strict_peak_trial.py'
-      - 'tests/test_source_ladder_combination.py'
-      - 'tests/research_ledger.py'
-      - 'tests/test_research_full_tests.py'
-      - 'tests/test_desktop_qt_arky.py'
-      - 'tests/test_route_contract.py'
-      - '.github/workflows/research-performance.yml'
 permissions:
   contents: read
 jobs:

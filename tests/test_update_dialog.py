@@ -61,6 +61,46 @@ def test_update_source_label_uses_generic_name_and_no_mirror_link(monkeypatch, t
     dlg.close()
 
 
+@pytest.mark.parametrize("scenario", ["address", "redirect"])
+def test_update_source_failure_keeps_generic_name_and_real_rejection(monkeypatch, tmp_path, scenario):
+    from types import SimpleNamespace
+
+    from auto_game_unified.desktop import update_install as u
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(dialog_module.UpdateDialog, "_check", lambda self: None)
+    if scenario == "address":
+        monkeypatch.setattr(u, "CNB_MANIFEST_URL", "https://evil.example/manifest")
+    else:
+        def build(_proxy, redirect):
+            def connect(request, timeout):
+                return redirect.redirect_request(
+                    request, None, 302, "found", {}, "https://evil.example/manifest"
+                )
+            return SimpleNamespace(open=connect)
+
+        monkeypatch.setattr(u, "build_opener", build)
+
+    def github(_):
+        raise TimeoutError()
+
+    monkeypatch.setattr(u, "_open", github)
+    dlg = dialog_module.UpdateDialog(None, "0.1.9", tmp_path)
+    try:
+        with pytest.raises(u.UpdateError) as raised:
+            u.fetch_release("0.1.9")
+        dlg._checked(None, raised.value)
+        status = dlg.status.text()
+        assert "国内版本查询失败" in status and "受信任" in status
+        assert "GitHub 版本查询失败" in status and "超时" in status
+        assert "GitHub 或百度网盘" in status
+        assert "CNB" not in status and "cnb.cool" not in status
+        assert not dlg.install.isEnabled() and dlg.release is None
+    finally:
+        dlg.close()
+        app.processEvents()
+
+
 def wait_for(app, predicate):
     import time
 

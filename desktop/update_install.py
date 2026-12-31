@@ -148,13 +148,13 @@ class _CnbRedirect(HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not _trusted_url(newurl, CNB_HOSTS):
-            raise UpdateError("CNB 下载跳转到非受信任地址。")
+            raise UpdateError("国内下载源跳转到非受信任地址。")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _open_cnb(url: str, *, cancel: Event | None = None):
     if not _trusted_url(url, CNB_HOSTS):
-        raise UpdateError("CNB 下载地址不受信任。")
+        raise UpdateError("国内下载源地址不受信任。")
     _check_cancel(cancel)
     request = Request(url, headers={
         "User-Agent": "ArkyAssistant-Updater",

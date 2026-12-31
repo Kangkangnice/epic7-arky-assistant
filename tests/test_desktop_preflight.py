@@ -580,6 +580,40 @@ def test_adb_help_identifies_brand_without_assuming_switch_is_off(brand, step):
     assert "需开启" not in hint
 
 
+_EMPTY_MAA_DISCOVERY = [
+    {"event": "maa_discovery", "count": 0},
+    {"event": "maa_compat_discovery", "count": 0},
+]
+
+
+@pytest.mark.parametrize(("code", "events", "expected"), [
+    ("ENV-ADB-008", [{"event": "maa_compat_endpoint_conflict", "count": 1}],
+     "不同模拟器报告了相同的本机 ADB 地址"),
+    ("ENV-ADB-003", [*_EMPTY_MAA_DISCOVERY, {"event": "maa_compat_query_failed", "reason": "nonzero_exit"}],
+     "本次查询模拟器连接信息失败"),
+    ("ENV-ADB-003", [*_EMPTY_MAA_DISCOVERY, {"event": "maa_compat_mumu_listener", "matched": False}],
+     "未核实到该模拟器实例的可用本机 ADB 监听地址"),
+])
+def test_adb_help_uses_observed_connection_evidence(code, events, expected):
+    hint = preflight_module.preflight_failure_hint("", error_code=code, events=events)
+    assert expected in hint
+    assert "占用" not in hint
+
+
+@pytest.mark.parametrize("events", [
+    [{"event": "adb_vendor_endpoint_evidence", "ownership_mismatch": [16448]}],
+    [{"event": "maa_compat_query_failed", "reason": "nonzero_exit"}],
+    [*_EMPTY_MAA_DISCOVERY, {"event": "maa_compat_query_failed"}, {"event": "adb_selected"}],
+    [{"event": "maa_discovery", "count": 0}, {"event": "maa_compat_discovery", "count": 1},
+     {"event": "maa_compat_query_failed"}],
+    [*_EMPTY_MAA_DISCOVERY, {"event": "maa_compat_mumu_listener", "matched": True}],
+    [*_EMPTY_MAA_DISCOVERY, {"event": "maa_compat_endpoint_conflict", "count": 1}],
+])
+def test_adb_help_does_not_overstate_partial_or_recovered_evidence(events):
+    generic = preflight_module.preflight_failure_hint("", error_code="ENV-ADB-003")
+    assert preflight_module.preflight_failure_hint("", error_code="ENV-ADB-003", events=events) == generic
+
+
 @pytest.mark.parametrize("code", ["ENV-ADB-001", "ENV-ADB-002", "ENV-ADB-003", "ENV-ADB-007", "ENV-GAME-002"])
 def test_connection_failure_hints_offer_available_actions(code):
     hint = preflight_module.preflight_failure_hint("", error_code=code)

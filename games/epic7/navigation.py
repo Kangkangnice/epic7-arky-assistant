@@ -484,6 +484,12 @@ class NavigationTemplates:
     # 369帧标定：选中0.8924~1.0000，未选中0.2482/0.3435，其他最高0.3732。
     # 前往活动页按钮受光球遮挡可降至0.7282，不作为选中态判据。
     activity_more_selected: np.ndarray
+    # Current activity UI: text identifies the row; arrow and glyph brightness identify its state.
+    activity_more_row_label: np.ndarray
+    activity_more_selected_arrow: np.ndarray
+    activity_web_entry_label: np.ndarray
+    activity_web_entry_fold_arrow: np.ndarray
+    activity_web_entry_expanded_arrow: np.ndarray
     # 同一选中态模板的白掩膜候选，原样优先；跨底色匹配白色笔画。
     activity_more_selected_white: np.ndarray
     # 蓝底活动列表白字候选：338×43，白像素占比0.1487。
@@ -702,6 +708,15 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
         activity_more_selected=load_template(
             str(navigation / "activity_more_selected.png")
         ),
+        activity_more_row_label=load_template(str(navigation / "activity_more_row_label.png")),
+        activity_more_selected_arrow=load_template(
+            str(navigation / "activity_more_selected_arrow.png")
+        ),
+        activity_web_entry_label=load_template(str(navigation / "activity_web_entry_label.png")),
+        activity_web_entry_fold_arrow=load_template(str(navigation / "activity_web_entry_fold_arrow.png")),
+        activity_web_entry_expanded_arrow=load_template(
+            str(navigation / "activity_web_entry_expanded_arrow.png")
+        ),
         activity_more_selected_white=load_template(
             str(navigation / "activity_more_selected.png")
         ),
@@ -842,7 +857,13 @@ class Epic7Navigator:
                 value = getattr(templates, extra_name, None)
                 if value is None or (isinstance(value, tuple) and not value):
                     missing.append(extra_name)
-        for anchor in cls._REGIONS:
+        # Relative state markers are required assets but are not independent full-column anchors.
+        relative_activity_templates = (
+            "activity_more_row_label", "activity_more_selected_arrow",
+            "activity_web_entry_label", "activity_web_entry_fold_arrow",
+            "activity_web_entry_expanded_arrow",
+        )
+        for anchor in (*cls._REGIONS, *relative_activity_templates):
             value = getattr(templates, anchor, None)
             # None = 没加载；空元组 = 候选图一张都没有。两者都是「判据不存在」。
             if value is None or (isinstance(value, tuple) and not value):
@@ -923,6 +944,19 @@ class Epic7Navigator:
         frame_geometry.require_render_frame(screen)
         if name == "novice_arena":
             return self._locate_arena_entry_label(screen)
+        if name in ("activity_more_row_label", "activity_web_entry_label"):
+            # Both labels reuse the existing complete left-column search regions.
+            region = self._REGIONS["activity_more" if name == "activity_more_row_label" else "activity_web_entry"]
+            match = find_best_template(screen, getattr(self.templates, name), region, REFERENCE_SIZE)
+            return match if match is not None and match.score >= threshold else None
+        if name in ("activity_more", "activity_more_selected", "activity_more_selected_arrow"):
+            row = self._locate(screen, "activity_more_row_label", threshold)
+            if row is not None:
+                state = self._current_activity_row_state(screen, row)
+                expected = "unselected" if name == "activity_more" else "selected"
+                return row if state == expected else None
+            if name == "activity_more_selected_arrow":
+                return None
 
         @contextmanager
         def localize(region):
@@ -1026,6 +1060,43 @@ class Epic7Navigator:
         if lobby_text_fallback and name in LOBBY_TEXT_ANCHORS:
             return self._locate_lobby_text(screen, name)
         return None
+
+    def _current_activity_row_state(self, screen: np.ndarray, row: Match) -> str | None:
+        """Text correlation identifies the row, not its selected state."""
+        x, y = row.center
+        template = self.templates.activity_more_row_label
+        h, w = template.shape[:2]
+        # Current shared geometry uses the original 1920x1080 frame.
+        left, top = x - w // 2, y - h // 2
+        if row.scale != 1.0 or left < 0 or top < 0 or left + w > screen.shape[1] or top + h > screen.shape[0]:
+            return None
+        glyphs = np.min(template, axis=2) >= 145
+        if not np.any(glyphs):
+            return None
+        brightness = float(np.median(np.min(screen[top:top + h, left:left + w], axis=2)[glyphs]))
+        # Selected marker lies immediately left of this same label, not anywhere in the list.
+        arrow_roi = (max(0, x - 132), max(0, y - 24), 48, 48)
+        arrow = find_best_template(screen, self.templates.activity_more_selected_arrow, arrow_roi, REFERENCE_SIZE)
+        if arrow is not None and arrow.score >= 0.82 and brightness >= 220:
+            return "selected"
+        if arrow is not None and arrow.score < 0.65 and 125 <= brightness <= 200:
+            return "unselected"
+        return None
+
+    def _activity_fold_marker(
+        self, screen: np.ndarray, group: Match, *, expanded: bool = False
+    ) -> Match | None:
+        """Confirm one of the two arrow directions on the same identified header."""
+        x, y = group.center
+        region = (x + 177, y - 17, 40, 35)
+        if group.scale != 1.0 or region[1] < 0 or region[0] + region[2] > screen.shape[1]:
+            return None
+        up = find_best_template(screen, self.templates.activity_web_entry_fold_arrow, region, REFERENCE_SIZE)
+        down = find_best_template(screen, self.templates.activity_web_entry_expanded_arrow, region, REFERENCE_SIZE)
+        wanted, other = (down, up) if expanded else (up, down)
+        if wanted is None or wanted.score < 0.82 or (other is not None and other.score >= 0.82):
+            return None
+        return wanted
 
     def _locate_arena_entry_label(self, screen: np.ndarray) -> Match | None:
         """Read the centered, complete entry label on the foreground arena hub."""
@@ -1897,7 +1968,16 @@ class Epic7Navigator:
         commission_close_at: float | None = None
         for attempt in range(1, 5):
             threshold = 0.80 if anchor == "lobby_story" else 0.82
-            if fixed_point is not None:
+            gate_match = None
+            current_activity_layout = False
+            if fixed_point is not None and anchor == "web_activity_gate":
+                # Follow the current button; only the established non-arrow layout
+                # permits the validated literal point when its glow obscures the template.
+                gate_match = locate_anchor(source_screen, threshold)
+                current_activity_layout = gate_match is None and self._locate(
+                    source_screen, "activity_more_selected_arrow"
+                ) is not None
+            if fixed_point is not None and gate_match is None and not current_activity_layout:
                 # 固定点适用于已确认来源页的控件；动态遮挡可能压低模板分数
                 # （活动按钮光球遮挡样本为 0.7282）。仍按同一目标页验收与重试预算执行。
                 offset = self._click_offset(anchor)
@@ -1906,7 +1986,7 @@ class Epic7Navigator:
                 if not frame_geometry.is_content_point(click_point):
                     raise ValueError("导航固定点不在原图内")
             else:
-                match = locate_anchor(source_screen, threshold)
+                match = gate_match or locate_anchor(source_screen, threshold)
                 if match is None:
                     # 过渡帧可能已能确认来源页，但入口控件尚未渲染完成。
                     # 锚点未命中时先等来源页稳定，再匹配一次。
@@ -2371,22 +2451,23 @@ class Epic7Navigator:
         sibling = _ACTIVITY_ROW_SIBLINGS.get(anchor)
         fallback = _ACTIVITY_ROW_FALLBACKS.get(anchor)
         fallback_logged = False
+        expanded_once = False
 
-        def _probe(frame: np.ndarray) -> tuple[Optional[Match], bool]:
-            """返回 ``(要点的 match, 目标态是否已经达成)``。
+        def _probe(frame: np.ndarray) -> tuple[np.ndarray, Optional[Match], bool]:
+            """返回最新截图、要点的 match、目标态是否已经达成。
 
             ⚠️ 顺序不能换，三个出口一个都不能少：
             1. 先认 ``anchor``（未选中态）—— 认到就点它；
             2. 再认 ``sibling``（选中态）—— 认到说明目标态**已经在了**，
                绝不能点（再点一下会把选中取消掉）；
-            3. 最后才退到分组标题兜底（未选中态是灰字、前两步都认不出时）。
-               如果第 3 步排在前面，选中态会被它抢走 ⇒ 点一下反而取消选中。
+            3. 新版分组折叠时确认箭头并展开；只在已验证的旧布局使用分组标题定位。
+               新版不从标题推测行位置。
             """
-            nonlocal fallback_logged
+            nonlocal fallback_logged, expanded_once
             # 每次滑动后必须重新确认原图页身份；旧帧不授权新输入。
             observed = self._observe_page(frame).name
             if observed in targets:
-                return None, True
+                return frame, None, True
             if observed != source:
                 raise SceneEvidenceUnconfirmed(
                     f"活动页扫描期间页面身份变化：预期[{page_label(source)}]，"
@@ -2394,23 +2475,47 @@ class Epic7Navigator:
                 )
             found = self._locate(frame, anchor)
             if found is not None:
-                return found, False
+                return frame, found, False
             if sibling is not None:
                 sibling_match = self._locate(frame, sibling)
                 if sibling_match is not None:
                     # 那一行已经是**另一个态**了 ⇒ 说明这一步要达成的目标态已成立。
                     # 只有「那一态正是本步的目标」才认，否则仍然算没找到。
-                    return None, _ACTIVITY_ROW_STATE.get(sibling) in targets
+                    return frame, None, _ACTIVITY_ROW_STATE.get(sibling) in targets
+            group = self._locate(frame, "activity_web_entry_label")
+            if group is not None:
+                folded = self._activity_fold_marker(frame, group)
+                if folded is None:
+                    return frame, None, False
+                if expanded_once:
+                    raise SceneEvidenceUnconfirmed("网页活动入口仍然折叠，停止后续输入")
+                expanded_once = True
+                with operation_basis(self.runtime, frame):
+                    self.runtime.click(folded.center, "展开网页活动入口")
+                for _ in range(8):
+                    self.sleep(self.poll_seconds)
+                    frame = self.runtime.capture()
+                    observed = self._observe_page(frame).name
+                    if observed in targets:
+                        return frame, None, True
+                    if observed != source:
+                        raise SceneEvidenceUnconfirmed("展开网页活动入口后页面身份变化")
+                    fresh_group = self._locate(frame, "activity_web_entry_label")
+                    if fresh_group is not None and self._activity_fold_marker(
+                        frame, fresh_group, expanded=True
+                    ) is not None:
+                        return _probe(frame)
+                raise SceneEvidenceUnconfirmed("网页活动入口未确认展开，停止后续输入")
             if fallback is None:
-                return None, False
+                return frame, None, False
             entry_anchor, (offset_x, offset_y) = fallback
             entry = self._locate(frame, entry_anchor)
             if entry is None:
-                return None, False
+                return frame, None, False
             target_y = entry.center[1] + offset_y
             # 标题贴在画面底部时，它下面那一行已经被裁掉了 —— 不蒙着点画面外。
             if not 0 <= target_y < frame.shape[0] - 40:
-                return None, False
+                return frame, None, False
             if not fallback_logged:
                 self.runtime.log(
                     f"模式=导航 页面={page_label(source)} 动作={action} "
@@ -2419,6 +2524,7 @@ class Epic7Navigator:
                 )
                 fallback_logged = True
             return (
+                frame,
                 Match(
                     center=(entry.center[0] + offset_x, target_y),
                     score=entry.score,
@@ -2428,7 +2534,7 @@ class Epic7Navigator:
             )
 
         screen = self.runtime.capture()
-        match, reached = _probe(screen)
+        screen, match, reached = _probe(screen)
         if match is not None:
             return screen, match, False
         if reached:
@@ -2458,7 +2564,7 @@ class Epic7Navigator:
                 )
             self._scan_swipes_done = index
             screen = self.runtime.capture()
-            match, reached = _probe(screen)
+            screen, match, reached = _probe(screen)
             if match is not None:
                 return screen, match, False
             if reached:

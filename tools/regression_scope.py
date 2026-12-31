@@ -60,6 +60,8 @@ CONTROLS = {
 CONTROLS.update({
     key: routes for routes, keys in (
         ("arena", "lobby_arena arena_ready list_ready challenge"),
+        ("community", "activity_more_row_label activity_more_selected_arrow activity_web_entry_expanded_arrow "
+                      "activity_web_entry_fold_arrow activity_web_entry_label"),
         ("tower", "team_battle_start prepare_title card_hint card_decide battle_failed conquer_title "
                   "season_tower_title tower_home home_enter"),
         ("story side_story activity_story", "next_stage lobby_story"),
@@ -540,6 +542,8 @@ def _asset(result, path):
         result.add("navigation_original_regions")
     if folder == "navigation":
         result.add("navigation navigation_plans navigation_original_regions")
+        if not path.startswith("tests/"):
+            result.add("visual_control_catalog")
         if stem in CONTROLS:
             _routes(result, CONTROLS[stem])
         elif "season" in stem or "battle_menu" in stem:

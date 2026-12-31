@@ -155,6 +155,20 @@ def test_season_tab_and_repeat_are_not_global():
     assert "shared_pc_business_replay::test_repeat_battle_to_replay_receipt" in repeat.tests
 
 
+@pytest.mark.parametrize("stem", [
+    "activity_more_row_label", "activity_more_selected_arrow",
+    "activity_web_entry_expanded_arrow", "activity_web_entry_fold_arrow",
+    "activity_web_entry_label",
+])
+def test_community_activity_navigation_assets_select_actual_consumers(stem):
+    result = scope.select([f"games/epic7/templates/navigation/{stem}.png"])
+    assert not result.unknown and not result.full
+    assert result.routes == {"community"}
+    assert {"navigation", "navigation_original_regions", "navigation_plans", "visual_control_catalog",
+            "community", "community_pages", "community_original_channel",
+            "shared_pc_business_replay::test_community_original_assembly"} <= result.tests
+
+
 def test_arena_and_lobby_include_actual_failure():
     result = scope.select(["games/epic7/arena.py", "games/epic7/templates/navigation/lobby_sanctuary.png"],
                           lambda _: ("a=1", "a=2"))

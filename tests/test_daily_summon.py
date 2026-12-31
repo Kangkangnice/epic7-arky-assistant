@@ -117,7 +117,7 @@ def test_dry_run(machine):
     assert not calls and not machine.pending
 
 
-def replay(machine, capture, click):
+def replay(machine, capture, click, *, allow_ten=False):
     ticks = [0.0]
     runtime = Runtime(
         capture,
@@ -125,7 +125,7 @@ def replay(machine, capture, click):
         monotonic=lambda: ticks[0],
     )
     runner = DailySummonRunner(
-        machine, runtime, sleep=lambda delay: ticks.__setitem__(0, ticks[0] + delay)
+        machine, runtime, allow_ten=allow_ten, sleep=lambda delay: ticks.__setitem__(0, ticks[0] + delay)
     )
     return runner.run(1)
 
@@ -244,7 +244,7 @@ def test_dimmed_button_alone_blocks_summon(machine):
 def test_free_batch_policy_offline(count, expected):
     batches = []
     while count:
-        size = next_free_batch(count, single_free=True, ten_free=count >= 10)
+        size = next_free_batch(count, single_free=True, ten_free=count >= 10, allow_ten=True)
         assert 0 < size <= min(count, 10)
         batches.append(size)
         count -= size
@@ -252,7 +252,7 @@ def test_free_batch_policy_offline(count, expected):
 
 
 def test_no_batch_without_a_free_price():
-    assert next_free_batch(11, single_free=True, ten_free=False) == 1
+    assert next_free_batch(11, single_free=True, ten_free=False, allow_ten=True) == 1
     assert next_free_batch(11, single_free=False, ten_free=False) == 0
     assert next_free_batch(1, single_free=False, ten_free=True) == 0
     assert next_free_batch(0, single_free=True, ten_free=True) == 0
@@ -275,7 +275,7 @@ def test_eleven_in_two_batches(machine, skip):
         delayed.extend([steps[len(calls)]] * 2)
         calls.append(point)
 
-    assert replay(machine, capture, click) == 1
+    assert replay(machine, capture, click, allow_ten=True) == 1
     assert calls == [
         (180, 667),
         (1788, 993),
@@ -318,7 +318,7 @@ def test_ten_requires_verified_summary_and_balance(machine):
     calls = []
     images = [frame(n) for n in ("eleven", "summary", "offer")]
     with pytest.raises(PurchaseReceiptUnclear, match="余额"):
-        replay(machine, lambda: images[len(calls)], calls.append)
+        replay(machine, lambda: images[len(calls)], calls.append, allow_ten=True)
     assert calls == [(1788, 993), (227, 993)]
 
 
@@ -329,7 +329,7 @@ def test_ten_never_reissues_or_claims_unrelated_summary(machine):
     s = frame("eleven")
     calls = []
     with pytest.raises(PurchaseReceiptUnclear):
-        replay(machine, lambda: s, calls.append)
+        replay(machine, lambda: s, calls.append, allow_ten=True)
     assert calls == [(1788, 993)]
 
 
@@ -344,7 +344,7 @@ def test_manual_stop_after_ten_prevents_more_input(machine, stop_after):
         return images[len(calls)]
 
     with pytest.raises(ManualStop):
-        replay(machine, capture, calls.append)
+        replay(machine, capture, calls.append, allow_ten=True)
     assert calls == [(1788, 993), (1828, 56), (227, 993)][:stop_after]
     assert machine.pending and not machine.completed_cycles
 
@@ -366,7 +366,7 @@ def test_ten_must_not_skip_to_paid(machine):
     images = [frame(n) for n in ("eleven", "summary", "paid")]
     calls = []
     with pytest.raises(PurchaseReceiptUnclear):
-        replay(machine, lambda: images[len(calls)], calls.append)
+        replay(machine, lambda: images[len(calls)], calls.append, allow_ten=True)
     assert calls == [(1788, 993), (227, 993)]
 
 
@@ -460,7 +460,7 @@ def test_dynamic_counts_through_ocr_and_runner(machine, left, total, batches):
             expected.extend([(1399, 993), (227, 993)])
     images.append(frame("paid"))
     calls = []
-    assert replay(machine, lambda: images[len(calls)], calls.append) == 1
+    assert replay(machine, lambda: images[len(calls)], calls.append, allow_ten=True) == 1
     assert calls == expected
     assert f"{left}次" in machine.note
 
@@ -501,6 +501,7 @@ def test_dynamic_offer_requires_matching_badge_quote_and_price(machine):
 
 def test_ten_price_paid_only_allows_explicit_free_single(machine):
     screen = _with_counts("offer", 10, 20)
+    machine.allow_ten = True
     assert machine.next_action(screen).name == "open-free-single"
 
 
@@ -512,7 +513,7 @@ def test_wrong_free_count_after_return_blocks_all_input(machine, left, total):
     images = [first, _with_counts("summary", 10, 20), returned]
     calls = []
     with pytest.raises(PurchaseReceiptUnclear, match="次数"):
-        replay(machine, lambda: images[len(calls)], calls.append)
+        replay(machine, lambda: images[len(calls)], calls.append, allow_ten=True)
     assert calls == [(1788, 993), (227, 993)]
     assert machine.pending and not machine.completed_cycles
 
@@ -542,7 +543,7 @@ def test_last_ten_not_complete_until_paid_and_balances_checked(machine):
     calls = []
     images = [first, s, frame("paid")]
     with pytest.raises(PurchaseReceiptUnclear, match="余额"):
-        replay(machine, lambda: images[len(calls)], calls.append)
+        replay(machine, lambda: images[len(calls)], calls.append, allow_ten=True)
     assert calls == [(1788, 993), (227, 993)]
 
 
@@ -619,3 +620,24 @@ def test_emulator_public_lobby_summon_anchor_is_original_pixel(machine):
     with matching_backend("emulator"):
         hit = machine.reader.entrance(frame("emu_lobby"))
     assert hit is not None and hit.center == (1818, 682)
+
+
+
+def test_default_daily_only_and_opt_in_settings(machine):
+    options = MODE_SPECS["daily_summon"].runner_options
+    assert options(ROOT, False, {}) == {"allow_ten": False}
+    assert options(ROOT, False, {"allow_ten": "yes"}) == {"allow_ten": True}
+    assert options(ROOT, False, {"allow_ten": "invalid"}) == {"allow_ten": False}
+    assert machine.next_action(frame("offer")).name == "open-free-single"
+
+
+@pytest.mark.parametrize("name,left,total", [("eleven", 11, 11), ("eleven", 20, 20), ("offer", 3, 20)])
+def test_default_stops_normally_on_extra_free_quota(machine, name, left, total):
+    image = frame(name) if left == total == 11 else _with_counts(name, left, total)
+    offer = machine.reader.free_offer(image)
+    assert offer is not None and offer.remaining == left
+    calls = []
+    assert replay(machine, lambda: image, calls.append) == 1
+    assert not calls and not machine.pending and machine.confirmed == 0
+    assert "未开启免费十连" in machine.note and f"剩余免费{left}次" in machine.note
+    assert machine.original_closeout_page(image) == "圣约召唤"

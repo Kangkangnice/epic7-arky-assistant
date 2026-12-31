@@ -173,6 +173,7 @@ DOC_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         "docs/maintenance/labyrinth_stone.md",
         "docs/maintenance/community_checkin.md",
         "docs/maintenance/tower.md",
+        "docs/maintenance/daily_summon.md",
         "docs/maintenance/pet_adoption.md",
         "docs/maintenance/craft_equipment.md",
     )),

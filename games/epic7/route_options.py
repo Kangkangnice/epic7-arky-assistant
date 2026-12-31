@@ -241,6 +241,14 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             choices=(("yes", "购买"), ("no", "不购买")),
         ),
     ),
+    "daily_summon": (
+        RouteOption(
+            key="allow_ten", label="活动免费召唤（含十连）",
+            kind="choice", default="no",
+            note="默认仅执行剩余1次的免费单抽；开启后优先免费十连，余次单抽。",
+            choices=(("yes", "开启"), ("no", "关闭")),
+        ),
+    ),
     "pet_adoption": (
         RouteOption(
             key="buy_food",

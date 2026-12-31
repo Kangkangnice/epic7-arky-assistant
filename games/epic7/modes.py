@@ -618,6 +618,12 @@ def _daily_shop_options(root: Path, dry_run: bool, params: Mapping[str, Any]) ->
     return {"buy_energy": clean("daily_shop", params)["buy_energy"] == "yes"}
 
 
+def _daily_summon_options(root: Path, dry_run: bool, params: Mapping[str, Any]) -> dict[str, Any]:
+    from auto_game_unified.games.epic7.route_options import clean
+
+    return {"allow_ten": clean("daily_summon", params)["allow_ten"] == "yes"}
+
+
 def _pet_adoption_runner_options(
     root: Path, dry_run: bool, params: Mapping[str, Any]
 ) -> dict[str, Any]:
@@ -1559,7 +1565,7 @@ MODE_SPECS = {
         default_state=daily_summon.SummonState.LIST.value,
         states=frozenset(s.value for s in daily_summon.SummonState),
         build_machine=daily_summon.DailySummonMachine,
-        runner_type=daily_summon.DailySummonRunner,
+        runner_type=daily_summon.DailySummonRunner, runner_options=_daily_summon_options,
         cycles_editable=False, reward_notice_guard=False,
         player_result_unit=None, player_result_evidence="核对结果、剩余报价和两种书签及天空石余额。",
         resume_probe=_resume_probe(daily_summon.detect_resume_point),

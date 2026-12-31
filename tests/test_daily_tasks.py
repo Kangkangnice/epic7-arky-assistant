@@ -2731,6 +2731,7 @@ def _player_result_cases():
     return {
         "daily_summon": (
             (DailyOutcome("daily_summon", "每日免费圣约召唤", "completed", cycles=1, target_cycles=1, note="免费召唤11次"), "免费召唤11次"),
+            (DailyOutcome("daily_summon", "每日免费圣约召唤", "completed", cycles=1, target_cycles=1, note="剩余免费20次，未开启免费十连，跳过活动额度"), "剩余免费20次，未开启免费十连，跳过活动额度"),
             (DailyOutcome("daily_summon", "每日免费圣约召唤", "failed", detail="未核实圣约免费次数与报价"), "未核实圣约免费次数与报价"),
         ),
         "daily_shop": (

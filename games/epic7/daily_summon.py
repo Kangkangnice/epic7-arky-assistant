@@ -15,8 +15,12 @@ from auto_game_unified.games.epic7.route_action import RouteAction
 from auto_game_unified.games.epic7.runner_base import ModeRunnerBase
 
 
-def next_free_batch(remaining: int, *, single_free: bool, ten_free: bool) -> int:
+def next_free_batch(
+    remaining: int, *, single_free: bool, ten_free: bool, allow_ten: bool = False
+) -> int:
     """按已核实的剩余次数和当帧免费报价选一批。每批结束后须重新判定。"""
+    if not allow_ten:
+        return 1 if remaining == 1 and single_free else 0
     if remaining >= 10 and ten_free:
         return 10
     if remaining >= 1 and single_free:
@@ -40,6 +44,7 @@ class DailySummonMachine:
     def __init__(self, root: Path, state=SummonState.LIST.value):
         self.reader = SummonReader(root)
         self.state = SummonState(state)
+        self.allow_ten = False
         self.remaining = 0
         self.total = 0
         self.batch = 0
@@ -53,8 +58,13 @@ class DailySummonMachine:
         self.note = ""
 
     def original_closeout_page(self, screen):
-        if not self.pending and self.reader.paid_only(screen):
-            return SummonState.POOL.value
+        if not self.pending:
+            if self.reader.paid_only(screen):
+                return SummonState.POOL.value
+            if self.completed_cycles and not self.allow_ten:
+                offer = self.reader.free_offer(screen)
+                if offer is not None and offer.remaining > 1:
+                    return SummonState.POOL.value
         return None
 
     def preview(self, screen):
@@ -126,16 +136,19 @@ class DailySummonMachine:
             self.confirmed += self.batch
         elif offer is None:
             return self._finish("圣约单抽和十连均显示付费，跳过")
-        else:
+        self.remaining, self.total = offer.remaining, offer.total
+        if not self.allow_ten and self.remaining > 1:
+            prefix = f"已确认免费召唤{self.confirmed}次，" if self.confirmed else ""
+            return self._finish(f"{prefix}剩余免费{self.remaining}次，未开启免费十连，跳过活动额度")
+        if not self.pending:
             self.before = r.balances(screen)
             if self.before is None:
                 raise SceneEvidenceUnconfirmed("未确认圣约召唤前的资源余额")
-
-        self.remaining, self.total = offer.remaining, offer.total
         self.batch = next_free_batch(
             self.remaining,
             single_free=offer.single is not None,
             ten_free=offer.ten is not None,
+            allow_ten=self.allow_ten,
         )
         ten = self.batch == 10
         point = offer.ten if ten else offer.single
@@ -200,6 +213,10 @@ class DailySummonRunner(ModeRunnerBase):
     _PRESERVE_SCENE_ERRORS = (SceneEvidenceUnconfirmed,)
     _TIMEOUT_SECONDS = {state: 45 for state in SummonState}
     _ORDINARY_TRANSITION_ACTIONS = frozenset({"choose-covenant"})
+
+    def __init__(self, machine, runtime, *, allow_ten=False, **kwargs):
+        machine.allow_ten = allow_ten
+        super().__init__(machine, runtime, **kwargs)
 
     def _stable_action_signature(self, preview_action, outcome):
         return repr((preview_action, outcome))

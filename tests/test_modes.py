@@ -263,8 +263,10 @@ class RouteHookRegistryTests(unittest.TestCase):
             "tower": {"runner_options"},
             # 迷宫：友情点数买不买交给使用者；其余目标商品固定购入。
             "labyrinth_stone": {"runner_options"},
-            # 宠物领养：一般饲料与宠物玩具的购入各自独立开关，默认都不买。
+            # 每日商店：友情点购入开关；每日召唤：活动免费召唤开关，默认关闭。
             "daily_shop": {"runner_options"},
+            "daily_summon": {"runner_options"},
+            # 宠物领养：一般饲料与宠物玩具的购入各自独立开关，默认都不买。
             "pet_adoption": {"runner_options"},
             # 装备制作：讨伐 / 部位 / 整理方式三项由路线选项注入运行计划。
             "craft_equipment": {"runner_options"},

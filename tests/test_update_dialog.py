@@ -10,7 +10,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
-from auto_game_unified.desktop.update_install import CNB_RELEASES_PAGE, Release  # noqa: E402
+from auto_game_unified.desktop.update_install import Release  # noqa: E402
 from auto_game_unified.desktop_qt import update_dialog as dialog_module  # noqa: E402
 
 
@@ -46,17 +46,59 @@ def test_only_explicit_click_in_frozen_app_starts_preparing(monkeypatch, tmp_pat
     dlg.close()
 
 
-def test_trust_label_offers_manual_cnb_but_explains_github_verification(monkeypatch, tmp_path):
+def test_update_source_label_uses_generic_name_and_no_mirror_link(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(dialog_module.UpdateDialog, "_check", lambda self: None)
     dlg = dialog_module.UpdateDialog(None, "0.1.9", tmp_path)
-    trust = next(label for label in dlg.findChildren(QLabel) if CNB_RELEASES_PAGE in label.text())
-    assert trust.openExternalLinks()
-    assert "SHA-256" in trust.text() and "GitHub" in trust.text()
+    trust = next(label for label in dlg.findChildren(QLabel) if "国内下载源" in label.text())
+    assert not trust.openExternalLinks()
+    assert "GitHub" in trust.text() and "校验" in trust.text()
+    assert "CNB" not in trust.text() and "href=" not in trust.text()
     dlg._checked(None, TimeoutError())
-    assert "CNB" in dlg.status.text()
+    assert "GitHub" in dlg.status.text() and "百度网盘" in dlg.status.text()
+    assert "CNB" not in dlg.status.text()
     app.processEvents()
     dlg.close()
+
+
+@pytest.mark.parametrize("scenario", ["address", "redirect"])
+def test_update_source_failure_keeps_generic_name_and_real_rejection(monkeypatch, tmp_path, scenario):
+    from types import SimpleNamespace
+
+    from auto_game_unified.desktop import update_install as u
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(dialog_module.UpdateDialog, "_check", lambda self: None)
+    if scenario == "address":
+        monkeypatch.setattr(u, "CNB_MANIFEST_URL", "https://evil.example/manifest")
+    else:
+        def build(_proxy, redirect):
+            def connect(request, timeout):
+                return redirect.redirect_request(
+                    request, None, 302, "found", {}, "https://evil.example/manifest"
+                )
+            return SimpleNamespace(open=connect)
+
+        monkeypatch.setattr(u, "build_opener", build)
+
+    def github(_):
+        raise TimeoutError()
+
+    monkeypatch.setattr(u, "_open", github)
+    dlg = dialog_module.UpdateDialog(None, "0.1.9", tmp_path)
+    try:
+        with pytest.raises(u.UpdateError) as raised:
+            u.fetch_release("0.1.9")
+        dlg._checked(None, raised.value)
+        status = dlg.status.text()
+        assert "国内版本查询失败" in status and "受信任" in status
+        assert "GitHub 版本查询失败" in status and "超时" in status
+        assert "GitHub 或百度网盘" in status
+        assert "CNB" not in status and "cnb.cool" not in status
+        assert not dlg.install.isEnabled() and dlg.release is None
+    finally:
+        dlg.close()
+        app.processEvents()
 
 
 def wait_for(app, predicate):

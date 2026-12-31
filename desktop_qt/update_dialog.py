@@ -13,7 +13,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout
 
 from auto_game_unified.desktop.update_install import (
-    CNB_RELEASES_PAGE, HELPER, Release, UpdateCancelled, clean_env, fetch_release, prepare,
+    HELPER, Release, UpdateCancelled, clean_env, fetch_release, prepare,
 )
 
 
@@ -53,13 +53,10 @@ class UpdateDialog(QDialog):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         trust = QLabel(
-            "版本、大小和 SHA-256 来自官方 GitHub 正式发行；优先从 "
-            f'<a href="{CNB_RELEASES_PAGE}">CNB 国内镜像</a> 下载，失败回退 GitHub。'
-            "这不是独立代码签名。",
+            "优先使用国内下载源，失败时自动切换至 GitHub。下载完成后校验更新包。",
             self,
         )
         trust.setWordWrap(True)
-        trust.setOpenExternalLinks(True)
         layout.addWidget(trust)
         self.notes = QPlainTextEdit(self)
         self.notes.setReadOnly(True)
@@ -131,7 +128,7 @@ class UpdateDialog(QDialog):
             super().reject()
             return
         if error is not None:
-            self.status.setText(f"检查失败：{error}。可在 CNB 或 GitHub 发行页面手动下载。")
+            self.status.setText(f"检查失败：{error}。可通过 GitHub 或百度网盘手动下载最新版。")
         elif release is None:
             self.status.setText(f"当前版本 {self.current} 已是最新正式版。")
         else:

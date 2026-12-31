@@ -756,3 +756,25 @@ def test_retired_emulator_scanner_deletion_requires_complete_migration():
                               contents, deleted_files=retired)
     assert incomplete.unknown
     assert scope.select(files, contents, deleted_files=set()).unknown
+
+
+@pytest.mark.parametrize(("relative", "owner"), [
+    ("shop_refresh/purchase_title.png", "shop_refresh"),
+    ("labyrinth_stone/buy_dialog_cancel.png", "labyrinth_stone"),
+    ("penguin_purchase/quantity_buy_text.png", "penguin_purchase"),
+])
+def test_daily_shop_shared_production_template_selects_both_consumers(relative, owner):
+    path = f"games/epic7/templates/{relative}"
+    result = scope.select([path])
+    assert {owner, "daily_shop"} <= result.routes
+    assert not result.unknown and not result.full
+    picked, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert "test_daily_shop.py" in picked
+    assert not warnings
+
+
+def test_daily_shop_new_public_literal_has_exact_scope():
+    result = source("games/epic7/shared_text.py", "", "def read_single_content_literal(): pass")
+    assert result.routes == {"daily_shop"}
+    assert {"daily_shop", "content_search"} <= result.tests
+    assert not result.unknown and not result.full

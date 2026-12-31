@@ -6,26 +6,32 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-import cv2
 import numpy as np
 
+from auto_game_unified.core.frame_geometry import ContentSearchRegion
 from auto_game_unified.core.matcher import Match, load_template
-from auto_game_unified.core.vision_ocr import get_ocr_engine, run_ocr
+from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
+from auto_game_unified.core.recognition_trace import record_observation
 from auto_game_unified.core.vision_session import read_profile_atom
 from auto_game_unified.core.visual_evidence import EvidenceTruth, VisualKind
 from auto_game_unified.games.epic7.evidence.common import (
     AtomEvidence,
     EvidenceProfile,
-    PageEvidence,
 )
+
+from auto_game_unified.games.epic7.lobby_text_evidence import DAILY_STORE_CONTENT_REGION, DAILY_STORE_THRESHOLD
+from auto_game_unified.games.epic7.shared_text import read_single_content_literal
 
 FREE = "普琳每日免费商品"
 ENERGY = "40点行动力"
 LABEL = "每日商店购买"
 NAMES = {FREE: "free", ENERGY: "energy"}
-ENTRY_BOX = (1690, 695, 222, 187)
-NAV = ("entrance", "header", "category", "general")
+_BALANCE_FORMAT = re.compile(r"(?:[0-9]{1,3}(?:,[0-9]{3})*|[0-9]{4,6})")
+ENTRY_BOX = DAILY_STORE_CONTENT_REGION.rect
+NAV = ("entrance", "header")
 SHELF = (
+    "category",
+    "general",
     "purchase",
     "buy",
     "cancel",
@@ -37,8 +43,8 @@ SHELF = (
     "energy_price",
     "quota",
 )
-# 短词锚点中心到商品卡中心的水平偏移
-CARD_OFFSET_X = {FREE: 66, ENERGY: 37}
+# 商品名称锚点中心到同卡中心的水平偏移。
+CARD_OFFSET_X = {FREE: 1, ENERGY: 0}
 
 REGIONS: dict[str, tuple[int, int, int, int]] = {
     "entrance": ENTRY_BOX,
@@ -48,7 +54,7 @@ REGIONS: dict[str, tuple[int, int, int, int]] = {
     "free_name": (452, 231, 1468, 59),
     "free_price": (496, 504, 216, 68),
     "quota": (644, 276, 98, 57),
-    "quota_zero": (644, 276, 98, 57),
+    "quota_zero": (664, 283, 55, 43),
     "energy_name": (452, 597, 1468, 59),
     "energy_price": (884, 707, 260, 120),
     "heart": (345, 12, 290, 76),
@@ -57,51 +63,56 @@ REGIONS: dict[str, tuple[int, int, int, int]] = {
     "buy": (1103, 706, 246, 110),
 }
 THRESHOLDS: dict[str, float] = {
-    "entrance": 0.85,
+    "entrance": DAILY_STORE_THRESHOLD,
     "header": 0.88,
     "category": 0.88,
     "general": 0.93,
     "free_name": 0.89,
     "free_price": 0.95,
     "quota": 0.96,
-    "quota_zero": 0.90,
+    "quota_zero": 0.95,
     "energy_name": 0.89,
     "energy_price": 0.90,
     "heart": 0.90,
     "purchase": 0.91,
     "cancel": 0.91,
-    "buy": 0.96,
+    "buy": 0.95,
 }
 _VISUAL_KINDS = {
     "entrance": VisualKind.TEXT,
     "header": VisualKind.TEXT,
     "category": VisualKind.TEXT,
-    "general": VisualKind.TEXT,
+    "general": VisualKind.STATE,
     "free_name": VisualKind.TEXT,
-    "free_price": VisualKind.COMPOSITE,
+    "free_price": VisualKind.TEXT,
     "quota": VisualKind.NUMERIC,
     "quota_zero": VisualKind.NUMERIC,
     "energy_name": VisualKind.TEXT,
     "energy_price": VisualKind.COMPOSITE,
     "heart": VisualKind.ICON,
     "purchase": VisualKind.TEXT,
-    "cancel": VisualKind.COMPOSITE,
-    "buy": VisualKind.COMPOSITE,
+    "cancel": VisualKind.TEXT,
+    "buy": VisualKind.TEXT,
 }
 _TEXT_FALLBACK_ATOMS = frozenset({
-    "entrance", "header", "category", "general", "free_name", "energy_name", "purchase",
+    "entrance", "header", "category", "free_name", "energy_name", "purchase",
+    "free_price", "cancel", "buy",
 })
-_PAGES = (
-    PageEvidence("daily_shop.store", required=("header",)),
-    PageEvidence("daily_shop.shelf", required=("header", "general")),
-)
 
 
-def build_daily_shop_evidence(template_dir: Path) -> EvidenceProfile:
+# Reuse existing shared assets with the same visual identity instead of copying.
+_SHARED_ASSETS = {
+    "purchase": "shop_refresh/purchase_title.png",
+    "cancel": "labyrinth_stone/buy_dialog_cancel.png",
+    "buy": "penguin_purchase/quantity_buy_text.png",
+}
+
+
+def build_daily_shop_evidence(template_root: Path) -> EvidenceProfile:
     atoms = {
         key: AtomEvidence(
             key=key,
-            template_path=f"{key}.png",
+            template_path=_SHARED_ASSETS.get(key, f"daily_shop/{key}.png"),
             region=REGIONS[key],
             threshold=THRESHOLDS[key],
             visual_kind=_VISUAL_KINDS[key],
@@ -111,34 +122,35 @@ def build_daily_shop_evidence(template_dir: Path) -> EvidenceProfile:
     }
     return EvidenceProfile(
         atoms=atoms,
-        pages=_PAGES,
+        # Atom scores are diagnostic only: page identity additionally requires
+        # the actual foreground brightness checked by ShopReader.
+        pages=(),
         config_path=str(Path(__file__).resolve()),
-        template_root=template_dir,
+        template_root=template_root,
         strict_native=True,
     )
-
-
-def assets(root: Path, keys: tuple[str, ...]) -> dict[str, np.ndarray]:
-    return {k: load_template(str(root / "daily_shop" / f"{k}.png")) for k in keys}
 
 
 def enabled(screen: np.ndarray, button: tuple[int, int]) -> bool:
     """检查绿底，避免相关系数把去色或压暗的按钮判为可购买。"""
     x, y = button
-    red, green, blue = screen[y + 14 : y + 22, x - 60 : x + 60].mean(axis=(0, 1))
-    return bool(green > 70 and green > max(red, blue) + 25)
+    patch = screen[y + 14 : y + 22, x - 60 : x + 60]
+    if patch.shape != (8, 120, 3):
+        return False
+    red, green, blue = patch.mean(axis=(0, 1))
+    accepted = bool(green > 70 and green > max(red, blue) + 25)
+    record_observation(
+        "daily_shop_button_enabled", "color", "hit" if accepted else "below_threshold",
+        frame=screen, region=(x - 60, y + 14, 120, 8), center=button,
+        details={"red": float(red), "green": float(green), "blue": float(blue),
+                 "minimum_green": 70, "minimum_dominance": 25},
+    )
+    return accepted
 
 
-def literal(crop: np.ndarray, scale: int = 1) -> str:
-    """读取单一字段，拒绝多段或非完整报价。"""
-    engine = get_ocr_engine(single_threaded=True, strict=True)
-    image = cv2.cvtColor(crop, cv2.COLOR_RGB2BGR)
-    if scale != 1:
-        image = cv2.resize(image, None, fx=scale, fy=scale)
-    lines, _ = run_ocr(engine, image)
-    if not lines or len(lines) != 1:
-        return ""
-    return lines[0][1].strip()
+def literal(screen: np.ndarray, box: tuple[int, int, int, int]) -> str:
+    """Read the current field through the shared strict single-field OCR."""
+    return read_single_content_literal(screen, ContentSearchRegion(box)) or ""
 
 
 @dataclass(frozen=True)
@@ -154,9 +166,9 @@ class ShopReader:
 
     def __init__(self, root: Path, *, navigation: bool = False):
         keys = NAV if navigation else NAV + SHELF
-        self.profile = build_daily_shop_evidence(root / "daily_shop")
-        self.atoms = {key: self.profile.atoms[key] for key in keys}
-        self.images = assets(root, keys)
+        self.evidence = build_daily_shop_evidence(root)
+        self.atoms = {key: self.evidence.atoms[key] for key in keys}
+        self.images = {key: load_template(str(root / atom.template_path)) for key, atom in self.atoms.items()}
 
     def locate(self, screen, key, box, *, bright=True) -> Match | None:
         atom = replace(self.atoms[key], region=box)
@@ -166,12 +178,19 @@ class ShopReader:
         hit = reading.candidate or reading.attempt.match
         if hit is None or not bright:
             return hit
+        return hit if self._bright(screen, key, hit) else None
+
+    def _bright(self, screen, key, hit):
         x, y = hit.center
         h, w = self.images[key].shape[:2]
         patch = screen[y - h // 2 : y + h // 2, x - w // 2 : x + w // 2]
-        if not patch.size or np.count_nonzero(patch.min(axis=2) > 190) < 12:
-            return None
-        return hit
+        count = int(np.count_nonzero(patch.min(axis=2) > 190)) if patch.size else 0
+        record_observation(
+            f"daily_shop_{key}_foreground", "bright_pixels",
+            "hit" if count >= 12 else "below_threshold",
+            frame=screen, center=hit.center, details={"bright_pixels": count, "minimum_bright_pixels": 12},
+        )
+        return count >= 12
 
     def entrance(self, screen):
         return self.locate(screen, "entrance", ENTRY_BOX)
@@ -193,47 +212,65 @@ class ShopReader:
         if not icon:
             return None
         x = icon.center[0] + 25
-        value = literal(screen[25:76, x : x + 100], 2)
-        if not re.fullmatch(r"(?:[0-9]{1,3}(?:,[0-9]{3})*|[0-9]{4,6})", value):
+        value = read_single_content_literal(
+            screen, ContentSearchRegion((x, 25, 100, 51)), pattern=_BALANCE_FORMAT,
+        )
+        if value is None:
             return None
         return int(value.replace(",", ""))
 
     def card(self, screen, item: str) -> Card | None:
         key = NAMES[item]
+        matches = []
         for y in (260, 626):
-            title = self.locate(screen, key + "_name", (452, y - 29, 1468, 59))
-            if not title:
+            title_box = (452, y - 29, 1468, 59)
+            atom = replace(self.atoms[key + "_name"], region=title_box)
+            reading = read_profile_atom(screen, atom, self.images[key + "_name"])
+            if reading.attempt.rejection == "multiple_peaks":
+                raise SceneEvidenceUnconfirmed(f"{item}商品名存在多个位置")
+            title = reading.candidate
+            if (reading.truth is not EvidenceTruth.PRESENT or title is None
+                    or not self._bright(screen, key + "_name", title)):
                 continue
             x = title.center[0] + CARD_OFFSET_X[item]
             if not 554 <= x <= 1820:
                 continue
-            if literal(screen[y - 24 : y + 23, x - 132 : x + 131]) != item:
-                continue
-            button = (x, y + 277)
-            if self.sold(screen, x, y):
-                return Card(item, button, True)
-            if not 584 <= x <= 1787:
-                continue
-            price = screen[y + 245 : y + 309, x - 132 : x + 131]
-            offer = literal(price)
-            if offer in ("超过持有上限", "友情点不足") and not enabled(screen, button):
+            # Match gives the location; OCR independently confirms the whole name.
+            if literal(screen, (x - 132, y - 24, min(263, 1920 - x + 132), 47)) == item:
+                matches.append((x, y))
+        if len(matches) > 1:
+            raise SceneEvidenceUnconfirmed(f"{item}商品在多行同时出现")
+        if not matches:
+            return None
+        x, y = matches[0]
+        button = (x, y + 277)
+        if self.sold(screen, x, y):
+            return Card(item, button, True)
+        if not 584 <= x <= 1787:
+            return None
+        active = enabled(screen, button)
+        if not active:
+            offer = literal(screen, (x - 132, y + 245, 263, 64))
+            if offer in ("超过持有上限", "友情点不足"):
                 return Card(item, button, False, offer)
-            if not self.locate(screen, "quota", (x + 40, y + 16, 98, 57)):
-                continue
-            if offer != ("免费" if item == FREE else "100"):
-                continue
-            if item == FREE and not self.locate(
-                screen, "free_price", (x - 108, y + 244, 216, 68)
-            ):
-                continue
-            if enabled(screen, button):
-                return Card(item, button, False)
-        return None
+            return None
+        if not self.locate(screen, "quota", (x + 40, y + 16, 98, 57)):
+            return None
+        price_box = (x - 132, y + 245, 263, 64) if item == FREE else (x - 8, y + 245, 75, 64)
+        if literal(screen, price_box) != ("免费" if item == FREE else "100"):
+            return None
+        if item == FREE and not self.locate(
+            screen, "free_price", (x - 108, y + 244, 216, 68)
+        ):
+            return None
+        return Card(item, button, False)
 
     def sold(self, screen, x, y):
         """同卡配额由 1/1 变为 0/1 即视为已购。"""
         return bool(
-            self.locate(screen, "quota_zero", (x + 40, y + 16, 98, 57), bright=False)
+            self.locate(
+                screen, "quota_zero", (x + 60, y + 23, min(55, 1920 - x - 60), 43), bright=False
+            )
         )
 
     def dialog(self, screen, item):
@@ -241,17 +278,17 @@ class ShopReader:
             return None
         if not self.locate(screen, "cancel", REGIONS["cancel"]):
             return None
-        if literal(screen[498:551, 949:1146]) != ENERGY:
+        if literal(screen, (949, 498, 197, 53)) != ENERGY:
             return None
         if not self.locate(screen, "energy_price", REGIONS["energy_price"], bright=False):
             return None
-        if literal(screen[733:797, 984:1094]) != "100":
+        if literal(screen, (984, 733, 110, 64)) != "100":
             return None
         buy = self.locate(screen, "buy", REGIONS["buy"])
         if (
             not buy
             or not enabled(screen, buy.center)
-            or literal(screen[724:795, 1151:1300]) != "购买"
+            or literal(screen, (1151, 724, 149, 71)) != "购买"
         ):
             return None
         balance = self.balance(screen)

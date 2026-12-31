@@ -33,14 +33,14 @@ SWIPES = {
 
 
 def detect_resume_point(machine, screen):
-    if machine.reader.store(screen):
+    if machine.templates.store(screen):
         return ResumePoint("商店", entry="daily_store")
     return None
 
 
 class DailyShopMachine:
     def __init__(self, root: Path, state: str):
-        self.reader = ShopReader(root)
+        self.templates = ShopReader(root)
         self.state = ShopState(state)
         self._confirmed_page = ""
         self.completed_cycles = 0
@@ -57,7 +57,7 @@ class DailyShopMachine:
         return action, (trial.state, trial.completed_cycles, trial.done)
 
     def original_closeout_page(self, screen):
-        if not self.pending and self.reader.general(screen):
+        if not self.pending and self.templates.general(screen):
             return ShopState.SHELF.value
         return None
 
@@ -80,9 +80,11 @@ class DailyShopMachine:
         self.pending = ""
         self.submitted = False
         self.scrolls = 0
+        if len(self.done) == (2 if self.buy_energy else 1):
+            self.completed_cycles = 1
 
     def next_action(self, screen):
-        r = self.reader
+        r = self.templates
         self._confirmed_page = ""
         if self.pending == ENERGY and self.buy_energy and not self.submitted:
             confirm = r.dialog(screen, self.pending)
@@ -108,26 +110,27 @@ class DailyShopMachine:
             return self._scroll("menu", self.menu_scrolls)
         self._page(ShopState.SHELF)
         items = (FREE, ENERGY) if self.buy_energy else (FREE,)
-        for item in items[len(self.done) :]:
+        if len(self.done) < len(items):
+            item = items[len(self.done)]
             card = r.card(screen, item)
             if self.pending:
                 # 未决交易只能由本商品提交后的售罄回执结算。
                 # 余额、按钮禁用和商品移出视野都不证明提交结果。
                 if self.pending == item and self.submitted and card and card.item == item and card.sold:
                     self._finish_item(item, "已确认售罄")
-                    continue
+                    return None
                 raise RuntimeError(f"等待{self.pending}购买结果")
             if card and card.sold:
                 self._finish_item(item, "已购")
-                continue
+                return None
             if card and card.blocked:
                 self._finish_item(item, f"显示{card.blocked}，跳过")
-                continue
+                return None
             # 余额不足时价格可能变灰，只在发起交易前判断。
             balance = r.balance(screen) if item == ENERGY else None
             if balance is not None and balance < 100:
                 self._finish_item(item, "友情点不足，跳过")
-                continue
+                return None
             if card is None:
                 if self.scrolls >= 6:
                     raise SceneEvidenceUnconfirmed(f"未确认{item}的商品或限购状态")
@@ -140,7 +143,7 @@ class DailyShopMachine:
             return self._action(
                 "open-" + NAMES[item],
                 card.button,
-                (ShopState.SHELF,) if item == FREE else (ShopState.CONFIRM,),
+                () if item == FREE else (ShopState.CONFIRM,),
                 reason,
                 in_page_evidence="同卡限购由1/1变为0/1" if item == FREE else "",
             )
@@ -171,6 +174,17 @@ class DailyShopRunner(ModeRunnerBase):
     def _stable_action_signature(self, preview_action, outcome):
         return repr((preview_action, outcome))
 
+    def _stable_next_action(self, screen, stable):
+        before = len(self.machine.done)
+        result = super()._stable_next_action(screen, stable)
+        for receipt in self.machine.done[before:]:
+            self.runtime.log(f"模式={LABEL} 商品结果={receipt}")
+        return result
+
+    def _is_normal_idle(self):
+        # 本商品的回执已经独立入账；下一帧检查下一件商品。
+        return self.machine.buy_energy and len(self.machine.done) == 1 and not self.machine.pending
+
     def _perform_action(self, action):
         machine = self.machine
         if action.name.startswith("scroll-"):
@@ -191,29 +205,43 @@ class DailyShopRunner(ModeRunnerBase):
                 machine.submitted = True
         super()._perform_action(action)
 
+    def _pending_failure(self, detail=""):
+        if self.machine.submitted:
+            message = f"{self.machine.pending}结果待确认，请核对限购状态。"
+            error_type = PurchaseReceiptUnclear
+        else:
+            message = f"{self.machine.pending}购买确认未通过，未发出付款确认。"
+            error_type = SceneEvidenceUnconfirmed
+        return error_type(self._with_confirmed_items(message + detail))
+
     def _close_out(self):
         if self.machine.pending:
-            raise PurchaseReceiptUnclear(
-                f"{self.machine.pending}结果待确认，请核对限购状态。"
-            )
+            raise self._pending_failure()
         super()._close_out()
 
     def run(self, max_cycles=None):
         try:
             result = super().run(1)
-            if self.machine.pending:
-                raise PurchaseReceiptUnclear(
-                    f"{self.machine.pending}结果待确认，请核对限购状态。"
-                )
-            return result
-        except (ManualStop, PurchaseReceiptUnclear):
+        except ManualStop:
             raise
         except Exception as exc:  # 交易未决时读图、解码、OCR 异常均需保留现场。
             if self.machine.pending:
-                raise PurchaseReceiptUnclear(
-                    f"{self.machine.pending}结果待确认，请核对限购状态。{exc}"
-                ) from exc
+                expected = self._pending_failure()
+                if type(exc) is type(expected) and str(exc) == str(expected):
+                    raise
+                raise self._pending_failure(str(exc)) from exc
+            if self.machine.done and isinstance(exc, SceneEvidenceUnconfirmed):
+                raise SceneEvidenceUnconfirmed(self._with_confirmed_items(str(exc))) from exc
+            if self.machine.done and type(exc) is RuntimeError:
+                raise RuntimeError(self._with_confirmed_items(str(exc))) from exc
             raise
+        if self.machine.pending:
+            raise self._pending_failure()
+        return result
+
+    def _with_confirmed_items(self, message):
+        note = self.route_note()
+        return f"{message}；已确认项目：{note}" if note else message
 
     def route_note(self):
         return "；".join(self.machine.done)

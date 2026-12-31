@@ -9,6 +9,7 @@
 - 竞技场：从现有 ``lobby_arena`` 裁白色字迹外接框 + 4px 边距，0.86；
 - 战斗：``lobby_battle`` 原模板，0.82；
 - 支线故事：``lobby_side_story_text_white`` 原模板，0.90。
+- 每日商店：现有入口原模板，0.85，仅已确认大厅时调用。
 中心修正用于恢复同一文字入口的实测点击落点。
 """
 
@@ -28,27 +29,31 @@ class _LobbyTextTemplates(Protocol):
     lobby_arena: np.ndarray
     lobby_battle: np.ndarray
     lobby_side_story_text_white: np.ndarray
+    daily_store_entry: np.ndarray
 
 
 LOBBY_TEXT_ANCHORS: frozenset[str] = frozenset(
-    {"lobby_arena", "lobby_battle", "lobby_side_story"}
+    {"lobby_arena", "lobby_battle", "lobby_side_story", "daily_store_entry"}
 )
 
 BATTLE_CONTENT_REGION = frame_geometry.ContentSearchRegion((1650, 378, 270, 220))
 STORY_CONTENT_REGION = frame_geometry.ContentSearchRegion((1450, 168, 470, 200))
 ARENA_CONTENT_REGION = frame_geometry.ContentSearchRegion((1600, 468, 320, 220))
+DAILY_STORE_CONTENT_REGION = frame_geometry.ContentSearchRegion((1690, 695, 222, 187))
 LOBBY_CONTENT_REGIONS = {
     "lobby_story": STORY_CONTENT_REGION,
     "lobby_story_tight_white": STORY_CONTENT_REGION,
     "lobby_battle": BATTLE_CONTENT_REGION,
     "lobby_arena": ARENA_CONTENT_REGION,
     "lobby_side_story": frame_geometry.ContentSearchRegion((1600, 298, 320, 220)),
+    "daily_store_entry": DAILY_STORE_CONTENT_REGION,
 }
 
 _ARENA_GLYPH_PAD = 4
 _ARENA_THRESHOLD = 0.86
 _BATTLE_THRESHOLD = 0.82
 _SIDE_STORY_THRESHOLD = 0.90
+DAILY_STORE_THRESHOLD = 0.85
 
 # 相对模板匹配中心的实测修正，与导航层点击偏移保持一致。
 _CENTER_ADJUST: dict[str, tuple[int, int]] = {
@@ -86,6 +91,16 @@ def locate_lobby_text_anchor(
         literal, threshold = "竞技场", _ARENA_THRESHOLD
     elif anchor == "lobby_battle":
         return locate_lobby_battle(screen, templates.lobby_battle)
+    elif anchor == "daily_store_entry":
+        x, y, width, height = DAILY_STORE_CONTENT_REGION.rect
+        with trace_content_search(screen, DAILY_STORE_CONTENT_REGION) as pixels:
+            match = confirm_text_template(
+                pixels, templates.daily_store_entry, (0, 0, width, height), "商店",
+                (width, height), threshold=DAILY_STORE_THRESHOLD, white_text=True,
+            )
+        return None if match is None else Match(
+            (x + match.center[0], y + match.center[1]), match.score, match.scale,
+        )
     elif anchor == "lobby_side_story":
         template = templates.lobby_side_story_text_white
         literal, threshold = "支线故事", _SIDE_STORY_THRESHOLD

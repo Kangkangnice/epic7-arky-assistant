@@ -952,7 +952,10 @@ class Epic7Navigator:
         """
         frame_geometry.require_render_frame(screen)
         if name == "daily_store_entry":
-            return self.templates.daily_store.entrance(screen)
+            match = self.templates.daily_store.entrance(screen)
+            if match is None and lobby_text_fallback:
+                return self._locate_lobby_text(screen, name)
+            return match
         if name == "novice_arena":
             return self._locate_arena_entry_label(screen)
         if name in ("activity_more_row_label", "activity_web_entry_label"):

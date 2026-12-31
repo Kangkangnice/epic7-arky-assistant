@@ -53,7 +53,7 @@ PACKAGE = PACKAGE_DIR.name
 VISUAL_EVIDENCE_TESTS = (
     "visual_evidence", "core_dependencies", "evidence_diagnostics", "hero_evidence",
     "arena_evidence", "expedition_evidence", "story_evidence", "tower_evidence",
-    "world_boss_evidence", "shop_refresh_evidence",
+    "world_boss_evidence", "shop_refresh_evidence", "daily_shop",
 )
 HERO_ROSTER_PREFIX = "games/epic7/templates/arena/heroes_pokedex/"
 HERO_ROSTER_TESTS = ("hero_catalog", "hero_roster_check", "arena_hero_lists", "add_hero")
@@ -123,7 +123,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
         "runner", "resume", "manual_stop_propagation", "battle_safety_invariants",
         "transition_contracts", "conclusion_gate", "story", "repeat", "side_story",
         "moonlight_theater", "sanctuary", "shop_refresh", "tower", "world_boss",
-        "knights_donation", "labyrinth_stone", "community", "hero",
+        "knights_donation", "labyrinth_stone", "community", "hero", "daily_shop",
     ),
     # 事务型主循环基类（arena / expedition）。
     "games/epic7/transactional_runner_base.py": (
@@ -132,14 +132,14 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     ),
     "games/epic7/navigation.py": (
         "navigation", "story", "expedition", "arena", "resume", "main_story",
-        "ticket_exhaustion",
+        "ticket_exhaustion", "daily_shop",
     ),
     # 大厅右侧文字入口的独立候选；由导航 observe / _transition 调用。
     "games/epic7/lobby_text_evidence.py": (
         "navigation", "story", "expedition", "arena", "resume", "main_story",
         "ticket_exhaustion", "side_story", "moonlight_theater", "tower",
         "labyrinth_stone", "shop_refresh", "sanctuary", "penguin_purchase",
-        "community",
+        "community", "daily_shop",
     ),
     "games/epic7/battle_controls.py": (
         "battle_controls", "battle_supervisor", "battle_safety_invariants",
@@ -152,7 +152,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/global_popups.py": (
         "global_popups", "global_popup_original_contracts", "story", "repeat", "arena", "expedition", "side_story",
         "moonlight_theater", "tower", "world_boss", "knights_donation",
-        "labyrinth_stone", "sanctuary", "community", "hero",
+        "labyrinth_stone", "sanctuary", "community", "hero", "daily_shop",
     ),
     # Legacy path remains selectable for the deletion side of a rename.
     "games/epic7/global_popups_pc.py": ("global_popups", "global_popup_original_contracts", "shared_pc_safety_gates"),
@@ -244,12 +244,14 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/shared_text.py": (
         "repeated_row_identity", "vision_ocr", "vision_text_mapping",
         "arena_evidence", "pc_text_transitions", "expedition",
-        "knights_donation", "sanctuary", "pet_adoption",
+        "knights_donation", "sanctuary", "pet_adoption", "daily_shop", "content_search",
     ),
     "games/epic7/finish_home.py": ("finish_at_home", "home_return_failure"),
     "games/epic7/activity_column.py": ("community",),
     "core/matcher.py": ("matcher", "scaled_template_matching", "vision_backend_scope", "vision_platform_budget",
-                        "arena", "global_popups", "labyrinth_stone", "tower"),
+                        "arena", "global_popups", "labyrinth_stone", "tower", "daily_shop"),
+    "core/vision_ocr.py": ("vision_ocr", "daily_shop", "content_search"),
+    "core/vision_session.py": ("vision_session", "vision_tracking", "daily_shop"),
     "core/glyph_matching.py": ("world_boss",),
     "games/epic7/evidence/route_control_catalog.py": ("visual_control_catalog", "navigation", "template_paths"),
     "games/epic7/evidence/navigation_control_catalog.py": ("visual_control_catalog", "navigation", "template_paths"),
@@ -579,6 +581,16 @@ HERO_PROVENANCE_FIXTURES = frozenset(
 
 # Explicit consumers of independent cross-route original frames.
 CROSS_ROUTE_ORIGINAL_FIXTURE_TESTS = {
+    "tests/fixtures/epic7_navigation/lobby_sanctuary_pc_live_20261203_noon.png": ("daily_shop",),
+    "tests/fixtures/epic7_navigation/lobby_animated_updated.png": ("daily_shop",),
+    "tests/fixtures/epic7_navigation/lobby_bright_illustration_live_20261215.png": ("daily_shop",),
+    "tests/fixtures/epic7_navigation/lobby_spectator_live_20261122.png": ("daily_shop",),
+    "tests/fixtures/epic7_shop_refresh/shop_top_live.png": ("daily_shop",),
+    "tests/fixtures/epic7_shop_refresh/friendship_purchase_confirm_live_20261031.png": ("daily_shop",),
+    "tests/fixtures/epic7_pet_adoption/shop_top.png": ("daily_shop",),
+    "tests/fixtures/epic7_pet_adoption/purchase_modal.png": ("daily_shop",),
+    "tests/fixtures/epic7_penguin_purchase/negative_pet_shop_purchase.png": ("daily_shop",),
+    "tests/fixtures/epic7_labyrinth_stone/shop.png": ("daily_shop",),
     "tests/fixtures/epic7_story/complete_story_live_20261122.png": ("complete_story_popup",),
     "tests/fixtures/epic7_pet_adoption/house_loading_pc_live_20261203.png": ("epic7_story",),
     "tests/fixtures/epic7_shop_refresh/shop_frame_blackout_pc_live_20261126.png": ("epic7_story",),
@@ -639,9 +651,21 @@ CROSS_ROUTE_ORIGINAL_FIXTURE_TESTS = {
 }
 
 
+# Shared production asset consumers beyond the physical template's owning route.
+CROSS_ROUTE_TEMPLATE_TESTS = {
+    "games/epic7/templates/shop_refresh/purchase_title.png": ("daily_shop",),
+    "games/epic7/templates/labyrinth_stone/buy_dialog_cancel.png": ("daily_shop",),
+    "games/epic7/templates/penguin_purchase/quantity_buy_text.png": ("daily_shop",),
+    "games/epic7/templates/navigation/arena_rank_reward_close.png": ("daily_shop",),
+    "games/epic7/templates/daily_shop/entrance.png": ("navigation", "navigation_original_regions"),
+    "games/epic7/templates/daily_shop/header.png": ("navigation", "navigation_original_regions"),
+}
+
+
 def asset_test_keywords(path: str) -> set[str]:
     names = _base_asset_test_keywords(path)
     names.update(f"test_{name}.py" for name in CROSS_ROUTE_ORIGINAL_FIXTURE_TESTS.get(path, ()))
+    names.update(f"test_{name}.py" for name in CROSS_ROUTE_TEMPLATE_TESTS.get(path, ()))
     if path in HOME_RETURN_CONTRACT_FIXTURES:
         names.add("test_home_return_original_contracts.py")
     if path in HERO_PROVENANCE_FIXTURES:

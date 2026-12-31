@@ -38,8 +38,14 @@ def test_lobby_first_hop_uses_original_frame(backend):
     from auto_game_unified.core.matcher import matching_backend
     from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
 
-    lobby = frame("lobby")
-    target = frame("intro")
+    lobby = (
+        frame("lobby") if backend == "emulator" else
+        load_template(str(ROOT / "tests/fixtures/epic7_navigation/lobby_sanctuary_pc_live_20261203_noon.png"))
+    )
+    target = (
+        frame("intro") if backend == "emulator" else
+        load_template(str(ROOT / "tests/fixtures/epic7_daily_shop/intro.png"))
+    )
     root = TEMPLATES
     mode = "daily_shop"
     plan = MODE_SPECS[mode].navigation_plan
@@ -78,7 +84,7 @@ def test_moved_card_and_wrong_offers(shop):
     screen = frame("shelf")
     shop.buy_energy = True
     shop.done = ("免费已购",)
-    assert shop.reader.balance(screen) == 1526
+    assert shop.templates.balance(screen) == 1526
     assert shop.next_action(screen).point == (604, 903)
     # 卡片换位后，实际点击必须跟随商品而非固定坐标。
     card = screen[595:947, 460:750].copy()
@@ -86,7 +92,7 @@ def test_moved_card_and_wrong_offers(shop):
     screen[595:947, 1066:1356] = card
     assert shop.next_action(screen).point == (1210, 903)
     screen[595:947, 1066:1356] = 0
-    assert shop.reader.card(screen, ENERGY) is None
+    assert shop.templates.card(screen, ENERGY) is None
     assert shop.next_action(screen).name.startswith("scroll-")
 
 
@@ -109,8 +115,8 @@ def test_balance_and_currency(shop, monkeypatch):
     shop.buy_energy = True
     screen = frame("shelf")
     screen[871:935, 520:610] = 0
-    assert shop.reader.card(screen, ENERGY) is None
-    monkeypatch.setattr(shop.reader, "balance", lambda screen: 99)
+    assert shop.templates.card(screen, ENERGY) is None
+    monkeypatch.setattr(shop.templates, "balance", lambda screen: 99)
     assert shop.next_action(frame("shelf")) is None
     assert "不足" in shop.done[-1]
 
@@ -119,10 +125,10 @@ def test_balance_boundary_with_disabled_price(shop, monkeypatch):
     shop.done = ("免费已购",)
     shop.buy_energy = True
     screen = frame("shelf")
-    monkeypatch.setattr(shop.reader, "balance", lambda screen: 100)
+    monkeypatch.setattr(shop.templates, "balance", lambda screen: 100)
     assert shop.next_action(screen).name == "open-energy"
     screen[871:935, 471:734] = 0
-    monkeypatch.setattr(shop.reader, "balance", lambda screen: 99)
+    monkeypatch.setattr(shop.templates, "balance", lambda screen: 99)
     assert shop.next_action(screen) is None
     assert "不足" in shop.done[-1]
     shop.done = ("免费已购",)
@@ -158,7 +164,7 @@ def test_confirmation_requires_matching_transaction_and_terms(shop):
     for y, x in [(500, 951), (215, 900), (715, 900), (715, 990), (730, 1185), (20, 565)]:
         bad = screen.copy()
         bad[y : y + 48, x : x + 80] = 0
-        assert shop.reader.dialog(bad, ENERGY) is None
+        assert shop.templates.dialog(bad, ENERGY) is None
     shop.submitted = True
     with pytest.raises(RuntimeError, match="等待"):
         shop.next_action(screen)
@@ -167,7 +173,9 @@ def test_confirmation_requires_matching_transaction_and_terms(shop):
 def test_bought_free_shows_zero_quota_and_repositions_energy(shop):
     shop.buy_energy = True
     screen = frame("dismiss-free3")
-    assert shop.reader.card(screen, FREE).sold
+    assert shop.templates.card(screen, FREE).sold
+    assert shop.next_action(screen) is None
+    assert shop.done == (FREE + "已购",)
     offer = shop.next_action(screen)
     assert (offer.name, offer.point) == ("open-energy", (604, 537))
 
@@ -210,7 +218,7 @@ def test_already_bought_on_reentry(shop):
     assert not shop.done
     assert shop.next_action(screen) is None
     assert shop.done == (FREE + "已购",)
-    assert shop.reader.balance(screen) == 1526
+    assert shop.templates.balance(screen) == 1526
 
 
 def test_failed_capture_after_free_input_preserves_receipt(shop):
@@ -282,7 +290,7 @@ def test_disabled_buy_button(shop):
     screen = frame("open-energy3")
     button = screen[710:815, 890:1360]
     button[:] = cv2.cvtColor(cv2.cvtColor(button, cv2.COLOR_RGB2GRAY), cv2.COLOR_GRAY2RGB)
-    assert shop.reader.dialog(screen, ENERGY) is None
+    assert shop.templates.dialog(screen, ENERGY) is None
 
 
 @pytest.mark.parametrize("item", [FREE, ENERGY])
@@ -294,15 +302,15 @@ def test_pending_transaction_never_skips_scrolls_or_reopens(shop, monkeypatch, i
     before = shop.done
     shop.pending = item
     shop.submitted = True
-    monkeypatch.setattr(shop.reader, "general", lambda _: True)
-    monkeypatch.setattr(shop.reader, "balance", lambda _: 0)
+    monkeypatch.setattr(shop.templates, "general", lambda _: True)
+    monkeypatch.setattr(shop.templates, "balance", lambda _: 0)
     cards = {
         "missing": None,
         "available": Card(item, (1, 1), False),
         "blocked": Card(item, (1, 1), False, "超过持有上限"),
         "wrong-item": Card(ENERGY if item == FREE else FREE, (1, 1), True),
     }
-    monkeypatch.setattr(shop.reader, "card", lambda *_: cards[card_state])
+    monkeypatch.setattr(shop.templates, "card", lambda *_: cards[card_state])
     with pytest.raises(RuntimeError, match="等待"):
         shop.next_action(None)
     assert shop.pending == item and shop.submitted
@@ -313,9 +321,9 @@ def test_energy_receipt_only_after_confirm_input(shop, monkeypatch):
     shop.buy_energy = True
     shop.done = (FREE + "已购",)
     shop.pending = ENERGY
-    monkeypatch.setattr(shop.reader, "dialog", lambda *_: None)
-    monkeypatch.setattr(shop.reader, "general", lambda _: True)
-    monkeypatch.setattr(shop.reader, "card", lambda *_: Card(ENERGY, (1, 1), True))
+    monkeypatch.setattr(shop.templates, "dialog", lambda *_: None)
+    monkeypatch.setattr(shop.templates, "general", lambda _: True)
+    monkeypatch.setattr(shop.templates, "card", lambda *_: Card(ENERGY, (1, 1), True))
     with pytest.raises(RuntimeError, match="等待"):
         shop.next_action(None)
     assert shop.pending == ENERGY and not shop.submitted
@@ -345,8 +353,8 @@ def test_shared_foreground_shop_entry_on_real_frames(shop, backend, scene, expec
 
     pixels = load_template(str(ROOT / f"tests/fixtures/epic7_daily_shop/{scene}.png"))
     with matching_backend(backend):
-        assert shop.reader.store(pixels) is not None
-        assert shop.reader.general(pixels) is False
+        assert shop.templates.store(pixels) is not None
+        assert shop.templates.general(pixels) is False
         action = shop.next_action(pixels)
         assert action.name == "select-store"
         assert action.point == expected
@@ -360,5 +368,225 @@ def test_foreground_modal_is_not_store_resume(shop, backend, scene):
 
     pixels = load_template(str(ROOT / f"tests/fixtures/epic7_daily_shop/{scene}.png"))
     with matching_backend(backend):
-        assert shop.reader.store(pixels) is None
+        assert shop.templates.store(pixels) is None
         assert detect_resume_point(shop, pixels) is None
+
+
+def test_material_sources_and_public_visual_kinds():
+    """11 new crops are exact simulator pixels; three controls reuse shared assets."""
+    import numpy as np
+    from auto_game_unified.core.visual_evidence import VisualKind
+    from auto_game_unified.games.epic7.evidence.daily_shop import build_daily_shop_evidence
+
+    group = {
+        "entrance": ("emu_lobby", (1783, 760, 75, 41), VisualKind.TEXT),
+        "header": ("emu_intro", (99, 22, 81, 53), VisualKind.TEXT),
+        "category": ("emu_intro", (103, 789, 72, 41), VisualKind.TEXT),
+        "general": ("emu_shelf", (540, 150, 70, 42), VisualKind.STATE),
+        "free_name": ("emu_shelf", (508, 243, 190, 34), VisualKind.TEXT),
+        "energy_name": ("emu_shelf", (539, 609, 130, 34), VisualKind.TEXT),
+        "free_price": ("emu_shelf", (576, 522, 56, 32), VisualKind.TEXT),
+        "quota": ("emu_shelf", (672, 293, 39, 23), VisualKind.NUMERIC),
+        "quota_zero": ("emu_dismiss_free", (1583, 661, 34, 22), VisualKind.NUMERIC),
+        "heart": ("emu_shelf", (573, 26, 49, 46), VisualKind.ICON),
+        "energy_price": ("emu_open_energy", (900, 715, 190, 75), VisualKind.COMPOSITE),
+    }
+    folder = TEMPLATES / "daily_shop"
+    profile = build_daily_shop_evidence(TEMPLATES)
+    reused = {
+        "purchase": "shop_refresh/purchase_title.png",
+        "cancel": "labyrinth_stone/buy_dialog_cancel.png",
+        "buy": "penguin_purchase/quantity_buy_text.png",
+    }
+    assert set(profile.atoms) == set(group) | set(reused)
+    assert set(group) == {p.stem for p in folder.glob("*.png")}
+    for key, path in reused.items():
+        atom = profile.atoms[key]
+        assert atom.visual_kind is VisualKind.TEXT and atom.text_fallback
+        assert atom.template_path == path and (TEMPLATES / path).is_file()
+    originals = {name: frame(name) for name in {entry[0] for entry in group.values()}}
+    for key, (name, (x, y, w, h), kind) in group.items():
+        atom = profile.atoms[key]
+        assert atom.visual_kind is kind
+        assert atom.text_fallback is (kind is VisualKind.TEXT)
+        assert atom.template_path == f"daily_shop/{key}.png"
+        assert np.array_equal(load_template(str(TEMPLATES / atom.template_path)), originals[name][y:y+h, x:x+w])
+
+
+def test_pc_historical_full_receipt_flow_with_public_popup_guard():
+    """Replay actual PC frames, including the reward guard and delayed receipt."""
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.global_popups import build_global_popup_guard
+
+    names = ["intro", "shelf", "open-free3", "dismiss-free3", "open-energy3", "confirm-energy3", "bought"]
+    actual = {name: load_template(str(ROOT / f"tests/fixtures/epic7_daily_shop/{name}.png")) for name in names}
+    expected = [
+        ("intro", (140, 928)),
+        ("shelf", (604, 537)),
+        ("open-free3", (962, 791)),
+        ("dismiss-free3", (603, 537)),
+        ("open-energy3", (1229, 763)),
+    ]
+    phase = [0]
+    delay = [0, ""]
+    clock = [0.0]
+    calls, captures = [], []
+
+    def capture():
+        if delay[0]:
+            delay[0] -= 1
+            name = delay[1]
+        elif phase[0] == 5:
+            phase[0] += 1  # reward animation before stable sold-out receipt
+            name = names[5]
+        else:
+            name = names[min(phase[0], 6)]
+        captures.append(name)
+        return actual[name].copy()
+
+    def click(point):
+        name, target = expected[len(calls)]
+        assert captures[-1] == name
+        assert point == target
+        calls.append((name, point))
+        phase[0] += 1
+        if name in ("shelf", "open-energy3"):
+            delay[:] = [2, name]
+
+    runtime = Runtime(capture, click, monotonic=lambda: clock[0])
+    guard = build_global_popup_guard(
+        TEMPLATES, reward_notice_guard=True, weekly_reward="diamond",
+        allow_battle_start_confirm=False,
+    )
+    guard.sleep = lambda n: clock.__setitem__(0, clock[0] + n)
+    guard.now = lambda: clock[0]
+    runtime.set_capture_guard(guard)
+    with matching_backend("pc"):
+        machine = DailyShopMachine(TEMPLATES, ShopState.MENU.value)
+        runner = DailyShopRunner(machine, runtime, buy_energy=True, sleep=guard.sleep)
+        assert runner.run(1) == 1
+    assert calls == expected
+    assert captures.count("confirm-energy3") == 1
+    assert captures.count("bought") >= 2
+    assert machine.done == (FREE + "已确认售罄", ENERGY + "已确认售罄")
+    assert not machine.pending
+
+
+def test_known_receipt_is_committed_before_next_item_error(shop):
+    from auto_game_unified.core.matcher import matching_backend
+
+    screen = frame("dismiss-free3")
+    screen[25:76, 622:722] = 0  # resource number hidden in the next purchase precondition
+    calls = []
+    runtime = Runtime(lambda: screen.copy(), calls.append)
+    runner = DailyShopRunner(shop, runtime, buy_energy=True, sleep=lambda _: None)
+    shop.pending = FREE
+    shop.submitted = True
+    with matching_backend("emulator"), pytest.raises(SceneEvidenceUnconfirmed, match="友情点余额.*已确认项目.*普琳"):
+        runner.run(1)
+    assert shop.done == (FREE + "已确认售罄",)
+    assert not shop.pending and not calls
+
+
+def test_unknown_frame_breaks_shared_two_frame_action_gate(shop):
+    from auto_game_unified.core.supervisor import StableObservation
+    from auto_game_unified.games.epic7.runner_base import NOT_STABLE
+
+    known, unknown = frame("shelf"), frame("open-energy3")
+    runner = DailyShopRunner(shop, Runtime(lambda: known, lambda _: pytest.fail("read-only")))
+    stable = StableObservation(required=2)
+    assert runner._stable_next_action_checked(known, stable) is NOT_STABLE
+    assert runner._stable_next_action_checked(unknown, stable) is NOT_STABLE
+    assert runner._stable_next_action_checked(known, stable) is NOT_STABLE
+    assert runner._stable_next_action_checked(known, stable).name == "open-free"
+
+
+@pytest.mark.parametrize("sold_first", [False, True])
+def test_same_daily_item_in_two_rows_is_conflicting_evidence(shop, sold_first):
+    """Negative formed by copying whole real cards, never a claimed live capture."""
+    base = frame("shelf")
+    sold = frame("dismiss-free3")
+    # Both 1/1 and 0/1 belong to the same daily item; neither may win by scan order.
+    active_card = base[225:580, 460:750].copy()
+    sold_card = sold[591:946, 1368:1658].copy()
+    base[225:580, 460:750] = sold_card if sold_first else active_card
+    base[591:946, 460:750] = active_card if sold_first else sold_card
+    if sold_first:
+        shop.pending = FREE
+        shop.submitted = True
+    with pytest.raises(SceneEvidenceUnconfirmed, match="多行"):
+        shop.next_action(base)
+    assert not shop.done and shop.completed_cycles == 0
+    if sold_first:
+        assert shop.pending == FREE and shop.submitted
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_other_stores_and_purchase_modals_do_not_resume_daily_shop(shop, backend):
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.daily_shop import detect_resume_point
+
+    negatives = [
+        "epic7_shop_refresh/shop_top_live.png",
+        "epic7_shop_refresh/friendship_purchase_confirm_live_20261031.png",
+        "epic7_pet_adoption/shop_top.png",
+        "epic7_pet_adoption/purchase_modal.png",
+        "epic7_penguin_purchase/negative_pet_shop_purchase.png",
+        "epic7_labyrinth_stone/shop.png",
+    ]
+    with matching_backend(backend):
+        for name in negatives:
+            screen = load_template(str(ROOT / "tests/fixtures" / name))
+            assert not shop.templates.store(screen), name
+            assert not shop.templates.general(screen), name
+            assert detect_resume_point(shop, screen) is None, name
+            assert shop.templates.dialog(screen, ENERGY) is None, name
+
+
+def test_pc_both_items_already_bought_need_no_input(shop):
+    from auto_game_unified.core.matcher import matching_backend
+
+    screen = load_template(str(ROOT / "tests/fixtures/epic7_daily_shop/bought.png"))
+    calls = []
+    runtime = Runtime(lambda: screen.copy(), calls.append)
+    with matching_backend("pc"):
+        assert DailyShopRunner(shop, runtime, buy_energy=True, sleep=lambda _: None).run(1) == 1
+    assert shop.done == (FREE + "已购", ENERGY + "已购")
+    assert calls == []
+
+
+def test_energy_dialog_failure_before_confirmation_is_not_purchase_unclear(shop):
+    # Opening the known energy dialog is not a payment confirmation.
+    before = frame("dismiss-free3")
+    calls = []
+    ticks = [0.0]
+
+    def capture():
+        return before.copy()
+
+    runtime = Runtime(capture, calls.append, monotonic=lambda: ticks[0])
+    shop.done = (FREE + "已确认售罄",)
+    with pytest.raises(SceneEvidenceUnconfirmed, match="未发出付款确认.*普琳"):
+        DailyShopRunner(
+            shop, runtime, buy_energy=True, sleep=lambda n: ticks.__setitem__(0, ticks[0] + n),
+        ).run(1)
+    assert calls == [(604, 537)] and not shop.submitted
+
+
+@pytest.mark.parametrize("scene", ["lobby_animated_updated", "lobby_bright_illustration_live_20261215"])
+def test_daily_shop_uses_public_lobby_text_fallback_only_in_confirmed_lobby(scene):
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
+
+    screen = load_template(str(ROOT / f"tests/fixtures/epic7_navigation/{scene}.png"))
+    nav = Epic7Navigator(
+        build_navigation_templates(TEMPLATES), Runtime(lambda: screen, lambda _: pytest.fail("read-only")),
+        template_root=TEMPLATES, sleep=lambda _: None,
+    )
+    with matching_backend("emulator"):
+        assert nav.observe(screen).name == "lobby"
+        assert nav._locate(screen, "daily_store_entry") is None
+        match = nav._locate(screen, "daily_store_entry", lobby_text_fallback=True)
+        assert match is not None and match.center == (1819, 780)
+        spectator = load_template(str(ROOT / "tests/fixtures/epic7_navigation/lobby_spectator_live_20261122.png"))
+        assert nav._locate(spectator, "daily_store_entry", lobby_text_fallback=True) is None

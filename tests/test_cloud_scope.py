@@ -773,8 +773,16 @@ def test_daily_shop_shared_production_template_selects_both_consumers(relative, 
     assert not warnings
 
 
-def test_daily_shop_new_public_literal_has_exact_scope():
+def test_daily_routes_public_literal_has_exact_scope():
     result = source("games/epic7/shared_text.py", "", "def read_single_content_literal(): pass")
-    assert result.routes == {"daily_shop"}
-    assert {"daily_shop", "content_search"} <= result.tests
+    assert result.routes == {"daily_shop", "daily_summon"}
+    assert {"daily_shop", "daily_summon", "content_search"} <= result.tests
     assert not result.unknown and not result.full
+
+@pytest.mark.parametrize("atom", ["entrance", "title", "active", "side"])
+def test_summon_navigation_template_registers_both_consumers(atom):
+    path = f"games/epic7/templates/daily_summon/{atom}.png"
+    result = scope.select([path])
+    assert "daily_summon" in result.routes
+    assert {"navigation", "navigation_original_regions", "daily_summon"} <= result.tests
+    assert not result.unknown

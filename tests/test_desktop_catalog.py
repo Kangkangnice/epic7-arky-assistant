@@ -51,6 +51,7 @@ def test_catalog_lists_every_route_in_menu_order():
         "moonlight_theater",
         "achievement",
             "daily_shop",
+            "daily_summon",
             "pet_adoption",
             "penguin_purchase",
             "craft_equipment",
@@ -301,6 +302,7 @@ def test_group_membership_is_what_the_user_asked_for():
             "community",
             "achievement",
             "daily_shop",
+            "daily_summon",
             "pet_adoption",
         ],
         catalog.GROUP_ONDEMAND: [

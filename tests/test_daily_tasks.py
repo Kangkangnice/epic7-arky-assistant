@@ -2727,7 +2727,12 @@ _LEGACY_RESULT_CASE_GAPS_SHA256 = "6ce752306d2f808972615b41e4b28f110cfec0c01d173
 
 def _player_result_cases():
     # Same historical facts replayed through the formatter, not a live game run.
+
     return {
+        "daily_summon": (
+            (DailyOutcome("daily_summon", "每日免费圣约召唤", "completed", cycles=1, target_cycles=1, note="免费召唤11次"), "免费召唤11次"),
+            (DailyOutcome("daily_summon", "每日免费圣约召唤", "failed", detail="未核实圣约免费次数与报价"), "未核实圣约免费次数与报价"),
+        ),
         "daily_shop": (
             (DailyOutcome("daily_shop", "每日商店购买", "completed", cycles=1, target_cycles=1,
                           note="普琳每日免费商品已购"), "普琳每日免费商品已购"),

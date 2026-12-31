@@ -41,6 +41,7 @@ ROUTE_LABELS = {
     "craft_equipment": "装备制作",
     "shop_refresh": "刷书签",
     "daily_shop": "每日商店购买",
+    "daily_summon": "每日免费圣约召唤",
     "pet_adoption": "宠物领养",
     "penguin_purchase": "企鹅购买",
     "side_story": "支线故事",

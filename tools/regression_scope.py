@@ -39,6 +39,7 @@ ROUTES = {
     "labyrinth_stone": "labyrinth_stone",
     "blacksmith": "epic7_blacksmith blacksmith_runner vision_numbers global_popups",
     "daily_shop": "daily_shop",
+    "daily_summon": "daily_summon",
     "pet_adoption": "pet_adoption",
     "penguin_purchase": "penguin_purchase epic7_penguin_purchase",
     "achievement": "achievement",
@@ -50,8 +51,8 @@ TRANSACTION = "arena expedition tower"
 STAMINA = "story repeat world_boss side_story tower"
 ROWS = "knights_donation pet_adoption sanctuary"
 TEXT = ("achievement arena shop_refresh expedition hero_synthesis knights_donation labyrinth_stone "
-        "moonlight_theater pet_adoption repeat side_story story craft_equipment world_boss sanctuary daily_shop")
-LOBBY = "shop_refresh sanctuary penguin_purchase community daily_shop"
+        "moonlight_theater pet_adoption repeat side_story story craft_equipment world_boss sanctuary daily_shop daily_summon")
+LOBBY = "shop_refresh sanctuary penguin_purchase community daily_shop daily_summon"
 TABS = "expedition tower labyrinth_stone"
 CONTROLS = {
     "lobby_sanctuary": "sanctuary penguin_purchase", "lobby_activity": "community",
@@ -410,7 +411,7 @@ def _module(result, path, symbols):
         if "find_foreground_white_text" in symbols:
             _routes(result, "craft_equipment expedition world_boss")
         if "read_single_content_literal" in symbols:
-            _routes(result, "daily_shop")
+            _routes(result, "daily_shop daily_summon")
             result.add("content_search")
         if symbols - {"scan_repeated_by_literal", "read_row_label", "_label_accepts", "find_foreground_white_text",
                       "read_single_content_literal"}:
@@ -426,6 +427,8 @@ def _module(result, path, symbols):
         _routes(result, STAMINA)
         result.add("ticket_exhaustion route_options")
     elif path == "games/epic7/navigation.py":
+        if symbols & {"summon_entry", "_observe_page", "_locate"}:
+            _routes(result, "daily_summon")
         result.add("navigation navigation_plans navigation_original_regions")
         if symbols & {"daily_store_entry", "_observe_page", "_locate"}:
             _routes(result, "daily_shop")
@@ -448,7 +451,7 @@ def _module(result, path, symbols):
             _routes(result, "pet_adoption")
         if symbols - {"read_profile_group", "snapshot"}:
             result.add("visual_evidence vision_backend_parity")
-            _routes(result, "daily_shop")
+            _routes(result, "daily_shop daily_summon")
     elif path == "desktop/catalog.py":
         result.add("desktop_catalog status_doc")
         if "PRODUCT_VERSION" in symbols:

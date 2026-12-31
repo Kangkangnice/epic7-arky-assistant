@@ -18,6 +18,7 @@
 - [圣域收菜](../maintenance/sanctuary.md#一游戏逻辑)
 - [成就领取](../maintenance/achievement.md#一游戏逻辑)
 - [每日商店购买](../maintenance/daily_shop.md#一游戏逻辑)
+- [每日免费圣约召唤](../maintenance/daily_summon.md#一游戏逻辑)
 - [宠物领养](../maintenance/pet_adoption.md#一游戏逻辑)
 
 ## 按需

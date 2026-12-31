@@ -31,6 +31,7 @@ class Epic7ModeRegistryTests(unittest.TestCase):
                 "activity_story",
                 "achievement",
                 "daily_shop",
+                "daily_summon",
                 "pet_adoption",
                 "penguin_purchase",
                 "craft_equipment",

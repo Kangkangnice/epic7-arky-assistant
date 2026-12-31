@@ -50,6 +50,7 @@ from auto_game_unified.games.epic7.evidence.arena import (
     WEEKLY_REWARD_TITLE_REGION,
 )
 from auto_game_unified.games.epic7.evidence.daily_shop import ENTRY_BOX, ShopReader
+from auto_game_unified.games.epic7.evidence.daily_summon import SummonReader
 from auto_game_unified.games.epic7.evidence.pet_adoption import HOUSE_ADOPT_BUTTON, HOUSE_TITLE
 from auto_game_unified.games.epic7.evidence.pet_house_content import observe_pet_house_anchors_content
 from auto_game_unified.games.epic7.evidence.story import THRESHOLDS as STORY_THRESHOLDS
@@ -258,6 +259,7 @@ PAGE_LABELS = {
     # 成就页导航终点。
     "achievement": "成就页",
     "daily_store": "商店",
+    "summon_list": "召唤",
     # 宠物小屋导航终点。
     "pet_house": "宠物小屋",
     # 钢铁工坊制作装备导航终点。
@@ -338,6 +340,7 @@ class NavigationTemplates:
     # 18张过0.90样本均为大厅。与原样模板任一命中即可。
     lobby_story_tight_white: np.ndarray
     daily_store: ShopReader
+    summon: SummonReader
     lobby_arena: np.ndarray
     lobby_battle: np.ndarray
     lobby_hero: np.ndarray
@@ -516,6 +519,10 @@ class NavigationTemplates:
     render_compensation: bool = False
 
     @property
+    def summon_entry(self) -> np.ndarray:
+        return self.summon.images["entrance"]
+
+    @property
     def daily_store_entry(self) -> np.ndarray:
         return self.daily_store.images["entrance"]
 
@@ -547,6 +554,7 @@ def build_navigation_templates(template_root: Path) -> NavigationTemplates:
             str(navigation / "lobby_story_tight_white.png")
         ),
         daily_store=ShopReader(template_root, navigation=True),
+        summon=SummonReader(template_root, navigation=True),
         lobby_arena=load_template(str(navigation / "lobby_arena.png")),
         lobby_battle=load_template(str(navigation / "lobby_battle.png")),
         lobby_hero=load_template(str(navigation / "lobby_hero.png")),
@@ -786,6 +794,7 @@ class Epic7Navigator:
     # 共用控件使用同一个原图区域。
     _REGIONS = {
         "daily_store_entry": ENTRY_BOX,
+        "summon_entry": SummonReader.ENTRY_BOX,
         "lobby_story": (1450, 168, 470, 200),
         "lobby_story_tight_white": (1450, 168, 470, 200),
         "lobby_arena": (1600, 468, 320, 220),
@@ -951,6 +960,8 @@ class Epic7Navigator:
         全部缺席后，尝试「低通模板候选 + 限区 OCR 字面佐证」的背景无关候选。
         """
         frame_geometry.require_render_frame(screen)
+        if name == "summon_entry":
+            return self.templates.summon.entrance(screen)
         if name == "daily_store_entry":
             match = self.templates.daily_store.entrance(screen)
             if match is None and lobby_text_fallback:
@@ -1467,6 +1478,9 @@ class Epic7Navigator:
         quick_menu = self._quick_menu_observation(shadow_anchor)
         if quick_menu is not None:
             return quick_menu
+
+        if (tab := self.templates.summon.list_page(screen)) is not None:
+            return PageObservation("summon_list", tab.score)
 
         if (store := self.templates.daily_store.store(screen)) is not None:
             return PageObservation("daily_store", store.score)

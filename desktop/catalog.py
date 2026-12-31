@@ -109,6 +109,7 @@ PC_READY_ROUTES: frozenset[str] = frozenset(
         "expedition",
         "repeat",
         "daily_shop",
+        "daily_summon",
         "pet_adoption",
         "penguin_purchase",
         "craft_equipment",
@@ -432,6 +433,12 @@ ROUTES = (
         "daily_shop",
         "自动领取普琳每日免费商品，可选花100友情点购买40点行动力。\n"
         "· 行动力已满仍可购买",
+        group=GROUP_DAILY,
+    ),
+    RouteInfo(
+        "daily_summon",
+        "按圣约召唤剩余免费次数分批召唤，优先免费十连，余次单抽。\n"
+        "· 不使用书签或天空石",
         group=GROUP_DAILY,
     ),
     RouteInfo(

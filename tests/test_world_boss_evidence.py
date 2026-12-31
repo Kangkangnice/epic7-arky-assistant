@@ -300,7 +300,7 @@ def _pc_machine(backend: str):
 
 
 def test_shared_semantic_policy_recognizes_historical_pc_pages():
-    """PC 专属图就位后，PC 实跑的每一页都要判回它自己那一页。
+    """同一共享素材和相应识别画像应识别每张历史 PC 页面。
 
     这四张是 2026-11-03 实跑现场帧（不是按矩形裁的），分别对应挡路的那一颗锚点：
     ``select_team_button`` / ``team_select_title`` / ``team_config_auto`` /

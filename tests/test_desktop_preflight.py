@@ -285,6 +285,9 @@ def test_pc_preflight_uses_the_real_permission_gate(
         assert dpi.call_args_list[1].args == (default_context,)
     else:
         assert "客户端以管理员权限运行" in report.message
+        assert report.error_code == "ENV-PC-003"
+        hint = preflight_module.preflight_failure_hint(report.message, error_code=report.error_code)
+        assert hint == "游戏已使用管理员权限运行。请关闭亚卡助手，右键点击程序，选择「以管理员身份运行」，然后重新检测。"
         dpi.assert_not_called()
 
 
@@ -459,7 +462,7 @@ TEMPLATE_ROOT = Path(__file__).resolve().parents[1] / "games" / "epic7" / "templ
 def test_pc_preflight_preserves_backend_and_loads_shared_achievement():
     root = template_root_for_backend(TEMPLATE_ROOT, "pc")
     assert is_pc(root) is True
-    assert root.shared_only
+    assert root.render_compensation
     assert root / "achievement" / "claim_all.png" == TEMPLATE_ROOT / "achievement" / "claim_all.png"
     validate_route_templates("achievement", root)
 
@@ -471,8 +474,11 @@ def test_emulator_preflight_template_root_loads_achievement_too():
     validate_route_templates("achievement", root)  # 不抛 = 共享层 5 张图都在
 
 
-def test_emulator_preflight_template_root_stays_plain_path():
-    assert template_root_for_backend(TEMPLATE_ROOT, "emulator") == TEMPLATE_ROOT
+def test_emulator_preflight_template_root_is_the_shared_profile():
+    root = template_root_for_backend(TEMPLATE_ROOT, "emulator")
+    assert root == TEMPLATE_ROOT
+    assert root.backend == "emulator"
+    assert not root.render_compensation
 
 
 def test_emulator_start_validation_only_checks_routes_that_will_run(tmp_path, monkeypatch):
@@ -511,10 +517,10 @@ def test_preflight_error_code_comes_from_source():
 
 
 @pytest.mark.parametrize(("code", "message", "expected"), [
-    ("ENV-ADB-001", "未在指定模拟器线索中找到连接工具；可选择实际安装目录或使用高级连接设置。",
-     "未在指定模拟器线索中找到连接工具。"),
-    ("ENV-ADB-003", "未确认指定设备连接，请核对高级连接设置。",
-     "未确认指定设备连接。"),
+    ("ENV-ADB-001", "未在指定模拟器安装目录中找到可用的 ADB 程序。",
+     "未在指定模拟器安装目录中找到可用的 ADB 程序。"),
+    ("ENV-ADB-003", "未确认指定设备连接，请核对指定的 ADB 地址。",
+     "未确认指定设备连接，请核对指定的 ADB 地址。"),
 ])
 def test_desktop_reports_connection_fact_without_removed_settings(code, message, expected):
     from auto_game_unified.core.environment_trace import ProbeError
@@ -574,11 +580,53 @@ def test_adb_help_identifies_brand_without_assuming_switch_is_off(brand, step):
     assert "需开启" not in hint
 
 
+_EMPTY_MAA_DISCOVERY = [
+    {"event": "maa_discovery", "count": 0},
+    {"event": "maa_compat_discovery", "count": 0},
+]
+
+
+@pytest.mark.parametrize(("code", "events", "expected"), [
+    ("ENV-ADB-008", [{"event": "maa_compat_endpoint_conflict", "count": 1}],
+     "不同模拟器报告了相同的本机 ADB 地址"),
+    ("ENV-ADB-003", [*_EMPTY_MAA_DISCOVERY, {"event": "maa_compat_query_failed", "reason": "nonzero_exit"}],
+     "本次查询模拟器连接信息失败"),
+    ("ENV-ADB-003", [*_EMPTY_MAA_DISCOVERY, {"event": "maa_compat_mumu_listener", "matched": False}],
+     "未核实到该模拟器实例的可用本机 ADB 监听地址"),
+])
+def test_adb_help_uses_observed_connection_evidence(code, events, expected):
+    hint = preflight_module.preflight_failure_hint("", error_code=code, events=events)
+    assert expected in hint
+    assert "占用" not in hint
+
+
+@pytest.mark.parametrize("events", [
+    [{"event": "adb_vendor_endpoint_evidence", "ownership_mismatch": [16448]}],
+    [{"event": "maa_compat_query_failed", "reason": "nonzero_exit"}],
+    [*_EMPTY_MAA_DISCOVERY, {"event": "maa_compat_query_failed"}, {"event": "adb_selected"}],
+    [{"event": "maa_discovery", "count": 0}, {"event": "maa_compat_discovery", "count": 1},
+     {"event": "maa_compat_query_failed"}],
+    [*_EMPTY_MAA_DISCOVERY, {"event": "maa_compat_mumu_listener", "matched": True}],
+    [*_EMPTY_MAA_DISCOVERY, {"event": "maa_compat_endpoint_conflict", "count": 1}],
+])
+def test_adb_help_does_not_overstate_partial_or_recovered_evidence(events):
+    generic = preflight_module.preflight_failure_hint("", error_code="ENV-ADB-003")
+    assert preflight_module.preflight_failure_hint("", error_code="ENV-ADB-003", events=events) == generic
+
+
 @pytest.mark.parametrize("code", ["ENV-ADB-001", "ENV-ADB-002", "ENV-ADB-003", "ENV-ADB-007", "ENV-GAME-002"])
 def test_connection_failure_hints_offer_available_actions(code):
     hint = preflight_module.preflight_failure_hint("", error_code=code)
     assert "重新检测" in hint or "检测环境" in hint
     assert "模拟器连接助手" not in hint and "高级连接设置" not in hint
+
+
+def test_pc_permission_hint_is_actionable_by_code_and_legacy_detail():
+    expected = "游戏已使用管理员权限运行。请关闭亚卡助手，右键点击程序，选择「以管理员身份运行」，然后重新检测。"
+    assert preflight_module.preflight_failure_hint("", error_code="ENV-PC-003") == expected
+    assert preflight_module.preflight_failure_hint(
+        "PC 客户端以管理员权限运行，而当前自动化未提升权限；Windows 会拦截键鼠输入。"
+    ) == expected
 
 
 def test_adb_help_distinguishes_authorization_from_connection():

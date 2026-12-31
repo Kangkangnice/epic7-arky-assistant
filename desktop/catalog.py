@@ -4,11 +4,11 @@ from dataclasses import dataclass
 from typing import Mapping
 
 from auto_game_unified.core.emulator_adb import REGION_OVERSEAS, REGION_UNKNOWN
-from auto_game_unified.games.epic7.modes import MODE_SPECS, OFFLINE_ROUTES, PC_ONLY_ROUTES
+from auto_game_unified.games.epic7.modes import MODE_SPECS, OFFLINE_ROUTES
 
 
 PRODUCT_NAME = "亚卡助手"
-PRODUCT_VERSION = "0.1.9"
+PRODUCT_VERSION = "0.1.11"
 
 # 每日任务面板的四个展示分组。
 #
@@ -116,8 +116,7 @@ PC_READY_ROUTES: frozenset[str] = frozenset(
         "activity_story",
         "achievement",
         "hero_synthesis",
-        # 与模拟器同批放行：两端都还没有实机验收，先在界面上可启动，
-        # 验收状态仍以 STATUS 与 TODO 为准。
+        # 与模拟器同批开放启动；真实验收范围看 STATUS 与关联 Issue。
         "blacksmith",
     }
 )
@@ -134,7 +133,6 @@ def visible_backends(environ: Mapping[str, str] | None = None) -> tuple[str, ...
 # 后端不可用说明由可启动名单计算，避免说明与执行准入漂移。
 BACKEND_UNAVAILABLE_NOTES: dict[str, str] = {
     "pc": "当前客户端暂不支持该任务，运行计划将跳过此项。",
-    "emulator": "该路线当前仅在 PC 客户端提供，运行计划将跳过此项。",
 }
 
 # 按路线补充说明（放行名单之外的具体原因）。没有登记的走 ``BACKEND_UNAVAILABLE_NOTES``。
@@ -154,7 +152,7 @@ def unavailable_note(
     """这条路线在当前后端会不会被跳过：能跑返回空串。
 
     判据与 ``desktop/controller.py::resolve_plan`` **同一份名单**
-    （``PC_READY_ROUTES`` / ``PC_ONLY_ROUTES``）及同一份外服限制，不在这里另立标准 ——
+    （``PC_READY_ROUTES``）及同一份外服限制，不在这里另立标准 ——
     否则会出现「界面说不跳过、跑起来却被跳过」。
     """
     if backend == "pc":
@@ -166,8 +164,6 @@ def unavailable_note(
             (mode, "pc"), BACKEND_UNAVAILABLE_NOTES["pc"]
         )
     if backend == "emulator":
-        if mode in PC_ONLY_ROUTES:
-            return BACKEND_UNAVAILABLE_NOTES["emulator"]
         if emulator_region in (REGION_OVERSEAS, REGION_UNKNOWN) and route_by_name(mode).cn_emulator_only:
             if emulator_region == REGION_UNKNOWN:
                 return "未确认此渠道支持国服社区签到。"

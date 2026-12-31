@@ -22,7 +22,7 @@ ACCEPTANCE = {
     "expedition": ("有离线回放", "难度三从出战到公开招募的完整一轮；阶段一确认有离线实帧，难度一、二实机出战仍待确认"),
     "tower": ("历史摘要记有 PC 单层实机记录", "完整赛季通关、阶段选择、耗尽体力或战败时的收尾"),
     "repeat": ("实机闭环待验", "从任意可刷页面接力，含结算与轮数核对"),
-    "side_story": ("历史摘要记有模拟器整期；本工作区已验证到期只读巡检与回大厅", "本期关卡与据点、BOSS 加难衔接、PC 特殊场景与场景页接力"),
+    "side_story": ("历史摘要记有模拟器整期；本工作区已验证到期只读巡检与回大厅", "本期关卡与据点、BOSS 加难衔接、双端普通支线场景页接力"),
     "shop_refresh": ("模拟器工作区每日入口 50 次刷新、14 笔购买及回大厅；历史 PC 记录可追溯到部分进度", "[刷书签证据](maintenance/shop_refresh.md#验收证据)；扣款、回执不明收尾与边界"),
     "activity_story": ("历史摘要记有多段剧情与战斗片段", "本期已看完的页面、完整收尾与 PC 当前闭环"),
     "blacksmith": ("模拟器回放覆盖计时、领奖、出售、技能与挑战结算，双端实帧验证升级通知识别", "失败结算仅模拟，公共守卫实机关闭及双端长测待验"),
@@ -55,8 +55,6 @@ def _emulator_state(route: catalog.RouteInfo) -> str:
         return "活动已结束"
     if route.paused:
         return "暂缓"
-    if route.mode in modes.PC_ONLY_ROUTES:
-        return "不可用（仅 PC）"
     return "可启动"
 
 

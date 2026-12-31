@@ -1448,7 +1448,8 @@ def test_main_run_daily_wires_the_real_run_mode(monkeypatch):
     assert exit_code == 0
 
 
-def test_pc_batch_uses_shared_segment_probe_and_keeps_countdown_inspection(monkeypatch):
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_batch_uses_shared_segment_probe_and_keeps_countdown_inspection(monkeypatch, backend):
     from unittest.mock import MagicMock
 
     from auto_game_unified import main as main_module
@@ -1466,17 +1467,19 @@ def test_pc_batch_uses_shared_segment_probe_and_keeps_countdown_inspection(monke
 
     def fake_daily(**kwargs):
         _, navigator = kwargs["build_probe"]()
-        assert navigator.templates.shared_only
-        runtime.set_capture_guard.assert_called_once()
+        assert navigator.templates.render_compensation is (backend == "pc")
+        runtime.set_capture_guard.assert_not_called()
+        runtime.capture_unguarded.assert_called_once_with()
+        runtime.capture.assert_not_called()
         kwargs["inspect"]()
         inspect_countdown.assert_called_once_with(
-            window_backend="pc", stop_file=None, respect_interval=True
+            window_backend=backend, stop_file=None, respect_interval=True
         )
         return DailyReport()
 
     monkeypatch.setattr(main_module, "run_daily_tasks", fake_daily)
     assert main_module._run_daily(main_module.parse_args([
-        "--daily", "--daily-tasks", "world_boss", "--window-backend", "pc",
+        "--daily", "--daily-tasks", "world_boss", "--window-backend", backend,
     ])) == 0
 
 
@@ -1867,6 +1870,24 @@ def _stub_countdown_entry_lock(monkeypatch, main_module):
 
 
 
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_countdown_first_account_read_does_not_execute_guard(monkeypatch, backend):
+    from auto_game_unified import main as main_module
+    from auto_game_unified.core.runtime import Runtime
+    from types import SimpleNamespace
+    import numpy as np
+
+    image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    probe = Runtime(lambda: image, lambda _point: pytest.fail("只读入口不允许输入"))
+    probe.set_capture_guard(lambda *_args: pytest.fail("读取账号不允许处置弹窗"))
+    navigator = SimpleNamespace(observe=lambda _frame: SimpleNamespace(name="lobby"))
+    monkeypatch.setattr(main_module, "_build_daily_probe", lambda **_kwargs: (probe, navigator))
+    monkeypatch.setattr(main_module, "read_account", lambda _frame: {"name": "test", "rank": "65"})
+    monkeypatch.setattr(main_module, "_side_story_entry_locked", lambda *_args: True)
+    with pytest.raises(RuntimeError, match="入口未解锁"):
+        main_module.inspect_side_story_countdown(window_backend=backend, stop_file=None, respect_interval=False)
+
+
 def test_countdown_interval_uses_current_probe_owner_before_route(monkeypatch, tmp_path):
     import subprocess
     import sys
@@ -2237,14 +2258,14 @@ def test_offline_combo_failure_keeps_the_cycles_already_done():
 def test_offline_combo_reuses_one_segment_probe_with_shared_templates():
     """段间探针只建一次，三条共用同一个（含共享模板）替身。
 
-    ``templates`` 是给替身挂的标记，对应真探针里 ``navigator.templates.shared_only``
+    ``templates`` 是给替身挂的标记，对应真探针里 ``navigator.templates.render_compensation``
     那层「共享模板」；这里只验编排是否重复建探针 / 换实例，不验模板内容。
     """
     from types import SimpleNamespace
 
     built = []
     navigator = FakeNavigator(lobby=True)
-    templates = SimpleNamespace(shared_only=True)
+    templates = SimpleNamespace(render_compensation=True)
     navigator.templates = templates
     seen = []
 
@@ -2351,11 +2372,8 @@ def test_offline_combo_filters_paused_expired_and_cn_only_routes(monkeypatch):
     assert report.aborted_reason is None
 
 
-def test_offline_combo_marks_pc_only_route_unsupported_without_stopping_the_rest(monkeypatch):
-    """模拟某条路线受 PC 平台限制：不能把整批任务打断。"""
-    from auto_game_unified.games.epic7 import daily_tasks
-
-    monkeypatch.setattr(daily_tasks, "PC_ONLY_ROUTES", frozenset({"story"}))
+def test_emulator_runs_registered_story_and_arena_in_order():
+    """模拟器为业务基准，已有两条路线不受 PC 放行名单影响。"""
     calls = []
 
     def run_mode(**kwargs):
@@ -2368,11 +2386,8 @@ def test_offline_combo_marks_pc_only_route_unsupported_without_stopping_the_rest
         window_backend="emulator",
         run_mode=run_mode,
     )
-
-    assert calls == ["arena"]
-    assert [outcome.status for outcome in report.outcomes] == [
-        "not_supported", "completed"
-    ]
+    assert calls == ["story", "arena"]
+    assert [outcome.status for outcome in report.outcomes] == ["completed", "completed"]
     assert report.aborted_reason is None
     assert report.any_failed is False
 

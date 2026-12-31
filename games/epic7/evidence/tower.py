@@ -105,7 +105,7 @@ REGIONS = {
 # 其他锚点沿用默认 0.88，不以单独图标或底层控件授权战斗输入。
 THRESHOLDS: dict[str, float] = {"auto_off": 0.85}
 
-# 判据 -> 比对口径。只有 `auto_off` 走背景无关口径；其余锚点仍是原样 RGB。
+# 判据 -> 比对口径。登记背景无关的白字/图标；其余锚点使用原样 RGB。
 # ⚠️ 本表必须与 `tower.TowerStateMachine._MATCH_MODES` 一致（同一套纪律：
 # 类常量镜像证据画像），否则带假模板的用例会和真机走两个口径。
 MATCH_MODES: dict[str, str] = {

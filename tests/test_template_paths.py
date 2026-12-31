@@ -48,8 +48,10 @@ def test_pc_shared_run_keeps_backend_but_uses_shared_templates(tmp_path):
 def test_both_backends_reject_explicit_overlay_even_in_direct_constructor(tmp_path):
     import pytest
 
-    _story_layout(tmp_path)
+    story = _story_layout(tmp_path)
     for backend in ("pc", "emulator"):
+        with pytest.raises(FileNotFoundError, match="PC"):
+            TemplateDir(story / "pc", backend)
         for root in (resolve_template_dir(tmp_path, backend), TemplateDir(tmp_path, backend)):
             for name in ("story/pc/skip.png", "story/PC/skip.png"):
                 with pytest.raises(FileNotFoundError, match="PC"):
@@ -63,6 +65,13 @@ def test_direct_constructor_cannot_read_legacy_overlay(tmp_path):
         assert (directory / "skip.png") == story / "skip.png"
         assert (directory / "skip.png").read_bytes() == b"shared"
         assert (directory / "select_team.png").read_bytes() == b"shared"
+        assert directory.render_compensation is (backend == "pc")
+        assert directory == resolve_template_dir(story, backend)
+    # Rewrapping for another profile must not inherit the original PC compensation flag.
+    assert not TemplateDir(TemplateDir(story, "pc"), "emulator").render_compensation
+    nested_root = tmp_path / "templates" / "pc" / "project" / "templates"
+    nested_root.mkdir(parents=True)
+    assert resolve_template_dir(nested_root, "emulator").base == nested_root
 
 
 def test_name_and_parent_stay_on_the_shared_directory(tmp_path):
@@ -72,7 +81,7 @@ def test_name_and_parent_stay_on_the_shared_directory(tmp_path):
     - ``pre_battle.py`` 靠 ``template_dir.name in {"story", "repeat", ...}``
       认路线，``.name`` 一旦变成 ``"pc"``，战前页会认错路线；
     - 远征 / 世界首领战会 ``template_dir.parent`` 之后跨到 ``story`` 取图，
-      ``.parent`` 退回纯 ``Path`` 就把覆盖能力断在这一跳上。
+      ``.parent`` 退回纯 ``Path`` 会丢失识别画像信息。
     """
     (tmp_path / "arena").mkdir()
     story = _story_layout(tmp_path)
@@ -182,7 +191,7 @@ def test_real_template_root_has_no_pc_override_files():
     shared = resolve_template_dir(REAL_ROOT)
     pc = resolve_template_dir(REAL_ROOT, "pc")
 
-    # 两个后端解析到同一张共享图；PC 的 shared_only 还会拒绝显式覆盖路径。
+    # 两端解析同一张共享图并一律拒绝显式覆盖路径；渲染补偿不参与素材路由。
     assert shared / "story" / "skip.png" == pc / "story" / "skip.png"
     assert pc / "story" / "stamina_popup.png" == (
         REAL_ROOT / "story" / "stamina_popup.png"

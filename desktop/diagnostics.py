@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Callable
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from auto_game_unified.core.build_identity import current_build_identity
-from auto_game_unified.core.emulator_rules import EMULATOR_BRANDS
 from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
 from auto_game_unified.core.qqbot import redact_secrets
 from auto_game_unified.core.logging_service import (
@@ -131,7 +130,7 @@ def recorded_preflight(root: Path, backend: str, purpose: str,
     def checkpoint(event: str) -> None:
         nonlocal last_checkpoint
         now = perf_counter()
-        if event in {"stage_started", "adb_repair_started"} or now - last_checkpoint >= 1.0:
+        if event in {"stage_started", "adb_connection_started"} or now - last_checkpoint >= 1.0:
             persist(latest)
             last_checkpoint = now
 
@@ -144,12 +143,6 @@ def recorded_preflight(root: Path, backend: str, purpose: str,
             trace.error_code = report.error_code or (None if (discovered or report.can_start) else "ENV-UNKNOWN")
             trace.event("target_discovered" if discovered else "detection_finished", warning=bool(report.warning))
             brand = report.brand
-            if trace.error_code == "ENV-ADB-003":
-                families = {family for e in trace.events if e["event"] == "emulator_processes"
-                            for family in e["families"]}
-                brands = [key for key, (_, rules) in EMULATOR_BRANDS.items() if families.intersection(rules)]
-                if len(brands) == 1:
-                    brand = brands[0]
             pc_client = report.pc_client
             if backend == "pc":
                 clients = {e.get("client") for e in trace.events
@@ -157,19 +150,6 @@ def recorded_preflight(root: Path, backend: str, purpose: str,
                            and e.get("client") in {"steam", "stove"}}
                 if len(clients) == 1:
                     pc_client = next(iter(clients))
-            # Match the admitted loopback endpoint with already-recorded vendor proof.
-            # Do not classify by port number or run additional ADB/host probes.
-            if backend == "emulator" and report.adb_connection is not None:
-                serial = report.adb_connection.serial
-                if serial.startswith("127.0.0.1:"):
-                    port = int(serial.rsplit(":", 1)[-1])
-                    families = {e.get("family") for e in trace.events
-                                if e["event"] == "adb_vendor_endpoint_evidence"
-                                and port in e.get("matched", [])}
-                    brands = [key for key, (_, rules) in EMULATOR_BRANDS.items()
-                              if families.intersection(rules)]
-                    if len(brands) == 1:
-                        brand = brands[0]
             return replace(report, detection_id=trace.detection_id, error_code=trace.error_code,
                            brand=brand, pc_client=pc_client)
         except Exception as error:
@@ -230,6 +210,17 @@ def environment_log_lines(root: Path, backend: str, detection_id: str | None) ->
     lines.append(f"环境检测结束 阶段={payload['last_stage']} 状态={payload['status']} "
                  f"耗时={payload['elapsed_ms']}ms 错误码={payload['error_code'] or '无'}")
     return lines
+
+
+def environment_trace_events(root: Path, backend: str, detection_id: str | None) -> list[dict]:
+    """Return observed events from the exact completed check, without re-probing."""
+    payload, _ = _read_trace(_trace_path(root, backend))
+    if (not detection_id or payload is None or payload["detection_id"] != detection_id
+            or payload.get("backend") != backend or payload.get("status") != "blocked"
+            or payload.get("omitted_events") != 0
+            or not all(isinstance(event, dict) for event in payload["events"])):
+        return []
+    return payload["events"]
 
 
 def environment_entries(root: Path, home: Path) -> tuple[dict[str, str], list[tuple[str, bytes]]]:

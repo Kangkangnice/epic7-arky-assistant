@@ -111,8 +111,6 @@ class ArenaEvidenceGuardTests(unittest.TestCase):
             return NetworkReconnectTemplates(
                 message=templates.message,
                 message_alt=None,
-                retry_button=templates.retry_button,
-                message_reconnect=templates.message_reconnect,
             )
 
         # 先证明这张变体确实是唯一判据：缺了它，等价现场帧的断网文案读数为 None。

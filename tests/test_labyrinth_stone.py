@@ -895,10 +895,12 @@ FULL_CHAIN = (
 )
 
 
-def replay_shop(*screens, entered=False):
+def replay_shop(*screens, entered=False, step=None):
     machine = build_machine(entered=entered, teleported=entered)
     initial = [] if entered else list(_script(*FULL_CHAIN[:11]))
-    runtime = FakeRuntime([*initial, *screens], step=5.0 if entered else 10.0)
+    if step is None:
+        step = 5.0 if entered else 10.0
+    runtime = FakeRuntime([*initial, *screens], step=step)
     runner = LabyrinthStoneRunner(machine, runtime, sleep=lambda _: None, poll_seconds=0.0)
     return machine, runtime, runner
 
@@ -1068,7 +1070,11 @@ def test_runner_records_real_swipes_and_requires_verified_shop_bottom(movement):
     elif movement == "repeated":
         after = [shifted] * 2 + [shifted_shop(shifted)] * 10
         expected_moves = 2
-    machine, runtime, runner = replay_shop(first, first, *after)
+    # The no-movement case retains the entire map-to-shop chain. The other
+    # movement variants concern only the admitted shop state, with the same
+    # real shelf frames, clock step, scroll budget and failed scan contract.
+    entered = movement != "none"
+    machine, runtime, runner = replay_shop(first, first, *after, entered=entered, step=10.0)
 
     with pytest.raises(ShopScanUnconfirmed, match="无法确认已翻到底"):
         runner.run(max_cycles=1)
@@ -1077,11 +1083,19 @@ def test_runner_records_real_swipes_and_requires_verified_shop_bottom(movement):
     assert machine.shop_scrolls == 3
     assert machine.shop_scroll_verified == expected_moves
     names = [name for _, name in runtime.clicks]
-    assert names[-1] == "open-shop"
+    if entered:
+        assert names == []
+    else:
+        assert names[-1] == "open-shop"
     assert "leave-shop" not in names and "give-up" not in names
     assert [name for *_, name in runtime.swipes] == [
-        "labyrinth-map-pan", *(["labyrinth-shop-scroll"] * 3),
+        *([] if entered else ["labyrinth-map-pan"]),
+        "labyrinth-shop-scroll", "labyrinth-shop-scroll", "labyrinth-shop-scroll",
     ]
+    assert [entry[:3] for entry in runtime.swipes if entry[-1] == "labyrinth-shop-scroll"] == [
+        (labyrinth_stone.SHOP_SCROLL_START, labyrinth_stone.SHOP_SCROLL_END,
+         labyrinth_stone.SHOP_SCROLL_DURATION_MS),
+    ] * 3
 
 
 def friendship_confirmation(shop):
@@ -1458,38 +1472,31 @@ PC_LIST_FIXTURES = {
 
 
 
-def test_the_list_page_fix_is_pc_only():
-    """隔离铁律：模拟器模板跑同一张 PC 帧，不许被认成列表页。
+def test_list_rendering_variants_never_become_an_unrelated_page():
+    """各原生画像应识别正常列表；另一画像对不同渲染可安全弃权，也允许正确识别。"""
+    from auto_game_unified.core.matcher import matching_backend
 
-    PC 覆盖图只在 ``templates/labyrinth_stone/pc/`` 里，模拟器后端根本读不到它；
-    这条钉住「别哪天为了省事把 PC 图挪回共享目录」。
-    """
-    from auto_game_unified.core import matcher
-
-    machine = labyrinth_stone.LabyrinthStoneStateMachine(
-        resolve_template_dir(TEMPLATE_ROOT, "emulator") / "labyrinth_stone"
-    )
-    previous = matcher.ACTIVE_BACKEND
-    matcher.set_active_backend("emulator")
-    try:
-        for name in PC_LIST_FIXTURES:
-            assert machine.observe_page(pc_lab_frame(name)) is not (
-                LabyrinthStoneState.LABYRINTH_LIST
-            ), name
-    finally:
-        matcher.set_active_backend(previous)
+    for backend in ("emulator", "pc"):
+        with matching_backend(backend):
+            machine = labyrinth_stone.LabyrinthStoneStateMachine(
+                resolve_template_dir(TEMPLATE_ROOT, backend) / "labyrinth_stone"
+            )
+            assert machine.observe_page(frame("labyrinth_list")) is LabyrinthStoneState.LABYRINTH_LIST
+            for name in PC_LIST_FIXTURES:
+                observed = machine.observe_page(pc_lab_frame(name))
+                assert observed in (None, LabyrinthStoneState.LABYRINTH_LIST), name
+                if backend == "pc":
+                    assert observed is LabyrinthStoneState.LABYRINTH_LIST, name
 
 
-
-
-def test_emulator_never_registers_the_pc_alt_anchor():
-    """模拟器候选链退化成原来的单图：模板为 None、证据画像也不登记该原子。"""
-    machine = labyrinth_stone.LabyrinthStoneStateMachine(
-        resolve_template_dir(TEMPLATE_ROOT, "emulator") / "labyrinth_stone"
-    )
-
-    assert machine.templates.labyrinth_entry_alt is None
-    assert "labyrinth_entry_alt" not in machine.templates.evidence.atoms
+def test_retired_alt_anchor_is_not_registered_by_either_backend():
+    """双端只加载存在且登记的共享入口素材。"""
+    for backend in ("emulator", "pc"):
+        machine = labyrinth_stone.LabyrinthStoneStateMachine(
+            resolve_template_dir(TEMPLATE_ROOT, backend) / "labyrinth_stone"
+        )
+        assert not hasattr(machine.templates, "labyrinth_entry_alt")
+        assert "labyrinth_entry_alt" not in machine.templates.evidence.atoms
 
 
 # ---- ⑩ 入口段：迷宫列表双向查找，区域列表回顶部 ----------------------------

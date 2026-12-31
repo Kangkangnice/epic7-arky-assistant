@@ -11,19 +11,19 @@ from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
 from auto_game_unified.desktop.catalog import ROUTES
 from auto_game_unified.desktop.controller import DesktopController
 from auto_game_unified.games.epic7 import navigation
-from auto_game_unified.games.epic7.modes import MODE_SPECS, PC_ONLY_ROUTES
+from auto_game_unified.games.epic7.modes import MODE_SPECS
 from auto_game_unified.tests.fixture_images import track_template_reads
 
 
 TEMPLATE_ROOT = (entry.ROOT / "games" / "epic7" / "templates").resolve()
-SHARED_ROUTES = sorted(set(MODE_SPECS) - PC_ONLY_ROUTES - {
+SHARED_ROUTES = sorted(set(MODE_SPECS) - {
     "community",  # The game exposes this workflow in the emulator only.
 })
 
-# PC 正常入口可装配的共享路线和 PC 专属路线。
+# PC 正常入口可装配的共享路线。
 # ``hero_synthesis`` 除外（2026-12-01）：共享素材里没有列表页的满 SSS 判据，缺了它
 # 列表页上的 SSS 英雄会被当材料合掉，所以装配期直接失败关闭，界面也不再放行。
-PC_ASSEMBLED_ROUTES = sorted((set(SHARED_ROUTES) | PC_ONLY_ROUTES) - {"hero_synthesis"})
+PC_ASSEMBLED_ROUTES = [route for route in SHARED_ROUTES if route != "hero_synthesis"]
 
 
 @pytest.fixture

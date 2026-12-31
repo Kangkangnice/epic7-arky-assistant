@@ -32,7 +32,8 @@ def frame(name):
     ).copy()
 
 
-def test_lobby_first_hop_uses_original_frame():
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+def test_lobby_first_hop_uses_original_frame(backend):
     """用完整大厅和目标页回放校验入口中心，不向游戏发送输入。"""
     from auto_game_unified.core.matcher import matching_backend
     from auto_game_unified.games.epic7.navigation import Epic7Navigator, build_navigation_templates
@@ -44,7 +45,7 @@ def test_lobby_first_hop_uses_original_frame():
     plan = MODE_SPECS[mode].navigation_plan
     calls = []
     runtime = Runtime(lambda: (target if calls else lobby).copy(), calls.append)
-    with matching_backend("emulator"):
+    with matching_backend(backend):
         nav = Epic7Navigator(
             build_navigation_templates(root), runtime, template_root=root,
             sleep=lambda _: None, transition_frames=6,
@@ -172,7 +173,7 @@ def test_bought_free_shows_zero_quota_and_repositions_energy(shop):
 
 
 def test_real_frames_through_runner_with_delayed_receipts(shop):
-    events = [("intro", (106, 809)), ("shelf", (604, 537))]
+    events = [("intro", (139, 809)), ("shelf", (604, 537))]
     end = "dismiss-free3"
     calls = []
     ticks = [0.0]
@@ -334,3 +335,30 @@ def test_pending_disallows_normal_home_closeout(shop):
     with pytest.raises(PurchaseReceiptUnclear, match="结果待确认"):
         runner._close_out()
     assert not returns and shop.pending == FREE
+
+@pytest.mark.parametrize("backend,scene,expected", [
+    ("emulator", "emu_intro", (139, 809)),
+    ("pc", "intro", (140, 928)),
+])
+def test_shared_foreground_shop_entry_on_real_frames(shop, backend, scene, expected):
+    from auto_game_unified.core.matcher import matching_backend
+
+    pixels = load_template(str(ROOT / f"tests/fixtures/epic7_daily_shop/{scene}.png"))
+    with matching_backend(backend):
+        assert shop.reader.store(pixels) is not None
+        assert shop.reader.general(pixels) is False
+        action = shop.next_action(pixels)
+        assert action.name == "select-store"
+        assert action.point == expected
+
+
+@pytest.mark.parametrize("backend", ["emulator", "pc"])
+@pytest.mark.parametrize("scene", ["emu_open_energy", "emu_open_free", "open-energy3", "reward_energy_first"])
+def test_foreground_modal_is_not_store_resume(shop, backend, scene):
+    from auto_game_unified.core.matcher import matching_backend
+    from auto_game_unified.games.epic7.daily_shop import detect_resume_point
+
+    pixels = load_template(str(ROOT / f"tests/fixtures/epic7_daily_shop/{scene}.png"))
+    with matching_backend(backend):
+        assert shop.reader.store(pixels) is None
+        assert detect_resume_point(shop, pixels) is None

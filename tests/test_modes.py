@@ -207,7 +207,6 @@ class RouteHookRegistryTests(unittest.TestCase):
             "refresh_mode": "free",
             "max_gold_refreshes": 0,
             "ticket_mode": "friendship",
-            "max_skystone_purchases": 0,
         }
         self.assertEqual(expected, arena.runner_options(ROOT, True, {}))
         # 实跑与干跑向竞技场 Runner 提供相同的参数。
@@ -232,7 +231,7 @@ class RouteHookRegistryTests(unittest.TestCase):
         self.assertEqual("gold", chosen["refresh_mode"])
         self.assertEqual(3, chosen["max_gold_refreshes"])
         self.assertEqual("skystone", chosen["ticket_mode"])
-        self.assertEqual(0, chosen["max_skystone_purchases"])
+        self.assertNotIn("max_skystone_purchases", chosen)
         self.assertEqual("highest", chosen["opponent_preference"])
         self.assertEqual("npc", chosen["opponent_source"])
         self.assertTrue(chosen["quick_battle"])

@@ -7,7 +7,7 @@ import platform
 import re
 import struct
 from time import sleep
-from typing import Any, Callable
+from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 
@@ -90,6 +90,35 @@ _ADB_STEPS = {
 }
 
 
+def _adb_evidence_hint(error_code: str, events: Sequence[Mapping[str, Any]] | None) -> str | None:
+    """Describe observed discovery failures, not inferred port ownership."""
+    if not events:
+        return None
+    if error_code == "ENV-ADB-008":
+        if any(event.get("event") == "maa_compat_endpoint_conflict" and event.get("count") == 1
+               for event in events):
+            return ("不同模拟器报告了相同的本机 ADB 地址，无法确认连接目标。"
+                    "请退出不使用的模拟器，只保留一个游戏实例后重新检测；仍失败时导出环境诊断包。")
+        return None
+    if error_code != "ENV-ADB-003":
+        return None
+    # A recovered address or a selected ADB tool means discovery alone is no
+    # longer the reason for the final failure. Keep the ordinary guidance.
+    if (not any(event.get("event") == "maa_discovery" and event.get("count") == 0 for event in events)
+            or not any(event.get("event") == "maa_compat_discovery" and event.get("count") == 0
+                       for event in events)
+            or any(event.get("event") == "adb_selected" for event in events)):
+        return None
+    if any(event.get("event") == "maa_compat_query_failed" for event in events):
+        return ("未连上模拟器。本次查询模拟器连接信息失败，未取得可用连接地址。"
+                "请重启游戏所在的模拟器实例后重新检测；仍失败时导出环境诊断包。")
+    if any(event.get("event") == "maa_compat_mumu_listener" and event.get("matched") is False
+           for event in events):
+        return ("未连上模拟器。本次未核实到该模拟器实例的可用本机 ADB 监听地址。"
+                "请确认模拟器实例正常运行并检查 ADB 设置，然后重新检测；仍失败时导出环境诊断包。")
+    return None
+
+
 _DENSITY_FACTS_PREFIX = "所选模拟器实例：基础 DPI "
 
 
@@ -108,14 +137,16 @@ def _density_mismatch(density: DisplayDensity) -> str:
 
 def preflight_failure_hint(
     detail: str, *, recheck: bool = False, error_code: str | None = None, brand: str = "",
+    events: Sequence[Mapping[str, Any]] | None = None,
 ) -> str:
     """Use source error codes when available; preserve legacy message fallback."""
     hints = {
         "ENV-ADB-001": "未找到模拟器连接工具。确认模拟器已安装并启动后重新检测；仍失败时导出环境诊断包。",
-        "ENV-ADB-002": "模拟器连接工具执行或验证失败。重启模拟器后重新检测；仍失败时导出环境诊断包。",
+        "ENV-ADB-002": "模拟器连接工具执行或验证失败。请根据本次错误检查连接后重新检测，仍失败时导出环境诊断包。",
         "ENV-ADB-INIT": "模拟器连接初始化失败。请确认模拟器已启动，打开游戏后重新检测。仍失败请到日志页导出诊断包。",
         "ENV-PC-INIT": "PC 窗口检测初始化失败。确认游戏已启动并进入大厅后重新检测。仍失败可在日志页导出诊断包。",
         "ENV-PC-001": "未找到 PC 游戏窗口。请启动独立版或 Steam 版游戏，等游戏窗口出现后重新检测。",
+        "ENV-PC-003": "游戏已使用管理员权限运行。请关闭亚卡助手，右键点击程序，选择「以管理员身份运行」，然后重新检测。",
         "ENV-CAP-005": "PC 后台截图会话未能启动。请在运行日志页导出环境诊断包，并保留本次检测编号。",
         "ENV-CAP-002": "截图为黑屏或纯色。请恢复游戏窗口，等游戏画面显示后重新检测。",
         "ENV-DPI-001": "未能确认所选模拟器实例的实际 DPI。请核对连接后重新检测；仍无法读取时，请导出本次环境诊断包。",
@@ -123,7 +154,7 @@ def preflight_failure_hint(
         "ENV-ADB-004": "设备处于离线状态，请重启对应模拟器后重新检测。",
         "ENV-ADB-005": "设备等待授权。请查看模拟器内的「允许 USB 调试」弹窗，仅在确认是自己信任的电脑时点「允许」，再重新检测。",
         "ENV-ADB-006": "ADB 查询超时，请确认模拟器响应正常，重新检测。",
-        "ENV-ADB-007": "发现过多本机监听端口，请关闭不用的模拟器后重新检测；仍失败时导出环境诊断包。",
+        "ENV-ADB-007": "发现过多模拟器候选设备，请关闭不用的模拟器后重新检测；仍失败时导出环境诊断包。",
         "ENV-ADB-008": "无法确认模拟器的唯一连接会话。请保留一个游戏实例并重新检测。若仍失败，请导出环境诊断包并注明模拟器版本。",
         "ENV-ADB-009": "当前 ADB 未提供连接会话编号，也未能通过持续连接锁定游戏实例。请检查模拟器更新，仍失败时导出环境诊断包并注明模拟器版本。",
         "ENV-GAME-001": "ADB 已连接，但未确认游戏正在运行。请打开游戏并进入大厅后重试。",
@@ -132,11 +163,18 @@ def preflight_failure_hint(
     }
     if error_code == "ENV-DPI-002" and detail.startswith(_DENSITY_FACTS_PREFIX):
         return detail
-    if error_code == "ENV-ADB-003" and detail.startswith("未确认指定设备连接"):
-        return "指定设备未连接，请重新检测环境；仍失败时导出环境诊断包。"
     if error_code == "ENV-ADB-003":
+        if detail.startswith("未确认指定设备连接"):
+            return "指定设备未连接，请重新检测环境；仍失败时导出环境诊断包。"
+        evidence_hint = _adb_evidence_hint(error_code, events)
+        if evidence_hint is not None:
+            return evidence_hint
         step = _ADB_STEPS.get(brand, "确认模拟器已启动、游戏已打开，并检查 ADB 本地连接是否开启。")
-        return f"未连上模拟器。{step}之后点击「检测环境」。"
+        return f"未连上模拟器。{step}之后点击「检测环境」；仍失败时导出环境诊断包。"
+    if error_code == "ENV-ADB-008":
+        evidence_hint = _adb_evidence_hint(error_code, events)
+        if evidence_hint is not None:
+            return evidence_hint
     if error_code in hints:
         return hints[error_code]
     if "模拟器截图解码失败" in detail:
@@ -150,6 +188,8 @@ def preflight_failure_hint(
         return "未找到游戏，请确认游戏已启动后重新检测。"
     if "模拟器画面尺寸异常" in detail:
         return "请将模拟器分辨率设置为 1920 × 1080（横屏）后重新检测。"
+    if "PC 客户端以管理员权限运行" in detail and "未提升权限" in detail:
+        return hints["ENV-PC-003"]
     if "管理员权限运行" in detail or "以管理员身份" in detail:
         return "游戏与助手的运行权限不一致，请使用相同权限重新启动。"
     if "PC 游戏处于全屏模式" in detail:
@@ -177,12 +217,10 @@ def preflight_failure_hint(
 
 def template_root_for_backend(
     template_root: Path, window_backend: str
-) -> Path | TemplateDir:
-    """复检和实跑使用同一共享素材策略，PC 保留后端身份。"""
+) -> TemplateDir:
+    """复检与实跑两端使用同一共享素材解析和基准识别画像。"""
     validate_production_resources(Path(template_root))
-    if window_backend == "pc":
-        return resolve_template_dir(template_root, window_backend)
-    return template_root
+    return resolve_template_dir(template_root, window_backend)
 
 
 def _probe_templates(mode: str, template_root: Path) -> None:
@@ -217,11 +255,6 @@ def validate_start_plan(
 def _blocked(message: str, code: str, error: Exception | None = None) -> PreflightReport:
     if isinstance(error, ProbeError):
         code = error.code
-    # Display factual connection failures without referring to removed desktop settings.
-    if code == "ENV-ADB-001" and message == "未在指定模拟器线索中找到连接工具；可选择实际安装目录或使用高级连接设置。":
-        message = "未在指定模拟器线索中找到连接工具。"
-    elif code == "ENV-ADB-003" and message == "未确认指定设备连接，请核对高级连接设置。":
-        message = "未确认指定设备连接。"
     source = None
     if error is not None and error.__traceback__:
         frame = error.__traceback__

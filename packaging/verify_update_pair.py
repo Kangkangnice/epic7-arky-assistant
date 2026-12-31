@@ -4,14 +4,17 @@ from __future__ import annotations
 import argparse
 import ctypes
 from ctypes import wintypes
+from functools import partial
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -57,16 +60,101 @@ def stop_installed_gui(root: Path) -> None:
     subprocess.run(
         [
             "powershell", "-NoProfile", "-NonInteractive", "-Command",
-            f"Get-Process ArkyAssistant -ErrorAction SilentlyContinue | "
-            f"Where-Object {{ $_.Path -eq '{program}' }} | Stop-Process -Force",
+            f"$targets = @(Get-Process ArkyAssistant -ErrorAction SilentlyContinue | "
+            f"Where-Object {{ $_.Path -eq '{program}' }}); "
+            "foreach ($target in $targets) { Stop-Process -InputObject $target -Force -ErrorAction Stop }; exit 0",
         ],
         check=True,
+        capture_output=True,
+        text=True,
         timeout=25,
     )
 
 
+def scrub(text: str, base: Path) -> str:
+    # Keep the complete trace and file names, not the runner's profile path.
+    for prefix, label in ((str(base.parent), "<TEMP>"), (str(Path.home()), "<HOME>")):
+        text = text.replace(prefix.replace("\\", "\\\\"), label).replace(prefix, label)
+    return text
+
+
+def directory_evidence(path: Path, old: str, new: str, base: Path) -> dict:
+    result = {"exists": path.exists(), "is_directory": path.is_dir()}
+    if not result["is_directory"]:
+        return result
+    try:
+        manifest = json.loads((path / updater.MANIFEST).read_text(encoding="utf-8"))
+        version = manifest.get("version")
+        result["manifest_version"] = version
+        result["manifest_sha256"] = digest(path / updater.MANIFEST)
+        result["identity_sha256"] = digest(path / "build_identity.json")
+        result["exe_sha256"] = digest(path / updater.EXE)
+        if version in (old, new):
+            updater.verify_install(path, version)
+            result["manifest_verified"] = True
+        else:
+            result["manifest_verified"] = False
+    except Exception as error:
+        result["manifest_verified"] = False
+        result["inspection_error"] = scrub(repr(error), base)
+    return result
+
+
+def process_evidence(base: Path) -> dict:
+    if os.name != "nt":
+        return {"available": False, "reason": "Windows process observation only"}
+    prefix = (str(base) + os.sep).replace("'", "''")
+    try:
+        result = subprocess.run([
+            "powershell", "-NoProfile", "-NonInteractive", "-Command",
+            f"$prefix = '{prefix}'; "
+            "$observed = @(Get-CimInstance Win32_Process -Filter \"Name = 'ArkyAssistant.exe' OR Name = 'ArkyUpdater.exe'\" "
+            "-ErrorAction Stop | Where-Object { $_.ExecutablePath -and "
+            "$_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) } | "
+            "ForEach-Object { [pscustomobject]@{pid=$_.ProcessId; parent_pid=$_.ParentProcessId; "
+            "relative_path=$_.ExecutablePath.Substring($prefix.Length)} }); "
+            "ConvertTo-Json -InputObject $observed -Compress",
+        ], check=True, capture_output=True, text=True, timeout=15)
+        return {"available": True, "processes": json.loads(result.stdout or "[]")}
+    except Exception as error:
+        return {"available": False, "inspection_error": scrub(repr(error), base)}
+
+
+def failure_evidence(base: Path, root: Path, work: Path, old: str, new: str,
+                     old_process, helper, preserved: dict[Path, bytes]) -> dict:
+    def read(name):
+        path = work / name
+        try:
+            return scrub(path.read_text(encoding="utf-8", errors="replace"), base) if path.is_file() else None
+        except OSError as error:
+            return scrub(repr(error), base)
+
+    # Observe processes before any clean-up and before scanning large manifests.
+    processes = process_evidence(base)
+    states = {name: {"pid": process.pid, "exit": process.poll()} if process is not None else None
+              for name, process in (("old", old_process), ("helper", helper))}
+    data_status = {}
+    for path, previous in preserved.items():
+        try:
+            data_status[path.name] = path.is_file() and path.read_bytes() == previous
+        except OSError as error:
+            data_status[path.name] = {"preserved": False, "inspection_error": scrub(repr(error), base)}
+    return {
+        "failure_txt": read("failure.txt"),
+        "success_txt": read("success.txt"),
+        "ready_files": {p.name: read(p.name) for p in work.glob("ready-*")},
+        "process_state": states,
+        "matching_processes": processes,
+        "directories": {name: directory_evidence(path, old, new, base) for name, path in (
+            ("root", root), ("stage", work / "stage" / "ArkyAssistant"), ("backup", work / "backup"),
+        )},
+        "external_data_preserved": data_status,
+    }
+
+
 def exercise(
     base: Path, old_zip: Path, new_zip: Path, old: str, new: str, *, fail: bool,
+    evidence: dict | None = None,
 ) -> dict:
     base.mkdir()
     root = updater.unpack(old_zip, base)
@@ -96,7 +184,7 @@ def exercise(
     download = updater.download
     with patch.object(
         updater, "download",
-        side_effect=lambda *args: download(*args, opener=lambda _: new_zip.open("rb")),
+        side_effect=partial(download, opener=lambda _: new_zip.open("rb")),
     ):
         work = updater.prepare(release, old, root / updater.EXE, user_data, lambda *_: None)
 
@@ -163,12 +251,35 @@ def exercise(
             "case": "failed_start_rollback" if fail else "startup_success",
             "old": old, "new": new, "helper_exit": status, "external_data_preserved": True,
         }
+    except BaseException:
+        if evidence is not None:
+            try:
+                evidence["failure"] = failure_evidence(base, root, work, old, new, old_process, helper, preserved)
+            except Exception as error:
+                evidence["inspection_error"] = scrub(repr(error), base)
+        raise
     finally:
+        failed = sys.exc_info()[0] is not None
+        cleanup_errors = []
         for process in (old_process, helper):
-            if process is not None and process.poll() is None:
-                # /T includes the PyInstaller onefile child if helper hung.
-                subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], check=False, timeout=25)
-        stop_installed_gui(root)
+            try:
+                if process is not None and process.poll() is None:
+                    # /T includes the PyInstaller onefile child if helper hung.
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], check=False, timeout=25)
+            except Exception as error:
+                cleanup_errors.append(scrub(repr(error), base))
+        try:
+            stop_installed_gui(root)
+        except Exception as error:
+            detail = repr(error)
+            if isinstance(error, subprocess.CalledProcessError):
+                detail += f"\nstdout: {error.stdout}\nstderr: {error.stderr}"
+            cleanup_errors.append(scrub(detail, base))
+        if cleanup_errors:
+            if evidence is not None:
+                evidence["cleanup_errors"] = cleanup_errors
+            if not failed:
+                raise RuntimeError(f"frozen pair cleanup failed: {cleanup_errors}")
 
 
 def main() -> None:
@@ -186,6 +297,8 @@ def main() -> None:
     # Prevent Windows Error Reporting dialogs on intentional Qt startup failure.
     ctypes.windll.kernel32.SetErrorMode(0x0001 | 0x0002 | 0x8000)
     base = Path(tempfile.mkdtemp(prefix="arky-pair-")).resolve()
+    results: dict = {"cases": []}
+    args.evidence.parent.mkdir(parents=True, exist_ok=True)
     try:
         old, old_zip = args.old, args.old_zip
         release_tag = None
@@ -199,20 +312,38 @@ def main() -> None:
             old_zip = base / "official-old.zip"
             updater.download(released, old_zip, lambda *_: None)
         rollback_zip = args.rollback_zip or args.new_zip
-        results = {
+        results.update({
             "old_release_tag": release_tag,
             "old_zip_sha256": digest(old_zip),
             "new_zip_sha256": digest(args.new_zip),
             "fault_injected_zip_sha256": digest(rollback_zip),
-            "cases": [
-                exercise(base / "正常升级", old_zip, args.new_zip, old, args.new, fail=False),
-                exercise(base / "启动失败回滚", old_zip, rollback_zip, old, args.new, fail=True),
-            ],
-        }
-        args.evidence.write_text(json.dumps(results, indent=2), encoding="utf-8")
-        print(json.dumps(results, indent=2))
+        })
+        for name, label, archive, fail in (
+            ("正常升级", "startup_success", args.new_zip, False),
+            ("启动失败回滚", "failed_start_rollback", rollback_zip, True),
+        ):
+            case = {"case": label, "status": "started"}
+            results["cases"].append(case)
+            try:
+                case.update(exercise(base / name, old_zip, archive, old, args.new, fail=fail, evidence=case))
+                case["status"] = "passed"
+            except BaseException:
+                case["status"] = "failed"
+                case["traceback"] = scrub(traceback.format_exc(), base / name)
+                raise
+            finally:
+                args.evidence.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
+    except BaseException:
+        results["traceback"] = scrub(traceback.format_exc(), base)
+        raise
     finally:
-        shutil.rmtree(base, ignore_errors=True)
+        # The workflow already uploads ci-evidence/** with if: always(). Keep
+        # the completed case and underlying failure even when rollback fails.
+        try:
+            args.evidence.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
+            print(json.dumps(results, indent=2, ensure_ascii=False))
+        finally:
+            shutil.rmtree(base, ignore_errors=True)
 
 
 if __name__ == "__main__":

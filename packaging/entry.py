@@ -82,7 +82,6 @@ def _self_check() -> int:
         template_root_for_backend,
         validate_route_templates,
     )
-    from auto_game_unified.games.epic7.modes import PC_ONLY_ROUTES
     from auto_game_unified.games.epic7.template_paths import forbidden_production_resources
 
     # 模板根直接从包目录计算，Qt 运行库作为独立检查项报告。
@@ -165,12 +164,9 @@ def _self_check() -> int:
         if route.mode in PAUSED_ROUTES or route.mode in OFFLINE_ROUTES:
             paused += 1
             continue
-        # 仅检查路线声明允许的后端组合，PC 专属路线不检查模拟器。
-        backends = ("pc",) if route.mode in PC_ONLY_ROUTES else ("emulator", "pc")
-        for backend in backends:
-            # PC 没放行的路线同理：界面会拦住、命令行也不该这么跑，
-            # 装配期失败关闭是**设计**（例如英雄合成缺满 SSS 判据图）。
-            # 把它记成产物缺图，会让真正的缺图淹没在已知状态里。
+        # 仅检查产品支持的后端组合，不根据识别素材是否缺失排除路线。
+        for backend in ("emulator", "pc"):
+            # 未开放的后端按产品状态登记；已开放组合缺少必需共享判据必须报错。
             if backend == "pc" and route.mode not in PC_READY_ROUTES:
                 not_released += 1
                 continue
@@ -239,6 +235,10 @@ def _use_utf8_stdio() -> None:
 def main() -> int:
     argv = sys.argv[1:]
     _use_utf8_stdio()
+    if argv == ["--maa-connect"]:
+        from auto_game_unified.core.maa_discovery import run_connector
+
+        return run_connector()
     if argv == ["--maa-find"]:
         from auto_game_unified.core.maa_discovery import run_finder
 

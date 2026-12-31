@@ -35,7 +35,7 @@ from auto_game_unified.core.matcher import (
     find_template,
     load_template,
     locate_with_fallback,
-    overseas_text_enabled,
+    render_compensation_enabled,
 )
 from auto_game_unified.core.recognition_trace import trace_content_search
 from auto_game_unified.core.recovery import RecoveryGate
@@ -197,32 +197,9 @@ class TowerTemplates:
     stamina_popup: np.ndarray
     stamina_material: np.ndarray
     stamina_confirm: np.ndarray
-    # PC 端「楼层列表右下角按钮变成『编队』」的覆盖图：**存在才载入**。
-    #
-    # 语义：月塔一层的按钮平时是「选择队伍」，本阶段 25 层全部占领后同一槽位
-    # 换成「编队」（不能再挑战，只能改队伍）。⇒ 它是一个**终态判据**，
-    # 不是普通业务锚点。
-    #
-    # ⚠️ 为什么允许它是 ``None``（本路线 ``_OPTIONAL_TEMPLATES`` 是空集）：
-    # 这枚图只存在于 ``templates/tower/pc/``，模拟器根本不该有它 —— ``None``
-    # 表达的是「当前平台没有这枚图」，不是「文件配错了」。与 ``story.complete_close``
-    # 同一条口径：模拟器侧 ``is None`` ⇒ 两个判断点全部短路，行为逐字节不变。
-    floor_team_edit: Optional[np.ndarray] = None
     evidence: EvidenceProfile | None = None
-    # PC 专属新增判据只在这项为真时启用；模拟器走改动前的判定路径。
-    shared_only: bool = False
-
-
-def _load_floor_team_edit(template_dir) -> Optional[np.ndarray]:
-    """PC 端「编队」按钮：覆盖图存在才载入，否则返回 ``None``（模拟器零改动）。
-
-    ``template_dir`` 可能是 ``TemplateDir``（PC 后端会指到 ``tower/pc/``），
-    ``Path(...) / name`` 与 ``.is_file()`` 两种都适用。
-    """
-    candidate = template_dir / "floor_team_edit.png"
-    if not Path(candidate).is_file():
-        return None
-    return load_template(str(candidate))
+    # 已登记的视觉兼容开关；不是素材目录开关。
+    render_compensation: bool = False
 
 
 def build_tower_templates(template_dir: Path) -> TowerTemplates:
@@ -236,7 +213,7 @@ def build_tower_templates(template_dir: Path) -> TowerTemplates:
         floor_select_team=load("floor_select_team"),
         team_battle_start=load("team_battle_start"),
         prepare_title=load("prepare_title"),
-        # 与 auto_off 同一条口径：**同一个后端**（都是模拟器）才复用别人的模板。
+        # 双端共享；同一控件跨路线复用。
         battle_guide_title=load_template(
             str(template_dir.parent / "story" / "battle_guide_title.png")
         ),
@@ -247,7 +224,7 @@ def build_tower_templates(template_dir: Path) -> TowerTemplates:
         conquer_title=load("conquer_title"),
         battle_failed=load("battle_failed"),
         # ⚠️ 复用 story 的自动战斗关闭图标（与远征/主线同一个控件、同一套渲染），
-        # 不另裁一份 —— 同内容跨路线复用的前提是**同一个后端**（都是模拟器）。
+        # 不另裁一份，两端均使用共享图。
         auto_off=load_template(str(template_dir.parent / "story" / "auto_off.png")),
         stamina_popup=load_template(
             str(template_dir.parent / "story" / "stamina_popup.png")
@@ -258,9 +235,8 @@ def build_tower_templates(template_dir: Path) -> TowerTemplates:
         stamina_confirm=load_template(
             str(template_dir.parent / "story" / "stamina_confirm.png")
         ),
-        floor_team_edit=_load_floor_team_edit(template_dir),
         evidence=build_tower_evidence(template_dir),
-        shared_only=bool(getattr(template_dir, "shared_only", False)),
+        render_compensation=bool(getattr(template_dir, "render_compensation", False)),
     )
 
 
@@ -271,10 +247,6 @@ class TowerStateMachine:
     _THRESHOLD = 0.88
     _THRESHOLDS = TOWER_THRESHOLDS
     _REGIONS = TOWER_REGIONS
-    # 「编队」按钮与「选择队伍」是**同一个槽位**（PC 真机两帧实测：模板落点中心
-    # 都在 (1744,988)、右边缘一致），所以直接沿用 `floor_select_team` 的搜索区。
-    # 这不是「两个控件挤在一起」，而是同一枚按钮换了文字 ⇒ 判据天然互斥。
-    _FLOOR_TEAM_EDIT_REGION = TOWER_REGIONS["floor_select_team"]
     # 判据 -> 比对口径。与 `_THRESHOLDS` / `_REGIONS` 同一套纪律：类常量
     # **镜像证据画像**，再由 `__init__` 用真实画像覆盖（见那里）。
     _MATCH_MODES = TOWER_MATCH_MODES
@@ -344,12 +316,6 @@ class TowerStateMachine:
                 key: atom.match_mode
                 for key, atom in self.templates.evidence.atoms.items()
             }
-        # 「编队」这枚图**不进证据画像**（模拟器没有它，画像必须两端都能构建），
-        # 所以区域在这里补登记。⚠️ 必须 copy 再改：`_REGIONS` 是类属性，
-        # 就地写会把改动漏给下一个实例（`story.complete_close` 那里就是这么缝的）。
-        if self.templates.floor_team_edit is not None:
-            self._REGIONS = dict(self._REGIONS)
-            self._REGIONS["floor_team_edit"] = self._FLOOR_TEAM_EDIT_REGION
         self.completed_cycles = 0
         # 本层「中间卡是否已点过」—— CARD -> CARD_CONFIRM 的一次性闸门。
         self.card_picked = False
@@ -446,7 +412,7 @@ class TowerStateMachine:
                 self._THRESHOLDS.get(name, self._THRESHOLD),
             )
         # 与导航、竞技场、诊断共用 `locate_with_fallback`：先原样，再按锚点配置平滑或尺度回退。
-        if (self.templates.shared_only or overseas_text_enabled()) and name in ("prepare_title", "team_battle_start"):
+        if render_compensation_enabled(self.templates.render_compensation) and name in ("prepare_title", "team_battle_start"):
             # PC 的平滑图会透过弹窗命中控件，前景白描边可排除遮盖态。
             # 国服/未知模拟器保持原判据；外服复用 PC 文字补偿时同步校验前景。
             foreground = find_best_template(
@@ -466,7 +432,7 @@ class TowerStateMachine:
             mode=self._MATCH_MODES.get(name, MATCH_MODE_RAW),
             text=name == "floor_select_team",
         )
-        # 双端共享标题平滑复核及文字确认；上方白描边约束仅用于 PC 渲染。
+        # 双端共享标题平滑复核及文字确认；补偿画像另有底层伪匹配约束。
         if match is not None:
             # This shared button wording also occurs on the labyrinth detail
             # page. A non-native-scale match must confirm the tower's own title.
@@ -496,13 +462,7 @@ class TowerStateMachine:
         if state == TowerState.HOME:
             return self._locate(screen, "home_enter") is not None
         if state == TowerState.FLOOR_LIST:
-            # 全部占领后同槽位变为「编队」；两种均属楼层列表，仅「选择队伍」可继续。
-            if self._locate(screen, "floor_select_team") is not None:
-                return True
-            return (
-                self.templates.floor_team_edit is not None
-                and self._locate(screen, "floor_team_edit") is not None
-            )
+            return self._locate(screen, "floor_select_team") is not None
         if state == TowerState.TEAM:
             return (
                 self._locate(screen, "team_battle_start") is not None
@@ -917,15 +877,6 @@ class TowerStateMachine:
             )
 
         if self.state == TowerState.FLOOR_LIST:
-            # 「编队」代表本阶段全部占领，优先走 FloorsConquered 正常收尾。
-            # 与「选择队伍」同槽位：中心 (1744,988)、280x76；文字不同，交叉分 0.5897（阈值 0.88）。
-            if (
-                self.templates.floor_team_edit is not None
-                and self._locate(screen, "floor_team_edit") is not None
-            ):
-                raise FloorsConquered(
-                    "月塔本阶段 25 层已全部占领（楼层列表按钮为「编队」，无可打的层）"
-                )
             self._required(screen, "floor_select_team")
             return self._action(
                 "select-team", self._POINT_SELECT_TEAM,

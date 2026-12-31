@@ -24,13 +24,12 @@ ENERGY = "40点行动力"
 LABEL = "每日商店购买"
 NAMES = {FREE: "free", ENERGY: "energy"}
 ENTRY_BOX = (1690, 695, 222, 187)
-NAV = ("entrance", "category", "general")
+NAV = ("entrance", "header", "category", "general")
 SHELF = (
     "purchase",
     "buy",
     "cancel",
     "quota_zero",
-    "general",
     "heart",
     "free_name",
     "free_price",
@@ -43,6 +42,7 @@ CARD_OFFSET_X = {FREE: 66, ENERGY: 37}
 
 REGIONS: dict[str, tuple[int, int, int, int]] = {
     "entrance": ENTRY_BOX,
+    "header": (85, 15, 120, 90),
     "category": (6, 138, 232, 922),
     "general": (453, 112, 300, 110),
     "free_name": (452, 231, 1468, 59),
@@ -58,7 +58,8 @@ REGIONS: dict[str, tuple[int, int, int, int]] = {
 }
 THRESHOLDS: dict[str, float] = {
     "entrance": 0.85,
-    "category": 0.86,
+    "header": 0.88,
+    "category": 0.88,
     "general": 0.93,
     "free_name": 0.89,
     "free_price": 0.95,
@@ -73,7 +74,8 @@ THRESHOLDS: dict[str, float] = {
 }
 _VISUAL_KINDS = {
     "entrance": VisualKind.TEXT,
-    "category": VisualKind.COMPOSITE,
+    "header": VisualKind.TEXT,
+    "category": VisualKind.TEXT,
     "general": VisualKind.TEXT,
     "free_name": VisualKind.TEXT,
     "free_price": VisualKind.COMPOSITE,
@@ -87,11 +89,11 @@ _VISUAL_KINDS = {
     "buy": VisualKind.COMPOSITE,
 }
 _TEXT_FALLBACK_ATOMS = frozenset({
-    "entrance", "general", "free_name", "energy_name", "purchase",
+    "entrance", "header", "category", "general", "free_name", "energy_name", "purchase",
 })
 _PAGES = (
-    PageEvidence("daily_shop.store", required=("category",)),
-    PageEvidence("daily_shop.shelf", required=("general",)),
+    PageEvidence("daily_shop.store", required=("header",)),
+    PageEvidence("daily_shop.shelf", required=("header", "general")),
 )
 
 
@@ -180,10 +182,11 @@ class ShopReader:
     def store(self, screen):
         if screen.shape[:2] != (1080, 1920):
             return None
-        return self.category(screen) or self.locate(screen, "general", REGIONS["general"])
+        # 商店标题须为前景亮字；弹窗压暗的同名背景不能接力。
+        return self.locate(screen, "header", REGIONS["header"])
 
     def general(self, screen):
-        return bool(self.locate(screen, "general", REGIONS["general"]))
+        return bool(self.store(screen) and self.locate(screen, "general", REGIONS["general"]))
 
     def balance(self, screen) -> int | None:
         icon = self.locate(screen, "heart", REGIONS["heart"], bright=False)

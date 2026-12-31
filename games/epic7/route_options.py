@@ -178,17 +178,6 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             ),
             group="资源设置",
         ),
-        RouteOption(
-            key="max_skystone_purchases",
-            label="天空石购买次数上限",
-            kind="count",
-            default=0,
-            minimum=0,
-            maximum=10,
-            note="本次任务最多使用天空石购买旗帜的次数；0 表示不额外消费。",
-            depends_on=("ticket_mode", "skystone"),
-            group="资源设置",
-        ),
     ),
     # 主线向后推进，重复同一副本由 repeat 路线负责。
     "story": _STAMINA_OPTIONS,
@@ -339,8 +328,7 @@ def options_for_ui(mode: str, values: Mapping[str, Any]) -> tuple[RouteOption, .
         return options
     return tuple(
         option for option in options
-        if option.key != "max_skystone_purchases"
-        and (option.key != "ticket_mode" or values.get("ticket_mode") == "skystone")
+        if option.key != "ticket_mode" or values.get("ticket_mode") == "skystone"
     )
 
 
@@ -368,9 +356,6 @@ def clean(mode: str, raw: object) -> dict[str, Any]:
     for option in options_for(mode):
         if option.depends_on and values.get(option.depends_on[0]) != option.depends_on[1]:
             values[option.key] = option.default
-    if mode == "arena":
-        # 历史天空石模式仍保留停止语义，不自动切换资源，也不再提供购旗预算。
-        values["max_skystone_purchases"] = 0
     return values
 
 

@@ -259,3 +259,32 @@ def test_startup_consent_before_main_window(qt_app, tmp_path, monkeypatch, choic
             window.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         qt_app.processEvents()
+
+def test_pc_ownership_can_retry_after_previous_owner_releases(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from auto_game_unified.desktop_qt import app as desktop
+    from auto_game_unified.core.pc_window_recovery import WindowSession, current_session
+
+    owner = WindowSession.open_desktop(tmp_path)
+    restored = []
+    monkeypatch.setattr(desktop, "Epic7PcWindow", lambda: SimpleNamespace(
+        restore_desktop_window=lambda: restored.append(True)))
+    window = SimpleNamespace(data_root=tmp_path, _pc_session_error=None,
+                             _pc_ownership=None, _append_log=lambda *_: None)
+    try:
+        desktop.QtDesktopWindow._acquire_pc_session(window)
+        assert window._pc_session_error is not None
+        assert window._pc_ownership is None and not restored
+        owner.close()
+        desktop.QtDesktopWindow._acquire_pc_session(window)
+        assert window._pc_session_error is None
+        assert current_session() is window._pc_ownership
+        assert restored == [True]
+        desktop.QtDesktopWindow._acquire_pc_session(window)
+        assert restored == [True]
+    finally:
+        owner.close()
+        desktop.QtDesktopWindow._release_pc_session(window)
+    replacement = WindowSession.open_desktop(tmp_path)
+    replacement.close()
+    assert current_session() is None

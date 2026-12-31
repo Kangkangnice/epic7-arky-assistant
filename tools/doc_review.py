@@ -120,6 +120,11 @@ DOC_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("games/epic7/arena_points.py", (
         "docs/maintenance/arena.md",
     )),
+    ("core/glyph_matching.py", (
+        "docs/ARCHITECTURE.md",
+        "docs/maintenance/world_boss.md",
+        "docs/SAFETY_MATRIX.md",
+    )),
     ("games/epic7/community_numbers.py", (
         "docs/maintenance/community_checkin.md",
         "docs/SAFETY_MATRIX.md",
@@ -139,6 +144,11 @@ DOC_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         "docs/SAFETY_MATRIX.md",
     )),
     ("games/epic7/global_popups_pc.py", (
+        "docs/ARCHITECTURE.md",
+        "docs/TRANSITION_CONTRACTS.md",
+        "docs/SAFETY_MATRIX.md",
+    )),
+    ("games/epic7/relationship_unlock.py", (
         "docs/ARCHITECTURE.md",
         "docs/TRANSITION_CONTRACTS.md",
         "docs/SAFETY_MATRIX.md",
@@ -283,7 +293,7 @@ SCENARIOS: tuple[Scenario, ...] = (
             DocStep("docs/howto/route_acceptance.md", "",
                     "按合同补台账与启动边界；公开稳定声明前跑 check_route_acceptance"),
             DocStep("docs/SAFETY_MATRIX.md", "一、危险动作", "若这条路线花资源，补一行危险动作 × 拦截机制"),
-            DocStep("docs/maintenance/pc_page_capture_checklist.md", "", "若上 PC，把该路线页面补进采页清单"),
+            DocStep("docs/howto/frame_geometry_acceptance.md", "", "双端补真实页面回放及原图坐标验收证据"),
         ),
         deposit=(
             "判据「为什么」变了 → 手册「判据为什么这么设计」那一节，把旧说法一并删掉",

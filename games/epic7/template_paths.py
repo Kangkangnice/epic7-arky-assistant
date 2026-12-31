@@ -1,7 +1,7 @@
 """Shared production template paths.
 
 Both window backends resolve the same image files. The directory wrapper
-preserves route names and backend metadata for remaining migration callers;
+preserves route names and recognition-profile metadata;
 it never redirects a leaf to a platform-specific directory. Historical frames
 belong in test fixtures, not a second runtime asset resolver.
 """
@@ -21,16 +21,24 @@ class TemplateDir:
     一律还原到**原目录**，保证它对所有既有代码表现得像一个普通 ``Path``。
     """
 
-    __slots__ = ("_base", "_backend", "_shared_only")
+    __slots__ = ("_base", "_backend", "_render_compensation")
 
-    def __init__(self, base, backend: str = "emulator", *, shared_only: bool = False) -> None:
+    def __init__(self, base, backend: str = "emulator") -> None:
         # 防止 base 已经是 TemplateDir 时 ``Path(base)`` 触发未初始化的 __getattr__。
         source = base.base if isinstance(base, TemplateDir) else base
         self._base = Path(source)
+        parts = tuple(part.casefold() for part in self._base.parts)
+        # 直接把旧覆盖目录当根也不能绕开共享路径规则；不限制项目上层目录名。
+        template_index = max((i for i, part in enumerate(parts) if part == "templates"), default=-1)
+        if self._base.name.casefold() == PC_SUBDIR or (
+            template_index >= 0 and PC_SUBDIR in parts[template_index + 1:]
+        ):
+            raise FileNotFoundError(f"PC 覆盖目录禁止作为共享素材根：{self._base}")
+        if backend not in ("emulator", "pc"):
+            raise ValueError(f"未知视觉画像：{backend}")
         self._backend = backend
-        self._shared_only = shared_only or (
-            isinstance(base, TemplateDir) and base.shared_only
-        )
+        # 同一后端只有一个基准画像；外服补偿由已核验的运行上下文统一选择。
+        self._render_compensation = backend == "pc"
 
     @property
     def base(self) -> Path:
@@ -42,9 +50,9 @@ class TemplateDir:
         return self._backend
 
     @property
-    def shared_only(self) -> bool:
-        """Legacy visual-branch selector; all template lookups are shared."""
-        return self._shared_only
+    def render_compensation(self) -> bool:
+        """识别画像的视觉补偿开关，不是素材路由，也不分配业务权限。"""
+        return self._render_compensation
 
     def __truediv__(self, name):
         relative = Path(name)
@@ -52,7 +60,7 @@ class TemplateDir:
         if PC_SUBDIR in (part.casefold() for part in relative.parts):
             raise FileNotFoundError(f"PC 覆盖图禁止用于共享运行素材：{target}")
         if target.is_dir():
-            return TemplateDir(target, self._backend, shared_only=self._shared_only)
+            return TemplateDir(target, self._backend)
         return target
 
     def __getattr__(self, item: str):
@@ -62,7 +70,7 @@ class TemplateDir:
         value = getattr(self._base, item)
         # Cross-route lookups must preserve backend metadata and shared-path rules.
         if item == "parent":
-            return TemplateDir(value, self._backend, shared_only=self._shared_only)
+            return TemplateDir(value, self._backend)
         return value
 
     def __fspath__(self) -> str:
@@ -79,7 +87,7 @@ class TemplateDir:
             return (
                 self._base == other._base
                 and self._backend == other._backend
-                and self._shared_only == other._shared_only
+                and self._render_compensation == other._render_compensation
             )
         try:
             return self._base == Path(other)
@@ -113,8 +121,8 @@ def is_pc(template_dir) -> bool:
 
 
 def resolve_template_dir(base, backend: str = "emulator") -> TemplateDir:
-    """保留旧调用者的后端元数据；两个后端都只读取共享素材。"""
-    return TemplateDir(base, backend, shared_only=backend == "pc")
+    """两端使用同一素材根；PC 画像启用渲染补偿，业务授权不随画像改变。"""
+    return TemplateDir(base, backend)
 
 
 def resolve_template(base, relative_path: str, backend: str = "emulator") -> Path:

@@ -15,7 +15,7 @@ def test_epic7_template_fields_and_community_anchors_are_classified():
     unclassified = []
     for route, kinds in routes.items():
         unclassified.extend(f"{route}.{key}" for key, kind in kinds.items() if kind is VisualKind.NATIVE)
-        if route in ("global_popups", "global_popups_pc"):
+        if route in ("global_popups", "relationship_unlock"):
             # Those dataclasses use generic names such as title and close; the
             # catalog collects the independently named assets used by their loaders.
             continue
@@ -26,7 +26,7 @@ def test_epic7_template_fields_and_community_anchors_are_classified():
                 continue
             keys = {f.name for f in fields(value) if "ndarray" in str(f.type)}
             # Glyph dictionaries classify one numeric readout, not every digit.
-            unclassified.extend(f"{route}.{key}" for key in keys - kinds.keys() - {"digit_glyphs"})
+            unclassified.extend(f"{route}.{key}" for key in keys - kinds.keys())
     for anchors in (
         community_pages.ANCHORS, community_pages.TASK_BUTTON_ANCHORS,
         community_pages.CARD_LIKE_ANCHORS, community_pages.FEED_ICON_ANCHORS,
@@ -48,11 +48,17 @@ def test_known_controls_are_classified_using_their_actual_cues():
     assert routes["side_story"]["countdown_ended"] is VisualKind.ICON
     assert routes["side_story"]["period_countdown"] is VisualKind.NUMERIC
     assert routes["tower"]["stamina_confirm"] is routes["story"]["stamina_confirm"]
+    navigation = routes["navigation"]
+    for key in ("activity_more_row_label", "activity_web_entry_label"):
+        assert navigation[key] is VisualKind.TEXT
+    for key in ("activity_more_selected_arrow", "activity_web_entry_fold_arrow",
+                "activity_web_entry_expanded_arrow"):
+        assert navigation[key] is VisualKind.STATE
 
 
 def test_global_popup_loader_templates_are_classified():
     routes, _ = control_catalog(TEMPLATE_ROOT)
-    for route in ("global_popups", "global_popups_pc"):
+    for route in ("global_popups", "relationship_unlock"):
         source = ROOT / "games" / "epic7" / f"{route}.py"
         tree = ast.parse(source.read_text(encoding="utf-8-sig"))
         keys = {

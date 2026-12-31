@@ -26,6 +26,10 @@ class AdbHandler(socketserver.StreamRequestHandler):
                 content = getattr(self.server, "features", b"shell_v2")
                 self.wfile.write(b"OKAY" + f"{len(content):04x}".encode() + content)
                 return
+            if command == "host:devices":
+                content = getattr(self.server, "devices", b"")
+                self.wfile.write(b"OKAY" + f"{len(content):04x}".encode() + content)
+                return
             if command == "host:version":
                 self.wfile.write(b"OKAY0004" + getattr(self.server, "version", b"0029"))
                 return
@@ -120,6 +124,18 @@ def test_legacy_adb_pins_one_live_stream_and_never_replays_input(server, monkeyp
         client.close()
 
 
+def test_existing_server_device_list_preserves_all_states_without_cli(server, tmp_path):
+    adb = tmp_path / "adb.exe"
+    adb.touch()
+    server.devices = b"emulator-5554\tdevice\n127.0.0.1:16416\toffline\n127.0.0.1:16448\tunauthorized\n"
+    run = DetectionRunner(lambda *_: pytest.fail("must not spawn adb for live service list"),
+                          server.server_address[1], existing_service=True)
+    result = run(adb, ["devices"])
+    assert result.returncode == 0
+    assert result.stdout.splitlines() == server.devices.splitlines()
+    assert server.commands == ["host:devices"]
+
+
 def test_real_adbutils_shell_v2_only_for_readonly(server, tmp_path):
     adb = tmp_path / "adb.exe"
     adb.touch()
@@ -142,7 +158,7 @@ def test_real_adbutils_shell_v2_only_for_readonly(server, tmp_path):
     assert len(calls) == 3
 
 
-def test_feature_handshake_timeout_keeps_cli_fallback_bounded(server, tmp_path, monkeypatch):
+def test_feature_handshake_timeout_stops_without_cli(server, tmp_path, monkeypatch):
     import socket
 
     adb = tmp_path / "adb.exe"
@@ -175,10 +191,9 @@ def test_feature_handshake_timeout_keeps_cli_fallback_bounded(server, tmp_path, 
     try:
         run = DetectionRunner(cli, server.server_address[1])
         cmd = ["-s", "emulator-5554", "shell", "wm density"]
-        other = ["-s", "emulator-5556", "shell", "wm density"]
-        assert run(adb, cmd).stdout == b"cli"
-        assert run(adb, other).stdout == b"cli"
-        assert calls == [cmd, other]
+        with pytest.raises((subprocess.TimeoutExpired, OSError)):
+            run(adb, cmd)
+        assert not calls
         assert requested_timeouts == [3.0]
         assert server.commands == ["host-serial:emulator-5554:features"]
     finally:
@@ -212,7 +227,7 @@ def test_legacy_server_with_shell_v2_uses_transport_without_extra_cli(server, tm
     assert "host:transport:emulator-5554" in server.commands
 
 
-def test_socket_unavailable_falls_back_without_starting_other_adb(tmp_path, monkeypatch):
+def test_socket_unavailable_fails_without_starting_other_adb(tmp_path, monkeypatch):
     adb = tmp_path / "adb.exe"
     adb.touch()
     calls = []
@@ -224,8 +239,9 @@ def test_socket_unavailable_falls_back_without_starting_other_adb(tmp_path, monk
     monkeypatch.setattr(socket, "create_connection", lambda *a, **k: (_ for _ in ()).throw(ConnectionRefusedError()))
     run = DetectionRunner(cli, 5038)
     for _ in range(2):
-        assert run(adb, ["-s", "emulator-5554", "shell", "wm density"]).stdout == b"cli"
-    assert len(calls) == 2
+        with pytest.raises(OSError):
+            run(adb, ["-s", "emulator-5554", "shell", "wm density"])
+    assert not calls
 
 
 BOOT = b"12345678-1234-1234-1234-123456789abc"
@@ -237,6 +253,81 @@ def alias_output(*, boot=BOOT, package=PKG, pid=123):
     return (b"ARKY_DISCOVERY_BOOT\n" + boot + b"\nARKY_DISCOVERY_FOCUS\n"
             + f"mResumedActivity: ActivityRecord{{123 u0 {package}/.Main t1}}\n".encode()
             + f"ARKY_DISCOVERY_PID\n{pid}\nARKY_DISCOVERY_END\n".encode())
+
+
+@pytest.mark.parametrize("path,rc,output,error", [
+    ("cli", 0, b"7744 77?", b""),
+    ("reversed", 0, b"7744 77?", b""),
+    ("manual", 0, b"7744 77?", b""),
+    ("cli", 1, b"pidof: not found", b""),
+    ("cli", 1, b"7744", b""),
+    ("cli", 0, b"7744", b"unexpected failure"),
+    ("cli", 0, b"0", b""),
+    ("cli", 0, b"2147483648", b""),
+    ("adbutils", 0, b"7744 77?", b""),
+    ("adbutils", 0, b"/system/bin/sh: pidof: inaccessible or not found", b""),
+    ("startup", 0, b"7744 77?", b""),
+])
+def test_unknown_second_game_blocks_selection(tmp_path, monkeypatch, path, rc, output, error):
+    from types import SimpleNamespace
+    from auto_game_unified.core import adb_detection_transport as transport, window
+    from auto_game_unified.core.adb_connection import AdbConnection
+    from auto_game_unified.core.environment_trace import ProbeError
+
+    adb = tmp_path / "adb.exe"
+    adb.touch()
+    first, second = "emulator-5554", "emulator-5556"
+    order = (second, first) if path == "reversed" else (first, second)
+    calls = []
+
+    def read(serial, command):
+        calls.append((serial, command))
+        if command == confirmed_alias_query(PKG):
+            assert path == "startup"
+            return alias_output(pid=123 if serial == first else "123 77?")
+        if command == transport.FOREGROUND_QUERY:
+            return f"mResumedActivity: ActivityRecord{{77 u0 {PKG}/.Game t42}}".encode()
+        if command == transport.BOOT_QUERY:
+            return BOOT
+        assert command == f"pidof {PKG}"
+        return b"3231" if serial == first else output
+
+    def cli(_, args, **kwargs):
+        if args == ["devices"]:
+            return subprocess.CompletedProcess(args, 0, "".join(f"{s} device\n" for s in order).encode(), b"")
+        assert path != "adbutils" and args[0] == "-s" and args[2] == "shell"
+        data = read(args[1], " ".join(args[3:]))
+        if args[1] == second and args[3] == "pidof":
+            return subprocess.CompletedProcess(args, rc, data, error)
+        return subprocess.CompletedProcess(args, 0, data, b"")
+
+    def make_device(serial):
+        def shell(command, **kwargs):
+            data = read(serial, command)
+            status = rc if serial == second and command.startswith("pidof ") else 0
+            stderr = error if serial == second and command.startswith("pidof ") else b""
+            return SimpleNamespace(returncode=status, stdout=data, stderr=stderr)
+        return SimpleNamespace(get_features=lambda: "shell_v2", shell2=shell)
+
+    monkeypatch.setattr(transport, "_existing_client", lambda *_: SimpleNamespace(
+        device=lambda **kw: make_device(kw["serial"])))
+    with pytest.raises(ProbeError, match="重新检测") as caught:
+        if path == "startup":
+            monkeypatch.setenv("ADB_SERVER_SOCKET", "tcp:127.0.0.1:5037")
+            monkeypatch.setattr(window, "_run", cli)
+            monkeypatch.setattr(window, "_adb_version", lambda _: "1.0.41")
+            config = AdbConnection(str(adb), first, expected_package=PKG, expected_boot_identity=DIGEST)
+            window.Epic7Window(connection=config)
+        else:
+            runner = cli
+            if path == "adbutils":
+                runner = DetectionRunner(cli)
+                runner._disabled = False
+            discover_game_device(adb, runner=runner, selected_serial=first if path == "manual" else "")
+    assert caught.value.code == "ENV-ADB-002"
+    assert (second, f"pidof {PKG}") in calls
+    if path == "startup":
+        assert calls[:2] == [(s, confirmed_alias_query(PKG)) for s in order]
 
 
 @pytest.mark.parametrize("count", [1, 2, 4])

@@ -272,7 +272,7 @@ class ProjectLayoutTests(unittest.TestCase):
             # 双支援按钮样本及确认框，验证逐行选择与确认。
             "support_page_two_buttons.png",
             "support_confirm.png",
-            # 上方行持有 1、需要 2；材料不足跳过，并提供需求数字 2/4 字模来源。
+            # 上方行持有 1、需要 2；材料不足跳过，验证实际同行数字。
             "support_page_short_material.png",
             # 「请求支援」弹窗两张一组：未选中 / 已选中「下级精灵之花」。
             # 这两张互为对方最强的干扰源（实测 0.8279 / 0.7878），是 0.88 / 0.85 两个

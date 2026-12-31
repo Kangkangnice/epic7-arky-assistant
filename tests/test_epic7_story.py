@@ -93,7 +93,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
     def test_battle_guide_warning_on_pc_uses_the_title_literal(self):
         """PC 标题原样分数 0.7374，低于 0.85；限区文字佐证仅在原样失败后使用，不再显示按钮仍须独立通过白字判据。"""
         frame = load_fixture("battle_guide_warning_pc_live_20261107")
-        machine = StoryStateMachine(build_story_templates(TEMPLATES), pc_rules=True)
+        machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
         observation = machine.observe_battle(frame, None)
 
@@ -107,7 +107,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
 
     def test_battle_guide_warning_on_pc_blocks_the_underlying_start_button(self):
         """PC 弹窗在场时底层开战按钮不得作为依据：标题走限区文字后保护必须生效。"""
-        machine = StoryStateMachine(build_story_templates(TEMPLATES), pc_rules=True)
+        machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
         popup = load_fixture("battle_guide_warning_pc_live_20261107")
         self.assertIsNotNone(machine._locate(popup, "battle_guide_title"))
@@ -121,7 +121,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
     def test_stamina_popup_blocks_battle_start(self):
         """体力不足覆盖层存在时不得发出开战动作；补给由上层处理，不能点透遮罩。"""
         frame = load_fixture("stamina_popup_pc_live_20261101")
-        machine = StoryStateMachine(build_story_templates(TEMPLATES), pc_rules=True)
+        machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
         observation = machine.observe_battle(frame, None)
 
@@ -132,7 +132,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
     def test_stamina_popup_is_not_read_as_battle_guide(self):
         """反例：体力不足弹窗的同位置文字是「行动力不足」，不得被判成战斗指南。"""
         frame = load_fixture("stamina_popup_pc_live_20261101")
-        machine = StoryStateMachine(build_story_templates(TEMPLATES), pc_rules=True)
+        machine = StoryStateMachine(build_story_templates(TEMPLATES))
 
         observation = machine.observe_battle(frame, None)
 
@@ -189,7 +189,7 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
 
     def test_auto_layout_is_not_overridden_by_a_stray_auto_off_icon(self):
         """自动布局是强证据：右上关闭图标即便达到 0.8268（门槛 0.80），也不得覆盖自动布局结论。仅 transition 布局允许图标补充判定。"""
-        machine = StoryStateMachine(build_story_templates(TEMPLATES), pc_rules=True)
+        machine = StoryStateMachine(build_story_templates(TEMPLATES))
         frame = load_fixture("battle_auto_on_live_20260809")
 
         # 伪造「图标擦线命中」：底下的布局仍是该帧真实的 auto_controls。
@@ -655,7 +655,6 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         machine = StoryStateMachine(
             build_story_templates(TEMPLATES),
             initial_state=StoryState.WAIT_BATTLE,
-            pc_rules=True,
         )
 
         action = machine.next_action(load_fixture("battle_auto_off_live_20260809"))
@@ -667,7 +666,6 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
         skip_confirm = StoryStateMachine(
             build_story_templates(TEMPLATES),
             initial_state=StoryState.WAIT_SKIP_CONFIRM,
-            pc_rules=True,
         ).next_action(load_fixture("skip_confirm_persisted_live_20260813"))
         self.assertEqual("skip_confirm", skip_confirm.name)
         self.assertIn(action.source_page, skip_confirm.target_pages)
@@ -858,7 +856,6 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                 root = resolve_template_dir(TEMPLATES.parent, backend)
                 machine = StoryStateMachine(
                     build_story_templates(root / "story"), StoryState.WAIT_NEXT_STAGE,
-                    pc_rules=(backend == "pc"),
                 )
                 match = machine._locate(frame, "bonus_reward")
                 self.assertIsNotNone(match)
@@ -890,7 +887,6 @@ class Epic7StoryStateMachineTests(unittest.TestCase):
                 root = resolve_template_dir(TEMPLATES.parent, backend)
                 machine = StoryStateMachine(
                     build_story_templates(root / "story"), StoryState.WAIT_COMPLETE,
-                    pc_rules=(backend == "pc"),
                 )
                 point = story_module.detect_resume_point(machine, pixels)
                 self.assertIsNotNone(point)
@@ -997,7 +993,6 @@ class TeamPageParityTests(unittest.TestCase):
             backend: StoryStateMachine(
                 build_story_templates(resolve_template_dir(TEMPLATES.parent, backend) / "story"),
                 StoryState.TEAM,
-                pc_rules=(backend == "pc"),
             )
             for backend in ("emulator", "pc")
         }

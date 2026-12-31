@@ -28,10 +28,10 @@ def test_desktop_window_io_consumer_mapping(path, expected):
 
 @pytest.mark.parametrize(("path", "expected"), [
     ("core/adb_bound_stream.py", {"adb_detection_transport", "emulator_adb", "content_target", "default_input_guards"}),
-    ("core/maa_discovery.py", {"maa_discovery", "emulator_discovery", "emulator_adb", "desktop_preflight"}),
+    ("core/maa_discovery.py", {"maa_single_path", "adb_service_owner", "maa_discovery", "emulator_discovery", "emulator_adb", "desktop_preflight"}),
     ("core/emulator_adb.py", {"maa_discovery", "emulator_adb", "adb_detection_transport", "emulator_discovery",
                               "desktop_preflight", "content_target"}),
-    ("core/emulator_discovery.py", {"emulator_discovery", "emulator_adb", "desktop_preflight"}),
+    ("core/adb_detection_transport.py", {"maa_single_path", "adb_detection_transport", "emulator_adb", "desktop_preflight"}),
     ("core/emulator_rules.py", {"emulator_discovery", "emulator_adb", "adb_connection",
                                 "desktop_preflight", "desktop_diagnostics"}),
 ])
@@ -67,6 +67,24 @@ def test_opt_in_capture_timing_selects_producer_and_consumer_tests():
     result = source("core/capture_timing.py", "", "class CaptureTiming: pass")
     assert {"runtime", "emulator_adb", "shop_refresh_runner", "analyze_shop_timing"} <= result.tests
     assert not result.full and not result.unknown
+
+
+@pytest.mark.parametrize(("path", "symbol", "expected"), [
+    ("core/glyph_matching.py", "glyph_score", {"world_boss_evidence", "world_boss_resume", "world_boss_runner", "world_boss_content_team"}),
+    ("games/epic7/evidence/route_control_catalog.py", "ROUTE_CONTROL_KINDS", {"visual_control_catalog", "navigation", "template_paths"}),
+    ("games/epic7/evidence/navigation_control_catalog.py", "NAVIGATION_CONTROL_KINDS", {"visual_control_catalog", "navigation", "template_paths"}),
+    ("core/matcher.py", "render_compensation_enabled", {"vision_backend_scope", "vision_platform_budget", "arena_runner", "global_popups", "labyrinth_stone", "tower_evidence"}),
+])
+def test_shared_visual_governance_maps_actual_consumers(path, symbol, expected):
+    result = source(path, f"def {symbol}(): return 0", f"def {symbol}(): return 1")
+    assert expected <= result.tests
+    assert not result.unknown and not result.full
+    if path == "core/glyph_matching.py":
+        assert result.routes == {"world_boss"}
+        assert "shared_pc_business_replay::test_world_boss_default_two_battles_receipt_and_closeout" in result.tests
+    picked, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert {f"test_{name}.py" for name in expected} <= set(picked)
+    assert not warnings
 
 
 def test_same_file_different_outcomes():
@@ -135,6 +153,20 @@ def test_season_tab_and_repeat_are_not_global():
     repeat = scope.select(["games/epic7/templates/repeat/replay.png"])
     assert not repeat.full and "epic7_repeat" in repeat.tests
     assert "shared_pc_business_replay::test_repeat_battle_to_replay_receipt" in repeat.tests
+
+
+@pytest.mark.parametrize("stem", [
+    "activity_more_row_label", "activity_more_selected_arrow",
+    "activity_web_entry_expanded_arrow", "activity_web_entry_fold_arrow",
+    "activity_web_entry_label",
+])
+def test_community_activity_navigation_assets_select_actual_consumers(stem):
+    result = scope.select([f"games/epic7/templates/navigation/{stem}.png"])
+    assert not result.unknown and not result.full
+    assert result.routes == {"community"}
+    assert {"navigation", "navigation_original_regions", "navigation_plans", "visual_control_catalog",
+            "community", "community_pages", "community_original_channel",
+            "shared_pc_business_replay::test_community_original_assembly"} <= result.tests
 
 
 def test_arena_and_lobby_include_actual_failure():
@@ -332,6 +364,26 @@ def test_default_raw_cutover_gate_is_collected_and_selected():
     assert ci.decision(result, "develop") == "targeted"
 
 
+def test_original_guard_selection_follows_canonical_replays():
+    result = scope.select(["tests/fixture_images.py"])
+    assert not result.unknown
+    assert not result.full
+    assert set(scope.ORIGINAL_REPLAY_GUARDS.split()) <= result.tests
+    assert "default_raw_cutover_gate" in result.tests
+    for target in scope.ORIGINAL_REPLAY_GUARDS.split():
+        filename, test_name = target.split("::")
+        assert f"def {test_name}(" in (
+            scope.check.PACKAGE_DIR / "tests" / f"test_{filename}.py"
+        ).read_text(encoding="utf-8")
+    source_reuse = scope.select(["tests/source_match_trial.py"])
+    assert not source_reuse.unknown
+    assert {
+        "source_match_trial", "source_ladder_combination", "research_full_tests",
+        "default_raw_cutover_gate::test_default_labyrinth_purchase_scroll_and_return_in_original_pixels",
+        "labyrinth_stone", "shared_pc_business_replay", "shared_pc_remaining_routes",
+    } <= source_reuse.tests
+
+
 def test_test_file_and_known_route_are_both_included():
     result = scope.select(["tests/test_navigation.py", "tests/test_epic7_tower.py"])
     assert result.tests == {"navigation", "epic7_tower"}
@@ -401,7 +453,7 @@ def test_retired_route_deletion_requires_old_offline_registry_and_owned_paths():
     files = [modes, mapping, catalog, module, fixture, test]
     versions = {
         modes: ("MODE_SPECS = {'old_event': 1}\nOFFLINE_ROUTES = frozenset({'old_event'})",
-                "MODE_SPECS = {}\nOFFLINE_ROUTES = frozenset()\nPC_ONLY_ROUTES = frozenset()"),
+                "MODE_SPECS = {}\nOFFLINE_ROUTES = frozenset()"),
         mapping: ("ROUTES = {'old_event': 'old_event_runner'}", "ROUTES = {}"),
         catalog: ("PAUSED_ROUTES = frozenset({'old_event'})",
                   "PAUSED_ROUTES = frozenset()\nPC_READY_ROUTES = frozenset()"),
@@ -436,7 +488,7 @@ def test_retirement_cannot_exempt_shared_tests_or_stale_route_membership():
     files = [modes, mapping, catalog, module, test, direct_test, shared_test]
     versions = {
         modes: ("MODE_SPECS = {'old_event': 1, 'story': 1}\nOFFLINE_ROUTES = frozenset({'old_event'})",
-                "MODE_SPECS = {'story': 1}\nOFFLINE_ROUTES = frozenset()\nPC_ONLY_ROUTES = frozenset()"),
+                "MODE_SPECS = {'story': 1}\nOFFLINE_ROUTES = frozenset()"),
         mapping: ("ROUTES = {'old_event': 'old_event_runner old_event_shared',"
                   " 'story': 'story_runner old_event_shared'}",
                   "ROUTES = {'story': 'story_runner old_event_shared'}"),
@@ -458,7 +510,7 @@ def test_retirement_cannot_exempt_shared_tests_or_stale_route_membership():
     mixed = dict(versions)
     mixed[direct_test] = (versions[direct_test][0] + "\nfrom auto_game_unified.games.epic7.story import Runner", "")
     assert scope._retired_route_deletions(files, mixed.__getitem__, deleted) == {module, test}
-    for path, symbol in ((modes, "OFFLINE_ROUTES"), (modes, "PC_ONLY_ROUTES"),
+    for path, symbol in ((modes, "OFFLINE_ROUTES"),
                          (catalog, "PAUSED_ROUTES"), (catalog, "PC_READY_ROUTES")):
         invalid = dict(versions)
         old, new = invalid[path]
@@ -655,6 +707,19 @@ def test_cnb_release_mirror_selects_executable_node_regression(path):
     assert not warnings
 
 
+@pytest.mark.parametrize("path", ["desktop/update_install.py", "desktop_qt/update_dialog.py"])
+def test_update_cancellation_selects_worker_dialog_and_handoff(path):
+    expected = {"update_install", "update_dialog", "update_entry", "update_gate"}
+    if path == "desktop/update_install.py":
+        expected.add("update_packaging")
+    result = source(path, "def download(): return 0", "def download(): return 1")
+    assert expected <= result.tests
+    assert not result.unknown and not result.full
+    picked, _, warnings = scope.check.plan_tests([path], scope._suite())
+    assert {f"test_{name}.py" for name in expected} <= set(picked)
+    assert not warnings
+
+
 @pytest.mark.parametrize("path", sorted(scope.check.HERO_PROVENANCE_FIXTURES))
 def test_hero_real_and_derived_source_pairs_select_provenance_contract(path):
     result = scope.select([path])
@@ -674,3 +739,20 @@ def test_home_return_contract_maps_actual_cross_route_sources(path):
     assert "home_return_original_contracts" in result.tests and not result.unknown
     selected, _, warnings = scope.check.plan_tests([path], scope._suite())
     assert "test_home_return_original_contracts.py" in selected and not warnings
+
+def test_retired_emulator_scanner_deletion_requires_complete_migration():
+    retired = {"core/emulator_discovery.py", "tests/test_adb_process_snapshot.py"}
+    replacements = {"core/emulator_adb.py", "core/maa_discovery.py",
+                    "tests/test_maa_single_path.py", "tests/test_adb_service_owner.py"}
+    files = sorted(retired | replacements)
+    def contents(path):
+        return ("def retired(): pass", "") if path in retired else ("", "def replacement(): pass")
+    result = scope.select(files, contents, deleted_files=retired)
+    assert not result.unknown
+    assert result.full
+    assert {"maa_single_path", "adb_service_owner", "emulator_adb", "maa_discovery"} <= result.tests
+    # A missing replacement or a path merely emptied rather than deleted must not pass.
+    incomplete = scope.select([p for p in files if p != "tests/test_adb_service_owner.py"],
+                              contents, deleted_files=retired)
+    assert incomplete.unknown
+    assert scope.select(files, contents, deleted_files=set()).unknown

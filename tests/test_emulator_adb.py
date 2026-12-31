@@ -10,7 +10,6 @@ from struct import pack
 import subprocess
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import cv2
@@ -36,11 +35,6 @@ from auto_game_unified.core.environment_trace import EnvironmentTrace, ProbeErro
 from auto_game_unified.core.window import Epic7Window
 
 
-@pytest.fixture(autouse=True)
-def _use_injected_legacy_process_listing(monkeypatch):
-    """Existing discovery cases mock psutil; do not inspect the actual host."""
-    from auto_game_unified.core import emulator_adb
-    monkeypatch.setattr(emulator_adb, "windows_process_snapshot", lambda: None)
 
 
 def _result(stdout: bytes = b"", stderr: bytes = b"", returncode: int = 0):
@@ -55,39 +49,6 @@ def _png_bytes(width: int = 1920, height: int = 1080) -> bytes:
     return buffer.tobytes()
 
 
-class FindAdbTests(unittest.TestCase):
-    """候选发现与标准版本验证。"""
-
-    def test_running_adb_from_custom_installation(self):
-        import auto_game_unified.core.emulator_adb as mod
-        exe = Path("custom") / "HD-Adb.exe"
-        with (
-            patch.object(mod.shutil, "which", return_value=None),
-            patch.object(mod.psutil, "process_iter", return_value=[SimpleNamespace(info={"exe": str(exe)})]),
-            patch.object(mod, "_ADB_SEARCH_ROOTS", ()),
-            patch.object(mod, "_adb_version", return_value="1.0.41"),
-        ):
-            self.assertEqual(exe.resolve(), find_adb())
-
-    def test_path_takes_priority(self):
-        with (
-            patch("auto_game_unified.core.emulator_adb.shutil.which",
-                  return_value=r"C:\tools\adb.exe"),
-            patch("auto_game_unified.core.emulator_adb._adb_version", return_value="1.0.41"),
-        ):
-            found = find_adb()
-        self.assertEqual(Path(r"C:\tools\adb.exe").resolve(), found)
-
-    def test_reports_clearly_when_no_adb_anywhere(self):
-        import auto_game_unified.core.emulator_adb as mod
-
-        with (
-            patch.object(mod.shutil, "which", return_value=None),
-            patch.object(mod.psutil, "process_iter", return_value=[]),
-            patch.object(mod, "_ADB_SEARCH_ROOTS", ()),
-        ):
-            with self.assertRaisesRegex(EmulatorNotFound, "未找到 adb.exe"):
-                find_adb()
 
 
 @pytest.mark.parametrize("listing, reason", [
@@ -176,9 +137,10 @@ def test_emulator_preflight_and_startup_use_same_read_only_checks(
         return _result(responses[tuple(args)].encode())
 
     monkeypatch.setattr(window, "_run", runner)
-    monkeypatch.setattr(window, "find_adb", lambda: adb)
+    from auto_game_unified.core.adb_connection import AdbConnection
+    monkeypatch.setattr(window, "_adb_version", lambda _: "1.0.41")
     monkeypatch.setenv("ADB_SERVER_SOCKET", "tcp:127.0.0.1:5037")
-    first = run_preflight(platform_name="Windows")
+    first = run_preflight(adb_connection=AdbConnection.manual(str(adb), serial), platform_name="Windows")
     assert first.error_code == expected, first.message
     if expected:
         assert not first.can_start and not captures
@@ -265,8 +227,7 @@ class DiscoverGameDeviceTests(unittest.TestCase):
         device = discover_game_device(Path("adb.exe"), runner=runner)
         self.assertEqual("com.zlongame.cn.epicseven.bilibili", device.game_package)
 
-    @patch("auto_game_unified.core.emulator_adb._local_emulator_ports", return_value=[])
-    def test_unrelated_foreground_blocks_background_game(self, _ports):
+    def test_unrelated_foreground_blocks_background_game(self):
         def runner(_adb, args):
             if args == ["devices"]:
                 return _result(b"emulator-5554\tdevice\n")
@@ -318,89 +279,19 @@ class DiscoverGameDeviceTests(unittest.TestCase):
         )
         self.assertIsNone(region_for_package(""))
 
-    def test_offline_device_is_repaired_automatically(self):
-        steps = [
-            (["devices"], _result(b"List of devices attached\nemulator-5554\toffline\n")),
-            (["reconnect", "offline"], _result()),
-            (["devices"], _result(b"List of devices attached\n")),
-            (["kill-server"], _result()),
-            (["start-server"], _result(stdout=b"* daemon started successfully\n")),
-            (["devices"], _result(b"List of devices attached\nemulator-5554\tdevice\n")),
-            (["-s", "emulator-5554", "shell", "pidof", GAME_PACKAGES[0]], _result(b"2247\n")),
-        ]
-        calls: list[list[str]] = []
-
-        def runner(_adb, args, **_kwargs):
-            if "dumpsys" in args:
-                return _result(returncode=1)
-            expected, result = steps.pop(0)
-            self.assertEqual(expected, args)
-            calls.append(args)
-            return result
-
-        device = discover_game_device(Path("adb.exe"), runner=runner, allow_global_repair=True)
-        self.assertEqual(
-            AdbDeviceSpec(
-                serial="emulator-5554",
-                game_pid=2247,
-                game_package=GAME_PACKAGES[0],
-            ),
-            device,
-        )
-        self.assertEqual([], steps)
-        self.assertIn(["reconnect", "offline"], calls)
-        self.assertIn(["kill-server"], calls)
-        self.assertIn(["start-server"], calls)
-
-    def test_repaired_online_device_without_game_does_not_restart_adb_service(self):
-        calls: list[list[str]] = []
-
-        def runner(_adb, args, **_kwargs):
-            calls.append(args)
-            if args == ["devices"]:
-                offline = b"List of devices attached\nemulator-5554\toffline\n"
-                online = b"List of devices attached\nemulator-5554\tdevice\n"
-                return _result(offline if calls.count(["devices"]) == 1 else online)
-            return _result()
-
-        with self.assertRaisesRegex(EmulatorNotFound, "未找到正在运行第七史诗"):
-            discover_game_device(Path("adb.exe"), runner=runner, allow_global_repair=True)
-        self.assertIn(["reconnect", "offline"], calls)
-        self.assertNotIn(["kill-server"], calls)
-        self.assertNotIn(["start-server"], calls)
-
-    @patch("auto_game_unified.core.emulator_adb.psutil.process_iter", return_value=[])
-    def test_empty_device_list_does_not_touch_adb_service(self, _process_iter):
+    def test_empty_device_list_does_not_touch_adb_service(self):
         calls: list[list[str]] = []
 
         def runner(_adb, args, **_kwargs):
             calls.append(args)
             return _result(b"List of devices attached\n")
 
-        with self.assertRaisesRegex(EmulatorNotFound, "ADB 未连接到安卓设备"):
+        with self.assertRaisesRegex(EmulatorNotFound, "未发现已连接的模拟器"):
             discover_game_device(Path("adb.exe"), runner=runner)
         self.assertEqual([["devices"]], calls)
 
-    @patch("auto_game_unified.core.emulator_adb.psutil.Process")
-    @patch("auto_game_unified.core.emulator_adb.psutil.net_connections")
-    @patch("auto_game_unified.core.emulator_adb.psutil.process_iter")
-    def test_reconnects_two_emulators_on_their_actual_local_ports(self, process_iter, net_connections, live_process):
-        live_process.return_value.create_time.return_value = 1.0
-        process_iter.return_value = [
-            SimpleNamespace(pid=11, info={"name": "MuMuNxDevice.exe", "create_time": 1.0}),
-            SimpleNamespace(pid=22, info={"name": "LdVBoxHeadless.exe", "create_time": 1.0}),
-            SimpleNamespace(pid=33, info={"name": "unrelated.exe", "create_time": 1.0}),
-        ]
-        net_connections.return_value = [
-            SimpleNamespace(pid=pid, status=status, laddr=SimpleNamespace(ip=ip, port=port))
-            for pid, status, ip, port in [
-                (11, "LISTEN", "127.0.0.1", 16390),
-                (22, "LISTEN", "127.0.0.1", 5567),
-                (11, "ESTABLISHED", "127.0.0.1", 49000),
-                (22, "LISTEN", "192.168.1.5", 5569),
-                (33, "LISTEN", "127.0.0.1", 5555),
-            ]
-        ]
+    def test_connects_two_framework_confirmed_emulator_candidates(self):
+        from maa.toolkit import AdbDevice
         ld, mumu = "127.0.0.1:5567", "127.0.0.1:16390"
         steps = [
             (["devices"], _result(b"List of devices attached\n")),
@@ -425,23 +316,22 @@ class DiscoverGameDeviceTests(unittest.TestCase):
             AdbDeviceSpec(
                 serial=mumu, game_pid=1943, game_package=GAME_PACKAGES[0]
             ),
-            discover_game_device(Path("adb.exe"), runner=runner),
+            discover_game_device(Path("adb.exe"), runner=runner, maa_candidates=tuple(
+                AdbDevice("emulator", Path("adb.exe"), address, 0, 0, {}) for address in (ld, mumu))),
         )
         self.assertEqual([], steps)
 
-    @patch("auto_game_unified.core.emulator_adb.psutil.process_iter", return_value=[])
-    def test_offline_devices_get_specific_hint(self, _process_iter):
-        calls: list[list[str]] = []
+    def test_daemon_start_message_never_triggers_global_repair(self):
+        calls = []
 
-        def runner(_adb, args, **_kwargs):
+        def runner(_adb, args):
             calls.append(args)
-            return _result(b"List of devices attached\nemulator-5554\toffline\n")
+            return _result(b"List of devices attached\n", stderr=b"* daemon started successfully\n")
 
-        with self.assertRaisesRegex(EmulatorNotFound, "offline") as caught:
-            discover_game_device(Path("adb.exe"), runner=runner, allow_global_repair=True)
-        self.assertIn("尝试修复 ADB 连接 2 次，仍未确认在线设备", str(caught.exception))
-        self.assertIn(["reconnect", "offline"], calls)
-        self.assertIn(["kill-server"], calls)
+        with self.assertRaises(EmulatorNotFound) as caught:
+            discover_game_device(Path("adb.exe"), runner=runner)
+        self.assertEqual("ENV-ADB-003", caught.exception.code)
+        self.assertEqual([["devices"]], calls)
 
 
 class AdbEmulatorClientTests(unittest.TestCase):
@@ -787,7 +677,6 @@ def test_unauthorized_device_evidence_without_serial(monkeypatch):
     from auto_game_unified.core import emulator_adb
     from auto_game_unified.core.environment_trace import EnvironmentTrace, collect_environment
 
-    monkeypatch.setattr(emulator_adb, "_local_emulator_ports", lambda *_: [])
     trace = EnvironmentTrace("emulator", "manual")
     with collect_environment(trace):
         try:
@@ -800,51 +689,15 @@ def test_unauthorized_device_evidence_without_serial(monkeypatch):
     assert any(e.get("state") == "unauthorized" for e in trace.events)
 
 
-def test_vendor_adb_candidates_fallback_from_invalid_path(tmp_path, monkeypatch):
-    from auto_game_unified.core import emulator_adb as mod
-
-    invalid = tmp_path / "adb.exe"
-    invalid.write_bytes(b"not adb")
-    install = tmp_path / "蓝叠"
-    install.mkdir()
-    process = install / "HD-Player.exe"
-    vendor_adb = install / "HD-Adb.exe"
-    vendor_adb.write_bytes(b"mock")
-    monkeypatch.setattr(mod.shutil, "which", lambda _: str(invalid))
-    monkeypatch.setattr(mod.psutil, "process_iter",
-                        lambda _: [SimpleNamespace(info={"exe": str(process)})])
-    calls = []
-
-    def version(adb, args, **kwargs):
-        calls.append((adb, args, kwargs))
-        return _result(b"Android Debug Bridge version 1.0.41" if adb == vendor_adb else b"invalid")
-
-    monkeypatch.setattr(mod, "_run", version)
-    assert find_adb() == vendor_adb.resolve()
-    assert [call[1] for call in calls] == [["version"], ["version"]]
 
 
-def test_unknown_process_does_not_supply_executables(tmp_path):
-    from auto_game_unified.core.emulator_rules import adb_paths_for_process
-
-    assert adb_paths_for_process(tmp_path / "unrelated.exe") == ()
 
 
-def test_vendor_rules_preserve_existing_listener_scope():
-    from auto_game_unified.core.emulator_rules import listener_process_names
-
-    assert listener_process_names() == {
-        "mumunxdevice.exe", "nemuheadless.exe", "dnplayer.exe",
-        "ldvboxheadless.exe", "hd-player.exe", "nox.exe", "noxvmhandle.exe",
-        "memu.exe", "memuheadless.exe",
-    }
 
 
 def test_default_offline_probe_does_not_restart_shared_adb(monkeypatch):
     import pytest
-    from auto_game_unified.core import emulator_adb as mod
 
-    monkeypatch.setattr(mod, "_local_emulator_ports", lambda *_: [])
     calls = []
 
     def runner(_adb, args):
@@ -857,41 +710,46 @@ def test_default_offline_probe_does_not_restart_shared_adb(monkeypatch):
     assert calls == [["devices"]]
 
 
-def test_online_unrelated_device_does_not_prevent_local_discovery(monkeypatch):
-    from auto_game_unified.core import emulator_adb as mod
-
-    monkeypatch.setattr(mod, "_local_emulator_ports", lambda *_: [16384])
-    connected = False
+def test_online_unrelated_device_does_not_trigger_port_guessing():
     calls = []
-
     def runner(_adb, args):
-        nonlocal connected
         calls.append(args)
         if args == ["devices"]:
-            return _result(b"unrelated\tdevice\n" +
-                           (b"127.0.0.1:16384\tdevice\n" if connected else b""))
-        if args == ["connect", "127.0.0.1:16384"]:
-            connected = True
-            return _result(b"connected")
-        if args[:2] == ["-s", "127.0.0.1:16384"] and args[-1] == GAME_PACKAGES[0]:
-            return _result(b"123\n")
-        return _result()
-
-    device = discover_game_device(Path("adb.exe"), runner=runner)
-    assert device.serial == "127.0.0.1:16384"
-    assert ["kill-server"] not in calls
+            return _result(b"emulator-5554\tdevice\n")
+        if "dumpsys" in args:
+            return _result(b"mResumedActivity: ActivityRecord{1 u0 other.app/.Main t3}")
+        pytest.fail(f"Unexpected command: {args}")
+    with pytest.raises(EmulatorNotFound) as caught:
+        discover_game_device(Path("adb.exe"), runner=runner)
+    assert caught.value.code == "ENV-GAME-001"
+    assert len(calls) == 2
 
 
 def test_failed_pidof_cannot_select_game(monkeypatch):
-    import pytest
-    from auto_game_unified.core import emulator_adb as mod
 
-    monkeypatch.setattr(mod, "_local_emulator_ports", lambda *_: [])
+    # A nonzero status contradicts the PID. Neither a running game nor absence is proven.
 
     def runner(_adb, args):
         if args == ["devices"]:
             return _result(b"target\tdevice\n")
+        if "dumpsys" in args:
+            return _result(f"mResumedActivity: ActivityRecord{{77 u0 {GAME_PACKAGES[0]}/.Game t42}}".encode())
+        assert args[3:] == ["pidof", GAME_PACKAGES[0]]
         return _result(b"123\n", returncode=1)
+
+    with pytest.raises(ProbeError, match="重新检测") as caught:
+        discover_game_device(Path("adb.exe"), runner=runner)
+    assert caught.value.code == "ENV-ADB-002"
+
+
+@pytest.mark.parametrize("status", [0, 1])
+def test_empty_pidof_without_errors_confirms_absence(monkeypatch, status):
+
+
+    def runner(_adb, args):
+        if args == ["devices"]:
+            return _result(b"target\tdevice\n")
+        return _result(returncode=status)
 
     with pytest.raises(EmulatorNotFound) as caught:
         discover_game_device(Path("adb.exe"), runner=runner)
@@ -900,9 +758,7 @@ def test_failed_pidof_cannot_select_game(monkeypatch):
 
 def test_excessive_local_ports_block_without_connecting(monkeypatch):
     import pytest
-    from auto_game_unified.core import emulator_adb as mod
 
-    monkeypatch.setattr(mod, "_local_emulator_ports", lambda *_: list(range(16000, 16017)))
     calls = []
 
     def runner(_adb, args):
@@ -910,7 +766,10 @@ def test_excessive_local_ports_block_without_connecting(monkeypatch):
         return _result()
 
     with pytest.raises(EmulatorNotFound) as caught:
-        discover_game_device(Path("adb.exe"), runner=runner)
+        from maa.toolkit import AdbDevice
+        candidates = tuple(AdbDevice("emulator", Path("adb.exe"), f"127.0.0.1:{p}", 0, 0, {})
+                           for p in range(16000, 16017))
+        discover_game_device(Path("adb.exe"), runner=runner, maa_candidates=candidates)
     assert caught.value.code == "ENV-ADB-007"
     assert calls == [["devices"]]
 
@@ -953,28 +812,6 @@ def test_boot_query_timeout_does_not_merge_devices():
     assert caught.exception.code == "ENV-GAME-003"
 
 
-def test_guided_brand_uses_vendor_adb_before_unrelated_path(tmp_path, monkeypatch):
-    from auto_game_unified.core import emulator_adb as mod
-
-    ld = tmp_path / "ld" / "dnplayer.exe"
-    other = tmp_path / "nox" / "nox.exe"
-    for executable in (ld, other):
-        executable.parent.mkdir()
-        executable.touch()
-    vendor = ld.parent / "adb.exe"
-    vendor.touch()
-    (other.parent / "nox_adb.exe").touch()
-    monkeypatch.setattr(mod.shutil, "which", lambda *_: str(other.parent / "nox_adb.exe"))
-    monkeypatch.setattr(mod.psutil, "process_iter", lambda *_: [
-        SimpleNamespace(info={"exe": str(other)}), SimpleNamespace(info={"exe": str(ld)}),
-    ])
-    checked = []
-    def version(path):
-        checked.append(path)
-        return "1.0.41"
-    monkeypatch.setattr(mod, "_adb_version", version)
-    assert find_adb(brand="ldplayer") == vendor.resolve()
-    assert checked == [vendor.resolve()]
 
 
 def test_guided_directory_finds_vendor_filename_and_does_not_fallback(tmp_path, monkeypatch):
@@ -987,7 +824,6 @@ def test_guided_directory_finds_vendor_filename_and_does_not_fallback(tmp_path, 
     target.touch()
     unrelated = tmp_path / "adb.exe"
     unrelated.touch()
-    monkeypatch.setattr(mod.shutil, "which", lambda *_: str(unrelated))
     monkeypatch.setattr(mod, "_adb_version", lambda *_: "1.0.41")
     assert find_adb(brand="bluestacks", directory=str(root)) == target.resolve()
     target.unlink()
@@ -1274,3 +1110,31 @@ def test_bound_png_decode_failure_recovers_only_on_same_session(monkeypatch):
     with pytest.raises(SceneEvidenceUnconfirmed):
         client.capture_content_target(AdbContentTarget(target.serial, 12, target.boot, target.package))
     assert len(saved) == 2
+
+def test_adb_selection_avoids_restarting_live_incompatible_server(tmp_path, monkeypatch):
+    from auto_game_unified.core import emulator_adb as mod
+    old, compatible = tmp_path / "HD-Adb.exe", tmp_path / "adb.exe"
+    monkeypatch.setattr(mod, "_adb_candidates", lambda *_: iter(((old, "old"), (compatible, "new"))))
+    monkeypatch.setattr(mod, "_adb_version", lambda path: "1.0.36" if path == old else "1.0.41")
+    assert mod.find_adb(protocol=41) == compatible
+    with pytest.raises(mod.EmulatorNotFound) as caught:
+        mod.find_adb(protocol=39)
+    assert caught.value.code == "ENV-ADB-002"
+
+def test_capture_guard_reports_exact_subcondition_without_raw_window_data():
+    from auto_game_unified.core.runtime import SceneEvidenceUnconfirmed
+
+    def runner(adb, args):
+        if args == ["devices", "-l"]:
+            return _result(b"one device transport_id:11")
+        if args[2] == "shell":
+            return _result(b"12345678-1234-1234-1234-123456789abc")
+        return _result(b"ARKY_GUARD_45\nARKY_CHECK_viewport_geometry\n")
+
+    client = AdbEmulatorClient(Path("adb.exe"), AdbDeviceSpec("one", 42, GAME_PACKAGES[0]), runner=runner)
+    trace = EnvironmentTrace("emulator", "test")
+    with collect_environment(trace), pytest.raises(SceneEvidenceUnconfirmed):
+        stage("capture")
+        client.capture_content_target(client.content_target())
+    assert trace.events[-1]["reason"] == "物理显示器或画布"
+    assert trace.events[-1]["subreason"] == "viewport_geometry"

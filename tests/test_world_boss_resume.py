@@ -76,8 +76,7 @@ RESUMABLE_FIXTURES: dict[str, tuple[str, WorldBossState]] = {
     "level_reward_opened_pc_live_20261205": ("战斗级别奖励", WorldBossState.LEVEL_REWARD),
     # ── 2026-11-03 PC 客户端实跑帧 ──────────────────────────────────
     # 接力（resume）在 PC 上必须同样能落脚：11-03 实跑就是靠它跳过回大厅与路线
-    # 导航、直接从「世界首领战主页」接着跑。这四张对应 `templates/world_boss/pc/`
-    # 补的四张图，用 PC 模板集判（见 `_machine_for`）。
+    # 导航、直接从「世界首领战主页」接着跑。这四张历史原帧使用共享图与实际渲染画像回放。
     "worldboss_home_pc_live_20261103": ("世界首领战主页", WorldBossState.HOME),
     "team_select_pc_live_20261103": ("选择辅助队伍", WorldBossState.TEAM_SELECT),
     "team_config_pc_live_20261103": ("配置队伍", WorldBossState.TEAM_CONFIG),

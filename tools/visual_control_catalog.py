@@ -12,8 +12,8 @@ if __package__ in {None, ""}:
 
 from auto_game_unified.core.visual_evidence import VisualKind
 from auto_game_unified.games.epic7 import evidence
-from auto_game_unified.games.epic7.evidence.legacy_controls import ALIASES, LEGACY_ROUTE_KINDS
-from auto_game_unified.games.epic7.evidence.legacy_navigation import LEGACY_NAVIGATION_KINDS
+from auto_game_unified.games.epic7.evidence.route_control_catalog import ALIASES, ROUTE_CONTROL_KINDS
+from auto_game_unified.games.epic7.evidence.navigation_control_catalog import NAVIGATION_CONTROL_KINDS
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +44,7 @@ def control_catalog(template_root: Path) -> tuple[dict[str, dict[str, VisualKind
                 {key: atom.visual_kind for key, atom in profile.atoms.items()}
             )
             profile_count += 1
-    for declarations in (LEGACY_NAVIGATION_KINDS, LEGACY_ROUTE_KINDS):
+    for declarations in (NAVIGATION_CONTROL_KINDS, ROUTE_CONTROL_KINDS):
         for route, kinds in declarations.items():
             registered = routes.setdefault(route, {})
             overlap = registered.keys() & kinds.keys()

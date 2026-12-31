@@ -183,6 +183,15 @@ QScrollBar::handle:hover {{ background: {LIGHT}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QToolTip {{ color: {INK}; background-color: {DEEP}; border: 1px solid {LINE}; }}
+QMenu {{
+    color: {INK};
+    background-color: {DEEP};
+    border: 1px solid {LINE};
+}}
+QMenu::item {{ color: {INK}; background-color: transparent; padding: 5px 24px; }}
+QMenu::item:selected {{ color: {_SELECTED_INK}; background-color: {SELECTED}; }}
+QMenu::item:disabled {{ color: {_DISABLED_INK}; background-color: transparent; }}
+QMenu::separator {{ height: 1px; background-color: {LINE}; margin: 3px 6px; }}
 QProgressBar {{
     color: {INK};
     background-color: #0d1b30;

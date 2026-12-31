@@ -18,7 +18,6 @@ from auto_game_unified.core.pc_window import (
 from auto_game_unified.desktop import session
 from auto_game_unified.desktop.catalog import (
     BACKENDS,
-    PC_ONLY_ROUTES,
     PC_READY_ROUTES,
     ROUTES,
     route_by_name,
@@ -249,9 +248,8 @@ class DesktopController:
     ) -> tuple[tuple[tuple[str, int], ...], tuple[str, ...]]:
         """按当前后端筛掉**用不了**的路线，返回 ``(要跑的, 被跳过的)``。
 
-        **新路线只影响它自己**：某条路线在当前后端没素材 / 没放行时，跳过那一条，
-        其余勾选照常跑。这与 ``games/epic7/daily_tasks.py`` 里
-        ``not_supported`` 的口径一致 —— 不能让一条路线把整批老路线一起拦下。
+        **新路线只影响它自己**：某条路线因明确产品限制或尚未开放当前后端而不可启动时，跳过那一条，
+        其余勾选照常跑。准入在启动前完成，不让一条路线把整批任务一起拦下。
         **全被筛掉仍要报错**，不许「什么都没跑」冒充成功。
         """
         plan = self.plan()
@@ -273,10 +271,9 @@ class DesktopController:
                 raise RuntimeError(f"所选路线{reason}；需改选其它路线。")
 
         if self.selected_backend == "pc":
-            # PC 后端只放行通过验收的路线；没放行的在 PC 上必然失败，
-            # 而失败原因看起来像程序坏了。（命令行开发验证不受此限。）
+            # 产品开放启动范围不是稳定实机验收的同义词；不据此推断故障原因。
             unsupported = [mode for mode, _ in plan if mode not in PC_READY_ROUTES]
-            reason = "还没有在 PC 客户端上通过验收"
+            reason = "尚未开放 PC 客户端运行"
         else:
             cn_only = [mode for mode, _ in plan if not self.region_allows(mode)]
             if cn_only:
@@ -293,9 +290,7 @@ class DesktopController:
                 )
                 if not plan:
                     raise RuntimeError(reason + "需改选其它路线。")
-            # 反过来：只在 PC 提供、模拟器上构造期就缺图的路线。
-            unsupported = [mode for mode, _ in plan if mode in PC_ONLY_ROUTES]
-            reason = "该路线当前仅在 PC 客户端提供"
+            return plan, ()
 
         skipped = tuple(unsupported)
         runnable = tuple((mode, cycles) for mode, cycles in plan if mode not in skipped)

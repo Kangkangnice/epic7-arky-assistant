@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 from pathlib import Path
 import stat
 import subprocess
@@ -382,7 +383,7 @@ def cnb_release_url(release):
 def test_cnb_is_preferred_for_exact_github_release(tmp_path, monkeypatch, tag):
     release = u.release_from_payload(release_payload(tag, version="0.1.3"), "0.1.2")
     calls = []
-    def mirror(url):
+    def mirror(url, **_kwargs):
         calls.append(url)
         return io.BytesIO(b"abc")
     monkeypatch.setattr(u, "_open_cnb", mirror)
@@ -521,19 +522,56 @@ def test_cnb_fallback_on_untrusted_redirect(tmp_path):
     assert dest.read_bytes() == b"abc"
 
 
-def test_release_lookup_never_uses_mirror_metadata(monkeypatch):
-    import json
+def _manifest(payload):
+    return json.dumps({"schema": 1, "repository": u.REPO, "release": payload}).encode("utf-8")
+
+
+def test_cnb_metadata_and_download_work_without_github(tmp_path, monkeypatch):
     calls = []
-    payload = release_payload()
-    payload["assets"][0]["digest"] = None
-    def opener(url):
+    def cnb(url, **_kwargs):
         calls.append(url)
-        return io.BytesIO(json.dumps(payload).encode("utf-8"))
-    monkeypatch.setattr(u, "_open", opener)
-    monkeypatch.setattr(u, "_open_cnb", lambda _: pytest.fail("CNB metadata is untrusted"))
-    with pytest.raises(u.UpdateError):
-        u.fetch_release("0.1.2")
-    assert calls == [u.API]
+        return io.BytesIO(_manifest(release_payload()) if url == u.CNB_MANIFEST_URL else b"abc")
+    monkeypatch.setattr(u, "_open_cnb", cnb)
+    monkeypatch.setattr(u, "_open", lambda _: pytest.fail("GitHub must not be required"))
+    release = u.fetch_release("0.1.2")
+    assert release.source == "cnb"
+    u.download(release, tmp_path / "update.zip", lambda *_: None)
+    assert calls == [u.CNB_MANIFEST_URL, cnb_release_url(release)]
+    assert (tmp_path / "update.zip").read_bytes() == b"abc"
+
+
+@pytest.mark.parametrize("invalid", [b"{}", b"not json", b'{"schema":1,"repository":"wrong"}',
+                                    TimeoutError(), OSError("offline")])
+def test_cnb_metadata_failure_falls_back_to_github(monkeypatch, invalid):
+    calls = []
+    def cnb(url, **_kwargs):
+        calls.append(url)
+        if isinstance(invalid, Exception):
+            raise invalid
+        return io.BytesIO(invalid)
+    def github(url):
+        calls.append(url)
+        return io.BytesIO(json.dumps(release_payload()).encode("utf-8"))
+    monkeypatch.setattr(u, "_open_cnb", cnb)
+    monkeypatch.setattr(u, "_open", github)
+    assert u.fetch_release("0.1.2").source == "github"
+    assert calls == [u.CNB_MANIFEST_URL, u.API]
+
+
+@pytest.mark.parametrize("field,value",[("digest",None),("size",0),("browser_download_url","https://evil.example/x")])
+def test_invalid_cnb_asset_is_never_used(monkeypatch, field, value):
+    p = release_payload()
+    p["assets"][0][field] = value
+    monkeypatch.setattr(u, "_open_cnb", lambda _, **_kwargs: io.BytesIO(_manifest(p)))
+    monkeypatch.setattr(u, "_open", lambda _: io.BytesIO(json.dumps(release_payload()).encode("utf-8")))
+    assert u.fetch_release("0.1.2").source == "github"
+
+
+def test_cnb_same_version_does_not_downgrade_or_query_github(monkeypatch):
+    monkeypatch.setattr(u, "_open_cnb", lambda _, **_kwargs: io.BytesIO(_manifest(release_payload())))
+    monkeypatch.setattr(u, "_open", lambda _: pytest.fail("GitHub not required"))
+    assert u.fetch_release("0.1.3") is None
+    assert u.fetch_release("0.1.4") is None
 
 
 def test_unsafe_release_url_cannot_generate_cnb_request(tmp_path):
@@ -545,10 +583,368 @@ def test_unsafe_release_url_cannot_generate_cnb_request(tmp_path):
                    opener=lambda _: pytest.fail("invalid metadata must not download"))
 
 
-def test_github_lookup_failure_does_not_try_unsigned_mirror_metadata(monkeypatch):
+def test_both_metadata_sources_fail_with_stage_and_rate_limit(monkeypatch):
     def github(_):
+        raise HTTPError(u.API, 403, "rate limit exceeded", {}, None)
+    def cnb(_, **_kwargs):
         raise TimeoutError()
     monkeypatch.setattr(u, "_open", github)
-    monkeypatch.setattr(u, "_open_cnb", lambda _: pytest.fail("mirror metadata is untrusted"))
-    with pytest.raises(TimeoutError):
+    monkeypatch.setattr(u, "_open_cnb", cnb)
+    with pytest.raises(u.UpdateError, match="国内版本查询失败.*超时.*GitHub 版本查询失败.*403"):
         u.fetch_release("0.1.2")
+
+
+@pytest.mark.parametrize("source", ["cnb", "github"])
+def test_user_cancel_aborts_download_without_fallback(tmp_path, source):
+    from threading import Event
+
+    cancel = Event()
+    release = u.release_from_payload(release_payload(), "0.1.2")
+    dest = tmp_path / "download.zip"
+    calls = []
+    responses = []
+
+    class SlowStream(io.BytesIO):
+        def read1(self, _size):
+            return self.read(1)
+
+    def opener(url):
+        calls.append(url)
+        if source == "github" and url == cnb_release_url(release):
+            raise TimeoutError()
+        response = SlowStream(b"abc")
+        responses.append(response)
+        return response
+
+    def progress(received, _total):
+        if received:
+            cancel.set()
+
+    with pytest.raises(u.UpdateCancelled):
+        u.download(release, dest, progress, opener=opener, cancel=cancel)
+    expected = [cnb_release_url(release)]
+    if source == "github":
+        expected.append(release.url)
+    assert calls == expected
+    assert len(responses) == 1 and responses[0].closed
+    assert not dest.exists()
+
+    # A new attempt starts from zero, even on the same target path.
+    u.download(release, dest, lambda *_: None, opener=lambda _: io.BytesIO(b"abc"), cancel=Event())
+    assert dest.read_bytes() == b"abc"
+
+
+def test_cancel_during_read_timeout_is_not_mirror_failure(tmp_path):
+    from threading import Event
+
+    cancel = Event()
+    release = u.release_from_payload(release_payload(), "0.1.2")
+    dest = tmp_path / "download.zip"
+    calls = []
+
+    class StalledStream(io.BytesIO):
+        def read1(self, _size):
+            cancel.set()
+            raise TimeoutError()
+
+    response = StalledStream()
+
+    def opener(url):
+        calls.append(url)
+        return response
+
+    with pytest.raises(u.UpdateCancelled):
+        u.download(release, dest, lambda *_: None, opener=opener, cancel=cancel)
+    assert calls == [cnb_release_url(release)]
+    assert response.closed and not dest.exists()
+
+
+def test_cancel_while_mirror_opener_is_blocked_does_not_start_fallback(tmp_path):
+    from threading import Event
+
+    cancel = Event()
+    release = u.release_from_payload(release_payload(), "0.1.2")
+    calls = []
+
+    def opener(url):
+        calls.append(url)
+        cancel.set()
+        raise TimeoutError()
+
+    with pytest.raises(u.UpdateCancelled):
+        u.download(release, tmp_path / "download.zip", lambda *_: None, opener=opener, cancel=cancel)
+    assert calls == [cnb_release_url(release)]
+
+
+def test_cancel_after_final_progress_removes_preparation_and_preserves_original(tmp_path, monkeypatch):
+    from threading import Event
+
+    root = fake_install(tmp_path / "installed", "0.1.2")
+    data = tmp_path / "settings"
+    data.write_bytes(b"personal")
+    cancel = Event()
+    release = u.release_from_payload(release_payload(), "0.1.2")
+
+    def stream(_url, **_kwargs):
+        return io.BytesIO(b"abc")
+
+    monkeypatch.setattr(u, "_open_cnb", stream)
+
+    def progress(received, total):
+        if received == total:
+            cancel.set()
+
+    with pytest.raises(u.UpdateCancelled):
+        u.prepare(release, "0.1.2", root / u.EXE, data, progress, cancel=cancel)
+    assert not list(tmp_path.glob(".arky-update-*"))
+    u.verify_install(root, "0.1.2")
+    assert data.read_bytes() == b"personal"
+
+
+def test_cancel_during_unpack_removes_partial_preparation(tmp_path, monkeypatch):
+    from threading import Event
+
+    root = fake_install(tmp_path / "installed", "0.1.2")
+    new = fake_install(tmp_path / "source", "0.1.3")
+    data = tmp_path / "settings"
+    data.write_bytes(b"personal")
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as z:
+        for file in new.rglob("*"):
+            if file.is_file():
+                z.write(file, "ArkyAssistant/" + file.relative_to(new).as_posix())
+    payload = archive.getvalue()
+    release = u.release_from_payload(release_payload(digest_of=payload), "0.1.2")
+    cancel = Event()
+    monkeypatch.setattr(u, "_open_cnb", lambda _, **_kwargs: io.BytesIO(payload))
+    real_open = zipfile.ZipFile.open
+
+    def cancel_open(self, *args, **kwargs):
+        result = real_open(self, *args, **kwargs)
+        cancel.set()
+        return result
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", cancel_open)
+    with pytest.raises(u.UpdateCancelled):
+        u.prepare(release, "0.1.2", root / u.EXE, data, lambda *_: None, cancel=cancel)
+    assert not list(tmp_path.glob(".arky-update-*"))
+    u.verify_install(root, "0.1.2")
+    assert data.read_bytes() == b"personal"
+
+
+def test_stalled_http_read_cancels_after_socket_timeout_without_fallback(tmp_path):
+    import http.client
+    import socket
+    from threading import Event, Thread
+
+    cancel = Event()
+    reading = Event()
+    release = u.release_from_payload(release_payload(), "0.1.2")
+    dest = tmp_path / "download.zip"
+    calls = []
+    errors = []
+    client, server = socket.socketpair()
+    try:
+        client.settimeout(0.5)
+        # Real HTTPResponse, with only headers and one byte available.
+        server.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\na")
+        response = http.client.HTTPResponse(client)
+        response.begin()
+        read1 = response.read1
+
+        def observed_read(size):
+            if response.length == 2:
+                reading.set()
+            return read1(size)
+
+        response.read1 = observed_read
+
+        def opener(url):
+            calls.append(url)
+            return response
+
+        def run():
+            try:
+                u.download(release, dest, lambda *_: None, opener=opener, cancel=cancel)
+            except Exception as error:
+                errors.append(error)
+
+        worker = Thread(target=run)
+        worker.start()
+        assert reading.wait(2)
+        cancel.set()
+        worker.join(2)
+        assert not worker.is_alive()
+        assert len(errors) == 1 and isinstance(errors[0], u.UpdateCancelled)
+        assert calls == [cnb_release_url(release)]
+        assert response.closed and not dest.exists()
+    finally:
+        client.close()
+        server.close()
+
+
+def test_cancel_version_check_closes_response(monkeypatch):
+    from threading import Event
+
+    cancel = Event()
+
+    class CancelStream(io.BytesIO):
+        def read1(self, _size):
+            cancel.set()
+            return b"{"
+
+    response = CancelStream()
+    monkeypatch.setattr(u, "_open_cnb", lambda _, **_kwargs: response)
+    monkeypatch.setattr(u, "_open", lambda _: pytest.fail("cancelled"))
+    with pytest.raises(u.UpdateCancelled):
+        u.fetch_release("0.1.2", cancel=cancel)
+    assert response.closed
+
+
+@pytest.mark.parametrize("source", ["cnb", "github"])
+def test_continuously_trickling_http_data_stops_without_waiting_for_full_chunk(tmp_path, source):
+    import http.client
+    import socket
+    from threading import Event, Thread
+
+    payload = b"a" * (2 * 1024**2)
+    release = u.release_from_payload(release_payload(digest_of=payload), "0.1.2")
+    dest = tmp_path / "download.zip"
+    cancel, stop, receiving = Event(), Event(), Event()
+    calls, errors = [], []
+    client, server = socket.socketpair()
+    try:
+        client.settimeout(2)
+        server.sendall(f"HTTP/1.1 200 OK\r\nContent-Length: {len(payload)}\r\n\r\n".encode())
+        response = http.client.HTTPResponse(client)
+        response.begin()
+
+        def trickle():
+            while not stop.wait(0.03):
+                server.sendall(b"a")
+
+        sender = Thread(target=trickle)
+        sender.start()
+
+        def opener(url):
+            calls.append(url)
+            if source == "github" and url == cnb_release_url(release):
+                raise TimeoutError()
+            return response
+
+        def progress(received, _total):
+            if received >= 2:
+                receiving.set()
+
+        def run():
+            try:
+                u.download(release, dest, progress, opener=opener, cancel=cancel)
+            except Exception as error:
+                errors.append(error)
+
+        worker = Thread(target=run)
+        worker.start()
+        # The connection is neither idle nor complete. A full-MiB blocking read
+        # would keep waiting while data trickles in and reset its socket timeout.
+        assert receiving.wait(2)
+        cancel.set()
+        worker.join(1)
+        assert not worker.is_alive() and sender.is_alive()
+        assert len(errors) == 1 and isinstance(errors[0], u.UpdateCancelled)
+        expected = [cnb_release_url(release)]
+        if source == "github":
+            expected.append(release.url)
+        assert calls == expected
+        assert response.closed and not dest.exists()
+    finally:
+        stop.set()
+        if "sender" in locals():
+            sender.join(2)
+        client.close()
+        server.close()
+        if "worker" in locals():
+            worker.join(2)
+
+
+def test_cancel_at_fallback_boundary_does_not_start_github(tmp_path):
+    from threading import Event
+
+    cancel = Event()
+    release = u.release_from_payload(release_payload(), "0.1.2")
+    dest = tmp_path / "download.zip"
+    calls = []
+
+    def opener(url):
+        calls.append(url)
+        raise TimeoutError()
+
+    with pytest.raises(u.UpdateCancelled):
+        u.download(release, dest, lambda *_: cancel.set(), opener=opener, cancel=cancel)
+    assert calls == [cnb_release_url(release)]
+    assert not dest.exists()
+
+
+def test_cnb_direct_ignores_windows_proxy(monkeypatch):
+    from types import SimpleNamespace
+    routes = []
+    class Proxy:
+        def __init__(self, proxies=None):
+            self.proxies = {"https": "http://127.0.0.1:7897"} if proxies is None else proxies
+
+    def build(proxy, redirect):
+        routes.append(proxy.proxies)
+        return SimpleNamespace(open=lambda request, timeout: io.BytesIO(b"manifest"))
+
+    monkeypatch.setattr(u, "ProxyHandler", Proxy)
+    monkeypatch.setattr(u, "build_opener", build)
+    assert u._open_cnb(u.CNB_MANIFEST_URL).read() == b"manifest"
+    assert routes == [{}]
+
+
+def test_cnb_connection_failure_tries_system_proxy(monkeypatch):
+    from types import SimpleNamespace
+    from urllib.error import URLError
+    import socket
+    routes = []
+    class Proxy:
+        def __init__(self, proxies=None):
+            self.proxies = {"https": "http://127.0.0.1:7897"} if proxies is None else proxies
+
+    def build(proxy, redirect):
+        routes.append(proxy.proxies)
+        def connect(request, timeout):
+            if not proxy.proxies:
+                raise URLError(socket.gaierror(11001, "getaddrinfo failed"))
+            return io.BytesIO(b"manifest")
+        return SimpleNamespace(open=connect)
+
+    monkeypatch.setattr(u, "ProxyHandler", Proxy)
+    monkeypatch.setattr(u, "build_opener", build)
+    assert u._open_cnb(u.CNB_MANIFEST_URL).read() == b"manifest"
+    assert routes == [{}, {"https": "http://127.0.0.1:7897"}]
+
+
+def test_cnb_cancel_during_direct_connect_never_tries_proxy(monkeypatch):
+    from types import SimpleNamespace
+    from threading import Event
+    cancel = Event()
+    def build(proxy, redirect):
+        assert not proxy.proxies
+        def connect(request, timeout):
+            cancel.set()
+            raise TimeoutError()
+        return SimpleNamespace(open=connect)
+
+    monkeypatch.setattr(u, "build_opener", build)
+    with pytest.raises(u.UpdateCancelled):
+        u._open_cnb(u.CNB_MANIFEST_URL, cancel=cancel)
+
+
+def test_metadata_errors_keep_network_reason():
+    from urllib.error import URLError
+    import socket
+    import ssl
+    assert "DNS" in u._metadata_error(URLError(socket.gaierror(11001, "getaddrinfo failed")))
+    assert "超时" in u._metadata_error(URLError(TimeoutError()))
+    assert "TLS" in u._metadata_error(URLError(ssl.SSLError()))
+    assert "拒绝" in u._metadata_error(URLError(ConnectionRefusedError()))

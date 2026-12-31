@@ -20,7 +20,7 @@ from auto_game_unified.core.matcher import best_match, load_template
 from auto_game_unified.core.recognition_trace import record_observation
 
 
-# 字形归一化画布（宽, 高）。与 ``knights_support_digits.GLYPH_CANVAS`` 规格不同，
+# 字形归一化画布（宽, 高）。与 ``core.glyph_matching.GLYPH_CANVAS`` 规格不同，
 # 但**不能共用模板文件**：两边字体不同（游戏内 vs 网页），实测跨用分数极低。
 #
 # ⚠️ 高度必须 **≥ 源字高**。社区数字最大 26px，早期用 24 高（=下采样）时

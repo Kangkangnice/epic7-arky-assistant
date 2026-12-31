@@ -92,7 +92,8 @@ from auto_game_unified.desktop.controller import DesktopController
 from auto_game_unified.core.pc_window import Epic7PcWindow, PC_INPUT_BACKGROUND
 from auto_game_unified.core.pc_window_recovery import WindowSession, configure_desktop_session, current_session
 from auto_game_unified.desktop.diagnostics import (
-    append_preflight_log, environment_log_lines, environment_summary, export_diagnostics, recorded_preflight,
+    append_preflight_log, environment_log_lines, environment_summary, environment_trace_events,
+    export_diagnostics, recorded_preflight,
 )
 from auto_game_unified.desktop.environment_selection import (
     EnvironmentCandidate,
@@ -416,6 +417,7 @@ class QtDesktopWindow(FluentWindow):
         self._close_after_report = False
         self._close_after_check = False
         self._pc_session_error: str | None = None
+        self._pc_ownership: WindowSession | None = None
         self._last_running = False
         # 启动须知确认状态；主窗口显示前必须完成确认。
         self.consented = has_consent(self.data_root)
@@ -1897,6 +1899,35 @@ class QtDesktopWindow(FluentWindow):
             "启动游戏后检测环境。检测到两个运行环境时，再选择本次运行环境。"
         )
 
+    def _acquire_pc_session(self) -> None:
+        """Retry only on startup or an explicit new environment check."""
+        if self._pc_ownership is not None or sys.platform != "win32":
+            return
+        ownership = None
+        try:
+            ownership = WindowSession.open_desktop(self.data_root)
+            configure_desktop_session(ownership)
+        except Exception as error:
+            if ownership is not None:
+                ownership.close()
+            self._pc_session_error = str(error)
+            return
+        self._pc_ownership = ownership
+        self._pc_session_error = None
+        if ownership is not None:
+            try:
+                Epic7PcWindow().restore_desktop_window()
+            except Exception as error:
+                self._append_log(f"上次游戏窗口未恢复：{error}")
+
+    def _release_pc_session(self) -> None:
+        ownership = self._pc_ownership
+        if ownership is not None:
+            if current_session() is ownership:
+                configure_desktop_session(None)
+            ownership.close()
+            self._pc_ownership = None
+
     def _pc_window_for_check(self) -> Epic7PcWindow:
         if self._pc_session_error is not None:
             raise RuntimeError(self._pc_session_error)
@@ -1933,6 +1964,8 @@ class QtDesktopWindow(FluentWindow):
         if self.autoclicker.running:
             self._notify("warning", "连点器正在运行", "先停止连点器，再检测环境。")
             return
+        if self._pc_session_error is not None:
+            self._acquire_pc_session()
         self._checking = True
         self.controller.clear_preflight()
         self._refresh_backend_label()
@@ -2065,6 +2098,7 @@ class QtDesktopWindow(FluentWindow):
             self._set_log_expanded(True)
             hint = preflight_failure_hint(
                 result.message, recheck=recheck, error_code=result.error_code, brand=result.brand,
+                events=environment_trace_events(self.data_root, self.controller.selected_backend, result.detection_id),
             )
             if result.error_code:
                 hint = f"[{result.error_code}] {hint}"
@@ -3041,18 +3075,7 @@ def main() -> int:
         window._poll_timer.stop()
         return 0
 
-    ownership = None
-    if sys.platform == "win32":
-        try:
-            ownership = WindowSession.open_desktop(DATA_ROOT)
-            configure_desktop_session(ownership)
-        except Exception as error:
-            window._pc_session_error = str(error)
-        if ownership is not None:
-            try:
-                Epic7PcWindow().restore_desktop_window()
-            except Exception as error:
-                window._append_log(f"上次游戏窗口未恢复：{error}")
+    window._acquire_pc_session()
     window._sync_from_controller()
     window.show()
     telemetry_poc.app_started(DATA_ROOT, PRODUCT_VERSION)
@@ -3069,7 +3092,5 @@ def main() -> int:
         return app.exec()
     finally:
         telemetry_poc.close()
-        if ownership is not None:
-            # Abnormal process termination leaves the verified recovery record for the next start.
-            configure_desktop_session(None)
-            ownership.close()
+        # Abnormal process termination leaves the verified recovery record for the next start.
+        window._release_pc_session()

@@ -61,6 +61,8 @@ CONTROLS = {
 CONTROLS.update({
     key: routes for routes, keys in (
         ("arena", "lobby_arena arena_ready list_ready challenge"),
+        ("community", "activity_more_row_label activity_more_selected_arrow activity_web_entry_expanded_arrow "
+                      "activity_web_entry_fold_arrow activity_web_entry_label"),
         ("tower", "team_battle_start prepare_title card_hint card_decide battle_failed conquer_title "
                   "season_tower_title tower_home home_enter"),
         ("story side_story activity_story", "next_stage lobby_story"),
@@ -77,6 +79,24 @@ GATE = "check_gate cloud_scope full_regression full_regression_shards governance
 PACK = "arky_packaging packaging_build_gate packaging_entry packaging_self_check build_identity"
 MATCH = "matcher matcher_nonfinite scaled_template_matching vision_session vision_backend_scope"
 SAFETY = "manual_stop_propagation execution_safety safety_fail_closed transition_contracts"
+
+# Native frame assertions live with the canonical business replays, not a
+# separate replay of the same route. Select those owners when the guard changes.
+ORIGINAL_REPLAY_GUARDS = (
+    "shared_pc_business_replay::test_sanctuary_default_claim_receipts_and_closeout "
+    "shared_pc_business_replay::test_world_boss_default_two_battles_receipt_and_closeout "
+    "shared_pc_business_replay::test_story_battle_to_reward_and_next_stage "
+    "shared_pc_business_replay::test_repeat_battle_to_replay_receipt "
+    "shared_pc_business_replay::test_expedition_battle_to_result_receipt "
+    "shared_pc_business_replay::test_tower_resume_selected_card_to_floor_receipt_and_closeout "
+    "shared_pc_business_replay::test_shop_from_lobby_zero_paid_refresh_scans_same_archived_shelf_then_returns "
+    "shared_pc_daily_combo::test_real_daily_combo_waits_for_lobby_before_next_route "
+    "shared_pc_remaining_routes::test_moonlight_theater_default_free_ticket_watch_and_reward_receipt "
+    "shared_pc_scenarios::test_achievement_business_completion_offline_replay "
+    "arena_raw_settlement_slice::test_original_arena_existing_battle_or_quick_settlement "
+    "shared_pc_remaining_routes::test_world_boss_resume_last_attempt_exhaustion_receipt "
+    "shared_pc_remaining_routes::test_hero_synthesis_original_scan_and_receipt"
+)
 FILES = {
     ".gitignore": "check_gate governance_selfcheck telemetry_poc",
     "tools/gen_status.py": "status_doc docs_index",
@@ -147,7 +167,13 @@ FILES = {
     "tools/capture_release_screenshots.py": "desktop_qt_arky desktop_v65_assets",
     "tools/probe_background_input.py": "pc_window pc_window_background execution_safety",
     "tools/probe_pc_wgc.py": "pc_window pc_window_background pc_capture_wgc window_capture",
-    "requirements-build.txt": PACK, "tests/fixture_images.py": "fixture_images unicode_paths shared_pc_routes shared_pc_safety_gates",
+    "requirements-build.txt": PACK,
+    "tests/fixture_images.py": "fixture_images unicode_paths default_raw_cutover_gate shared_pc_routes shared_pc_safety_gates " + ORIGINAL_REPLAY_GUARDS,
+    "tests/source_match_trial.py": (
+        "source_match_trial source_ladder_combination research_full_tests "
+        "default_raw_cutover_gate::test_default_labyrinth_purchase_scroll_and_return_in_original_pixels "
+        "labyrinth_stone shared_pc_business_replay shared_pc_remaining_routes"
+    ),
     "core/telemetry_poc.py": "telemetry_poc daily_tasks desktop_worker desktop_qt_arky",
     "core/consent_state.py": "onboarding telemetry_poc daily_tasks desktop_worker desktop_qt_arky v65_desktop_window core_dependencies",
     "core/run_events.py": "run_progress runtime desktop_worker v65_run_strip v65_desktop_window",
@@ -179,10 +205,10 @@ FILES = {
     "core/pc_window_fit.py": "pc_window_fit pc_window desktop_preflight",
     "core/pc_window_recovery.py": "pc_window_fit pc_window desktop_preflight desktop_worker desktop_qt_arky",
     "core/pc_window.py": "pc_window pc_window_background pc_live_precondition manual_stop_propagation window_capture content_target default_input_guards desktop_preflight",
-    "core/window.py": "maa_discovery window_capture emulator_adb manual_stop_propagation content_target default_input_guards",
+    "core/window.py": "maa_single_path adb_service_owner maa_discovery window_capture emulator_adb manual_stop_propagation content_target default_input_guards",
     "core/pc_capture_wgc.py": "pc_capture_wgc pc_window window_capture manual_stop_propagation",
     "core/pc_capture_gdi.py": "pc_capture_gdi pc_window window_capture",
-    "core/adb_detection_transport.py": "adb_detection_transport adb_connection emulator_adb desktop_preflight window_capture",
+    "core/adb_detection_transport.py": "maa_single_path adb_detection_transport adb_connection emulator_adb desktop_preflight window_capture",
     "core/adb_png_recovery.py": "emulator_adb desktop_preflight",
     "core/adb_connection.py": "adb_connection emulator_adb desktop_preflight desktop_controller desktop_session desktop_worker",
     "core/adb_raw_frame.py": "emulator_adb benchmark_shop_adb_capture",
@@ -191,10 +217,10 @@ FILES = {
     "tools/analyze_shop_timing.py": "analyze_shop_timing",
     "core/adb_bound_stream.py": "adb_detection_transport emulator_adb desktop_preflight content_target default_input_guards "
                                 "home_bound_adb fixed_point_targets autoclicker shop_refresh_runner",
-    "core/maa_discovery.py": "maa_discovery emulator_discovery emulator_adb desktop_preflight adb_connection packaging_self_check",
-    "core/emulator_adb.py": "maa_discovery adb_detection_transport adb_process_snapshot emulator_adb emulator_discovery desktop_preflight content_target default_input_guards "
+    "core/maa_compat.py": "maa_compat maa_single_path maa_discovery emulator_discovery emulator_adb desktop_preflight",
+    "core/maa_discovery.py": "maa_compat maa_single_path adb_service_owner maa_discovery emulator_discovery emulator_adb desktop_preflight adb_connection packaging_self_check",
+    "core/emulator_adb.py": "maa_discovery adb_detection_transport adb_service_owner maa_single_path emulator_adb emulator_discovery desktop_preflight content_target default_input_guards "
                             "home_bound_adb fixed_point_targets autoclicker shop_refresh_runner benchmark_shop_adb_capture",
-    "core/emulator_discovery.py": "maa_discovery emulator_discovery adb_process_snapshot emulator_adb desktop_preflight",
     "core/emulator_rules.py": "emulator_discovery emulator_adb adb_connection desktop_preflight desktop_diagnostics",
     "core/pc_client_rules.py": "pc_client_rules desktop_preflight",
     "desktop/controller.py": "desktop_controller desktop_session desktop_worker desktop_preflight desktop_qt_arky",
@@ -216,7 +242,7 @@ GLOBAL = {
                         "_prepare _template_search _declared_original_rejection find_best_template find_template load_template "
                         "_imdecode_bytes best_match_with_fallback _legacy_best_match_with_fallback "
                         "locate_with_fallback SCALE_FALLBACK_STEPS active_backend matching_backend",
-                        MATCH + " frame_geometry content_search default_raw_cutover_gate"),
+                        MATCH + " frame_geometry content_search default_raw_cutover_gate " + ORIGINAL_REPLAY_GUARDS),
     "core/vision_session.py": ("F1", "invalidate note_capture vision_execution route_vision_execution", "vision_tracking"),
     "core/visual_evidence.py": ("F1", "evaluate evaluate_strict evaluate_pages truth", "visual_evidence"),
     "core/image_io.py": ("F1", "imread", "matcher unicode_paths"),
@@ -338,6 +364,9 @@ def _module(result, path, symbols):
             elif symbol in {"observe_match_entries", "_note_match_entry", "_notify_match_observer",
                             "observe_match_results", "experimental_match_policy", "MatchEntryCoverage"}:
                 result.add("recognition_trace vision_policy vision_shadow_replay")
+            elif symbol == "render_compensation_enabled":
+                result.add("navigation global_popups vision_backend_parity visual_evidence vision_text_mapping vision_platform_budget")
+                _routes(result, TEXT + " tower")
             elif symbol in {"_strict_scan_response", "_strict_image_pair_valid", "scan_unique_template",
                             "_scan_unique_uncached", "measure_template_score", "find_all_templates",
                             "white_mask", "WHITE_PIXEL_THRESHOLD", "SMOOTH_FALLBACK_ANCHORS",
@@ -445,16 +474,22 @@ def _module(result, path, symbols):
                   "games/epic7/activity_column.py"}:
         _routes(result, {"hero": "hero_synthesis", "knights": "knights_donation",
                          "arena": "arena"}.get(name.split("_")[0], "community"))
-    elif path.startswith("games/epic7/evidence/legacy_"):
+    elif path in {"games/epic7/evidence/route_control_catalog.py",
+                  "games/epic7/evidence/navigation_control_catalog.py",
+                  "games/epic7/evidence/legacy_controls.py",
+                  "games/epic7/evidence/legacy_navigation.py"}:
         result.add("visual_control_catalog navigation template_paths")
     elif path == "games/epic7/evidence/shop_purchase.py":
         _routes(result, "shop_refresh labyrinth_stone pet_adoption")
     elif path == "games/epic7/modes.py":
         result.add("modes route_contract_wiring navigation_plans route_options desktop_catalog resume_contracts")
-    elif path in {"games/epic7/global_popups.py", "games/epic7/global_popups_pc.py"}:
+    elif path in {"games/epic7/global_popups.py", "games/epic7/global_popups_pc.py",
+                  "games/epic7/relationship_unlock.py"}:
         result.add("global_popups global_popup_original_contracts navigation shared_pc_safety_gates")
     elif path == "games/epic7/home_return.py":
         result.add("home_return_failure finish_at_home navigation home_return_original_contracts complete_story_popup")
+    elif path == "core/glyph_matching.py":
+        _routes(result, "world_boss")
     elif path == "core/visual_evidence.py":
         result.add(" ".join(check.VISUAL_EVIDENCE_TESTS))
     elif path == "core/supervisor.py":
@@ -510,6 +545,8 @@ def _asset(result, path):
         result.add("navigation_original_regions")
     if folder == "navigation":
         result.add("navigation navigation_plans navigation_original_regions")
+        if not path.startswith("tests/"):
+            result.add("visual_control_catalog")
         if stem in CONTROLS:
             _routes(result, CONTROLS[stem])
         elif "season" in stem or "battle_menu" in stem:
@@ -643,7 +680,6 @@ def _retired_route_deletions(files, contents, deleted_files):
     old_offline = _literal_frozen_routes(modes_before, "OFFLINE_ROUTES")
     remaining = (
         _literal_frozen_routes(modes_after, "OFFLINE_ROUTES"),
-        _literal_frozen_routes(modes_after, "PC_ONLY_ROUTES"),
         _literal_frozen_routes(catalog_after, "PAUSED_ROUTES"),
         _literal_frozen_routes(catalog_after, "PC_READY_ROUTES"),
     )
@@ -665,17 +701,37 @@ def _retired_route_deletions(files, contents, deleted_files):
     return owned
 
 
+def _retired_emulator_scanner(files, contents, deleted_files):
+    """Bounded removal of the old scanner, only together with replacement code/tests."""
+    retired = {"core/emulator_discovery.py", "tests/test_adb_process_snapshot.py"}
+    replacements = {"core/emulator_adb.py", "core/maa_discovery.py",
+                    "tests/test_maa_single_path.py", "tests/test_adb_service_owner.py"}
+    if (not contents or not retired <= set(deleted_files)
+            or not retired | replacements <= set(files)):
+        return set()
+    if any(not contents(path)[0].strip() or contents(path)[1].strip() for path in retired):
+        return set()
+    if any(not contents(path)[1].strip() for path in replacements):
+        return set()
+    return retired
+
+
 def select(files, contents=None, deleted_files=()):
     result = Scope()
     suite = _suite()
     retired_deletions = _retired_route_deletions(files, contents, set(deleted_files))
+    retired_scanner = _retired_emulator_scanner(files, contents, deleted_files)
+    if retired_scanner:
+        result.full.append("F4 模拟器公共自动发现退役并迁移至 MAA")
+        result.add(GATE + " maa_single_path adb_service_owner maa_discovery emulator_discovery "
+                   "emulator_adb adb_detection_transport adb_connection desktop_preflight desktop_diagnostics")
     if retired_deletions:
         result.full.append("F4 正式移除已下线路线及专属测试")
         result.add(GATE + " " + PACK + " modes desktop_catalog desktop_session desktop_controller "
                    "desktop_worker route_contract_wiring project_layout template_paths "
                    "status_doc docs_index desktop_v65_assets v65_desktop_window")
     for path in files:
-        if path in retired_deletions:
+        if path in retired_deletions or path in retired_scanner:
             continue
         p = PurePosixPath(path)
         if check.is_project_doc(path) or check.bounded_behavior_tests(path) or (

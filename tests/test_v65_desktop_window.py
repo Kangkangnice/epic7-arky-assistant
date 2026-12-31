@@ -829,7 +829,7 @@ def test_retired_skystone_legacy_settings_require_explicit_currency_change(deskt
         assert "max_skystone_purchases" not in dialog._controls
         ticket = dialog._controls["ticket_mode"]
         assert ticket.currentData() == "skystone"
-        assert clean("arena", dialog._collect())["max_skystone_purchases"] == 0
+        assert "max_skystone_purchases" not in clean("arena", dialog._collect())
         assert clean("arena", dialog._collect())["ticket_mode"] == "skystone"
         ticket.setCurrentIndex(ticket.findData("friendship"))
         assert clean("arena", dialog._collect())["ticket_mode"] == "friendship"

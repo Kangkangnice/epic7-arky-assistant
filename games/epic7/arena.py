@@ -103,6 +103,7 @@ from auto_game_unified.games.epic7.evidence.arena import (
     WEEKLY_REWARD_TITLE_MIN_BRIGHT_PIXELS,
     build_arena_evidence,
     classify_arena_selected_scores,
+    confirmed_opponent_tab,
     quick_wait_frame_scores,
     quick_wait_visible,
     weekly_reward_dot_pixels,
@@ -787,27 +788,7 @@ class ArenaStateMachine:
             ) is not None
 
     def _confirmed_opponent_tab(self, screen: np.ndarray) -> str | None:
-        """Require a positive active-tab strip; ambiguous paired strips cannot authorize input."""
-        width, height = frame_geometry.RENDER_SIZE
-        if screen.shape != (height, width, 3) or screen.dtype != np.uint8:
-            return None
-
-        def highlighted_rows(region):
-            x, y, width, height = region
-            rgb = screen[y:y + height, x:x + width].astype(np.int16)
-            red, green, blue = (rgb[..., c] for c in range(3))
-            mask = (blue >= 130) & (blue - red >= 65) & (green - red >= 22)
-            return int(np.count_nonzero(np.any(mask, axis=1)))
-
-        # Player list: player stripe 115 rows, NPC stripe 0;
-        # NPC lists reverse the result. Require both bands to agree.
-        player = highlighted_rows((1501, 118, 14, 115))
-        npc = highlighted_rows((1501, 268, 14, 115))
-        if player >= 90 and npc < 12:
-            return "player"
-        if npc >= 90 and player < 12:
-            return "npc"
-        return None
+        return confirmed_opponent_tab(screen)
 
     def _player_tab_confirmed(self, screen: np.ndarray) -> bool:
         return self._confirmed_opponent_tab(screen) == "player"

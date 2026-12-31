@@ -246,13 +246,37 @@ _TEXT_FALLBACK_ATOMS = frozenset({
 })
 
 
+def confirmed_opponent_tab(screen: np.ndarray) -> str | None:
+    """Require a positive active-tab strip; ambiguous paired strips cannot authorize input."""
+    width, height = frame_geometry.RENDER_SIZE
+    if screen.shape != (height, width, 3) or screen.dtype != np.uint8:
+        return None
+
+    def highlighted_rows(region):
+        x, y, width, height = region
+        rgb = screen[y:y + height, x:x + width].astype(np.int16)
+        red, green, blue = (rgb[..., c] for c in range(3))
+        mask = (blue >= 130) & (blue - red >= 65) & (green - red >= 22)
+        return int(np.count_nonzero(np.any(mask, axis=1)))
+
+    # Player list: player stripe 115 rows, NPC stripe 0;
+    # NPC lists reverse the result. Require both bands to agree.
+    player = highlighted_rows((1501, 118, 14, 115))
+    npc = highlighted_rows((1501, 268, 14, 115))
+    if player >= 90 and npc < 12:
+        return "player"
+    if npc >= 90 and player < 12:
+        return "npc"
+    return None
+
+
 def classify_arena_selected_scores(
     challenge_score: float | None,
     list_ready_score: float | None,
 ) -> EvidenceState:
-    if challenge_score is None:
+    if challenge_score is None or list_ready_score is None:
         return EvidenceState.UNKNOWN
-    if list_ready_score is None or challenge_score >= list_ready_score:
+    if challenge_score >= list_ready_score:
         return EvidenceState.SAFE
     return EvidenceState.UNKNOWN
 
@@ -274,6 +298,8 @@ def evaluate_arena_pages(
         states["arena.selected"] = classify_arena_selected_scores(
             score("challenge"), score("list_ready")
         )
+        if states["arena.selected"] is EvidenceState.SAFE:
+            states["arena.list"] = EvidenceState.UNKNOWN
     pre_battle = classify_pre_battle_evidence(
         normal_observed=flags.get("battle_start", False),
         quick_observed=flags.get("quick_battle_button", False),

@@ -22,7 +22,9 @@ from auto_game_unified.core.recognition_trace import CONTENT_PIXELS, recognition
 from auto_game_unified.core.visual_evidence import EvidenceTruth
 from auto_game_unified.core.vision_session import NativeAtomReading, combine_native_readings, read_profile_atom
 from auto_game_unified.games.epic7.battle_controls import visible_auto_glyph
-from auto_game_unified.games.epic7.evidence.arena import quick_wait_frame_scores, quick_wait_visible
+from auto_game_unified.games.epic7.evidence.arena import (
+    confirmed_opponent_tab, quick_wait_frame_scores, quick_wait_visible,
+)
 from auto_game_unified.games.epic7.evidence.common import (
     AtomObservation,
     EvidenceProfile,
@@ -208,12 +210,12 @@ def inspect_profile(
         )
     strict_pages = {page.key: page.evaluate_strict(truths) for page in profile.pages}
     pages = dict(strict_pages) if profile.strict_native else profile.evaluate_pages(observations)
-    # 快速战斗等待页没有模板，压暗的背景列表仍可能过阈。
-    if (
-        report_size == frame_geometry.RENDER_SIZE and "arena.list" in pages
-        and quick_wait_visible(*quick_wait_frame_scores(screen))
-    ):
-        pages["arena.list"] = pages["arena.selected"] = EvidenceState.UNSAFE
+    if report_size == frame_geometry.RENDER_SIZE and "arena.list" in pages:
+        # 快速战斗等待页没有模板，压暗的背景列表仍可能过阈。
+        if quick_wait_visible(*quick_wait_frame_scores(screen)):
+            pages["arena.list"] = pages["arena.selected"] = EvidenceState.UNSAFE
+        elif pages.get("arena.selected") is EvidenceState.SAFE and confirmed_opponent_tab(screen) is None:
+            pages["arena.selected"] = EvidenceState.UNKNOWN
     if unsupported:
         for page in profile.pages:
             if pages.get(page.key) is EvidenceState.SAFE and any(key in unsupported for key in page.forbidden):

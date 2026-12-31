@@ -96,7 +96,13 @@ def test_arena_overlay_blocks_background_opponents_in_diagnostics(name, backend,
             assert report.strict_pages[page] is not EvidenceState.SAFE
 
 
-def test_selected_fixture_matches_runtime_and_profile_page_state(monkeypatch):
+@pytest.mark.parametrize("ready, clear_tab, selected", [
+    (.95, True, True),
+    (1.0, True, True),
+    (None, True, False),
+    (.95, False, False),
+])
+def test_selected_fixture_matches_runtime_and_profile_page_state(monkeypatch, ready, clear_tab, selected):
     # 真实列表须为反例；选中页正例暂无可信原图，显式替换匹配分数验证规则。
     from auto_game_unified.games.epic7.evidence import diagnostics
 
@@ -110,7 +116,12 @@ def test_selected_fixture_matches_runtime_and_profile_page_state(monkeypatch):
     assert pages["arena.selected"] is not EvidenceState.SAFE
     locate = machine._locate
     match = diagnostics.best_match_with_fallback
-    anchors = {"challenge": Match((959, 994), 1.0), "list_ready": Match((961, 996), .95)}
+    if not clear_tab:
+        screen[118:383, 1501:1515] = 0
+    anchors = {
+        "challenge": Match((959, 994), 1.0),
+        "list_ready": Match((961, 996), ready) if ready is not None else None,
+    }
     def runtime_match(frame, name):
         return anchors[name] if name in anchors else locate(frame, name)
     def profile_match(name, *args, **kwargs):
@@ -119,8 +130,11 @@ def test_selected_fixture_matches_runtime_and_profile_page_state(monkeypatch):
     monkeypatch.setattr(diagnostics, "best_match_with_fallback", profile_match)
     report = inspect_profile(screen, profile, TEMPLATES)
 
-    assert machine.is_in_state(screen, ArenaState.SELECTED)
-    assert report.pages["arena.selected"] is EvidenceState.SAFE
+    assert machine.is_in_state(screen, ArenaState.SELECTED) is selected
+    assert not machine.is_in_state(screen, ArenaState.LIST)
+    for verdicts in (report.pages, report.strict_pages):
+        assert (verdicts["arena.selected"] is EvidenceState.SAFE) is selected
+        assert verdicts["arena.list"] is not EvidenceState.SAFE
 
 
 def test_quick_battle_fixture_matches_runtime_and_profile_team_state():

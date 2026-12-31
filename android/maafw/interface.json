@@ -1,0 +1,10 @@
+{
+  "interface_version": 2,
+  "name": "ArkyProbe",
+  "label": "亚卡只读验证",
+  "welcome": "开发验证包。只识别独立屏上的大厅，不启动游戏或操作游戏。请勿用于日常任务。",
+  "controller": [{"name": "Android", "type": "Adb", "display_raw": true}],
+  "resource": [{"name": "手游", "path": ["./resource"]}],
+  "agent": [{"child_exec": "python", "child_args": ["agent/readonly.py"]}],
+  "task": [{"name": "大厅只读检查", "entry": "ArkyLobby"}]
+}

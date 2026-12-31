@@ -756,6 +756,8 @@ def select(files, contents=None, deleted_files=()):
             picked, _, warnings = check.plan_tests([path], suite)
             result.tests.update(t[5:-3] for t in picked)
             result.unknown.extend(warnings)
+        elif path.startswith("android/maafw/"):
+            result.add("maafw_readonly navigation manual_stop_propagation template_paths")
         elif path.startswith("desktop/icons/") and p.suffix == ".png":
             result.add("desktop_catalog desktop_v65_assets")
         elif path in {"desktop_qt/app.ico", "desktop_qt/style.py"} or (

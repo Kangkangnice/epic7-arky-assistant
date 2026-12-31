@@ -1,0 +1,24 @@
+assets: build/pi
+include: [interface.json, "resource/**", "agent/**"]
+app:
+  id: arkyprobe
+  label: 亚卡只读验证
+display:
+  foreground: false
+  presets:
+    - width: 1920
+      height: 1080
+      dpi: 280
+agent:
+  sourceDir: "${ARKY_AGENT_DIR}"
+  abi: [arm64-v8a]
+  runtimes:
+    - location: bundle
+      executable: bin/python3
+      args: [-u, agent/readonly.py]
+      env:
+        PYTHONHOME: "{bundle}/prefix"
+        PYTHONPATH: "{bundle}/site-packages/pure.zip:{bundle}/site-packages"
+        LD_LIBRARY_PATH: "{bundle}/prefix/lib:{nativeLibs}"
+        MAAFW_BINARY_PATH: "{nativeLibs}"
+        CV2_GUI: native

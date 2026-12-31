@@ -478,6 +478,8 @@ def test_incomplete_fallback_measurement_cannot_authorize_another_candidate(monk
 # 检查全部文字锚点均有明确声明，且排除名单与代码完全一致。
 _TEXT_FALLBACK_EXCEPTIONS = {
     # 理由见各路线 evidence 模块里对应的注释，改动前必须先改这里。
+    # 刷新遮挡只用与实跑一致的原尺寸低通标题否决背景，不补测文字，也不授权刷新。
+    "arena": frozenset({"refresh_overlay"}),
     "expedition": frozenset({"difficulty_confirm"}),
     "knights_donation": frozenset({"reward_title"}),
     "labyrinth_stone": frozenset({"select_team_button", "battle_start_button"}),

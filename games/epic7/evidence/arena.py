@@ -4,6 +4,7 @@ This module is intentionally limited to assets, regions and page evidence. Arena
 business decisions remain in ``games.epic7.arena``.
 """
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Mapping
 
@@ -12,6 +13,7 @@ import numpy as np
 
 from auto_game_unified.core import frame_geometry
 
+from auto_game_unified.core.matcher import MATCH_MODE_SMOOTH
 from auto_game_unified.core.visual_evidence import VisualKind
 from .common import (
     AtomEvidence,
@@ -31,6 +33,7 @@ from .pre_battle import (
 REFERENCE_SIZE = frame_geometry.RENDER_SIZE
 RANK_PROMOTION_ARROW_REGION = (850, 708, 280, 170)
 RANK_PROMOTION_CONFIRM_REGION = (700, 878, 520, 202)
+REFRESH_OVERLAY_THRESHOLD = 0.80
 FREE_REFRESH_TITLE_REGION = (700, 248, 550, 160)
 FREE_REFRESH_OFFER_REGION = (850, 648, 350, 180)
 FREE_REFRESH_CONFIRM_REGION = (1050, 648, 400, 180)
@@ -267,9 +270,10 @@ def evaluate_arena_pages(
         page.key: page.evaluate(flags)
         for page in _PAGES
     }
-    states["arena.selected"] = classify_arena_selected_scores(
-        score("challenge"), score("list_ready")
-    )
+    if states["arena.selected"] is EvidenceState.SAFE:
+        states["arena.selected"] = classify_arena_selected_scores(
+            score("challenge"), score("list_ready")
+        )
     pre_battle = classify_pre_battle_evidence(
         normal_observed=flags.get("battle_start", False),
         quick_observed=flags.get("quick_battle_button", False),
@@ -292,8 +296,8 @@ def evaluate_arena_pages(
 
 
 _PAGES = (
-    PageEvidence("arena.list", required=("list_ready",)),
-    PageEvidence("arena.selected", required=("challenge",)),
+    PageEvidence("arena.list", required=("list_ready",), forbidden=("refresh_overlay",)),
+    PageEvidence("arena.selected", required=("challenge",), forbidden=("refresh_overlay",)),
     PageEvidence(
         "arena.team",
         any_of=(("battle_start", "quick_battle_button"),),
@@ -357,6 +361,11 @@ def build_arena_evidence(template_dir: Path) -> EvidenceProfile:
         )
         for key, relative_path in _TEMPLATE_PATHS.items()
     }
+    # 低通标题只否决被遮挡的对手页，不能用作刷新确认。
+    atoms["refresh_overlay"] = replace(
+        atoms["refresh_title"], key="refresh_overlay", threshold=REFRESH_OVERLAY_THRESHOLD,
+        match_mode=MATCH_MODE_SMOOTH, text_fallback=False,
+    )
     return EvidenceProfile(
         atoms=atoms,
         pages=_PAGES,
@@ -407,6 +416,14 @@ def weekly_reward_title_bright_pixels(
     low, high = _WEEKLY_REWARD_TITLE_BRIGHT_HSV
     mask = cv2.inRange(hsv, np.array(low), np.array(high))
     return int(mask.sum()) // 255
+
+
+def quick_wait_visible(edge_cover: float, surround: float, fire_ratio: float) -> bool:
+    return (
+        edge_cover >= ARENA_QUICK_WAIT_EDGE_MIN_COVERAGE
+        and surround <= ARENA_QUICK_WAIT_EDGE_SURROUND_MAX
+        and fire_ratio >= ARENA_QUICK_WAIT_FIRE_MIN_RATIO
+    )
 
 
 def quick_wait_frame_scores(

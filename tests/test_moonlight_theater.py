@@ -1468,6 +1468,24 @@ def pc_machine(state: MoonlightState = MoonlightState.ENTRY) -> MoonlightStateMa
     )
 
 
+def test_theater_entry_uses_the_same_card_center_on_both_visual_profiles():
+    """同一张历史 PC 原图回放两种识别配置，国服仍只读原尺寸。"""
+    from auto_game_unified.core.matcher import configure_overseas_text
+    from auto_game_unified.core.vision_session import vision_execution
+
+    frame = pc_load("side_story_page_pc_20261104_072717")
+    with vision_execution("emulator"):
+        assert machine()._locate(frame, "entry_card") is None
+    for backend in ("pc", "emulator"):
+        with vision_execution(backend):
+            configure_overseas_text(backend == "emulator")
+            probe = pc_machine() if backend == "pc" else machine()
+            assert probe.observe_page(frame) is MoonlightState.ENTRY
+            action = probe.next_action(frame)
+            assert action.name == "open-theater"
+            assert action.point == (1736, 450)
+
+
 def shared_pc_machine(monkeypatch) -> MoonlightStateMachine:
     root = resolve_template_dir(TEMPLATES, "pc")
     return MoonlightStateMachine(root)

@@ -162,7 +162,7 @@ def test_repeated_text_uses_same_scoped_ladder(monkeypatch, backend, overseas, s
 @pytest.mark.parametrize("name", sorted(
     matcher.SMOOTH_FALLBACK_ANCHORS | matcher.SCALE_FALLBACK_ANCHORS
 ))
-def test_overseas_named_compat_only_mirrors_registered_chinese_text(monkeypatch, name):
+def test_overseas_named_compat_mirrors_registered_text_and_theater_card(monkeypatch, name):
     from auto_game_unified.core.vision_session import vision_execution
 
     calls = []
@@ -187,7 +187,7 @@ def test_overseas_named_compat_only_mirrors_registered_chinese_text(monkeypatch,
     assert domestic == ((matcher.MATCH_MODE_RAW, 1.0),)
     excluded = {
         "stamina_material", "battle_turn_bar", "lobby_episode_menu", "battle_clear",
-        "entry_card", "auto_off", "battle_failed", "lobby_story",
+        "auto_off", "battle_failed", "lobby_story",
     }
     if name in excluded:
         assert foreign == domestic

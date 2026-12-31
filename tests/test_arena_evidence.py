@@ -71,6 +71,31 @@ def test_arena_selected_page_compares_active_and_list_button_scores():
     assert classify_arena_selected_scores(0.90, 0.95) is EvidenceState.UNKNOWN
 
 
+@pytest.mark.parametrize("name", [
+    "free_refresh_confirm_live_20260814.png",
+    "free_refresh_confirm_pc_live_20261107.png",
+    "gold_refresh_confirm_live_20261207.png",
+    "gold_refresh_confirm_pc_live_20261206.png",
+    "quick_wait_early_live_20261209.png",
+    "quick_wait_live_20261209.png",
+])
+@pytest.mark.parametrize("backend, overseas", [("pc", False), ("emulator", True), ("emulator", False)])
+def test_arena_overlay_blocks_background_opponents_in_diagnostics(name, backend, overseas):
+    from auto_game_unified.core.matcher import configure_overseas_text
+    from auto_game_unified.core.vision_session import vision_execution
+
+    screen = _screen(name)
+    root = resolve_template_dir(TEMPLATES, backend)
+    with vision_execution(backend):
+        configure_overseas_text(overseas)
+        machine = ArenaStateMachine(build_templates(root))
+        report = inspect_profile(screen, build_arena_evidence(root), root)
+        for state, page in ((ArenaState.LIST, "arena.list"), (ArenaState.SELECTED, "arena.selected")):
+            assert not machine.is_in_state(screen, state)
+            assert report.pages[page] is not EvidenceState.SAFE
+            assert report.strict_pages[page] is not EvidenceState.SAFE
+
+
 def test_selected_fixture_matches_runtime_and_profile_page_state(monkeypatch):
     # 真实列表须为反例；选中页正例暂无可信原图，显式替换匹配分数验证规则。
     from auto_game_unified.games.epic7.evidence import diagnostics
@@ -80,7 +105,9 @@ def test_selected_fixture_matches_runtime_and_profile_page_state(monkeypatch):
     machine = ArenaStateMachine(build_templates(TEMPLATES))
 
     assert not machine.is_in_state(screen, ArenaState.SELECTED)
-    assert inspect_profile(screen, profile, TEMPLATES).pages["arena.selected"] is not EvidenceState.SAFE
+    pages = inspect_profile(screen, profile, TEMPLATES).pages
+    assert pages["arena.list"] is EvidenceState.SAFE
+    assert pages["arena.selected"] is not EvidenceState.SAFE
     locate = machine._locate
     match = diagnostics.best_match_with_fallback
     anchors = {"challenge": Match((959, 994), 1.0), "list_ready": Match((961, 996), .95)}

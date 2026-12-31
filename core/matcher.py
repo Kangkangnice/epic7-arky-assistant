@@ -214,7 +214,7 @@ SCALE_FALLBACK_ANCHORS: frozenset[str] = frozenset(
         # 「三选一装置」页提示与确认按钮，覆盖上方两档尺寸。
         "card_hint",
         "card_decide",
-        # 战斗失败页 / 打满 25 层的终点屏 / 赛季入口标题：三颗都是纯文字模板，
+        # 战斗失败页用 FAILED 白字掩膜，打满 25 层的终点屏和赛季入口标题用文字模板，
         # 平台半宽只有 ±0.00~0.01（`tools/report_scale_margin.py`）。
         "battle_failed",
         "conquer_title",
@@ -473,11 +473,9 @@ def _legacy_best_match_with_fallback(
     pc = active_backend() == "pc"
     named_compat = pc or overseas_named_text(name)
     smooth = named_compat and name in SMOOTH_FALLBACK_ANCHORS
-    scales = (
-        SCALE_FALLBACK_STEPS
-        if named_compat and name in SCALE_FALLBACK_ANCHORS
-        else ()
-    )
+    # 月光剧场入口是单张图标，只共用原图尺度，不接入文字低通或重复扫描。
+    scale_compat = named_compat or (name == "entry_card" and overseas_text_enabled())
+    scales = SCALE_FALLBACK_STEPS if scale_compat and name in SCALE_FALLBACK_ANCHORS else ()
     retries: list[tuple[str, float]] = []
     if smooth:
         retries.append((MATCH_MODE_SMOOTH, 1.0))

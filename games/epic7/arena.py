@@ -93,6 +93,7 @@ from auto_game_unified.games.epic7.evidence.arena import (
     FREE_REFRESH_CONFIRM_REGION,
     FREE_REFRESH_OFFER_REGION,
     FREE_REFRESH_TITLE_REGION,
+    REFRESH_OVERLAY_THRESHOLD,
     RANK_PROMOTION_ARROW_REGION,
     RANK_PROMOTION_CONFIRM_REGION,
     REFERENCE_SIZE as ARENA_REFERENCE_SIZE,
@@ -103,6 +104,7 @@ from auto_game_unified.games.epic7.evidence.arena import (
     build_arena_evidence,
     classify_arena_selected_scores,
     quick_wait_frame_scores,
+    quick_wait_visible,
     weekly_reward_dot_pixels,
     weekly_reward_title_bright_pixels,
 )
@@ -900,11 +902,7 @@ class ArenaStateMachine:
         edge_cover, surround, fire_ratio = self._quick_wait_frame_scores(screen)
         # 缓存最近一帧得分，供转场失败日志归因（每帧覆盖，失败时即最后一帧）。
         self._quick_wait_last_scores = (edge_cover, surround, fire_ratio)
-        return (
-            edge_cover >= ARENA_QUICK_WAIT_EDGE_MIN_COVERAGE
-            and surround <= ARENA_QUICK_WAIT_EDGE_SURROUND_MAX
-            and fire_ratio >= ARENA_QUICK_WAIT_FIRE_MIN_RATIO
-        )
+        return quick_wait_visible(edge_cover, surround, fire_ratio)
 
     def _quick_result_visible(self, screen: np.ndarray) -> bool:
         """快速结算页（绿色「确认」键在正中偏左，普通 ``confirm`` 认不到）。"""
@@ -1237,7 +1235,7 @@ class ArenaStateMachine:
         x, y, w, h = _FREE_REFRESH_TITLE_REGION
         with trace_content_search(screen, frame_geometry.ContentSearchRegion((x, y, w, h))) as pixels:
             match = find_template(
-                pixels, self.templates.refresh_title, 0.80,
+                pixels, self.templates.refresh_title, REFRESH_OVERLAY_THRESHOLD,
                 region=(0, 0, w, h), reference_size=(w, h),
                 mode=MATCH_MODE_SMOOTH,
             )

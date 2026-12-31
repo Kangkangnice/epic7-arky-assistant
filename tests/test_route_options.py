@@ -51,6 +51,7 @@ class OptionDeclarationTests(unittest.TestCase):
                 "labyrinth_stone",
                 "community",
                 "tower",
+                "daily_shop",
                 "pet_adoption",
                 "blacksmith",
                 "craft_equipment",

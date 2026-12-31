@@ -23,6 +23,7 @@ import numpy as np
 import pytest
 
 from auto_game_unified import main as main_module
+from auto_game_unified.core import image_io
 from auto_game_unified.games.epic7.modes import (
     MODE_SPECS,
     RESUME_EXEMPT,
@@ -241,6 +242,7 @@ RESUME_WITNESSES = {
         ('forest_with_altar.png', None, '精灵之森'),
         ('sanctuary_home.png', None, '圣域主页'),
     ),
+    'daily_shop': (('emu_shelf.png', None, '商店'), ('emu_intro.png', None, '商店')),
     'pet_adoption': (
         ('adopt_popup_free.png', None, '领养宠物'),
         ('adopt_result.png', None, '领养结果'),
@@ -306,7 +308,7 @@ def _original_frames(mode: str, names: tuple[str, ...]) -> Iterator[np.ndarray]:
     group = FIXTURES / f"epic7_{mode}"
     for name in names:
         path = group / name
-        raw = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        raw = image_io.imread(path, cv2.IMREAD_COLOR)
         assert raw is not None, f"无法读取接力夹具 {path}"
         assert raw.shape == (REFERENCE_HEIGHT, REFERENCE_WIDTH, 3), f"接力原图尺寸不正确 {path}"
         frame = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
@@ -326,7 +328,7 @@ def test_original_frames_only_decode_the_frame_being_tested(tmp_path, monkeypatc
         decoded.append(Path(path).name)
         return np.zeros((REFERENCE_HEIGHT, REFERENCE_WIDTH, 3), dtype=np.uint8)
 
-    monkeypatch.setattr(cv2, "imread", read)
+    monkeypatch.setattr(image_io, "imread", read)
     frames = iter(_original_frames("stream", ("first.png", "second.png")))
     assert not decoded
     next(frames)

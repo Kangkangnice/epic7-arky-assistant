@@ -20,6 +20,30 @@ from auto_game_unified.core.image_io import imread
 _IMREAD = imread
 _OPEN = Image.open
 
+def track_template_reads(monkeypatch, root: Path) -> list[Path]:
+    """记录两种路径解码入口的实际模板读取，保留原读取行为。"""
+    from auto_game_unified.core import matcher
+
+    root = root.resolve()
+    reads: list[Path] = []
+
+    def track(reader):
+        def read(filename, *args, **kwargs):
+            try:
+                path = Path(filename).resolve()
+            except TypeError:
+                return reader(filename, *args, **kwargs)
+            if path.is_relative_to(root):
+                reads.append(path.relative_to(root))
+            return reader(filename, *args, **kwargs)
+
+        return read
+
+    monkeypatch.setattr(cv2, "imread", track(cv2.imread))
+    monkeypatch.setattr(matcher, "_imdecode_bytes", track(matcher._imdecode_bytes))
+    return reads
+
+
 def story_fixture(name: str) -> np.ndarray:
     """主线夹具；跨路线共享判据可直接指定真实文件的相对路径。"""
     root = Path(__file__).parent / "fixtures"

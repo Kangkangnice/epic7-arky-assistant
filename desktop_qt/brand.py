@@ -33,7 +33,7 @@ ROUTE_ICONS = {
     mode: ICONS / f"{mode}.png"
     for mode in (
         "arena", "shop_refresh", "world_boss", "knights_donation", "labyrinth_stone",
-        "sanctuary", "community", "achievement", "pet_adoption", "hero_synthesis",
+        "sanctuary", "community", "achievement", "daily_shop", "pet_adoption", "hero_synthesis",
         "story", "repeat", "side_story", "moonlight_theater",
         "penguin_purchase", "craft_equipment", "expedition", "tower",
         "activity_story", "blacksmith",

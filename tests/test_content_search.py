@@ -179,3 +179,27 @@ def test_literal_atom_uses_declared_physical_direction_only(monkeypatch):
         shared_text.read_literal_atom(np.zeros((540, 960, 3), np.uint8), atom)
     assert shared_text.find_exact_text(np.zeros((540, 960, 3), np.uint8), (10,10,20,20),
                                        "战斗", (1920,1080)) is None
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "pattern", "expected"),
+    [
+        ((("100", .76),), (("100", .66),), None, "100"),
+        ((("100", .76),), (("101", .66),), None, None),
+        ((("1,526", .83),), ((",526", .79),), r"[0-9]{1,3}(?:,[0-9]{3})*", "1,526"),
+        ((("1,526", .83),), (("526", .79),), r"[0-9]{1,3}(?:,[0-9]{3})*", None),
+        ((("100", .51),), (("100", .59),), None, None),
+        ((("100", .9), ("200", .9)), (("100", .9),), None, None),
+    ],
+)
+def test_shared_single_field_ocr_requires_unambiguous_valid_literal(monkeypatch, first, second, pattern, expected):
+    import re
+
+    raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    region = frame_geometry.ContentSearchRegion((500, 500, 100, 50))
+    monkeypatch.setattr(shared_text, "_read_region", lambda _, __, scale: tuple(
+        (label, score, (40.0, 20.0)) for label, score in (first if scale == 2.0 else second)
+    ))
+    assert shared_text.read_single_content_literal(
+        raw, region, pattern=None if pattern is None else re.compile(pattern),
+    ) == expected

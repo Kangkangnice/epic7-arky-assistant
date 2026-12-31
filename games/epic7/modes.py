@@ -126,6 +126,7 @@ from auto_game_unified.games.epic7.achievement import (
     build_achievement_templates,
     detect_achievement_resume_point,
 )
+from auto_game_unified.games.epic7 import daily_shop
 from auto_game_unified.games.epic7.pet_adoption import (
     PET_HOUSE_PAGE,
     PetAdoptionRunner,
@@ -609,6 +610,12 @@ def _shop_refresh_runner_options(
         "friendship_enabled": values["friendship_enabled"] == "yes",
         "friendship_limit": values["friendship_limit"],
     }
+
+
+def _daily_shop_options(root: Path, dry_run: bool, params: Mapping[str, Any]) -> dict[str, Any]:
+    from auto_game_unified.games.epic7.route_options import clean
+
+    return {"buy_energy": clean("daily_shop", params)["buy_energy"] == "yes"}
 
 
 def _pet_adoption_runner_options(
@@ -1525,6 +1532,28 @@ MODE_SPECS = {
             action_evidence="transition_contract",
         ),
     ),
+    "daily_shop": ModeSpec(
+        name="daily_shop", label=daily_shop.LABEL,
+        default_state=daily_shop.ShopState.MENU.value,
+        states=frozenset(s.value for s in daily_shop.ShopState),
+        build_machine=daily_shop.DailyShopMachine,
+        runner_type=daily_shop.DailyShopRunner, runner_options=_daily_shop_options,
+        cycles_editable=False,
+        player_result_unit=None, player_result_evidence="逐项报告已确认的限购状态。",
+        resume_probe=_resume_probe(daily_shop.detect_resume_point),
+        original_closeout_page=lambda machine, frame: machine.original_closeout_page(frame),
+        navigation_plan=NavigationPlan(
+            mode="daily_shop",
+            steps=(NavigationStep("lobby", ("daily_store",), "daily_store_entry", "进入每日商店"),),
+            resume_entries=frozenset({"daily_store"}), resume_action="跳过进入商店",
+            resume_state_done="已在商店", ready_note="商店已就绪",
+        ),
+        contract=RouteContract(
+            mode="daily_shop", terminal=daily_shop.ShopState.SHELF.value,
+            finish_at_home=True, overlays=frozenset({"reward_notice"}), empty_states=(),
+            action_evidence="transition_contract",
+        ),
+    ),
     # 宠物领养：平台及回执验收状态见 STATUS。
     "pet_adoption": ModeSpec(
         player_result_unit=None,
@@ -1877,6 +1906,7 @@ CONCLUSION_GATE_DECLARATION = {
         "重写 ``run()`` 只把「购买已提交、同行配额未核对到」转成 ``PurchaseReceiptUnclear`` "
         "对账现场，随后转调 ``super().run()`` —— 主循环与结论门槛仍在 ``ModeRunnerBase``。"
     ),
+    "daily_shop": "转调 super().run() 保留公共两帧门槛，未取得交易结果时转待确认。",
     "pet_adoption": (
         "重写 ``run()`` 只把「购买已提交、同行配额未核对到」转成 ``PurchaseReceiptUnclear`` "
         "对账现场，随后转调 ``super().run()`` —— 主循环与结论门槛仍在 ``ModeRunnerBase``。"

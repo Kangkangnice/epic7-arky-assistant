@@ -56,6 +56,62 @@ def _read_region(pixels: bytes, shape: tuple, scale: float = 2.0, *, shop_fast_l
     )
 
 
+def read_single_content_literal(
+    screen: np.ndarray, region: frame_geometry.ContentSearchRegion,
+    *, pattern: re.Pattern[str] | None = None,
+) -> str | None:
+    """Read one complete visible field on the canonical frame, without authorizing input.
+
+    Compare the shared enlarged and original OCR measurements. Conflicting
+    nonempty labels or multiple lines are unconfirmed; a single label must
+    pass the public literal confidence gate. A supplied format excludes malformed
+    readings (e.g. a clipped numeric delimiter); two valid differing values conflict.
+    The caller validates its business meaning.
+    """
+    frame_geometry.require_content_search(screen, region)
+    patch = frame_geometry.read_content_roi(screen, region).pixels
+    observed: dict[str, tuple[float, tuple[int, int]]] = {}
+    rejection = None
+    try:
+        for scale in (2.0, 1.0):
+            rows = _read_region(patch.tobytes(), patch.shape, scale)
+            if len(rows) > 1:
+                rejection = "multiple_lines"
+                break
+            if not rows:
+                continue
+            label, score, (cx, cy) = rows[0]
+            if not label or not math.isfinite(score) or not (
+                math.isfinite(cx) and math.isfinite(cy)
+                and 0 <= round(cx) < patch.shape[1] and 0 <= round(cy) < patch.shape[0]
+            ):
+                rejection = "invalid_text"
+                break
+            if pattern is not None and pattern.fullmatch(label) is None:
+                continue
+            point = (region.rect[0] + round(cx), region.rect[1] + round(cy))
+            if label not in observed or score > observed[label][0]:
+                observed[label] = (score, point)
+        if len(observed) > 1:
+            rejection = "conflicting_text"
+    except Exception:  # OCR unavailable is not permission to act.
+        rejection = "unavailable"
+    accepted = next(iter(observed.items())) if len(observed) == 1 and rejection is None else None
+    if accepted is not None and not 0.62 <= accepted[1][0] <= 1:
+        rejection = "low_confidence"
+        accepted = None
+    if recognition_active() and frame_id(screen) is not None:
+        record_observation(
+            "single_content_literal", "ocr", "unique" if accepted else (rejection or "absent"),
+            frame=screen, region=region.rect, threshold=0.62,
+            score=accepted[1][0] if accepted else None,
+            center=accepted[1][1] if accepted else None,
+            coordinate_space=CONTENT_PIXELS,
+            details={"readings": [{"text": label, "confidence": result[0]} for label, result in observed.items()]},
+        )
+    return accepted[0] if accepted else None
+
+
 @dataclass(frozen=True, slots=True)
 class ExactTextTraceSource:
     """Captured frame and pixel origin of an unscaled, equivalent local OCR view."""

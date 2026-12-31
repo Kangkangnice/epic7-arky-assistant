@@ -38,6 +38,7 @@ ROUTES = {
     "sanctuary": "sanctuary",
     "labyrinth_stone": "labyrinth_stone",
     "blacksmith": "epic7_blacksmith blacksmith_runner vision_numbers global_popups",
+    "daily_shop": "daily_shop",
     "pet_adoption": "pet_adoption",
     "penguin_purchase": "penguin_purchase epic7_penguin_purchase",
     "achievement": "achievement",
@@ -49,8 +50,8 @@ TRANSACTION = "arena expedition tower"
 STAMINA = "story repeat world_boss side_story tower"
 ROWS = "knights_donation pet_adoption sanctuary"
 TEXT = ("achievement arena shop_refresh expedition hero_synthesis knights_donation labyrinth_stone "
-        "moonlight_theater pet_adoption repeat side_story story craft_equipment world_boss sanctuary")
-LOBBY = "shop_refresh sanctuary penguin_purchase community"
+        "moonlight_theater pet_adoption repeat side_story story craft_equipment world_boss sanctuary daily_shop")
+LOBBY = "shop_refresh sanctuary penguin_purchase community daily_shop"
 TABS = "expedition tower labyrinth_stone"
 CONTROLS = {
     "lobby_sanctuary": "sanctuary penguin_purchase", "lobby_activity": "community",
@@ -59,7 +60,7 @@ CONTROLS = {
 }
 CONTROLS.update({
     key: routes for routes, keys in (
-        ("arena", "lobby_arena arena_ready list_ready challenge"),
+        ("arena", "lobby_arena arena_ready list_ready challenge arena_rank_reward_close"),
         ("community", "activity_more_row_label activity_more_selected_arrow activity_web_entry_expanded_arrow "
                       "activity_web_entry_fold_arrow activity_web_entry_label"),
         ("tower", "team_battle_start prepare_title card_hint card_decide battle_failed conquer_title "
@@ -167,7 +168,7 @@ FILES = {
     "tools/probe_background_input.py": "pc_window pc_window_background execution_safety",
     "tools/probe_pc_wgc.py": "pc_window pc_window_background pc_capture_wgc window_capture",
     "requirements-build.txt": PACK,
-    "tests/fixture_images.py": "fixture_images unicode_paths default_raw_cutover_gate " + ORIGINAL_REPLAY_GUARDS,
+    "tests/fixture_images.py": "fixture_images unicode_paths default_raw_cutover_gate shared_pc_routes shared_pc_safety_gates " + ORIGINAL_REPLAY_GUARDS,
     "tests/source_match_trial.py": (
         "source_match_trial source_ladder_combination research_full_tests "
         "default_raw_cutover_gate::test_default_labyrinth_purchase_scroll_and_return_in_original_pixels "
@@ -408,7 +409,11 @@ def _module(result, path, symbols):
             _routes(result, ROWS)
         if "find_foreground_white_text" in symbols:
             _routes(result, "craft_equipment expedition world_boss")
-        if symbols - {"scan_repeated_by_literal", "read_row_label", "_label_accepts", "find_foreground_white_text"}:
+        if "read_single_content_literal" in symbols:
+            _routes(result, "daily_shop")
+            result.add("content_search")
+        if symbols - {"scan_repeated_by_literal", "read_row_label", "_label_accepts", "find_foreground_white_text",
+                      "read_single_content_literal"}:
             result.add("navigation global_popups repeated_row_identity")
             _routes(result, TEXT)
     elif path == "games/epic7/transactional_runner_base.py":
@@ -422,6 +427,8 @@ def _module(result, path, symbols):
         result.add("ticket_exhaustion route_options")
     elif path == "games/epic7/navigation.py":
         result.add("navigation navigation_plans navigation_original_regions")
+        if symbols & {"daily_store_entry", "_observe_page", "_locate"}:
+            _routes(result, "daily_shop")
         if symbols & {"_LEFT_ICON_OFFSETS", "LEFT_MENU_REGION", "lobby_sanctuary", "lobby_activity", "lobby_shop_entry"}:
             _routes(result, LOBBY)
         if symbols & {"expedition_season_tab", "expedition_season_active", "battle_general_active"}:
@@ -441,6 +448,7 @@ def _module(result, path, symbols):
             _routes(result, "pet_adoption")
         if symbols - {"read_profile_group", "snapshot"}:
             result.add("visual_evidence vision_backend_parity")
+            _routes(result, "daily_shop")
     elif path == "desktop/catalog.py":
         result.add("desktop_catalog status_doc")
         if "PRODUCT_VERSION" in symbols:
@@ -483,6 +491,9 @@ def _module(result, path, symbols):
     elif path in {"games/epic7/global_popups.py", "games/epic7/global_popups_pc.py",
                   "games/epic7/relationship_unlock.py"}:
         result.add("global_popups global_popup_original_contracts navigation shared_pc_safety_gates")
+        if symbols & {"_find_shared_template_notice_close", "_load_shared_notice_close",
+                      "find_reward_notice_close", "load_reward_notice_templates", "build_global_popup_guard"}:
+            _routes(result, "daily_shop")
     elif path == "games/epic7/home_return.py":
         result.add("home_return_failure finish_at_home navigation home_return_original_contracts complete_story_popup")
     elif path == "core/glyph_matching.py":
@@ -528,8 +539,16 @@ def _asset(result, path):
         return
     if path == "games/epic7/templates/expedition/home.png":
         result.add("navigation navigation_expedition_home_content")
+    if path == "games/epic7/templates/navigation/arena_rank_reward_close.png":
+        result.add("global_popups global_popup_original_contracts")
     if path in check.CROSS_ROUTE_ORIGINAL_FIXTURE_TESTS:
         result.add(" ".join(check.CROSS_ROUTE_ORIGINAL_FIXTURE_TESTS[path]))
+    if path in check.CROSS_ROUTE_TEMPLATE_TESTS:
+        for consumer in check.CROSS_ROUTE_TEMPLATE_TESTS[path]:
+            if consumer in ROUTES:
+                _routes(result, consumer)
+            else:
+                result.add(consumer)
     if path in check.HOME_RETURN_CONTRACT_FIXTURES:
         result.add("home_return_original_contracts")
     if path in check.HERO_PROVENANCE_FIXTURES:

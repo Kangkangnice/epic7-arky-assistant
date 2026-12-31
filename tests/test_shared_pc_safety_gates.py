@@ -11,7 +11,8 @@ import cv2
 import numpy as np
 import pytest
 
-from auto_game_unified.core import matcher
+from auto_game_unified.core import image_io, matcher
+from auto_game_unified.tests.fixture_images import track_template_reads
 from auto_game_unified.core.runtime import Runtime
 from auto_game_unified.games.epic7.arena import (
     ArenaState,
@@ -50,7 +51,7 @@ BACKENDS = ("emulator", "pc")
 
 
 def _rgb(path: Path) -> np.ndarray:
-    bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    bgr = image_io.imread(path, cv2.IMREAD_COLOR)
     assert bgr is not None, f"missing fixture: {path}"
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
@@ -75,19 +76,7 @@ def template_reads(monkeypatch):
     template_root = TEMPLATES.resolve()
     matcher._TEMPLATE_CACHE.clear()
     matcher._MATCH_CACHE.clear()
-    reads: list[Path] = []
-    previous_imread = cv2.imread
-
-    def tracked_imread(filename, *args, **kwargs):
-        try:
-            path = Path(filename).resolve()
-        except TypeError:
-            path = None
-        if path is not None and path.is_relative_to(template_root):
-            reads.append(path.relative_to(template_root))
-        return previous_imread(filename, *args, **kwargs)
-
-    monkeypatch.setattr(cv2, "imread", tracked_imread)
+    reads = track_template_reads(monkeypatch, template_root)
     yield reads
     overlay_reads = [
         path for path in reads if "pc" in {part.casefold() for part in path.parts}

@@ -40,6 +40,7 @@ FAIL_RESULT = re.compile(r"\b[1-9]\d* failed\b|\bFAILED\b|\bSKIPPED\b|\bERROR\b"
 ROUTE_LABELS = {
     "craft_equipment": "装备制作",
     "shop_refresh": "刷书签",
+    "daily_shop": "每日商店购买",
     "pet_adoption": "宠物领养",
     "penguin_purchase": "企鹅购买",
     "side_story": "支线故事",

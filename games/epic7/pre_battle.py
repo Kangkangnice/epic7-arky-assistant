@@ -39,9 +39,7 @@ class PreBattleObservation:
     quick_score: float = 0.0
     switch_score: float = 0.0
     switch_point: tuple[int, int] | None = None
-    # 快速战斗宽按钮的点击中心。只有按钮模板过阈才有值；模拟器上主线那版宽按钮
-    # 不达阈（见下方注释），PC 由共享文字兜底定位到同一按钮；未匹配时为 None，
-    # 调用方应退回切换动作。
+    # 宽按钮仅提供点击位置，未定位到时保留切换控件的操作路径。
     quick_point: tuple[int, int] | None = None
 
 
@@ -86,7 +84,7 @@ class QuickBattleDetector:
         *,
         text: bool = False,
     ):
-        # PC 文字类锚点走低通及近原生尺度；两端共用同一搜索区域与阈值。
+        # PC 与已确认外服可按声明补偿文字，搜索区域与阈值保持一致。
         x, y, width, height = self._REGION
         with trace_content_search(screen, ContentSearchRegion(self._REGION)) as roi:
             match = locate_with_fallback(
@@ -128,9 +126,7 @@ class QuickBattleDetector:
                 normal_score=normal_start.score,
             )
         if state is PreBattleEvidenceState.QUICK:
-            # QUICK 只由「切换控件」保证（见 classify_pre_battle_evidence）。
-            # 按钮模板不参与判定：模拟器主线宽按钮只有 0.7341，PC 靠文字兜底
-            # 才认得出（0.9141）；没认出来时 quick_point 为 None，退回切换动作。
+            # 快速战斗状态由切换控件确认，按钮文字命中不能单独授权。
             return PreBattleObservation(
                 PreBattleMode.QUICK,
                 quick_score=quick.score if quick is not None else 0.0,

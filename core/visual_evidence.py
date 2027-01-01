@@ -41,27 +41,17 @@ class AtomEvidence:
     description: str = ""
     required: bool = True
     reference_size: tuple[int, int] = (1920, 1080)
-    # 同一个控件的**其它长相**（相对 template_root 的路径）。默认空 ⇒ 绝大多数锚点
-    # 仍是单模板。目前唯一使用者是大厅「秘密商店」入口：商店有未读内容时入口图标上
-    # 会盖一块红 N 角标，与干净模板的相似度只有 ~0.81（门槛 0.82）⇒ 会被判成
-    # 「锚点缺失」把整条路线打挂（详见 evidence/shop_refresh.py 的常量注释）。
-    # 判定语义：**任一候选过阈即算命中**，命中取过阈候选中分数最高的那个。
+    # 同一控件已登记的其他外观，共用模板根。只有声明了候选的控件参与多图匹配。
     alt_template_paths: tuple[str, ...] = ()
-    # 比对口径。``raw`` = 原样 RGB 比（历史口径，默认）；``white_mask`` = 先把两侧
-    # 都二值化成「白色像素掩膜」再比 ⇒ **背景无关**（见 ``core/matcher.py`` 顶部
-    # 的常量注释与实测数据）。
-    #
-    # ⚠️ 换口径**必须同时重定 threshold**：两个口径的分数不在同一个量纲上。
-    # 沿用旧门槛不是保守，是把判据变成永假或永真。
-    # ⚠️ 这个字段是**声明式**的：路线只要在 AtomEvidence 上写一次，`_locate()`
-    # 就会跟着走；不需要在每条路线里各抄一份预处理（抄三份 = 同一个 bug 抄三份）。
+    # 首选比对方式与素材类别分别声明。原图、白字掩膜和平滑的分数不可直接比较，
+    # 更换首选方式时须用正反例复核阈值。已登记的补偿候选仍按原阈值验收。
     match_mode: str = MATCH_MODE_RAW
     # Repeated rows establish presence, not a unique click target. Actual row
     # selection must use the route's ordered multi-target contract.
     cardinality: str = "single"
     # NATIVE is retained for low-level probes without a registered control.
     visual_kind: VisualKind = VisualKind.NATIVE
-    # PC text fallback is a matching policy independent of visual classification.
+    # 文字补偿由声明和运行环境共同决定，不能仅凭 visual_kind 开启。
     text_fallback: bool = False
     # A route observation can request the strict unique-candidate reader.
     strict_native: bool = False

@@ -17,8 +17,7 @@ PC_SUBDIR = "pc"
 class TemplateDir:
     """保留窗口后端元数据的共享素材目录包装。
 
-    除了 ``/`` 之外的所有属性（``.name``、``.parent``、``.is_dir()``、``str()``…）
-    一律还原到**原目录**，保证它对所有既有代码表现得像一个普通 ``Path``。
+    子目录和父目录保留后端标记，素材文件返回共享路径。
     """
 
     __slots__ = ("_base", "_backend", "_render_compensation")
@@ -99,16 +98,7 @@ class TemplateDir:
 
 
 def is_template_root(value) -> bool:
-    """``True`` = 这是**模板目录**（要现场 build 模板），不是已经 build 好的模板对象。
-
-    ⚠️ 四个状态机（远征 / 世界首领战 / 骑士团捐赠 / 迷宫强化石）的构造函数同时接受
-    「目录」和「已建好的模板对象」，靠 ``isinstance(templates, Path)`` 区分。
-    ``TemplateDir`` **不是** ``Path`` 子类 —— 刻意不继承：``Path`` 的实例一律由
-    ``_from_parts`` 经 ``object.__new__`` 造出来，子类很难安全地带上自己的状态。
-    ⇒ 这里显式认两种，业务代码不用知道 ``pc/`` 的存在。
-
-    目录类型与已装配模板对象必须区分，避免将目录当作证据对象使用。
-    """
+    """状态机接受普通目录或携带后端标记的目录，也可直接接收已装配的模板对象。"""
     return isinstance(value, (Path, TemplateDir))
 
 

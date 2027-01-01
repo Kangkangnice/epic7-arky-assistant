@@ -1,7 +1,7 @@
 """Shared lazy OCR engine lifecycle; no route-specific parsing or permissions.
 
-公共数字、短文字和账号 OCR 保留原构造配置。秘密商店显式选择独立的短文字
-加速配置，强制实际 ONNX 线程并单独缓存，不修改其他调用者的默认配置。
+公共短文字和数字使用单线程，按游戏画面原方向识别。秘密商店的独立配置
+保留方向分类并单独缓存。账号、竞技场积分和支线倒计时使用各自的默认配置。
 安装自检使用新构造并传播实际依赖错误。
 """
 from __future__ import annotations
@@ -63,7 +63,12 @@ def get_ocr_engine(
                 options.update(det_limit_type="max", det_model_path=None)
             if single_threaded:
                 options.update(intra_op_num_threads=1, inter_op_num_threads=1)
-            engine = _literal_engine(RapidOCR, options) if shop_fast_literal else RapidOCR(**options)
+                # RapidOCR 1.2.3 only reads the angle switch at construction.
+                if not shop_fast_literal:
+                    options["use_angle_cls"] = False
+                engine = _literal_engine(RapidOCR, options)
+            else:
+                engine = RapidOCR(**options)
         except Exception:  # noqa: BLE001 - unavailable OCR is not readable evidence
             if strict:
                 raise

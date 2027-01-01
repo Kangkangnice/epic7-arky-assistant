@@ -87,6 +87,15 @@ def test_shared_visual_governance_maps_actual_consumers(path, symbol, expected):
     assert not warnings
 
 
+def test_shared_ocr_includes_numeric_and_literal_consumers():
+    result = source("core/vision_ocr.py", "", "def get_ocr_engine(): pass")
+    expected = {"epic7_blacksmith", "vision_numbers", "epic7_penguin_purchase", "epic7_tower"}
+    assert expected <= result.tests
+    picked, _, warnings = scope.check.plan_tests(["core/vision_ocr.py"], scope._suite())
+    assert {f"test_{name}.py" for name in expected} <= set(picked)
+    assert not warnings
+
+
 def test_same_file_different_outcomes():
     for name, targets in [
         ("scan_competing_templates", {"shop_refresh_evidence", "shop_refresh_runner"}),

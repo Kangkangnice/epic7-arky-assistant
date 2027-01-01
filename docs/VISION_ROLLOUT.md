@@ -1,6 +1,6 @@
 # 双端共享视觉与业务一致性验收
 
-现行规范见[共享视觉契约](decisions/0009-universal-vision-contract.md)、[PC 接入指南](PC_TEMPLATE_MIGRATION.md)、[架构](ARCHITECTURE.md)和[安全矩阵](SAFETY_MATRIX.md)。识别方式按[模拟器模板移植到 PC 的分类规范](howto/pc_template_mapping.md)选择。各端支持范围见[现状速查](STATUS.md)，未解决的差异按[协作规范](howto/development_collaboration.md)在对应 Issue 跟踪。
+现行规范见[共享视觉契约](decisions/0009-universal-vision-contract.md)、[PC 接入指南](PC_TEMPLATE_MIGRATION.md)、[架构](ARCHITECTURE.md)和[安全矩阵](SAFETY_MATRIX.md)。识别方式按[国际服模拟器与 PC 共用的素材迁移规范](howto/pc_template_mapping.md)选择。各端支持范围见[现状速查](STATUS.md)，未解决的差异按[协作规范](howto/development_collaboration.md)在对应 Issue 跟踪。
 
 ## 一、验收边界
 

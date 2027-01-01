@@ -45,6 +45,13 @@ def test_emulator_discovery_catalog_selects_actual_consumers(path, expected):
     assert not warnings
 
 
+def test_pull_request_template_selects_project_document_checks():
+    path = ".github/PULL_REQUEST_TEMPLATE.md"
+    result = scope.select([path])
+    assert {"docs_index", "status_doc", "governance_selfcheck"} <= result.tests
+    assert ci.decision(result, "submit") == "targeted"
+
+
 def test_gitignore_selects_repository_and_private_telemetry_queue_tests():
     result = source(".gitignore", "runtime_logs/", "runtime_logs/\ntelemetry-test/")
     expected = {"check_gate", "governance_selfcheck", "telemetry_poc"}

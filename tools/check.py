@@ -737,7 +737,7 @@ def is_project_doc(path: str) -> bool:
         return True
     return (
         path.endswith(".md")
-        and ("/" not in path or path.startswith("docs/"))
+        and ("/" not in path or path.startswith("docs/") or path == ".github/PULL_REQUEST_TEMPLATE.md")
         and not path.startswith("docs/manual_review/")
     )
 

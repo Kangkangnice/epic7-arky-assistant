@@ -760,7 +760,7 @@ class RouteOptionsDialog(QDialog):
                 tidy_note.parentWidget().updateGeometry()
 
     def _edit_roster(self, key: str, label: str, control) -> None:
-        """打开名单选择；确定后只更新这一个键的取值。"""
+        """确认本次选择后，从另一份名单移出重复英雄。"""
         from auto_game_unified.games.epic7.hero_match import (
             default_library_dir,
             library_names,
@@ -779,11 +779,7 @@ class RouteOptionsDialog(QDialog):
             self._drop_overlaps(key, picked)
 
     def _drop_overlaps(self, key: str, picked: list[str]) -> None:
-        """同一名英雄只留在一边：勾进这份名单，就从另一份名单里移出。
-
-        ⚠️ 不这样做的话，同一英雄会同时给避战名单和优先名单各加 1，数量永远相等，
-        优先名单永远压不过避战名单（除非把「相等」改成按优先处理），等于白勾。
-        """
+        """同一英雄只保留在本次确认的名单，队伍命中不同名单的英雄时由冲突设置决定。"""
         chosen = set(picked)
         for option in self._options:
             if option.kind != "roster" or option.key == key:

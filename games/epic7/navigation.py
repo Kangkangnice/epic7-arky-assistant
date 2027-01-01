@@ -147,6 +147,7 @@ _LEFT_ICON_OFFSETS = {
 
 # 白字文字候选的固定阈值（与 ``lobby_story_tight_white`` 同把尺子）。
 WHITE_TEXT_THRESHOLD = 0.90
+LOBBY_STORY_THRESHOLD = 0.80
 
 # **整颗锚点**改走白掩膜口径的登记表：锚点 -> 该口径下的门槛。
 #
@@ -162,15 +163,15 @@ WHITE_MASK_ANCHORS = {
 }
 
 # 四格图标是纯色块，白像素占比0；白掩膜会产生恒定模板，
-# 匹配退化为处处1.0000，中心漂到(1821,75)而非(1862,106)。
+# 旧实现曾在任意位置返回满分，当前匹配器拒绝恒定掩膜。
 # 先排除 RGB/BGR 通道错误：错色帧0.4685，正确通道同帧0.9979。
 # 纯色锚点不得登记白掩膜。
 
 # 原样口径候选全部不过阈时才试的白字候选。口径与阈值各自独立，
 # 不拿白字分去和原样分比高低（见 docs/decisions/0012）。
 #
-# 登记的条件只有一条：**控件上确实有稳定中文标签，而原样模板裁的是图标**。
-# 图标会挂未读角标、会换配色、会随主题变暗，文字都不会。
+# 选择有稳定白字的控件，分别验证角标、主题和选中态变化下的字形与落点。
+# 纯图标保留原样，选中态与未选中态分开验证。
 EXTRA_WHITE_CANDIDATES = {
     # Episode 原样模板含可变 New Story 角标；缺角标时实测0.7630。
     # 紧裁白字候选同帧0.9974，门槛0.90；白像素占比0.1661。
@@ -1184,7 +1185,7 @@ class Epic7Navigator:
         #   紧模板 tight_white 60×170 / 白字口径 / 0.90（只认「Episode」四字，不受底图影响）
         # 不做「取两张的最高分、按一条线判」：两种口径的分数不在同一量纲，
         # 并到一条线上就等于让其中一张按别人的尺子判（项目红线：换口径必须重定阈值）。
-        lobby_story_orig = shadow_anchor("lobby_story", 0.80)
+        lobby_story_orig = shadow_anchor("lobby_story", LOBBY_STORY_THRESHOLD)
         lobby_story_white = shadow_anchor("lobby_story_tight_white", 0.90)
         lobby_story = lobby_story_orig or lobby_story_white
         lobby_arena = shadow_anchor("lobby_arena")
@@ -1984,7 +1985,7 @@ class Epic7Navigator:
         backed_off = False
         commission_close_at: float | None = None
         for attempt in range(1, 5):
-            threshold = 0.80 if anchor == "lobby_story" else 0.82
+            threshold = LOBBY_STORY_THRESHOLD if anchor == "lobby_story" else 0.82
             gate_match = None
             current_activity_layout = False
             if fixed_point is not None and anchor == "web_activity_gate":

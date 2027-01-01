@@ -214,7 +214,7 @@ SCALE_FALLBACK_ANCHORS: frozenset[str] = frozenset(
         # 「三选一装置」页提示与确认按钮，覆盖上方两档尺寸。
         "card_hint",
         "card_decide",
-        # 战斗失败页 / 打满 25 层的终点屏 / 赛季入口标题：三颗都是纯文字模板，
+        # 战斗失败页用 FAILED 白字掩膜，打满 25 层的终点屏和赛季入口标题用文字模板，
         # 平台半宽只有 ±0.00~0.01（`tools/report_scale_margin.py`）。
         "battle_failed",
         "conquer_title",
@@ -239,9 +239,7 @@ SCALE_FALLBACK_ANCHORS: frozenset[str] = frozenset(
         "team_select_title",  # ±0.02
         "worldboss_title",    # ±0.02
         # ── 跨路线共用 ──────────────────────────────────────────────────────
-        # 右上角「自动战斗已关闭」：月塔 / 竞技场 / 主线三处共用同一张图、同一套
-        # 判据。它只有 0.9214 对阈 0.85（余量 0.07），平台半宽 ±0.02 —— 三处里
-        # 任何一处漂移都会让「自动战斗没开」判不出来，进而**整场战斗不点自动**。
+        # 自动战斗关闭标记共用尺度候选，各路线保留自己的模板、比对方式和搜索区。
         "auto_off",
         # 导航层大厅横幅（Episode / 支线故事）：PC 正例原样 0.7937、×0.97
         # 为 0.8718（阈 0.80）。另以 335 张夹具核对，补扫未新增过阈样本。
@@ -283,13 +281,8 @@ def overseas_named_text(name: str | None) -> bool:
 def overseas_arena_state_text(name: str | None) -> bool:
     return overseas_text_enabled() and name in _OVERSEAS_ARENA_STATE_TEXT
 
-# 原样失败后只有「近失」才值得换口径。实测：真文本 0.44~0.82（阈 0.80~0.90）
-# 应重试；正确缺席的锚点 0.22/0.33 不重试。取 0.40 是两类样本之间的空档，
-# 不是按某个阈值凑出来的。
-#
-# `locate_with_fallback(text=True)` 以调用方显式声明 TEXT 为许可；该声明本身
-# 就是许可，且原样结果仍要过锚点自己的阈值。本常量用于「空结果也必须报告峰值」
-# 的入口（`scan_repeated_with_fallback`、严格证据读取），那里没有单点候选可复核。
+# 外服单点文字补偿和双端重复扫描用分差决定是否补测，PC 单点文字补偿不受此限制。
+# 分差只决定是否重试，候选仍按原阈值验收。
 TEXT_FALLBACK_NEAR_MISS = 0.40
 
 
@@ -771,6 +764,9 @@ def _compute_best_match(
     search: np.ndarray, template: np.ndarray, mode: str,
 ) -> tuple[float, tuple[int, int]]:
     """Measure the already prepared input without consulting a cache."""
+    # 全黑或全白的掩膜没有可定位的笔画，归一化相关却可能在任意位置返回满分。
+    if template.ndim == 2 and not np.ptp(template):
+        return math.nan, (0, 0)
     result = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
     if mode != MATCH_MODE_RAW:
         # 掩膜里「整块全黑」的窗口会让归一化分母为 0（0/0）⇒ OpenCV 给出 nan，
@@ -920,13 +916,15 @@ def find_best_template(
             return None
         handled, match = resolver(screen, template, region, reference_size, mode, template_scale)
         if handled:
-            return match
+            return match if match is not None and math.isfinite(match.score) else None
     prepared = _template_search(screen, template, region, reference_size, template_scale)
     if prepared is None:
         return None
     search, template, offset_x, offset_y = prepared
     height, width = template.shape[:2]
     score, location = best_match(search, template, mode=mode)
+    if not math.isfinite(score):
+        return None
     return Match(
         center=(offset_x + location[0] + width // 2, offset_y + location[1] + height // 2),
         score=score,

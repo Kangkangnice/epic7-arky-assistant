@@ -10,8 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 
-# 名单类选项的长度上限。354 名英雄全勾是「不筛选」，没有意义；
-# 封顶同时也防止存档被写成几千项。
+# 限制每份名单的长度，控制每帧需要比对的头像数量。
 ROSTER_MAX = 60
 
 # 用户可设置的业务次数/数量统一上限；游戏固定额度、运行时长及重试不适用。

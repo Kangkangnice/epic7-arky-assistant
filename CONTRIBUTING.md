@@ -86,6 +86,8 @@ $pytestTemp = Join-Path $pytestRoot "_pytest_full_$([guid]::NewGuid().ToString('
 
 ## 路线与素材
 
+已有模拟器素材时，先读[模板分类与迁移规范](docs/howto/pc_template_mapping.md)。提交跨端识别改动可直接复用[核对表](docs/howto/pc_template_mapping.md#提交前核对)，写清双端正例、误判反例和动作结果。
+
 业务范围和通过条件见[路线开发与验收](docs/howto/route_change.md)，注册和实现见[新增路线指南](docs/EXTENDING.md)。截图与模板的取材、脱敏和入库压缩见[截图与模板采集](docs/TEMPLATE_CAPTURE.md)。 新增通用路线先核对[模拟器生产素材来源](docs/TEMPLATE_CAPTURE.md#新增通用路线的生产素材)：优先复用共享图，无模拟器真实原图则保留待采并保持草稿，PC 原图只作为兼容和回放证据。跨会话协作优先用独立分支和工作树，共用工作树时按负责人精确暂存。
 
 从仓库父目录用 `python -m auto_game_unified.tools.new_decision` 编号并建立决策草稿。决策与交接的记录位置见[项目治理](GOVERNANCE.md#资料放在哪里)。

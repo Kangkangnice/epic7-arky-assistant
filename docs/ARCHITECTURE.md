@@ -163,19 +163,15 @@ Windows 默认模拟器发现和新连接统一使用 [MaaFramework v6.0.0](http
 
 1. 按[跨端共享视觉契约](decisions/0009-universal-vision-contract.md)统一截图口径、限定区域的文字证据、
    当前帧落点和拒绝依据。先把试点接到一条路线的正常 CLI 与桌面入口，再用未参与校准的路线验收公共策略。
-2. 以 `ModeSpec`、`NavigationPlan` 和现有 Runner 分工复用业务语义，逐个证明旧平台覆盖可退出。
+2. 以 `ModeSpec`、`NavigationPlan` 和现有 Runner 分工复用业务语义，运行、预检和打包只使用共享生产素材。
    每次变更独立回归，并按[接入指南](PC_TEMPLATE_MIGRATION.md)登记真实变体或例外。
 3. 后续将 `main.py::run_mode` 的装配边界和桌面进度事件分别梳理。当前桌面部分进度由
    [run_progress.py](../desktop/run_progress.py) 解析日志。引入结构化事件时应同时核对进度、停止、
    结果和现有 CLI 行为。打包的源码保留约束及烟测入口见[发布手册](howto/release.md)。
-4. 文字类锚点按显式登记复用公共兜底：`locate_with_fallback(text=True)` 原样优先，
-   PC 保持 `TEXT_FALLBACK_SCALES`；模拟器沿用 ADB 已确认包名，只有已登记外服包启用
-   单档 1.01 低通近失复测，国服、未知渠道及刷书签保留原口径。视觉范围随本次路线/
-   段间探针隔离，截图及输入后端不变，仍用锚点自己的阈值。竞技场列表两个同义锚点
-   明确登记；外服骑士团支援确认需标题与确认按钮同时成立。
-   导航、路线状态机、严格证据读取、重复扫描和全局弹窗共用这一入口；变体组与同 ROI
-   异文字按钮不启用，避免抹平原生峰值或互串。规则细节见
-   [0009 补记](decisions/0009-universal-vision-contract.md#2026-12-04-补记文字类锚点的类别级兜底不降阈不默认低通)。
+4. [模板分类与移植](howto/pc_template_mapping.md)按控件身份、位置和状态选择方法。
+   PC 与已确认的外服模拟器复用已登记的文字尺度集合。外服由 ADB 包名确认，国服、未知渠道和刷书签
+   不开启这项外服补偿。竞技场额外的 1.01 倍候选只适用于指定状态。补偿不改变输入后端和动作权限。
+   单点定位、严格读取和重复扫描的准入条件见[共享视觉契约](decisions/0009-universal-vision-contract.md)。
 
 ## 坐标和窗口
 

@@ -2222,9 +2222,7 @@ class ArenaRunner(TransactionalRunnerBase):
         实际那个英雄根本没在认。全部缺失时同样如实记录（名单未生效、选敌回到原逻辑），
         而不是让路线起不来：名单是偏好，不是安全闸门。
 
-        ⚠️ 识别一页 = 12 个头像 × N 个模板的 ORB 比对（实测 6.5 秒 / 354 模板）。
-        主循环每秒都问一次「下一步点哪」，所以必须**按帧缓存**：画面一个像素没变就
-        直接复用上一次的结论。
+        只加载优先与避战名单去重后的头像。每页最多比对 12 个位置，同一画面复用选敌结果。
         """
         names = list(dict.fromkeys([*self.hero_blacklist, *self.hero_whitelist]))
         matcher = HeroMatcher(library_dir or default_library_dir(), names)
@@ -2256,7 +2254,7 @@ class ArenaRunner(TransactionalRunnerBase):
             screen: np.ndarray, safe: Sequence[int]
         ) -> Sequence[int]:
             """排除避战候选后，优先名单组在前，普通组在后，组内按积分偏好。
-            优先名单不是准入门槛；两名单同时命中按避战处理。
+            未命中优先名单仍可挑战，两名单同时命中按用户设置处理，默认避战。
             """
             # 玩家偏好只应用于玩家对战；显式 NPC、自动切换后的 NPC 页和切回玩家
             # 失败的那轮都按原顺序挑人，不把英雄名单套到 NPC 固定阵容上。

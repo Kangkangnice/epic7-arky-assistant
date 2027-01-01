@@ -85,7 +85,7 @@ def test_switch_control_alone_identifies_the_quick_page():
 def test_story_wide_quick_button_is_located_by_the_shared_text_fallback():
     """真实现场（PC 主线队伍准备页）：宽按钮原样 0.7341，低通兜底 0.9141。
 
-    兜底只在 PC 生效，且只是把按钮认出来；QUICK 仍只由切换控件授权 ——
+    文字补偿只定位按钮，QUICK 仍须由切换控件授权。
     同一帧抹掉切换控件后，按钮匹配不作数，必须判成 UNKNOWN。
     """
     mode, detector_type, load_templates = detector_api()

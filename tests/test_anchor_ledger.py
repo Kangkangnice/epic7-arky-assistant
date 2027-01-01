@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from auto_game_unified.core import matcher
@@ -33,16 +34,27 @@ def test_whitelist_names_are_all_in_the_ledger():
     assert whitelist <= names
 
 
+def test_same_name_preserves_distinct_route_evidence():
+    anchors = {(a.route, a.name): a for a in ledger.build_anchors()}
+    assert anchors["world_boss", "result_title"].shared == "world_boss/result_title.png"
+    assert anchors["craft_equipment", "result_title"].shared == "craft_equipment/result_title.png"
+    assert anchors["navigation", "arena_ready"].threshold == anchors["arena", "list_ready"].threshold
+    assert anchors["navigation", "lobby_story"].threshold == .80
+    assert anchors["arena", "auto_off"].mode == "raw"
+    assert anchors["tower", "auto_off"].mode == "white_mask"
+
+
+def test_ledger_rejects_forbidden_production_resources(tmp_path, monkeypatch):
+    (tmp_path / "PC").mkdir()
+    monkeypatch.setattr(ledger, "TEMPLATES", tmp_path)
+    with pytest.raises(RuntimeError, match="PC 覆盖"):
+        ledger.build_anchors()
+
+
 def test_registration_points_have_no_duplicates():
     anchors = ledger.build_anchors()
     assert len({anchor.key for anchor in anchors}) == len(anchors)
-    assert len({anchor.dedup_key for anchor in anchors}) == len(anchors)
-    # 跨路线共用的同一张图只登记一次；同名不同图（hero 双目录）保留两行并标注。
-    for anchor in anchors:
-        if anchor.note:
-            assert "双目录布局" in anchor.note
-
-
+    assert all((ledger.TEMPLATES / anchor.shared).is_file() for anchor in anchors)
 
 
 def test_backend_rule_uses_explicit_markers_only():

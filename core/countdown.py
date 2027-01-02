@@ -45,7 +45,7 @@ def countdown_path(account: str = "") -> Path:
     """倒计时文件的落点。
 
     有账号 ⇒ ``accounts/<昵称>/side_story_countdown.json``；
-    账号为空 ⇒ 与加账号之前完全相同的路径（单号用户零感知）。
+    账号为空 ⇒ 使用公共数据根下的倒计时文件。
     """
 
     return account_file(account, FILENAME, fallback=data_root() / FILENAME)
@@ -99,8 +99,8 @@ def save_countdown(
     payload["moonlight_free"] = moonlight_free
     payload["read_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
     if account:
-        # 老文件里没有 accounts 目录，第一次写账号才建；建不出来就让异常照旧冒出去，
-        # 由调用方兜住（``main._read_period_countdown`` 的契约是「失败不影响整轮」）。
+        # 首次保存具名账号时创建独立目录；创建失败交给调用方处理，
+        # 每日编排通过 daily_tasks._run_inspect 记录巡检异常，不覆盖已完成任务结论。
         path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -304,9 +304,8 @@ def _reading_parts(
 def _owner_prefix(account: str, rank: str) -> str:
     """``康康626（S.Rank.20）｜`` / ``未识别账号｜``。
 
-    ⚠️ **从没有过任何账号的用户，一个字都不加**（``accounts`` 目录不存在就是这个
-    意思）。单号用户升级后打开界面，看到的仍是原来那一行 —— 不能因为他没用过这个
-    功能，就平白多出一句「未识别账号」。
+    空账号且尚无账号目录时不显示前缀；已存在账号目录但本轮未识别时，
+    显示「未识别账号」以免把历史账号误认成本轮身份。
     """
 
     if not account:

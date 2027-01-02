@@ -136,7 +136,10 @@ class DesktopController:
         return getattr(report, "emulator_region", None)
 
     def region_allows(self, mode: str) -> bool:
-        """仅已确认具有社区入口的国服渠道可执行社区签到。"""
+        """检测明确为外服、未知区域或未登记社区入口的国服包时，禁用社区路线。
+
+        未检测或缺包名时沿用现有准入状态；实际运行仍检查路线和环境。
+        """
         if not route_by_name(mode).cn_emulator_only:
             return True
         if self.emulator_region in (REGION_OVERSEAS, REGION_UNKNOWN):

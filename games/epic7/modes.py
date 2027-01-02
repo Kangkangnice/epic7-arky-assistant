@@ -372,23 +372,12 @@ def _resume_probe(
     *,
     use_navigator: bool = False,
 ) -> ResumeProbe:
-    """接力探针工厂：把「认出落点 → 拨状态机 → 交回落点」这套固定流程写死一次。
+    """路线接力探针：确认落点后恢复状态机并返回归一化的 ResumePoint。
 
-    ⚠️ 它存在的理由是**一个真发生过的错**：手抄这段流程时最容易漏掉
-    ``machine.resume_from(found.state)`` —— 漏了之后接力**看起来**是命中的
-    （日志照打「开局=接力」），但状态机没拨过去，Runner 会原地干等到超时，而不是自愈。
-    这个错当年**没有任何测试能发现**（见 ``docs/maintenance/route_extensibility_review.md``
-    第四节）。⇒ 把那句话做成**代码**，新路线就不可能再漏。
-
-    参数：
-
-    - ``detect``：这条路线自己的 ``detect_resume_point``。
-    - ``use_navigator``：判据要用导航器认出的页面名。**只有三条路线的判据接受
-      ``observed_page=`` 参数**（arena / story / expedition —— 它们的接力点里有
-      「导航链中间站」），所以这个开关同时决定「要不要问导航器」和「怎么调用判据」。
-
-    落点状态一律**归一成字符串**再放进 ``ResumePoint.state``（判据那边给的可能是 Enum）；
-    ``state is None`` 表示「这个落点不需要拨状态」（如骑士团捐赠/迷宫的落点）。
+    ``detect`` 为路线自己的落点判据；``use_navigator`` 表示向判据传入导航器
+    的 ``observed_page``，没有导航器时传 None。判据返回状态时先调用
+    ``machine.resume_from``，再将 Enum 等状态归一成字符串；None 表示该落点
+    不需要更新状态机。不得将落点识别成功当成已完成状态恢复。
     """
     def probe(
         machine: Any,
@@ -672,14 +661,8 @@ RESUME_EXEMPT = {
         "误接力可能重复提交不可逆传送，因此不提供接力探针。"
     ),
     "community": (
-        "接力的**判据**其实够用（活动页三态与网页活动列表都有专有锚点），缺的是"
-        "**更前一步**：这条路线有一半时间在竖屏，而人停在社区里时，开局那一步"
-        "`home_return()` 是拿**横屏**通道去取图的（`Epic7Window.capture`），"
-        "竖屏下它会直接抛「LDPlayer render size changed」—— 起步就失败，"
-        "连探针都轮不到跑。"
-        "⇒ 要争取力，得先把「起步时若模拟器是竖屏，就先退出社区」这一步放到 "
-        "`_enter_mode` **之前**；那是 `main.py` 的活，属于另一件事。"
-        "在那之前挂探针等于给用户一个「看起来能接力、实际一起步就炸」的假承诺。"
+        "社区路线从横屏活动入口导航后切换竖屏通道；"
+        "竖屏半途启动的接力能力未取得独立验收证据，当前不提供接力探针。"
     ),
     "moonlight_theater": (
         "从入口按剧场顺序巡检；分集页仅凭一帧无法可靠区分刚入场与本轮处理后返回。"
@@ -700,8 +683,8 @@ RESUME_EXEMPT = {
 # 判定规则见 ``_assert_transition_stance_declared``：**打开开关、或进本名单，二选一**。
 # 漏了在 **import 阶段**就报错，不会等到实跑才发现某个动作点了不回头。
 #
-# ⚠️ 名单里标着「**已知欠债**」的两条是真缺判据，不是「用了别的机制」——
-# 把缺口写在明处，比假装它不存在强。它们各自的补法写在理由里。
+# 每项豁免须区分独立验收机制、仅构造期约束与实际缺少的动作级判据；
+# 具体限制以对应理由为准。
 TRANSITION_EXEMPT = {
     "arena": (
         "继承**事务型主循环基类** `TransactionalRunnerBase`，但**保留自己的 `run()`**"
@@ -776,8 +759,8 @@ MODE_SPECS = {
             resume_action="跳过回大厅与进入竞技场",
             resume_state_done="直接进竞技场",
         ),
-        # 终点见 docs/maintenance/route_finish_points.md 表第 1 行与注①：
-        # 结算回对手列表（购买旗帜弹窗先取消），不是 result / confirming。
+        # 竞技场业务轮次在结算回对手列表后确认，不在 result / confirming 记完成。
+        # 购旗弹窗按 docs/maintenance/arena.md 的授权/回执规则处理，回执未明不收尾输入。
         # 覆盖层取全局守卫里竞技场自己会撞到的那几类，见 docs/maintenance/arena.md
         # 页面链路与判据节（每周排名两层、段位奖励、战斗记录、断网）。
         contract=RouteContract(
@@ -829,7 +812,7 @@ MODE_SPECS = {
             resume_action="跳过回大厅与进入主线",
             resume_state_done="已在关卡入口",
         ),
-        # 终点见 route_finish_points.md 表第 2 行：每轮结算后状态机回到 stage
+        # 主线终点见 docs/maintenance/story.md：每轮结算后状态机回到 stage
         # 再进下一关，跑满 max_cycles 就停在关卡入口（story.py 轮次记账处）。
         # 覆盖层见 docs/maintenance/story.md：给予协助的朋友
         # / 支线故事通知 / 获得奖励，外加断网；行动力不足是路线自己的两段式判据，
@@ -896,7 +879,7 @@ MODE_SPECS = {
             resume_action_middle="跳过回大厅与进入战斗菜单",
             resume_state_done="已在远征主页",
         ),
-        # 终点见 docs/maintenance/route_finish_points.md 表第 3 行：跑满轮次回到
+        # 远征终点见 docs/maintenance/expedition.md：跑满轮次回到
         # 远征主页（expedition.py 只在 return-to-expedition-home 落到 HOME 时记一轮）。
         # 空态是 posters：通缉传单耗尽即停列表页，退出码 2 不算失败。
         contract=RouteContract(
@@ -1077,8 +1060,8 @@ MODE_SPECS = {
             ),
             ready_note="支线故事页已就绪",
         ),
-        # route_finish_points.md 表第 11 行与手册：停「剧场选择页」，
-        # 「往右换不动」即收工；内部 FINISHED 只是记账，不是页面。
+        # 月光剧场终点见 docs/maintenance/moonlight_theater.md：剧场选择页确认右移后
+        # 中间海报无变化时达到本轮巡检停止条件；FINISHED 只是内部状态。
         contract=RouteContract(
             mode="moonlight_theater",
             terminal=MoonlightState.LIST.value,
@@ -1116,7 +1099,7 @@ MODE_SPECS = {
             ),
             ready_note="英雄信息页已就绪",
         ),
-        # 终点见 route_finish_points.md 表第 5 行：跑完一遍回到英雄列表，
+        # 英雄合成终点见 docs/maintenance/hero_synthesis.md：跑完一遍回到英雄列表，
         # 合成/传送不消耗门票类资源（周期不可改，见 cycles_editable=False）。
         # 覆盖层只登记全局守卫里会压住英雄列表的类别：本路线关掉了奖励通知守卫
         # 正是为了自己看到传送奖励层（reward_notice_guard=False 的理由见上）。
@@ -1283,7 +1266,7 @@ MODE_SPECS = {
             resume_state_done="已在世界首领战主页",
             ready_note="世界首领战主页已就绪",
         ),
-        # route_finish_points.md 表第 8 行：跑满次数或今日次数用完都停主页。
+        # 世界首领战声明终点为主页；正常结算与各类提前退出详见 docs/maintenance/world_boss.md。
         # 导航链必经骑士团主页（lobby → quick_menu → knights_home → wb_home），
         # 该页那五类全局弹窗都会把入口压住，另有进主页才弹的支援奖励层。
         contract=RouteContract(
@@ -1352,7 +1335,7 @@ MODE_SPECS = {
             resume_state_done="已在骑士团主页",
             ready_note="骑士团主页已就绪",
         ),
-        # route_finish_points.md 表第 9 行：每周任务无可领就停每周任务页。
+        # 骑士团捐赠终点见 docs/maintenance/knights_donation.md：每周任务无可领后交公共收尾。
         # 手册写明本路线关掉了「获得奖励」守卫（支援奖励层必须自己看到），
         # 骑士团主页另外四层由全局守卫处理，见 global_popups.py 各类注释。
         contract=RouteContract(
@@ -1408,9 +1391,8 @@ MODE_SPECS = {
                 ),
                 # 迷宫入口只在「一般」页；从**赛季页或第三页**切回就这一步。
                 #
-                # ``source`` 写 ``season_menu`` 只是沿用，它**不参与等页**（``navigate``
-                # 把上一跳返回的帧直接喂进来）—— 落到第三页时日志里的「页面=赛季菜单」
-                # 指的是「这一步本来是为赛季页准备的」，别据此判断实际在哪一页。
+                # source 描述导航步骤声明；上一跳返回帧仍须按当前页面确认。
+                # 目标已是一般页时直接跳过；否则按实际页签控件切换。
                 NavigationStep(
                     "season_menu",
                     ("battle_menu",),
@@ -1423,14 +1405,13 @@ MODE_SPECS = {
             ),
             ready_note="战斗菜单「一般」页已就绪",
         ),
-        # route_finish_points.md 表第 10 行与第一节链路：放弃战斗后停在迷宫详情页，
-        # 再由 return home 接手；迷宫不消耗门票，没有资源耗尽出口。
+        # 迷宫强化石终点见 docs/maintenance/labyrinth_stone.md：放弃战斗并确认迷宫详情页，
+        # 然后交公共回大厅收尾；异常和背包阻塞按各自保护处理。
         contract=RouteContract(
             mode="labyrinth_stone",
             terminal=LabyrinthStoneState.LABYRINTH_DETAIL.value,
             finish_at_home=True,
-            # docs/maintenance/labyrinth_stone.md：装备背包已满会盖住准备页，
-            # 模拟器缺模板时守卫整段跳过是历史故障原因。
+            # 装备背包已满可能盖住准备页；须登记该共享覆盖层。
             overlays=frozenset({"equipment_bag_full"}),
             empty_states=(),
             action_evidence="transition_contract",
@@ -1719,9 +1700,8 @@ MODE_SPECS = {
         runner_type=CommunityRunner,
         # 每天跑一遍就够：三条任务与兑换清单都是按天刷新的 ⇒ 不给用户选次数。
         cycles_editable=False,
-        # ⚠️ 竖屏段要用的真机数据还没采齐 ⇒ **拦住实跑**（干跑照常）。
-        # 理由与「PC 后端被收起来」同源：缺数据时状态机一定会抛「缺数据」，
-        # 让用户一键选中一次**必然失败**的运行，失败原因还像程序坏了。
+        # 竖屏实跑准入读取 community.LIVE_RUN_READY；未就绪仅允许干跑。
+        # 该就绪标志不能替代当前客户端、路线判据或实机验收。
         preflight=_preflight_community,
             navigation_plan=NavigationPlan(
                 mode="community",

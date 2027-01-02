@@ -398,8 +398,8 @@ class QuickCountExhausted(ResourceExhausted):
         self.screen = screen
 
 
-# 「点下去就花资源」的两颗按钮。购买回执不看队伍页是否出现（弹窗还在时后面那层
-# 队伍页也能被 battle_start 命中），只认弹窗真正关闭，见 ``action_target_state``。
+# 友情点购旗提交由独立购买事务验收：前景弹窗仍在时不能把背景队伍页当作回执。
+# 按 action_target_state 及原事务证据处理。
 _PURCHASE_ACTIONS = ("purchase-friendship-ticket",)
 
 # 快速战斗的两个入口：点击可能被客户端卡顿吞掉，来源页仍成立时按基类口径补点到 4 次；
@@ -452,9 +452,8 @@ class ArenaTemplates:
     no_ticket: np.ndarray
     friendship_ticket_offer: np.ndarray
     ticket_purchase_button: np.ndarray
-    # 「购买旗帜」弹窗的双锚点。票耗尽时人**停在浮层里**，必须先点「取消」
-    # 退回对手列表，再从那里回家（终点必须在非浮层页上，见
-    # docs/maintenance/route_finish_points.md 注①）。
+    # 购买旗帜前景标题及取消键；先按本路线授权与回执规则处理弹窗。
+    # 仅允许取消时才取消；已提交回执不明须保留现场，见 docs/maintenance/arena.md。
     purchase_title: np.ndarray
     purchase_cancel: np.ndarray
     refresh_title: np.ndarray
@@ -650,8 +649,8 @@ class ArenaStateMachine:
         self.completed_cycles = 0
         self.choose_opponent = choose_opponent
         # 名单筛选：给 (当前帧, 可挑战行号) 返回其中**通过名单**的行号。
-        # None = 未启用，行为与从前逐字相同。由 ``ArenaRunner`` 在拿到用户参数后注入
-        # （机器工厂不接参数，这条通道是 ``ModeSpec.runner_options`` 设计好的落点）。
+        # None = 未启用名单过滤；由 ArenaRunner 按运行参数装配，
+        # 与无名单时的挑战资格及积分偏好选择分开。
         # ⚠️ 过滤器只许**收窄**集合：返回入参之外的行号等于越过安全分类点人。
         self.opponent_filter = opponent_filter
         if templates.evidence is not None:
@@ -914,7 +913,7 @@ class ArenaStateMachine:
         return self._quick_wait_visible(screen) or self._quick_result_visible(screen)
 
     def _quick_count_title_visible(self, screen: np.ndarray) -> bool:
-        """弹窗标题：模板匹配不过阈时，PC 后端按同类型映射退回精确文字。
+        """弹窗标题：模板未命中时，已启用的公共渲染补偿画像可用限区精确文字。
 
         与 ``purchase_title`` 一样，PC 文案渲染原样约 0.73，模板过不了 0.90；
         标题是这张弹窗的专有判据，必须认得出，否则只能落到未知画面停止。
@@ -933,8 +932,8 @@ class ArenaStateMachine:
 
         ⚠️ 单靠「取消」会串门（宠物领养 / 商店刷新 / 迷宫都能 1.0000），
         标题是专有判据（全库反例 ≤0.3067）。认出来也**绝不点「购买」**。
-        先量「取消」再量标题：PC 标题要在认不出时退回 OCR（约 1.3 秒），
-        用按钮先做便宜的预筛，别让每帧队伍页都去读字。
+        先检查「取消」再核对标题；在启用补偿的画像中，标题可能需要限区文字读取。
+        以双锚点顺序避免每帧队伍页触发不必要的 OCR。
         """
         if not self._visible(screen, "quick_count_cancel"):
             return False
@@ -961,8 +960,8 @@ class ArenaStateMachine:
     def _player_preferences_active(self, screen: np.ndarray) -> bool:
         """当前这一页是否允许应用玩家对战偏好。
 
-        积分与英雄名单只服务于「交战对手」页签。显式 NPC 对战、自动切换后的 NPC 页，
-        以及尝试切回玩家页却失败的那轮，都按原顺序挑人，不把玩家偏好套到 NPC 对手上。
+        积分与英雄名单只服务于确证的玩家对战页签。显式 NPC、NPC 页或本次运行
+        已发起过页签切换时不套用玩家偏好，仅从已确认的可挑战行中选择。
         """
         return (
             self.opponent_source == "player"
@@ -1152,7 +1151,8 @@ class ArenaStateMachine:
         self, screen: np.ndarray, safe: Sequence[int]
     ) -> tuple[list[int], str]:
         """按积分偏好排序可挑战行，并返回可记录的依据。
-        有读数时仅排序可读行；全无读数返回空列表，调用方随机挑选。
+        有读数时仅排序可读行；全无读数返回空列表，调用方使用注入的 choose_opponent
+        （默认 random.choice）。当前 reason 对回退方式的描述见 #379，不是选敌算法依据。
         偏好不是安全判据，候选仍须满足挑战资格。
         """
         if (
@@ -1299,7 +1299,8 @@ class ArenaStateMachine:
 
     def action_source_visible(self, screen: np.ndarray, action: Action) -> bool:
         if action.name == "purchase-friendship-ticket":
-            # 购买提交后，标题或取消任一仍在即保留来源（弹窗还在 = 这一下没生效）。
+            # 购买确认已尝试发送后，标题或取消任一仍在即保留来源、等待回执。
+            # 这不是操作一定未生效的证据；实际补点还需核对原报价与当前购买键。
             # PC 样本标题/取消/报价均1.0、no_ticket缺失，底层开战分0.9379。
             # 关闭弹窗仍使用专有双锚点，不以此宽来源判据授权取消。
             popup_evidence = self._visible(screen, "purchase_title") or self._visible(
@@ -1390,11 +1391,8 @@ class ArenaStateMachine:
                 return ArenaState.BATTLE
             if self.is_in_state(screen, ArenaState.RESULT):
                 return ArenaState.RESULT
-            # 旗帜用完时客户端**不切页**，只在队伍页上弹「购买旗帜」浮层 —— 这一下
-            # 已被拒绝，不是「等待页还没渲染」。当场确认落点、交回决策，由
-            # ``next_action`` 顶部那套「买 / 不买 / 体面停」按用户选项收尾。
-            # 留在这里只会按「来源仍在」补点到超时：2026-12-12 模拟器实跑连点 4 次、
-            # 47 秒后报转场失败，而画面一直是压着购买浮层的队伍页。
+            # 旗帜不足可在队伍页出现「购买旗帜」浮层；确认该合法落点后交回
+            # next_action 按用户选项决策，不将浮层误作仍可补点的开战来源。
             if self._ticket_popup_visible(screen):
                 return ArenaState.TEAM
             return None
@@ -1735,7 +1733,7 @@ class ArenaStateMachine:
                         point=self._capture_point(pre_battle.quick_point),
                         source_state=ArenaState.TEAM,
                         # 先进入只读等待页；也可能直接进战斗或直接到结算页。
-                        # 等待页在 PC 上只亮 1~3 秒，错过时屏幕已在**快速**结算页；
+                        # 历史 PC 样本中等待页短暂出现，允许不经等待页直接确认**快速**结算页；
                         # 胜/负都算这一下已生效，交给结算确认补记战绩。
                         target_states=(
                             ArenaState.QUICK_WAIT,
@@ -1833,7 +1831,7 @@ class ArenaStateMachine:
                     reason="每周对战奖励红点仍在，先领取再选对手",
                 )
 
-        # 仅在列表状态对齐页签，每轮尝试一次。
+        # 仅在列表状态对齐不一致的页签，本次机器生命周期最多发起一次。
         # 切回玩家页若仍停 NPC，则按 NPC 兜底；不在详情或队伍页切页签。
         if self.state is ArenaState.LIST:
             wants_npc = self.opponent_source == "npc"
@@ -1842,7 +1840,7 @@ class ArenaStateMachine:
                 self._npc_tab_checked = True
                 # 只要发生过页签切换，就不把玩家偏好当成对 NPC 页也生效：
                 # 显式切到 NPC 时助手本身就在 NPC 页；尝试切回玩家页时，
-                # 结算日可能点不动而留在 NPC 页，保守起见这一轮都按原顺序挑。
+                # 结算日可能点不动而留在 NPC 页，之后本次运行不再应用玩家偏好。
                 self._npc_fallback = True
                 if wants_npc:
                     return Action(
@@ -2125,15 +2123,15 @@ class ArenaRunner(TransactionalRunnerBase):
     _REFRESH_BATCH_SECONDS = 30.0
     # 进第一批之前的余量：点击生效 + 首帧取图 + 名单首次识别。
     _REFRESH_LEAD_SECONDS = 5.0
-    # 免费模式最多两批：首批免费，第二批冷却未好会弹金币框，那时就收工。
-    # 现场截图「剩余时间：7 分」⇒ 一次运行内等不到第二次免费，不需要按次计。
+    # 免费模式总时间预算按两个刷新批次的时长计算，并非免费刷新次数上限。
+    # 实际冷却/金币确认由当前游戏画面判断；非免费结果不能授权金币支出。
     _FREE_REFRESH_BATCHES = 2
 
     # 战斗看护的落点，基类 ``_run_committed_battle`` 读这两个。
     _BATTLE_STATE = ArenaState.BATTLE
     _RESULT_STATE = ArenaState.RESULT
 
-    # 购旗点下去就花友情点/天空石：提交后读回执时取图超时，按「已提交」停下对账。
+    # 友情点购旗的确认已尝试发送后，若取图超时无法核对回执，保留现场并报待确认。
     _RECEIPT_PENDING_ACTIONS = frozenset(_PURCHASE_ACTIONS)
 
     def _retry_point(self, action: Action, screen: np.ndarray) -> Optional[tuple[int, int]]:
@@ -2256,8 +2254,8 @@ class ArenaRunner(TransactionalRunnerBase):
             """排除避战候选后，优先名单组在前，普通组在后，组内按积分偏好。
             未命中优先名单仍可挑战，两名单同时命中按用户设置处理，默认避战。
             """
-            # 玩家偏好只应用于玩家对战；显式 NPC、自动切换后的 NPC 页和切回玩家
-            # 失败的那轮都按原顺序挑人，不把英雄名单套到 NPC 固定阵容上。
+            # 玩家偏好只应用于确证的玩家对战页签；不适用时原样返回可挑战行，
+            # 由选敌入口按已安装的策略选择，不把英雄名单套到 NPC 固定阵容上。
             if not self.machine._player_preferences_active(screen):
                 return list(safe)
             last = cache["screen"]
@@ -2420,10 +2418,11 @@ class ArenaRunner(TransactionalRunnerBase):
     ) -> Optional[str]:
         """只拦「重按会落到购买入口」的动作，其余动作沿用基类口径补点。
 
-        所有动作（含购旗两颗）来源页仍在时都按公共口径补点，最多 4 次。
+        友情点购旗及公共转场动作按各自声明和当前来源证据控制尝试次数；公共预算
+        累计最多 4 次（含首次）。刷新批次的确认另由 _wait_until_safe_list 限制为一次。
 
         快速战斗的两个入口（切换 / 开战）**允许补点**：点击可能被客户端卡顿吞掉，
-        来源页仍成立就该像其他动作一样重试，最多 4 次。唯一的例外是画面已经出现
+        来源页仍成立时允许按公共契约累计尝试最多 4 次（含首次）。出现
         「购买快速对战次数」弹窗或次数用尽角标 —— 那时同一片区域下有购买入口，
         只等不点，由状态机走弹窗的「取消」收尾，绝不买次数。
 
@@ -2479,7 +2478,7 @@ class ArenaRunner(TransactionalRunnerBase):
             reference_size=reference_size,
         )
         if cancel_match is None and render_compensation:
-            # PC「取消」原样约 0.78，低通再量。
+            # 历史 PC「取消」原样约 0.78；PC/已确认外服按已登记映射复测。
             cancel_match = find_template(
                 screen,
                 cancel,
@@ -3062,7 +3061,7 @@ class ArenaRunner(TransactionalRunnerBase):
                 action.name == "start-quick-battle"
                 and self.machine.state is ArenaState.QUICK_RESULT
             ):
-                # 等待页只亮 1~3 秒，错过时已停在**快速**结算页（胜/负都认）：
+                # 等待页可能来不及观察，允许直接停在**快速**结算页（胜/负都认）：
                 # 这一下视为已开战并打完，就地补记一次战绩；落 QUICK_WAIT 的那条路
                 # 由等待器自己记账，两处互斥，不会记两笔。
                 self._record_outcome(
@@ -3161,7 +3160,8 @@ class ArenaRunner(TransactionalRunnerBase):
 
         翻牌动画未结束时头像不完整，可能遗漏避战英雄，因此只在画面
         连续两帧稳定后判断，每批仅记录一次互斥的业务结论。
-        每批独立验收期限，确认框补点不新开一批；总窗口和无进展超时独立。
+        每批独立验收期限；本批确认仅提交一次，未取得新名单证据不新开批。
+        总窗口和无进展超时独立。
         """
         if (
             action is None or source_list is None
@@ -3184,8 +3184,8 @@ class ArenaRunner(TransactionalRunnerBase):
         confirmed_paid: bool | None = None
         pending_gold_refresh = False
         refresh_attempts = 1 if action is not None else 0
-        # 总批次 = 免费首批 + 用户设的金币次数（金币模式）。免费模式不限批次：
-        # 免费是冷却制，冷却没好时会弹金币确认框，那时按业务空态收工，绝不花金币。
+        # 金币模式按 1 + 用户设定金币次数限制刷新尝试；免费模式无独立次数上限，
+        # 但仍受 _refresh_window_seconds 总时间预算和每批验收限制。遇到金币框则按免费冷却收尾。
         max_refresh_attempts = (
             1 + self.max_gold_refreshes if self.refresh_mode == "gold" else None
         )
@@ -3244,7 +3244,8 @@ class ArenaRunner(TransactionalRunnerBase):
                     self.sleep(self.poll_seconds)
                     continue
                 if confirm_retry is not None:
-                    # 同一批只能重试原报价类型；不因弹窗变更而授权另一种刷新。
+                    # 账本保持原报价类型，不因弹窗变更授权另一种刷新。
+                    # 已发送的原图确认由 native_confirm_sent 上面的闸门拦住重复提交。
                     confirm_retry.observe(using_paid == confirmed_paid)
                     if not confirm_retry.can_retry:
                         self.sleep(self.poll_seconds)

@@ -296,7 +296,7 @@ class ActivityStoryFinishTests(unittest.TestCase):
         self.assertEqual(0, machine._progress_misses)
 
     def test_the_finish_verdict_is_a_stamina_exhausted_family_exit(self):
-        """退出码 2「干完了但没得干了」，与支线 / 月塔同族。"""
+        """本期看完沿用资源类退出类型；自然终点的汇总分类当前另有 #380 待修。"""
 
         from auto_game_unified.core.runtime import StaminaExhausted
 

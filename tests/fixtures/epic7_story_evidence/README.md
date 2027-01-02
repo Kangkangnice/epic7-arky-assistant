@@ -11,7 +11,7 @@ Git 提交 `ab8913e19b27d0185f70644b2f7ce50b132112f6` 追溯，编码 SHA256
 | complete_overlap_roi.png | (650,147,700,700) | 9d298f0313c8ee431f6b2f17650a91e3df6e32ab28fbe2d63ec61889479e3219 |
 | next_stage_overlap_roi.png | (1450,927,469,202) | d1df67cc50f4376099765d47479e2e58f9fbeeeadd1a04c56932458c7bc26f5c |
 
-`test_story_resume.py::test_complete_wins_over_next_stage` 先以当前正式匹配器
+`test_story_resume.py::StoryResumePriorityTests::test_complete_wins_over_next_stage` 先以当前正式匹配器
 及同一阈值验证局部两锚点，再将这两项真实局部测量作为受控识别结果，
 让当前正式状态机在独立真实原图上验证接力、优先级、关闭动作及轮次。
 真实局部图不是合法游戏整帧，不进入 Runtime 或整页判据。

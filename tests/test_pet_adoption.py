@@ -827,7 +827,7 @@ def test_shared_purchase_crop_preserves_real_row_decisions_and_diagnostics(
 
     monkeypatch.setattr(shop_purchase, "_patch", observed)
     actual = run()
-    # 已售罄的宠物用品可以在报价格之前结束，其他场景确认确实走了共用裁图。
+    # 整行用品已买空可在读取商品明细前结束；其他场景验证共用裁图确实被调用。
     if fixture != "shop_bottom_weekly_cooldown":
         assert any(from_screen for from_screen, _ in uses)
     monkeypatch.setattr(shop_purchase, "_patch", independent_pixels)

@@ -63,10 +63,11 @@ $base = git -C auto_game_unified merge-base origin/main HEAD
 手动送测选择 Run workflow 和已推送分支，默认按开发范围。Agent 的同等入口为 `gh workflow run tests.yml --ref <分支>`。发布候选加 `-f release=true`。仅维护者明确要求复测时使用 `-f force_full=true -f reason="复测原因"`。主线日常只做快速检查，发布前仍需验证实际工件。不得把已取消或过期结果视为通过。
 提交含需要复审的修改时，按钩子提示在提交消息加入 `Doc-reviewed:` 和实际复审结果。
 在仓库根目录可用 `python tools/doc_review.py --staged` 查看清单。
+进行文档/注释专项时，在包父目录运行 `python -m auto_game_unified.tools.audit_docs --verbose` 检查当前 Git 索引中的 Markdown 路径和符号候选，以及源码注释/docstring 中的显式仓库路径；逐项核实实际实现、有效决策和证据。机器体检不证明语义正确，不为清零删除历史依据，也不因注释不一致擅改业务。生成页改事实来源后复建。
 
 ### 手工全量测试
 
-从仓库父目录运行。每次给 pytest 一个尚未创建的临时目录。直接使用系统默认目录时，pytest 会在退出时清理以前的运行目录，可能触发 WorkBuddy 的 `safe-delete` 批量删除保护。复用已有的 `--basetemp` 也会触发清理，只是发生在用例准备阶段。
+从仓库父目录运行。每次给 pytest 一个尚未创建的独立临时目录。直接使用系统默认目录时，pytest 可能清理既有运行目录；复用已有的 `--basetemp` 也会在用例准备阶段清理。不要让测试进程删除其他任务的临时产物。
 
 ```powershell
 $python = '.\.venv\Scripts\python.exe'
@@ -146,7 +147,7 @@ python tools\verify_frozen_worker.py --exe packaging\dist\ArkyAssistant\ArkyAssi
 
 - 打包版的运行产物写在 `%LOCALAPPDATA%\ArkyAssistant`，源码运行仍写在仓库目录 ——
   规则在 `core/data_paths.py`，别在别处再写一份；
-- spec 当前按源码收集项目模块，加载期结论门槛已改用运行时标记，不再依赖 `inspect.getsource`；更改收集方式仍须重新验证冻结版。RapidOCR 数据和动态子模块必须完整收集，不能只检查 import；
+- spec 按源码收集项目模块；加载期结论门槛使用运行时标记验证，不依赖 `inspect.getsource`。更改收集方式须重新验证冻结版。RapidOCR 数据和动态子模块必须完整收集，不能只检查 import；
 - `installer.iss` 必须是 **UTF-8 带 BOM**，否则 Inno 按 ANSI 读，中文全乱码；
 - `packaging/languages/ChineseSimplified.isl` **不要删**。Inno 官方发行版不带简体中文，
   这份是从 issrc 的 `Files/Languages/Unofficial/` 取的第三方翻译，`installer.iss`

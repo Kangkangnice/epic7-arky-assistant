@@ -1,29 +1,9 @@
-"""路线「元数据多处一致」自查机制的护栏测试。
+"""路线元数据派生及生产装配期自查的护栏测试。
 
-## 这个文件守什么
-
-`games/epic7/route_metadata.py` 把「同一事实抄在多处、只改了一部分」变成
-import 阶段报错。它盯两块：
-
-1. **模式中文名** —— ``main`` / ``navigation`` / ``desktop`` 那几张表
-   在 2026-09-27 批次 2 之后都**派生自** ``modes.MODE_SPECS.label``；比对它们等于
-   验证「派生链没被谁改回写死的」。各 Runner 的 ``_MODE_LABEL`` 是唯一无法派生的
-   真副本（Runner 不能 import ``modes``，会成环）。
-2. **固定次数** —— 批次 2 之后只在 ``ModeSpec.default_cycles`` 定义一次，
-   所以判据从「多处比对」变成**防回潮**：``main.py`` 源码里
-   再有写死的次数就报错。
-
-名称不一致曾在审查中被发现：``shop_refresh`` 在每日任务里叫「商店刷新」、
-别处叫「刷书签」；默认轮次那三处注释都写着「被测试钉住」，**实际只钉住了 catalog**。
-
-本文件守五件事：
-
-- 判据本身在各种错误形态下都报错（缺条目 / 值不一致 / 多出幽灵路线 / 写死次数）；
-- **当前仓库是合规的**（基线）；
-- 自查**真的被生产代码调用**（不是只在测试里跑的摆设 —— 这个坑项目里踩过）；
-- AST 刮源码那部分**真的能刮到写死的次数**、且不把无关的整数赋值误报；
-- 同一套 AST 刮法**真的能刮到 ``main.py`` 里的路线特判**、且不把属性读取误报。
-"""
+MODE_SPECS.label 是 main/navigation/desktop 标签的来源；Runner 独立标签按其覆盖范围检查，
+防止派生链退回写死。默认次数由 ModeSpec.default_cycles 声明，不在 main.py 硬编码。
+一致性自查在 main._install_finish_home 的生产路径调用，本文件验证真实调用、当前一致性、
+缺条目/值不一致/多余路线反例，以及 AST 对硬编码次数和未声明路线特判的检测边界。"""
 
 import ast
 import shutil
@@ -41,7 +21,7 @@ class LabelConsistencyTests(unittest.TestCase):
     """中文名判据：四种错误形态都要抓到。"""
 
     def test_the_real_repository_is_consistent(self):
-        """基线：当前仓库必须一致（否则护栏一接上就 import 失败）。"""
+        """当前仓库元数据必须通过生产装配时调用的一致性检查。"""
         rm.assert_route_metadata_consistent()
 
     def test_a_copy_missing_a_required_route_is_rejected(self):

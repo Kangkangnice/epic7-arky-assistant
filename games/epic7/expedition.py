@@ -655,8 +655,8 @@ class ExpeditionStateMachine:
         """队伍页是否处于「快速战斗」变体。
 
         只看切换控件：`normal_start=None` 让共享分类器退化成「切换控件单独成立即判
-        QUICK」（见 `evidence/pre_battle.py`），不引入新阈值。探针
-        `runtime_logs/_audit_exp_quick.py` 实测：197 张夹具里只有 2 张过阈
+        QUICK」（见 `evidence/pre_battle.py`），不引入新阈值。历史标定：
+        197 张夹具里只有 2 张过阈
         （0.9883 / 1.0000），其余最高 0.5577，零误报。
         """
         observation = self._observe_pre_battle(screen, None)
@@ -1062,8 +1062,8 @@ EXPEDITION_RESUME_PAGES = frozenset(
 # - **READY 排在 RECRUIT_RETURN 前面**：`ready.png` 与 `recruited.png` 是同一张营火页
 #   （点开图看，两张只差左侧排名面板的内容），锚点集合完全一样
 #   （都是 prepare_battle + public_recruited + back），机器**没法区分**这两页。
-#   跟着竞技场那条「停在准备战斗就直接打、不退回重选」的口径，统一按 READY 落点：
-#   点准备战斗直接进队伍选择开打。认错的代价也只是多打一局，不会丢奖励、不会按错 Back。
+#   开局接力统一按 READY 落点，按当前准备战斗证据进入队伍选择；后续开战仍须通过
+#   原有业务、体力及战斗确认契约，不以外观相似代替授权。
 # - 其余各项在夹具上互斥，相对顺序不影响结果。
 _EXPEDITION_RESUME_ORDER: tuple[ExpeditionState, ...] = (
     ExpeditionState.HOME,
@@ -1089,8 +1089,7 @@ def detect_resume_point(
 ) -> Optional[ResumePoint]:
     """远征开局接力：认出用户停在远征一环里的哪一页。
 
-    识别不到返回 None，调用方回退到「回大厅 → 从战斗菜单重新导航」（失败关闭，
-    行为与加这个功能之前一致）。
+    识别不到返回 None，调用方回退到「回大厅 → 从战斗菜单重新导航」，不从未知页面接力。
 
     ``observed_page`` 传导航器认出来的页面名（``Epic7Navigator.observe().name``）。
     战斗菜单 / 赛季菜单这两页**只有导航器认得出来**（它们不在远征状态机里），
@@ -1134,7 +1133,7 @@ class ExpeditionRunner(TransactionalRunnerBase):
     _MODE_LABEL = "远征"
     _ORDINARY_TRANSITION_ACTIONS = frozenset({"open-my-posters", "prepare-battle"})
     _UNSTABLE_PREVIEW_TIMEOUT_STATES = (ExpeditionState.DIFFICULTY,)
-    # 一个 45 秒走天下（不分页面档）。
+    # 默认转场状态预算 45 秒；普通转场动作的补点规则由基类管理。
     _STATE_TIMEOUT_SECONDS = 45
     # 状态 → 状态机里的落点，供基类判「战斗有没有打起来」「有没有打到结算页」。
     _BATTLE_STATE = ExpeditionState.BATTLE

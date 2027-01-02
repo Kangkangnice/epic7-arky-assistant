@@ -493,10 +493,8 @@ STRANGER_ACTIONS = frozenset({"stranger_back", "stranger_back_arrow"})
 
 #: 「打开商品 → 陌生页 → 返回 → 再打开」这个循环的**硬上限**。
 #:
-#: 现场那次它转了几十圈（旧代码 400 帧里开了 25 次单），因为每圈都回到
-#: ``EXCHANGE`` 再把 ``state_started`` 重置一次 ⇒ 60 秒状态超时永远等不到。
-#: 正常流程里「点开商品」下一帧就该判出 ``item_detail``（判出即清零），
-#: 所以连开 5 次都没到商品详情 = 这一页根本认不出，收手留证据。
+#: 返回 EXCHANGE 可重置状态计时，必须独立限制实际打开商品次数。
+#: 仅确认 item_detail 后清零；达到上限仍无详情证据时停止并留证。
 REDEEM_OPEN_ATTEMPT_LIMIT = 5
 
 
@@ -504,11 +502,9 @@ REDEEM_OPEN_ATTEMPT_LIMIT = 5
 class CommunityAction(RouteAction):
     """社区路线的一次点击（或一次滑动）。
 
-    ⚠️ ``swipe_end`` 非空表示这一步是**滑动**：``point`` 是起点、``swipe_end`` 是终点。
-    为什么要单独一个字段而不是靠动作名猜：``runner_base`` 主循环只会 ``runtime.click``，
-    没有滑动通道（其它要滑动的路线都是自己直接调 ``runtime.swipe`` 绕开动作循环）。
-    而社区这几步是状态机产出的动作，绕不开 ⇒ 由 Runner 认这个字段换发滑动
-    （见 ``CommunityRunner._perform_action``）。
+    swipe_end 非空表示滑动，point 是起点、swipe_end 是终点。
+    CommunityRunner._perform_action 按明确字段派发返回键、滑动或普通点击；
+    状态机只声明意图，预览不执行设备输入。
     """
 
     point: tuple[int, int]
@@ -517,16 +513,10 @@ class CommunityAction(RouteAction):
     #: 出手之后**再停几秒**（0 = 不停）。浏览那一篇要用。睡眠由 Runner 去做 ——
     #: 与 ``swipe_end`` 同一条分工：状态机只声明意图，不碰 ``sleep``。
     dwell_seconds: float = 0.0
-    #: 这一步按**返回键**而不是点击（``point`` 只是兜底落点）。
-    #:
-    #: 目前只有「图片查看器」用它：那一屏上**没有任何可点的控件** —— 实测上下两条
-    #: 全黑带占 83%、中间只有一张帖子里的图，连返回箭头都没有，能消掉它的只有
-    #: 系统返回键（``runtime._back``，竖屏段走 ``portrait.back()``，
-    #: 与收尾那步用的是同一条通道）。
-    #:
-    #: ⚠️ 仍然要填 ``point``（``RouteAction`` 的契约，没有默认值）—— 填的是**图片正中**：
-    #: 万一这面旗子没被认出来，落在图片上（有可能顺手关掉查看器）也比落在 ``(0, 0)``
-    #: 强得多 ——「静默点 (0,0)」正是本文件明确要避免的那种最难查的失败。
+    #: 图片查看器以系统返回键关闭，无可确认的普通关闭按钮（实帧上下黑带占 83%）。
+    #: press_back 明确声明返回输入，CommunityRunner 调用 runtime.back 并按当前竖屏通道派发；
+    #: point 仍满足 RouteAction 的结构及原图边界要求，但在该分支不是实际点击落点。
+    #: 返回与普通点击/滑动互斥，不应将占位点当作替代关闭动作。
     press_back: bool = False
 
 
@@ -1578,7 +1568,7 @@ class CommunityStateMachine:
         """点这一行的「去完成」，并把**这一轮**的脚本从头排上。
 
         ``point`` 是这一行按钮的**实际中心点**（``observe_task_rows`` 现找）。
-        ⚠️ 行距随网页排版变（2026-12-13 现场 128px vs 标定 144px），写死坐标会整行点空；
+        行距随网页排版变化（历史样本 128px、144px），固定坐标可能点空；
         ``point`` 缺了宁可停也不盲点。
 
         ⚠️ 一轮 = 把 ``TASK_ROUND_TIMES`` 次连续做完（见 ``TASK_SCRIPT``）。

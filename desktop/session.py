@@ -150,7 +150,7 @@ def load(path: Path) -> SessionState | None:
         backend = "emulator"
 
     # 仅接受已登记输入通道；缺失或非法值回落为 background。
-    # 仅当前会话格式中的显式前台选择允许占用鼠标。
+    # 当前格式仍读取显式历史通道值；桌面 app 启动固定后台，不由存档授权前台输入。
     raw_input_mode = payload.get("pc_input_mode") if payload.get("version") == SESSION_VERSION else None
     pc_input_mode = (
         raw_input_mode

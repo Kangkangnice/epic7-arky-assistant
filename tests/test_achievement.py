@@ -284,11 +284,7 @@ class AchievementEvidenceTests(unittest.TestCase):
 
 class AchievementPlatformTests(unittest.TestCase):
     def test_both_platforms_have_their_own_templates_now(self):
-        """2026-11-09 模拟器侧补齐后，两边都能装配（此前是「模拟器必须炸」）。
-
-        这条原来断言 ``FileNotFoundError`` —— 当时只有 PC 素材。现在方向反过来：
-        它保护的是**共享层那 5 张模拟器图别被删掉**，删了模拟器这条路线就跑不了。
-        """
+        """两个后端装配同一共享生产素材根；仅验证构造成功，不证明实际识别或实机通过。"""
         emulator = build_achievement_templates(TemplateDir(TEMPLATES, "emulator"))
         pc = build_achievement_templates(TemplateDir(TEMPLATES, "pc"))
 

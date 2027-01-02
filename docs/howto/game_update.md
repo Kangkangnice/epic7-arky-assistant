@@ -59,6 +59,6 @@ python -m auto_game_unified.tools.check --plan --since origin/main
    证据时建议使用旧助手版本。客户端本身已变时保持受影响组合暂停，按证据修复。
    已确认的交易或领取先对账，避免重跑。
 
-未完成的实机验证按[交接约定](../README.md)进入在制记录，保持一个责任人、当前证据和可执行下一步。
+未完成的实机验证在相应 Issue/PR 中保持一个责任人、当前证据和可执行下一步；仅当现场交接无法由 Issue/PR 承载时按[协作规范](development_collaboration.md)使用临时交接单。
 完成后把可复用结论写回路线维护页或回归测试，公开变化进 GitHub Release，撤下临时跟踪记录。
 小范围先验收再扩大范围的流程参考 [Google SRE 的试发布实践](https://sre.google/workbook/canarying-releases/)。

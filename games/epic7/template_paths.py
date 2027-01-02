@@ -111,7 +111,10 @@ def is_pc(template_dir) -> bool:
 
 
 def resolve_template_dir(base, backend: str = "emulator") -> TemplateDir:
-    """两端使用同一素材根；PC 画像启用渲染补偿，业务授权不随画像改变。"""
+    """两端使用同一素材根；目录标记为 PC 时默认启用其渲染补偿能力。
+
+    已确认国际服模拟器的运行画像由公共 matcher 独立选择，不改变素材根或业务授权。
+    """
     return TemplateDir(base, backend)
 
 

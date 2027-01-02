@@ -125,11 +125,8 @@ class SupervisorTests(unittest.TestCase):
     def test_left_page_only_accepts_a_real_page_change(self):
         """点击验收用**严格**判据：画面在动但没换页，不算这一下生效。
 
-        实测（``runtime_logs/_probe_click_verify.py``）：同一页面的不同帧平均差
-        11.10 / 12.95 / 45.03，而真实转场的相邻帧可以低到 **0.00** —— 两个区间完全
-        重叠，画面差区分不了「原地在动」和「换页」。所以这条判据绝不能拿
-        ``meaningful_change`` 兜底，否则大厅那种自带待机动画的页面上每一次点击
-        都会被判成「生效」。
+        原因见 ``core.supervisor.left_page``：原页动画幅度和实际转场图像差不构成排他区间，
+        画面变化不能代替来源页身份。测试验证显式的页面相同/不同语义。
         """
         self.assertTrue(left_page("lobby", "arena_mode"))
         self.assertFalse(left_page("lobby", "lobby"))

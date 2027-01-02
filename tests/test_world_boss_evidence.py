@@ -203,8 +203,8 @@ def test_regions_and_thresholds_align_with_measured_scores():
     """阈值必须落在「本路线分」与「跨路线最高分」之间，别拍脑袋。"""
 
     # 跨路线已标定的最高分基线，当前原图仍须满足原排他阈值。
-    # ``team_config_auto`` 是新加的锚点（原先靠常驻标题栏猜配置队伍页，会不自愈），
-    # ``stamina_popup`` 复用 story 的模板、不做跨路线排他扫描（它本来就是全局弹窗）。
+    # team_config_auto 为配置队伍页的专属证据，排除常驻标题导致的误认；
+    # stamina_popup 复用全局体力弹窗证据，不做跨路线排他扫描。
     cross_route_best = {
         "knights_title": 0.6337,
         "worldboss_title": 0.6223,

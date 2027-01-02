@@ -20,9 +20,9 @@ SHARED_ROUTES = sorted(set(MODE_SPECS) - {
     "community",  # The game exposes this workflow in the emulator only.
 })
 
-# PC 正常入口可装配的共享路线。
-# ``hero_synthesis`` 除外（2026-12-01）：共享素材里没有列表页的满 SSS 判据，缺了它
-# 列表页上的 SSS 英雄会被当材料合掉，所以装配期直接失败关闭，界面也不再放行。
+# 本组 PC 正常入口装配参数化单列英雄合成；它仍在共享路线与任务中心可启动范围。
+# 英雄合成的共享满 SSS 分类及生产工厂装配等证据见 test_shared_pc_safety_gates.py。
+# 参数化排除仅是本组覆盖边界，不表示 PC 禁止英雄合成。
 PC_ASSEMBLED_ROUTES = [route for route in SHARED_ROUTES if route != "hero_synthesis"]
 
 
@@ -121,10 +121,9 @@ def test_shared_routes_cover_the_pc_task_center_catalog():
 
 
 def test_pc_hero_synthesis_is_selectable_and_needs_no_pc_only_notes():
-    """2026-12-01 起英雄合成在 PC 上放开：名单里有它，界面不再写「不可用」。
+    """只检查英雄合成已进入 PC 可启动名单及两端无额外不可用提示。
 
-    放开的安全边界在分类层：PC 没有列表页满 SSS 判据时一律返回未知并收工，
-    不会退化成「按普通英雄合成」。
+    具体 SSS 分类、传送及不足证据的停止行为在专门回归中验证；本例不证明实机闭环。
     """
     from auto_game_unified.desktop.catalog import PC_READY_ROUTES, unavailable_note
 

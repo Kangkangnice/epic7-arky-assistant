@@ -302,7 +302,7 @@ class ShopReader:
         return Card(item, button, False)
 
     def sold(self, screen, x, y):
-        """同卡配额由 1/1 变为 0/1 即视为已购。"""
+        """读取同卡 0/1 静态售罄证据，不单独证明本轮交易。"""
         return bool(
             self.locate(
                 screen, "quota_zero", (x + 60, y + 23, min(55, 1920 - x - 60), 43), bright=False

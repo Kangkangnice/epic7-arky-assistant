@@ -117,8 +117,8 @@ class AchievementStateMachine:
     ) -> None:
         self.templates = templates
         self.state = initial_state
-        # 业务进度：只在「4 个分类全都没有角标」那一刻 +1，且只加一次
-        # （主循环每帧都会再问一次 next_action，不加锁会重复计数）。
+        # 完成进度：四个分类均已实际访问且当前页无待执行领取或效果升级动作时 +1。
+        # 只增加一次，红点仅用于优先选择未访问分类，不代表完成。
         self.completed_cycles = 0
         self._finished = False
         # 「视觉确认我现在站在哪一页」，供主循环对账转场契约。
@@ -134,10 +134,10 @@ class AchievementStateMachine:
         self._last_frame_key = ""
         self._last_action: Optional[RouteAction] = None
         self._visited: set[int] = set()
-        # 当前停在哪个分类。进成就页默认选中的是第 1 个（左列第 1 格高亮）。
+        # 当前分类初始占位为 0；首次有效画面以实际选中高亮为准。
         self._current_class = 0
-        # 已经发出去、还没收到执行回执的 switch-class：(目标分类下标, 那条动作)。
-        # 没兑现之前 `next_action` 原样再给同一条，不推进任何计数。
+        # 待发出或待确认高亮的 switch-class：(目标分类下标, 动作)。
+        # 已发送用 _switch_sent 标记；实际目标未确认前不推进访问计数。
         self._pending_switch: Optional[tuple[int, RouteAction]] = None
         self._switch_sent = False
 

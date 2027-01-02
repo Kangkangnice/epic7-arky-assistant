@@ -9,9 +9,8 @@
 4. **不拨状态** —— 本状态机每帧重判页面，接力不该动它。
 
 ⚠️ 三个弹窗不接力有**三条不同**的理由（不可逆 / 判据不排他 / 没有正例），写在
-`knights_donation._RESUMABLE_STATES` 上方。全库跨路线负例扫描单独放
-`runtime_logs/_audit_knights_cross_route.py`：单测只留代表帧，免得每次跑测试都读
-几百张大图跟实跑抢内存。
+`knights_donation._RESUMABLE_STATES` 上方。该测试选择有代表性的同路线和跨路线反例，
+独立全库测量依据当前共享视觉验收规范另行复核，不依赖旧运行目录探针。
 """
 
 from pathlib import Path
@@ -180,7 +179,7 @@ def test_no_fixture_resumes_into_the_activity_panel_fallback():
 
 @pytest.mark.parametrize("name", ["lobby_activity_updated_live_20261105_1909", "lobby"])
 def test_the_lobby_is_not_a_resume_point(name):
-    """停在大厅上照旧走「回大厅 → 进骑士团」—— 与接力挂上之前完全一致。"""
+    """大厅不是骑士团接力点；由调用方执行正常导航。"""
 
     assert detect_resume_point(_machine(), _screen("epic7_navigation", name)) is None
 

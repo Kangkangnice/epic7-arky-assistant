@@ -471,8 +471,8 @@ def _probe_emulator(probe: Epic7Window) -> PreflightReport:
     except Exception as error:
         return _blocked(str(error), "ENV-CAP-001", error)
 
-    # 截图能过、点击未必能过：模拟器若以管理员启动，输入会被 UIPI 静默拦掉。
-    # 这一步只提示、不阻断 —— 检测本身是成功的，见 PreflightReport.warning。
+    # 此分支返回非阻塞提示，截图检测结果仍为 PASS，不代表真实点击已验证。
+    # Epic7Window.process_id 返回 Android PID，现有宿主令牌查询的身份混用待修（#382）。
     width, height = frame_geometry.RENDER_SIZE
     finish_stage(width=width, height=height)
     stage("input_condition")

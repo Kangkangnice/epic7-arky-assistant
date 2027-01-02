@@ -1,7 +1,7 @@
 # 竞技场详情局部视觉证据
 
 源：公开版本 `42736e63b4ec06db51136dca758a56953d83ca02` 的原录制图
-`tests/fixtures/epic7_arena/selected.png`（SHA256
+`42736e63b4ec06db51136dca758a56953d83ca02:tests/fixtures/epic7_arena/selected.png`（已退役的完整图，仅作历史来源，SHA256
 `562e139c81407605a78dcbb7ae815e0e3959672d8feaaee87e1c42cb49e4bacb`，Git blob
 `b3ad70349b7bdc3790c82f74b7ca05addb11510d`）。
 

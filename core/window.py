@@ -502,7 +502,7 @@ class Epic7Window:
     # ── 提权 / 自检 ─────────────────────────────────────────────────────────
 
     def process_id(self) -> int:
-        """游戏进程 PID（提权提示用；ADB 注入不受 UIPI 限制，仅作信息）。"""
+        """Android 客体游戏进程 PID，仅用于 ADB 目标身份等客体场景。不得用于 Windows 宿主令牌查询；现有模拟器预检误用见 #382。"""
         return self._client.device.game_pid
 
     def ensure_input_channel(self) -> None:

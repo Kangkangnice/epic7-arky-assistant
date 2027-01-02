@@ -224,7 +224,7 @@ MAX_SHOP_SCROLLS = 3  # 商店最多下滑几次
 
 # ---- 拖动 / 滑动的手势 ---------------------------------------------------------
 #
-# 实测（``runtime_logs/_lab_probe2_out.txt``）：一次 ``(376, +297)`` 的拖动把商人 pin
+# 历史实测：一次 ``(376, +297)`` 的拖动把商人 pin
 # 从视口外拖进来了。地图开图时视野停在**右下角** ⇒ 内容要往右下拖（= 视角往左上移）。
 #
 # 地图拖动起点位于地图内容区（实测 x0~1150 / y4~1064）；Runner 直接发手势。
@@ -550,8 +550,8 @@ class LabyrinthStoneStateMachine:
     def _locate_all(self, screen: np.ndarray, name: str) -> list[Match]:
         """一屏里有多个同款控件时用这个（商店每一行都有一个「购买」）。
 
-        走逐行读取的公共入口（原样优先，PC 上原样空手且峰值近失时才按锚点自己的
-        许可补测），返回顺序仍是分数从高到低 —— 与旧 ``find_all_templates`` 一致。
+        走公共逐行读取入口。原样优先，适用端和登记锚点按公共规则执行补偿。
+        返回匹配候选供调用方按实际行序处理；不得将测量异常视为空列表。
         """
         atom = self.templates.evidence.atom(name)
         template = getattr(self.templates, name)
@@ -704,9 +704,8 @@ class LabyrinthStoneStateMachine:
                 <= BUY_ROW_PAIR_TOLERANCE
                 for category in categories
             )
-            # 名字判据走 OCR：读整行名，含「强化石」才算强化石行。
-            # 名字本身就是文字，OCR 不受字体画法/单个字形缩放影响；
-            # 单字模板在 PC 上会失配（实测 0.599 < 0.8），模拟器与 PC 统一用 OCR。
+            # 商品名由双端共用的整行 OCR 核对，强化石须以「强化石」结尾。
+            # 历史 PC 单字模板正例仅 0.599（阈 0.80）；OCR 读数缺失或身份冲突仍不可授权。
             name = read_shop_row_name(screen, y, MERCHANT_ROW)
             if icon_kind is None:
                 if not (category_ok and name is not None and name.endswith("强化石")):
@@ -944,9 +943,8 @@ class LabyrinthStoneStateMachine:
         if self.teleported:
             # 已经传送过了 ⇒ 人在去商人房的路上：点左下 W 徽记往西赶路。
             marker = self._locate(screen, "room_marker_w")
-            # ⚠️ W 徽记认不出来 = **还在走路 / 还在淡入**，不是「这一趟做不成」。
-            # 翻车那次就是在这里直接放弃的 —— 现在改成**等**：抛未识别，让主循环
-            # 等画面稳定再说。真的一直等不到，由页面超时兜住（响亮失败，不静默放弃）。
+            # W 徽记缺失可能为行走或淡入，不单独证明寻路失败；交主循环等待稳定页面。
+            # 预算耗尽仍无法确认时按页面超时处理，不能直接登记撤退。
             if marker is None:
                 raise UnrecognizedScreen(
                     f"迷宫房间[{page}]还在赶路（左下 W 徽记没出现）：等画面站稳，不放弃"

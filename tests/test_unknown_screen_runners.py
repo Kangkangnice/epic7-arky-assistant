@@ -35,12 +35,9 @@ def static_game_screen() -> np.ndarray:
 def test_live_runner_never_clicks_an_unknown_screen(
     runner_type, state, timeout_name
 ):
-    """认不出画面的页面上，**任何一条路线都不许点屏幕中央**。
+    """已进入路线的静止未知画面不授权输入，由该路线超时边界收尾。
 
-    ⚠️ 2026-09-26 翻过来的用例：以前竞技场 / 远征 / 狗粮三条都预期「点中央 4 次」。
-    用户实跑原话「眼睛瞎了一直点中间」—— 那是事故。现在统一为「只等、只报、
-    不动手」，超时后由主循环报错收尾。
-    """
+    本用例不覆盖首项任务且有接力探针时单独授权的一次开局中心探测。"""
     screen = static_game_screen()
     clicks: list[tuple[int, int]] = []
     machine = MagicMock()

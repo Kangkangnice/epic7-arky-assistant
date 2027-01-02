@@ -333,8 +333,8 @@ class HeroVisionMixin:
     def _rating_score(self, screen: np.ndarray) -> float | None:
         """列表/刻印页上「满 SSS 徽章」的原始分数（不套阈值，供分档用）。
 
-        只用原样匹配：白掩膜在这块区域会把整片压成纯白，分数恒为 1.0000
-        （连普通英雄都判成 SSS），实测后弃用。
+        只用原样匹配：历史标定中白掩膜把区域压为无信息纯白，普通英雄也曾得到
+        1.0000。现有安全判据不得使用该白掩膜作为 SSS 评级依据。
         """
         return self._measure(screen, self.templates.rating_sss, self._region("rating_sss"), mode=MATCH_MODE_RAW)
 

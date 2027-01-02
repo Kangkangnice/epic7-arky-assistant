@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-12-13
 deciders: 项目维护者
-supersedes: 0016
+supersedes:
 superseded_by:
 ---
 

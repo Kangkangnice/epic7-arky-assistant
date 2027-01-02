@@ -102,10 +102,8 @@ def _self_check() -> int:
     lines.append(f"Python {sys.version.split()[0]}  frozen={bool(getattr(sys, 'frozen', False))}")
     lines.append(f"程序目录 {Path(sys.executable).parent}")
 
-    # ⚠️ 数据根与模板根是**两个**目录，别复用同一个变量名：以前循环里用
-    # ``root = template_root_for_backend(...)`` 覆盖了数据根，报告就写进模板目录
-    # （那个 ``runtime_logs`` 不存在），OSError 又被吞掉，于是「自检通过、
-    # 报告没有」——``packaging/build.py`` 的冒烟正好去数据目录取报告，必然取不到。
+    # 自检报告从用户数据根写入 runtime_logs；模板资源根仅用于加载，
+    # 不得覆盖数据根。packaging/build.py 按数据根核对自检结果。
     data_dir = data_root()
     try:
         (data_dir / "runtime_logs").mkdir(parents=True, exist_ok=True)

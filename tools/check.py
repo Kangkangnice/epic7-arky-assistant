@@ -59,9 +59,9 @@ HERO_ROSTER_PREFIX = "games/epic7/templates/arena/heroes_pokedex/"
 HERO_ROSTER_TESTS = ("hero_catalog", "hero_roster_check", "arena_hero_lists", "add_hero")
 
 
-# 已用历史故障验过的独立行为。提交与 PR 使用同一组必需文件，缺项时 PR 转全量。
-# 本分支已删除的共享素材/维护图仍出现在主线差异中；审核探针只读、
-# 按实际生产判据或采集入口的独立消费者选择，不将维护素材视为游戏整帧。
+# 独立行为按实际生产判据、采集入口及调用方选择必需测试。
+# 无映射或缺测试时先核对消费者，不自动升级全量；维护素材不当作生产游戏帧。
+# 线上门禁以 docs/decisions/0020-cloud-regression.md 为准。
 BOUNDED_BEHAVIOR_TESTS = {
     "docs/maintenance/route_finish_points_arena_ticket_exhausted.png": (
         "test_docs_index.py", "test_finish_at_home.py", "test_arena_purchase_popup.py",
@@ -233,6 +233,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tools/frame_geometry_check.py": ("frame_geometry_check", "unicode_path_guard"),
     "tools/full_regression.py": ("full_regression",),
     "tools/doc_review.py": ("doc_review", "governance_selfcheck"),
+    "tools/audit_docs.py": ("audit_docs",),
     "games/epic7/daily_shop.py": ("daily_shop", "modes", "navigation"),
     "games/epic7/evidence/daily_shop.py": ("daily_shop", "navigation"),
     # 导航复用宠物屋标题素材。领养流程和自己的回放帧只由路线消费。
@@ -277,8 +278,8 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
 #: 不能当 target 跑，所以单独拦一道。
 WARN_ONLY_PATHS = {"tests/conftest.py"}
 
-# 这些目录的改动不参与路线判定：既不是路线代码，也没有测试覆盖它们。
-# 只要本次改动全在这里 + 文档，就只做编译检查。
+# 非路线目录不按路线名猜测试；工具映射、文档护栏和直接变更的测试文件优先处理。
+# 缺少明确映射的 Python 文件保留警告。
 NO_TEST_PREFIXES = ("tools/", ".github/", "docs/", "tests/")
 
 # 路线模块 -> 在 tests 文件名里找的关键词

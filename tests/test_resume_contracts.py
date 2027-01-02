@@ -243,6 +243,7 @@ RESUME_WITNESSES = {
         ('sanctuary_home.png', None, '圣域主页'),
     ),
     'daily_shop': (('emu_shelf.png', None, '商店'), ('emu_intro.png', None, '商店')),
+    'daily_summon': (('entry.png', None, '召唤'), ('paid.png', None, '召唤')),
     'pet_adoption': (
         ('adopt_popup_free.png', None, '领养宠物'),
         ('adopt_result.png', None, '领养结果'),

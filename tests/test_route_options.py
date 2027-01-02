@@ -52,6 +52,7 @@ class OptionDeclarationTests(unittest.TestCase):
                 "community",
                 "tower",
                 "daily_shop",
+                "daily_summon",
                 "pet_adoption",
                 "blacksmith",
                 "craft_equipment",

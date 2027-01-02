@@ -44,6 +44,7 @@ DECLARED_ROUTES = {
     "sanctuary": ("forest", frozenset()),
     "achievement": ("page", frozenset()),
     "daily_shop": ("一般商店", frozenset({"reward_notice"})),
+    "daily_summon": ("圣约召唤", frozenset()),
     "pet_adoption": ("shop", frozenset()),
     "penguin_purchase": ("成长祭坛", frozenset()),
     "craft_equipment": ("制作结果页", frozenset({"equipment_bag_full"})),

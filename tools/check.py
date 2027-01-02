@@ -53,7 +53,7 @@ PACKAGE = PACKAGE_DIR.name
 VISUAL_EVIDENCE_TESTS = (
     "visual_evidence", "core_dependencies", "evidence_diagnostics", "hero_evidence",
     "arena_evidence", "expedition_evidence", "story_evidence", "tower_evidence",
-    "world_boss_evidence", "shop_refresh_evidence", "daily_shop",
+    "world_boss_evidence", "shop_refresh_evidence", "daily_shop", "daily_summon",
 )
 HERO_ROSTER_PREFIX = "games/epic7/templates/arena/heroes_pokedex/"
 HERO_ROSTER_TESTS = ("hero_catalog", "hero_roster_check", "arena_hero_lists", "add_hero")
@@ -123,7 +123,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
         "runner", "resume", "manual_stop_propagation", "battle_safety_invariants",
         "transition_contracts", "conclusion_gate", "story", "repeat", "side_story",
         "moonlight_theater", "sanctuary", "shop_refresh", "tower", "world_boss",
-        "knights_donation", "labyrinth_stone", "community", "hero", "daily_shop",
+        "knights_donation", "labyrinth_stone", "community", "hero", "daily_shop", "daily_summon",
     ),
     # 事务型主循环基类（arena / expedition）。
     "games/epic7/transactional_runner_base.py": (
@@ -132,14 +132,14 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     ),
     "games/epic7/navigation.py": (
         "navigation", "story", "expedition", "arena", "resume", "main_story",
-        "ticket_exhaustion", "daily_shop",
+        "ticket_exhaustion", "daily_shop", "daily_summon",
     ),
     # 大厅右侧文字入口的独立候选；由导航 observe / _transition 调用。
     "games/epic7/lobby_text_evidence.py": (
         "navigation", "story", "expedition", "arena", "resume", "main_story",
         "ticket_exhaustion", "side_story", "moonlight_theater", "tower",
         "labyrinth_stone", "shop_refresh", "sanctuary", "penguin_purchase",
-        "community", "daily_shop",
+        "community", "daily_shop", "daily_summon",
     ),
     "games/epic7/battle_controls.py": (
         "battle_controls", "battle_supervisor", "battle_safety_invariants",
@@ -152,7 +152,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/global_popups.py": (
         "global_popups", "global_popup_original_contracts", "story", "repeat", "arena", "expedition", "side_story",
         "moonlight_theater", "tower", "world_boss", "knights_donation",
-        "labyrinth_stone", "sanctuary", "community", "hero", "daily_shop",
+        "labyrinth_stone", "sanctuary", "community", "hero", "daily_shop", "daily_summon",
     ),
     # Legacy path remains selectable for the deletion side of a rename.
     "games/epic7/global_popups_pc.py": ("global_popups", "global_popup_original_contracts", "shared_pc_safety_gates"),
@@ -234,7 +234,9 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tools/full_regression.py": ("full_regression",),
     "tools/doc_review.py": ("doc_review", "governance_selfcheck"),
     "games/epic7/daily_shop.py": ("daily_shop", "modes", "navigation"),
+    "games/epic7/daily_summon.py": ("daily_summon", "modes", "navigation"),
     "games/epic7/evidence/daily_shop.py": ("daily_shop", "navigation"),
+    "games/epic7/evidence/daily_summon.py": ("daily_summon", "navigation"),
     # 导航复用宠物屋标题素材。领养流程和自己的回放帧只由路线消费。
     "games/epic7/pet_adoption.py": ("pet_adoption", "modes", "safety_fail_closed"),
     "games/epic7/evidence/pet_adoption.py": ("pet_adoption", "safety_fail_closed"),
@@ -244,14 +246,14 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "games/epic7/shared_text.py": (
         "repeated_row_identity", "vision_ocr", "vision_text_mapping",
         "arena_evidence", "pc_text_transitions", "expedition",
-        "knights_donation", "sanctuary", "pet_adoption", "daily_shop", "content_search",
+        "knights_donation", "sanctuary", "pet_adoption", "daily_shop", "daily_summon", "content_search",
     ),
     "games/epic7/finish_home.py": ("finish_at_home", "home_return_failure"),
     "games/epic7/activity_column.py": ("community",),
     "core/matcher.py": ("matcher", "scaled_template_matching", "vision_backend_scope", "vision_platform_budget",
-                        "arena", "global_popups", "labyrinth_stone", "tower", "daily_shop"),
-    "core/vision_ocr.py": ("vision_ocr", "daily_shop", "content_search"),
-    "core/vision_session.py": ("vision_session", "vision_tracking", "daily_shop"),
+                        "arena", "global_popups", "labyrinth_stone", "tower", "daily_shop", "daily_summon"),
+    "core/vision_ocr.py": ("vision_ocr", "daily_shop", "daily_summon", "content_search"),
+    "core/vision_session.py": ("vision_session", "vision_tracking", "daily_shop", "daily_summon"),
     "core/glyph_matching.py": ("world_boss",),
     "games/epic7/evidence/route_control_catalog.py": ("visual_control_catalog", "navigation", "template_paths"),
     "games/epic7/evidence/navigation_control_catalog.py": ("visual_control_catalog", "navigation", "template_paths"),
@@ -310,6 +312,7 @@ ROUTE_KEYWORDS = {
     # 成就路线及证据、共享素材和同名测试使用同一关键词。
     "achievement": "achievement",
     "daily_shop": "daily_shop",
+    "daily_summon": "daily_summon",
     # 宠物领养主模块、证据、素材及测试。
     "pet_adoption": "pet_adoption",
     # 企鹅购买主模块、证据、素材及测试。
@@ -659,6 +662,10 @@ CROSS_ROUTE_TEMPLATE_TESTS = {
     "games/epic7/templates/navigation/arena_rank_reward_close.png": ("daily_shop",),
     "games/epic7/templates/daily_shop/entrance.png": ("navigation", "navigation_original_regions"),
     "games/epic7/templates/daily_shop/header.png": ("navigation", "navigation_original_regions"),
+    "games/epic7/templates/daily_summon/entrance.png": ("navigation", "navigation_original_regions"),
+    "games/epic7/templates/daily_summon/title.png": ("navigation", "navigation_original_regions"),
+    "games/epic7/templates/daily_summon/active.png": ("navigation", "navigation_original_regions"),
+    "games/epic7/templates/daily_summon/side.png": ("navigation", "navigation_original_regions"),
 }
 
 

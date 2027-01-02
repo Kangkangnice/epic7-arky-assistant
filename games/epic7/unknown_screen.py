@@ -186,7 +186,7 @@ class LobbySpectatorWake:
     # 安全区：1920×1080 原图内容坐标下落在角色立绘中央、没有任何按钮；
     # 与远征唤醒的实际落点一致，直接发送原图点。
     CENTER = (1000, 548)
-    MAX_ATTEMPTS = 2  # 与远征 wake-campfire-ui 一致
+    MAX_ATTEMPTS = 2  # 大厅观赏模式唤醒的独立上限
 
     def __init__(
         self,

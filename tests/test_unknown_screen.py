@@ -35,12 +35,7 @@ def battle_screen() -> np.ndarray:
 
 
 def test_static_unknown_never_clicks_and_hands_back_to_the_caller():
-    """静止的未知页面：**一个点都不点**，直接交还上层（上层按超时收尾）。
-
-    ⚠️ 2026-09-26 这条用例整个翻过来：它以前守的是「点屏幕中央 4 次」，
-    而那正是用户当场抓包的现象（「眼睛瞎了一直点中间」）。点中央没有判据、
-    常常落在列表空白处，是瞎猜不是处理。现在只等、只报、不动手。
-    """
+    """普通静止未知页面只观察并交还上层，不执行输入；上层负责有界等待或失败收尾。"""
     screen = static_game_screen()
     clicks: list[tuple[int, int]] = []
     logs: list[str] = []

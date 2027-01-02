@@ -8,14 +8,15 @@
 
 1. ``EPIC7_DATA_DIR`` —— 显式指定。测试与排障用它，行为完全可预期；
 2. 打包运行（PyInstaller 会把 ``sys.frozen`` 置真）—— ``%LOCALAPPDATA%\\ArkyAssistant``；
-3. 源码运行 —— 包目录本身，与既有文档、测试、开发流程里的 ``runtime_logs/`` 一致。
+3. 源码运行 —— 包目录本身。
 
 改名前的运行产物在 ``%LOCALAPPDATA%\\Epic7AutoAssistant``。新目录尚未建立而旧目录
 已存在时继续沿用旧目录：只换名字不该让用户的会话存档、日志与诊断突然"消失"。
 用户手动把旧目录改名为 ``ArkyAssistant`` 之后即自动切换，不需要改代码。
 
-目录名继续用 ``runtime_logs`` / ``runtime_diagnostics``：它们是用户手册、诊断导出和
-大量测试共同引用的名字，换名字的收益远小于把老路径全部改一遍的风险。
+runtime_logs 存放过程日志；正式诊断会话使用 diagnostic_sessions 临时 ZIP 与 reports
+归档，runtime_diagnostics 保留直接嵌入 Runtime 的旧式诊断及兼容读取。目录职责见
+INCIDENT_TRIAGE。打包版数据根与模板/安装目录独立；源码默认使用包目录。
 """
 
 from __future__ import annotations

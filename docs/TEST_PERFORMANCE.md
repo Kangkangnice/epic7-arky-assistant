@@ -9,7 +9,7 @@
 - 本机安全标定：`python -m auto_game_unified.tools.research_full_tests --profile local --calibrate --output local-calibration`。仅机器可用内存≥3GiB且CPU足够时标定双进程。
 - 本机优化研发：`python -m auto_game_unified.tools.research_full_tests --local-run --optimized --output local-research`。默认单进程；追加本机同库存且合格的 `--plan local-calibration/plan-2.json` 后根据当时内存选择1或2进程。低内存拒绝启动或中止，不自动启用四进程，不在同一A/B对照中换配置。禁止本机多套全量同时执行。
 - 云端四进程联合对照：GitHub Actions 的 `research-performance` 手动入口；使用完整串行参考，固定四进程分片，全关/全开ABBA及全量fresh验证。可从同环境合格的冻结计划继续登记插件对照；所有节点、各阶段报告、子测试身份、JUnit及跳过原因必须严格一致。插件真实命中必须非零，逐次复验不得遗漏。
-- 正式验收仍执行 `python -m auto_game_unified.tools.check --full`，单进程单计算线程，目标360秒及实际pytest工作集峰值≤400MiB。正式PR及发布检查不由研发账本替代，遵循[0020](decisions/0020-cloud-regression.md)。
+- 本机显式全量验收可执行 `python -m auto_game_unified.tools.check --full`，Windows 单进程实际 pytest 工作集峰值上限 400MiB。线上正式 PR 与发布门禁使用四台四核 Windows runner，遵循[0020](decisions/0020-cloud-regression.md)；研发账本、本机试验和历史耗时都不能代替正式记录。
 
 | 模式 | 阶段目标 | 挑战目标 | 运行护栏 |
 |---|---:|---:|---|
@@ -19,14 +19,12 @@
 
 采样RSS非实际瞬时高水位，预算只用于研发护栏。正式400MiB不可用每worker峰值或采样RSS替代；本机预算需实测，不能保证任何背景负载均可运行。冻结计划必须匹配本地/云端模式、完整文件库存、串行账本；不接受任意pytest筛选参数。重新标定适用于代码/库存/环境变化。测试专用插件仍是显式启用，不默认改变正式门禁或发布包逻辑。
 
-## 已核验的性能依据与未完成目标
+## 历史性能证据与适用边界
 
-以下为特定旧候选和环境的实测依据，不等于当前主线或本机验收。新主线含新增竞技场与多行候选逻辑，必须重新验证。
+[Issue #129](https://github.com/Kangkangnice/epic7-arky-assistant/issues/129) 已结束该轮性能跟踪。以下 Actions 记录是历史实验依据，不是当前主线测量：
 
-| 证据 | 同runner结果 | 结论 |
-|---|---|---|
-| [串行组合 48218168237](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48218168237) | 1115.619→893.405s，19.92%，352.633MiB；4410节点，1357子测试，350231次fresh一致 | 云端15分钟阶段达成 |
-| [调度资格 48230513218](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48230513218) | 串行1133.521s、双进程614.307s、四进程458.607s；4391节点、14471报告、1357子测试全一致 | 云端2/4进程资格通过；本机尚未验证 |
-| [四进程组合 48233446743](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48233446743) | 578.074→454.336s，21.405%，候选采样总RSS697.098MiB；4420节点、14558报告、1357子测试全一致；346665次fresh一致 | 组合收益成立，仍差94.34s至360s，未达阶段目标 |
+- [串行组合](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48218168237)
+- [调度资格](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48230513218)
+- [四进程组合](https://github.com/Kangkangnice/epic7-arky-assistant/actions/runs/48233446743)
 
-三项独立和组合收益不相加。四进程实测7分34秒仍须降低20.76%才到6分钟；旧候选文件加权模拟有重平衡空间，仅实际全开各worker耗时可用于新计划。正式单进程360s未达，本机双进程10分钟尚未验。未解决的测试性能事项见[Issue #129](https://github.com/Kangkangnice/epic7-arky-assistant/issues/129)。历史研究、原始报告与候选交接见对应Git分支及Actions，不把研究流水账维护在现行源码中。
+独立与组合收益不可相加；调度计划必须由同环境、同库存的实测重建。若重新开展性能研究，按以上入口记录完整节点、报告身份、实际命中和 fresh 对照，不把研发目标当作正式放行门槛。

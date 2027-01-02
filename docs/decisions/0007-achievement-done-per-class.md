@@ -14,12 +14,12 @@ superseded_by:
 
 ## 当前落地与限制
 
-- 状态机初始记录第一分类；切换候选保存在 `_pending_switch`。只有 Runner 实际发出切换点击后的 `note_action_executed` 回调才更新 `_visited`、当前分类与切换计数。预览、动画帧变化及重复决策本身均不推进访问记录。
-- 点击后原画面指纹未变时等待；四类访问记录齐全且当前页没有待领/升级动作时结束。不再使用独立的固定切换次数上限。
-- 当前记录证明的是点击已经执行，而不是目标分类已得到独立的高亮确认。动画、延迟和点击未生效导致的错记仍缺独立复核证据；不得将该实现描述成所有分类均经正向画面验收。
+- 状态机在实际高亮可读的当前分类登记起点；切换候选保存在 `_pending_switch`。Runner 发出相符的切换点击后，`note_action_executed` 只标记已发送，仍须确认目标分类高亮才更新 `_visited`、当前分类和切换计数。预览、动画帧变化或重复决策本身均不推进访问记录。
+- 四类访问记录齐全且当前页没有待领/升级动作时结束；未确认目标高亮时不登记访问。切换仍只选择未访问分类，无独立的固定切换次数上限。
+- 访问记录证明已取得目标分类高亮证据，不证明领取奖励到账。领取/升级汇总是实际决策次数，交易结果、转场和双端完整实机验收仍按各自证据边界核对。
 
 ## 依据与维护入口
 
-实现：[achievement.py](../../games/epic7/achievement.py)（`_page_action`、`note_action_executed`、`_pick_class`、Runner 回调）。回归：[test_achievement.py](../../tests/test_achievement.py)（访问进度只由实际动作推进、四类完成、预览不推进）。
+实现：[achievement.py](../../games/epic7/achievement.py)（`_page_action`、`note_action_executed`、`_pick_class`、Runner 回调）。回归：[test_achievement.py](../../tests/test_achievement.py)（发送动作与目标高亮分别确认、四类完成及预览不推进）。
 
 业务流程与当前技术约束：[成就领取](../maintenance/achievement.md)；具体问题：[GitHub Issues](https://github.com/Kangkangnice/epic7-arky-assistant/issues)。历史方案和现场过程查 Git，不在本决策重复记录。

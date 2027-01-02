@@ -195,7 +195,7 @@ class NormalToBossChainTests(unittest.TestCase):
         self.assertFalse(runner._transition_completed(pick, None, ""))
 
     def test_actions_without_the_open_exit_still_use_their_target_list(self):
-        """没开 `advance_any` 的动作，验收口径一个字都不变。"""
+        """普通转场仍须确认目标名单内的页面，保持下游独立输入授权。"""
 
         machine = build_side_story_machine(TEMPLATES)
         machine._segment = _SEG_BOSS

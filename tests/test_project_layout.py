@@ -383,7 +383,7 @@ class ProjectLayoutTests(unittest.TestCase):
           兑换中心。这两张必须成对留：只留一张，就再也证明不了「空列表不会被当成
           正常兑换中心去点商品卡」。
         - ``tasks_one_browse_done`` 实测读出来是**第 2 行（点赞）已完成**、第 1/3 行
-          未完成（见 ``test_community_pages.py::test_reads_task_rows_on_every_known_layout``）。
+          未完成（见 ``tests/test_community_pages.py::CommunityPageTests::test_reads_task_rows_on_every_known_layout``）。
           名字与画面**不一致**，别照名字推内容。
 
         ``tasks_fresh`` 是 1103x1899 的**窗口客户区**截图（另一条采集通道、带雷电自己的

@@ -54,7 +54,8 @@ OVERSEAS_GAME_PACKAGES = (
 )
 GAME_PACKAGES = (*CN_GAME_PACKAGES, *OVERSEAS_GAME_PACKAGES)
 
-#: 命中的包名映射出的客户端区域。未知包名（空串）返回 None。
+#: 已知包名映射到国服或外服；同一游戏命名空间的未知后缀为 unknown，
+#: 不符合游戏命名空间（含空串）返回 None。
 REGION_CN = "cn"
 REGION_OVERSEAS = "overseas"
 REGION_UNKNOWN = "unknown"

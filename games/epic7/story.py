@@ -411,7 +411,7 @@ class StoryTemplates:
     battle_guide_dont_show: np.ndarray
     watch_story: np.ndarray
     prepare_battle: np.ndarray
-    # 两套准备战斗外观候选共用阈值；首张双端必需，PC 可追加第二张。
+    # 准备战斗的两套外观候选双端共享，使用同一阈值。
     prepare_battle_updated: tuple[np.ndarray, ...]
     select_team: np.ndarray
     start_mission: np.ndarray
@@ -503,7 +503,7 @@ def build_story_templates(template_dir: Path) -> StoryTemplates:
         next_stage=load_template(str(template_dir / "next_stage.png")),
         # 「点击关闭」标签：文件存在才载入，否则 ``None``；两端共用同一张共享图。
         complete_close=_load_complete_close(template_dir),
-        # 战败结算页：PC 复用月塔的 FAILED 图；模拟器为 None，整条分支不启用。
+        # 战败结算页：双端复用月塔 FAILED 判据，只授权停止，不授权重打。
         battle_failed=_load_battle_failed(template_dir),
         **asdict(load_stamina_templates(template_dir)),
         quick_battle=load_simulator_quick_battle_detector(template_dir),
@@ -520,7 +520,7 @@ class StoryStateMachine:
     _REGIONS = STORY_REGIONS
     _BONUS_REWARD_CLOSE_OFFSET = (0, 312)
     _AUTO_CLICK_POINT = (1690, 44)
-    # PC「完成故事」弹窗底部「点击关闭」标签的搜索区。模板 150×50，区域留足
+    # 共享「完成故事」弹窗底部「点击关闭」标签的搜索区。模板 150×50，区域留足
     # 余量让它在 (965,718) 附近滑到真中心；实测该帧 1.0000 @ (965,718)。
     _COMPLETE_CLOSE_REGION = (820, 648, 270, 140)
     # 战斗 FAILED 结算页：居中的「FAILED」大字 + 上下装饰线，与月塔是同一套 UI。
@@ -540,8 +540,8 @@ class StoryStateMachine:
         self.state = initial_state
         # 主线专属：点完跳过确认之后、战斗出现之前的那段纯演出没有任何可点锚点，
         # 认不出就停在 WAIT_SKIP_CONFIRM 干等到超时。开启后由 next_action 兜底拨到
-        # STORY_CUTSCENE，交给主循环的状态超时表接管。默认 False ⇒ 其余复用主线的
-        # 路线（活动 / 支线）行为逐字节不变。
+        # STORY_CUTSCENE，交给主循环的状态超时表接管。仅显式启用该策略的主线使用此
+        # 过场状态；活动、支线复用公共战斗逻辑并由各自契约管理过场。
         self.story_cutscene = story_cutscene
         self._vision_profile = templates.evidence or build_story_evidence(
             Path(__file__).with_name("templates") / "story"
@@ -1455,8 +1455,7 @@ def detect_resume_point(
 ) -> Optional[ResumePoint]:
     """主线开局接力：认出用户停在主线一环里的哪一页。
 
-    识别不到返回 None，调用方回退到「回大厅 → 从主线入口重新导航」（失败关闭，
-    行为与加这个功能之前一致）。
+    识别不到返回 None，调用方回退到「回大厅 → 从主线入口重新导航」，不从未知页面接力。
 
     ``observed_page`` 传导航器认出来的页面名（``Epic7Navigator.observe().name``）。
     主线里只有 ``story_ready`` 这一个导航链上的页面需要它，其余页面状态机自己认，

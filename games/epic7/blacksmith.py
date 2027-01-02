@@ -13,8 +13,8 @@
 页面识别走 ``evidence/blacksmith.py``；状态类判据（任务卡、满箱、狂热、箭头、
 菱形）按区域取色或读取数字——它们会随状态变化，进模板会把状态焊进页面判据。
 
-挑战为自动战斗：点「挑战」后没有任何按钮需要再点，状态机把挑战界面当等待态，
-等它变成成功弹窗或回主页。
+挑战为自动战斗：战斗界面仅观察，不点击战斗控件。
+出现成功、独立失败结算或返回主页时按各自证据处理；新一轮挑战仍受时间与前景判据限制。
 
 ⚠️ 取色前必须确认通道顺序：``core.image_io.imread`` 返回 BGR，运行期
 ``window.capture`` 给的是 RGB。本模块统一按 **RGB** 处理（与运行期一致）。
@@ -552,10 +552,8 @@ class BlacksmithStateMachine:
     def preview(self, screen: np.ndarray):
         """观察一帧但不留痕，返回 ``(动作, (状态, 已完成轮数))``。
 
-        ⚠️ 返回结构不是随便定的：主循环在「没有动作」时用
-        ``outcome[0].value`` 与 ``outcome[1]`` 组成稳定签名。返回 ``None`` 会在
-        ``runner_base._stable_action_signature`` 里直接 TypeError，表现为战斗中
-        一进等待就崩。另外预览**不能提前提交状态**，否则第一帧就把页面推进了。
+        ModeRunnerBase._stable_action_signature 在无动作时仍需要 (状态, 已完成轮数)
+        生成稳定签名；不能省略 outcome。预览不提交状态与计数，避免稳定确认前推进业务。
         """
 
         snapshot = vars(self).copy()

@@ -57,8 +57,7 @@ def normalize_glyph(mask: np.ndarray, box: tuple[int, int, int, int]) -> np.ndar
 def glyph_score(glyph: np.ndarray, template: np.ndarray) -> float:
     """同尺寸两图的归一化互相关（与 ``cv2.TM_CCOEFF_NORMED`` 同义）。"""
     # 走共享的 best_match 而不是直接调 cv2：同一个字形会被反复比对（数字 0~9 × 多套
-    # 模板），离线测试里重复率很高。语义不变 —— 结果图是 1x1 时 minMaxLoc 的最大值
-    # 就是原来那个 result[0, 0]。
+    # 模板），离线测试里重复率很高。同尺寸匹配只有一处结果；非有限分数按零处理。
     score, _location = best_match(
         glyph.astype(np.float32), template.astype(np.float32)
     )

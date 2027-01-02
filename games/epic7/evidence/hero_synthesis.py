@@ -103,7 +103,8 @@ _VISUAL_KINDS = {
     "transmit_reward_close": VisualKind.COMPOSITE,
 }
 
-# PC 文字类锚点使用共享低通及近原生尺度兜底；筛选标签和结果标题须保留对应文字语义。
+# PC 与已确认外服按登记候选使用共享低通及近原生尺度补测；国服及未知保持原样。
+# 筛选标签和结果标题须保留对应文字语义。
 _TEXT_FALLBACK_ATOMS = frozenset({
     "filter_level_label",
     "filter_attribute_label",
@@ -125,7 +126,8 @@ _REGION_FOR_TEMPLATE = {
 _PC_REGIONS = {
     "rating_sss": (30, 328, 400, 250),
 }
-# 列表与刻印页评分使用同一 rating_sss 原子，按平台适用区域读取。
+# 当前英雄评级按画像适用区域读取；刻印目标预览只复用共享字形和原阈值，
+# 使用 hero_vision.IMPRINT_PREVIEW_SSS_REGION 独立区域。
 
 # SSS 材料徽记前排大卡与压暗后排小卡为必需候选；后者约为 90% 尺度。
 # 单用大卡模板匹配后排徽记仅 0.5957（灰区 0.55~0.80）。

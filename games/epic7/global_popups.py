@@ -32,10 +32,11 @@ def _locate_text(
     reference_size: tuple[int, int] | None = None,
     mode: str = MATCH_MODE_RAW,
 ) -> Match | None:
-    """Popup titles and "点击关闭" lines are text: allow the PC text fallback.
+    """Use the shared text strategy for popup titles and "点击关闭".
 
-    Raw still wins and the caller's own threshold still decides. Emulator and
-    white-mask anchors keep the single-pass behavior.
+    Raw matching and the caller's threshold remain authoritative. Registered
+    PC and confirmed overseas-emulator text may use compensation; domestic
+    or unknown emulator and white-mask anchors keep the original pass.
     """
     return locate_with_fallback(
         "", screen, template, threshold, region=region,
@@ -126,16 +127,9 @@ class ArenaRankRewardTemplates:
 class BattleRecordTemplates:
     """「战斗记录」弹窗（竞技场防守战绩 / 段位变动通知）。
 
-    标题「战斗记录」下面写着「根据防御队的战斗结果和排名变动，段位变更如下。」，
-    中间是段位从 Ⅱ 掉到 Ⅲ 的图示，底部是通用的「点击关闭」。
-
-    ``title`` = 排他锚点（2026-10-30 实测：真帧 1.0000，其余横屏帧最高 0.2388）；
-    ``close`` = 点击点，**复用「段位升级奖励」那张**（同一行灰字，不另存第二份）。
-    ⚠️ close 单独完全不排他，必须靠标题兜住 —— 与 ``ArenaRankRewardTemplates`` 同一条规矩。
-
-    它和「段位提升」「升级奖励」是**三件不同的事**，别合并：
-    那两层是打完一局之后的流程内弹窗（点确认 → 段位提升 → 升级奖励），
-    这一层是**进竞技场时就弹**的防守战报，业务上跟「刚才那局」没关系。
+    标题确认防守战报，关闭点复用「段位升级奖励」的「点击关闭」素材。
+    通用关闭控件不能单独确认弹窗，必须有专属标题。该通知不同于本局
+    战斗结算后的段位提升和升级奖励。
     """
 
     title: np.ndarray
@@ -146,14 +140,8 @@ class BattleRecordTemplates:
 class WeeklyRankStartTemplates:
     """「新的每周排名开始！」弹窗（每周结算后的段位重置通知）。
 
-    与「战斗记录」「段位升级奖励」是三件不同的事：那两层分别是防守战报和
-    打完一局后的奖励，这一层是**每周结算**、进竞技场时一次性弹出的通知。
-
-    ``title`` = 排他锚点（紧裁「新的每周排名开始！」白字 378x51；真帧 1.0000，
-    全库 440 张横屏夹具最高 0.3672）；``close`` = 点击点，复用「段位升级奖励」
-    那张通用「点击关闭」灰字图（同一控件只存一份，本层实测 0.9847）。
-    ⚠️ close 单独不排他，必须靠标题兜住；这一层的关闭按钮比别层**低**
-    （中心约 (961, 936)），所以两块 ROI 都要自己定，照抄别层会两边切掉。
+    每周结算后可出现独立通知，不属于本局结算。标题确认身份，
+    通用「点击关闭」只用于定位；该层关闭点比其他奖励弹窗低，使用独立 ROI。
     """
 
     title: np.ndarray
@@ -166,20 +154,9 @@ class WeeklyRankSelectTemplates:
 
     每周排名开始通知关闭后，游戏可显示奖励选择弹窗。
 
-    这一层与其它弹窗的根本区别：**点一下关不掉**。必须先选中一个奖励，
-    再点「领取选择的奖励」。所以它不返回固定点击点，而是「当前该点哪一个」：
-
-    - 领取按钮**文字还是灰的** ⇒ 还没选中 ⇒ 点 ``sky_stone``
-      （默认左侧 800 天空石）。
-    - 领取按钮**文字变白** ⇒ 已选中 ⇒ 点 ``confirm`` 领取。
-
-    ``title`` = 排他锚点（紧裁「每周排名选择奖励」白字 366x52；真帧 1.0000，
-    442 张夹具在同一 ROI 口径下最高 0.5267）；``sky_stone`` = 左侧天空石卡片整块
-    127x127（真帧 1.0000，反例最高 0.7357）；``mystic`` = 右侧神秘奖励卡片整块
-    127x127（标定真帧 1.0000）；
-    ``confirm`` = 底部按钮文字 213x38（真帧 1.0000，反例最高 0.3730）。
-
-    双端共用同一素材；渲染差异按公共识别补偿处理，不创建平台覆盖图库。
+    领取前须按周奖设置选择天空石或神秘奖牌；领取按钮文字仍灰时执行
+    奖励选择，变白时才可领取。专属标题、奖励卡片与领取按钮分别定位，
+    双端共用素材及公共渲染补偿，不创建平台覆盖图库。
     """
 
     title: np.ndarray
@@ -192,14 +169,8 @@ class WeeklyRankSelectTemplates:
 class KnightsGrowthRankTemplates:
     """「骑士团成长Rank提升」弹窗（标题 + 点击关闭，与骑士团那四个同形）。
 
-    标题「骑士团成长Rank提升」，下面一行「已达到骑士团成长Rank.NN。」，
-    中间是段位徽章，底部通用「点击关闭」。
-
-    ``title`` = 排他锚点（2026-10-30 实测：真帧 1.0000，全库 559 张横屏帧里
-    次高只有 **0.3210**）；``close`` = 点击点，单独不排他（同一行灰字）。
-
-    ⚠️ 它与「签到 / 领取支援 / 每周点数奖励」是**同一族的第 5 个**，都盖在骑士团相关页上。
-    这一层只在**骑士团成长等级提升**时出现（低频，但撞上就必然卡住整条路线）。
+    专属标题确认骑士团成长等级提升，随后定位通用「点击关闭」。
+    关闭控件不排他，不能把签到、领取支援、每周点数奖励误认为该弹窗。
     """
 
     title: np.ndarray
@@ -270,10 +241,9 @@ class BattleStartConfirmTemplates:
 
     ## 为什么它是全局弹窗、而不是某条路线的一页
 
-    **只要点「开始战斗」就会弹** —— 远征、竞技场、塔、剧情、世界王，当天第一次
-    开打都会撞上。做成某条路线的页面，只有那条路线能过，其余每天各卡一次
-    （等满 45 秒转场预算才报「未稳定进入战斗中」）。守卫挂在取画面那一层，
-    每帧都过、**包括等待转场的循环**，所以它能在业务"还没开车"的时候把门点开。
+    队伍页点击开战后可出现该日内确认；多条路线共用这一界面。
+    取画面守卫也在等待转场期间运行，仅在当前开战授权仍成立时处理，
+    不以按钮或标题单独授权开战。
 
     ## 点哪一颗是业务口径，不是猜的
 
@@ -326,8 +296,7 @@ _KNIGHTS_SIGNIN_CLOSE_REGION = (860, 758, 280, 70)
 # victory_popup 0.9355 —— 因为它们用的是同一种「底部居中点击关闭/点击继续」灰字控件。
 # 而标题锚点跨页最高只有 **0.3278**（hero/reward_popup），离 0.80 有 0.47 余量。
 # ⇒ 必须**双锚点同时命中**才算（见 find_knights_signin_close），
-#   只用关闭点会在别的弹窗上乱点。这与项目记忆里「arena/expedition 共用 confirm 锚点」
-#   是同一类坑。扫描脚本：runtime_logs/_knights_signin_probe.py。
+#   只用关闭点会在别的弹窗上误触；由 find_knights_signin_close 同时核验。
 _KNIGHTS_SIGNIN_THRESHOLD = 0.80
 # 「领取支援物品」弹窗（进骑士团时团员赠送的支援资源到账，会盖住骑士团主页）：
 # 标题在面板上部（与签到弹窗同一 ROI），「点击关闭」在面板下部。
@@ -2256,7 +2225,7 @@ def load_date_change_recognition(template_dir: Path) -> DateChangeRecognition:
 def load_battle_start_confirm_templates(
     template_dir: Path,
 ) -> BattleStartConfirmTemplates:
-    """「战斗开始」确认弹窗的两块模板；缺一就整段跳过（行为与加它之前一致）。"""
+    """加载战斗开始确认的标题与按钮模板；缺任一时不启用该处理器。"""
     title = template_dir / "battle_start_confirm_title.png"
     never_again = template_dir / "battle_start_confirm_never_again.png"
     if not (title.exists() and never_again.exists()):

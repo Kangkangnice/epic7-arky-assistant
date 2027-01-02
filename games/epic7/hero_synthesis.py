@@ -374,7 +374,7 @@ class HeroSynthStateMachine(HeroVisionMixin):
         self._filter_session_done: bool = False
         # 已点击 3 星后，必须先从截图确认选中态；确认前禁止回点筛选漏斗。
         self._awaiting_star3_confirmation: bool = False
-        # 模拟器筛选关闭请求只表示“正在等待目标页”，不能代表筛选已完成。
+        # 筛选关闭请求只表示正在等待目标页；确认回到列表后才验收筛选。
         self._filter_close_pending: bool = False
         self._last_filter_scores: dict[str, float] = {}
         self._confirmed_page: str = ""
@@ -1399,7 +1399,7 @@ class HeroSynthRunner(ModeRunnerBase):
         self._last_imprint_add_wait_log_at: float | None = None
         self._hero_subpage_wait_started_at: float | None = None
         self._last_hero_subpage_wait_log_at: float | None = None
-        # 本次安全策略只作用于模拟器。
+        # 英雄路线两端均禁用未知画面唤醒；未确认页面不得盲点。
         self._ALLOW_UNKNOWN_SCREEN_WAKE = False
 
     def _is_black_screen(self, screen: np.ndarray) -> bool:

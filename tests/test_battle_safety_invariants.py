@@ -76,12 +76,7 @@ def test_runner_uses_the_same_recovery_gate_as_its_supervisor(mode, runner_case)
 
 @pytest.mark.parametrize("mode", ["story", "arena", "expedition", "repeat"])
 def test_a_committed_battle_has_no_channel_that_can_leave_it(mode, runner_case):
-    """已承诺战斗期间：锁必须锁上，而且 runner 上**没有任何**「恢复」入口。
-
-    2026-09-26 之前这条是「锁住各模式的恢复回调」；用户拍板「回家就是结束」之后，
-    回调本身已整段删除（``recover()`` / ``RecoveryBlocked``）⇒ 断言换成
-    「锁还在 + 那条通道不存在」。这条是跨路线的：四条路线一起守，谁单独加回来都会红。
-    """
+    """已承诺战斗的四条受测路线必须持有恢复锁，且 runner 不提供额外恢复入口。"""
     runner = runner_case(mode)
 
     runner.recovery_gate.lock(mode=mode, cycle=1)

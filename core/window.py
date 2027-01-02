@@ -499,10 +499,10 @@ class Epic7Window:
         """ADB 是安卓内部注入，不依赖前台焦点，无需激活窗口。"""
         return None
 
-    # ── 提权 / 自检 ─────────────────────────────────────────────────────────
+    # ── 设备身份 / 自检 ─────────────────────────────────────────────────────
 
     def process_id(self) -> int:
-        """游戏进程 PID（提权提示用；ADB 注入不受 UIPI 限制，仅作信息）。"""
+        """Android 客体游戏进程 PID，只能用于客体身份，不是 Windows 宿主 PID。"""
         return self._client.device.game_pid
 
     def ensure_input_channel(self) -> None:

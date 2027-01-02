@@ -10,8 +10,10 @@ import unittest
 import numpy as np
 import pytest
 
+from auto_game_unified.core.runtime import Runtime, StaminaExhausted
 from auto_game_unified.games.epic7.side_story import (
     SideStoryCleared,
+    SideStoryRunner,
     _SEG_BOSS,
     build_side_story_machine,
 )
@@ -98,6 +100,56 @@ class BossLadderTests(unittest.TestCase):
         machine = build_side_story_machine(TEMPLATES)
         with pytest.raises(SideStoryCleared):
             machine.next_action(exhausted_prep())
+
+    def test_runner_reports_confirmed_natural_end_instead_of_leaf_exhaustion(self):
+        frame = exhausted_prep()
+        messages, clicks, closeout, captures = [], [], [], []
+        runtime = Runtime(
+            lambda: captures.append(1) or frame,
+            clicks.append,
+            emit=messages.append,
+        )
+        subject = build_side_story_machine(TEMPLATES)
+        runner = SideStoryRunner(subject, runtime, sleep=lambda _: None)
+        runner._finish_home = lambda: closeout.append(1)
+
+        with pytest.raises(SideStoryCleared) as caught:
+            subject.next_action(frame)
+        expected_detail = str(caught.value)
+
+        assert runner.run(max_cycles=99) == 0
+        assert runner.resource_exhausted and runner.natural_end
+        assert runner.resource_reason == expected_detail
+        assert closeout == [1]
+        assert len(captures) >= 2
+        assert not clicks
+        assert any("停止=本期支线故事已完成" in line and expected_detail in line for line in messages)
+        assert not any("停止=生命之叶耗尽" in line for line in messages)
+
+    def test_runner_preserves_leaf_exhaustion_as_resource_limited(self):
+        frame = _load(FIXTURES / "epic7_story" / "stamina_popup_after_start_live_20260815.png")
+        messages, clicks, closeout, captures = [], [], [], []
+        runtime = Runtime(
+            lambda: captures.append(1) or frame,
+            clicks.append,
+            emit=messages.append,
+        )
+        subject = build_side_story_machine(TEMPLATES)
+        runner = SideStoryRunner(subject, runtime, sleep=lambda _: None, stamina_enabled=False)
+        runner._finish_home = lambda: closeout.append(1)
+
+        with pytest.raises(StaminaExhausted) as caught:
+            subject.next_action(frame)
+        assert type(caught.value) is StaminaExhausted
+
+        assert runner.run(max_cycles=99) == 0
+        assert runner.resource_exhausted and not runner.natural_end
+        assert runner.resource_reason == str(caught.value)
+        assert closeout == [1]
+        assert len(captures) >= 2
+        assert not clicks
+        assert any("停止=生命之叶耗尽" in line for line in messages)
+        assert not any("停止=本期支线故事已完成" in line for line in messages)
 
     def test_entry_exhausted_is_specific_to_exhausted_prep(self):
         """可打态队伍准备页（1/1）不得命中 entry_exhausted。"""

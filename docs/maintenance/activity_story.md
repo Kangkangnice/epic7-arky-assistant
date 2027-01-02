@@ -37,7 +37,7 @@ flowchart TD
     I -->|是| R11(["返回 ①"])
     I -->|否| J{"连续无进展已达上限？"}
     J -->|否| R13(["返回 ①"])
-    J -->|是| Z
+    J -->|是| X(["未确认剧情推进，停止"])
 ```
 
 </details>
@@ -46,7 +46,7 @@ flowchart TD
 
 ### 业务规则
 
-- 启动前手动停在「观看故事」页，单独运行。观看剧情或挑战后返回列表继续；按钮不再消耗活动票券表示本期看完，连续两次真实往返仍无进展也结束。体力不足复用主线资源补充契约，无法补充或失败按相应停止条件结束；结束留在活动内。
+- 启动前手动停在「观看故事」页，单独运行。观看剧情或挑战后返回列表继续；按钮不再消耗活动票券表示本期看完；连续两次真实往返仍无进展时以「未确认活动剧情推进」结束，不认作本期已看完。体力不足复用主线资源补充契约，无法补充或失败按相应停止条件结束；结束留在活动内。
 
 平台支持、接力范围和验收状态见[现状速查](../STATUS.md)；具体问题见[GitHub Issues](https://github.com/Kangkangnice/epic7-arky-assistant/issues)。
 
@@ -64,8 +64,8 @@ flowchart TD
 
 ### 验收证据
 
-显式原图入口的离线回放覆盖手动起点、跳过剧情、两次往返后无进展停止，保留识别本期免费胶片的原判据。该回放使用归档帧，不等同于活动连续实机；桌面及命令行默认入口使用原图取图。
+显式原图入口的离线回放覆盖手动起点、跳过剧情、两次往返后无进展停止，保留识别本期免费胶片的原判据。该回放使用归档帧，不等同于活动连续实机；桌面及命令行默认入口使用原图取图。确认免费胶片的本期自然终点以结构化 natural_end=True 记为完成（单路线仍退出码 2），已处理段数和停留活动内的约定不变；未确认推进及资源不足未达目标时为未完成，人工停止为已停止。结果分类由原图终点和往返回放、共享资源预算及人工停止反例验证，覆盖单路线输出、桌面结果卡、QQ 文案和隔离统计。
 
 ### 源码与回归
 
-[games/epic7/activity_story.py](../../games/epic7/activity_story.py) · [tests/test_epic7_activity_story.py](../../tests/test_epic7_activity_story.py)
+[games/epic7/activity_story.py](../../games/epic7/activity_story.py) · [tests/test_epic7_activity_story.py](../../tests/test_epic7_activity_story.py) · [tests/test_side_activity_story_original.py](../../tests/test_side_activity_story_original.py)

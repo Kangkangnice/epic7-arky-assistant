@@ -6,8 +6,7 @@
 唯一可靠的办法是让它**做不到**：没登记就红，红的时候报错信息直接告诉他该改哪个文件。
 
 另外两条是配套的：断链检查防「删了文件忘了改链接」，
-决策记录元数据检查防「一堆没有状态、不知道还算不算数的记录」——
-后者正是这次清理掉的 108 份旧文档的病根。
+决策记录元数据检查用明确状态区分现行规则、已替代规则和历史记录。
 """
 
 from __future__ import annotations
@@ -335,8 +334,7 @@ def _frontmatter(text: str) -> dict[str, str]:
 def test_decision_records_carry_metadata() -> None:
     """每份决策记录都要有 status 与 date，且状态在允许集合里。
 
-    为什么必须是机器检查：这次清理掉的 108 份旧文档，病根就是「没人知道还算不算数」。
-    状态字段就是回答这个问题的。
+    状态字段标识决策是否有效，不能将已被替代的文档继续当现行规则。
     """
     problems = []
     for path in _decision_files():
@@ -399,8 +397,7 @@ _ROUTE_COUNT = re.compile(r"\d+\s*条路线|共\s*\*\*\d+\s*条\*\*")
 def test_the_front_pages_do_not_hardcode_route_counts() -> None:
     """首页不许抄路线条数，一律链 ``STATUS.md``。
 
-    这是本次治理前真实踩过的坑：README 写着「共 17 条 / 13 条放行」，
-    而代码里随时会变成 18 条。首页是最多人看的地方，也是过期代价最高的地方。
+    路线注册和放行会变化；首页只引用现行来源，避免人工重复维护数值。
     允许的写法：「具体条数与 PC 放行名单见 STATUS.md」。
     """
     problems = []
@@ -414,7 +411,7 @@ def test_the_front_pages_do_not_hardcode_route_counts() -> None:
     assert not problems, (
         "首页写死了路线条数，这些数字一定会过期：\n  " + "\n  ".join(problems) + "\n\n"
         "改成「具体条数与 PC 放行名单见 docs/STATUS.md」这种写法 —— "
-        "那一页由代码生成，永远不会过期。"
+        "那一页由代码生成，仍须按实际业务证据维护生成源。"
     )
 
 

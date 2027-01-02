@@ -144,7 +144,7 @@ flowchart TD
 <a id="危险边界"></a>
 ### 安全约束
 
-- 兑换确认仅提交一次；提交后回执不明、计数不符或取图中断抛 `PurchaseReceiptUnclear`，保留现场并结束本条，记录待确认；每日编排按段间大厅检查决定后续任务，见[多任务编排](../flowcharts/common.md#多任务编排)。用户停止立即停止输入；兑换实机需单独授权。
+- 每笔兑换仅允许一个在途事务；仅当同一商品的同一确认页及原确认键仍有效时才按公共预算补点，已进入处理或离开来源后不得重复提交。提交后回执不明、计数不符或取图中断抛 `PurchaseReceiptUnclear`，保留现场并结束本条，记录待确认；每日编排按段间大厅检查决定后续任务，见[多任务编排](../flowcharts/common.md#多任务编排)。用户停止立即停止输入；兑换实机需单独授权。
 
 遵循[路线通用契约](../ROUTE_CONTRACT.md)、[页面转场契约](../TRANSITION_CONTRACTS.md)、[工程安全矩阵](../SAFETY_MATRIX.md)。
 
@@ -152,7 +152,9 @@ flowchart TD
 <a id="已知缺口"></a>
 ### 验收证据
 
-国服模拟器已有正常批次覆盖签到、浏览与分享、四笔兑换及横屏大厅；四笔回执按记录单价合计140积分，不等于余额实测差额。原始日志定位及验收摘要见[Git 版本中的证据记录](https://github.com/Kangkangnice/epic7-arky-assistant/blob/638bea9844430dfb1e878653efdb2873a5b3457a/docs/maintenance/community_checkin.md#验收证据)。当前验收范围及缺口见本手册上方链接。
+国服模拟器已有正常批次覆盖签到、浏览与分享、四笔兑换及返回横屏大厅；四笔回执按记录单价合计140积分，不等于实际余额扣减。原始日志定位、历史回放及验收摘要见[固定版本中的证据记录](https://github.com/Kangkangnice/epic7-arky-assistant/blob/638bea9844430dfb1e878653efdb2873a5b3457a/docs/maintenance/community_checkin.md#验收证据)及[历史整改记录](https://github.com/Kangkangnice/epic7-arky-assistant/blob/518f63521c9249d3720c43162382dd60084142d1/docs/wip/2026-11-26-community-route-audit.md)。
+
+现有证据尚未绑定目标发行工件或候选提交及对应客户端、游戏版本，也缺同一批次兑换前后积分余额及签到、任务获得积分的独立对账。正常入口为大厅导航进入国服模拟器社区；不将已有页面识别、途中恢复或历史批次推定为竖屏中途开局接力支持。现行异常回执、漂移、停止与回大厅规则及证据入口见本手册。
 
 ### 源码与回归
 

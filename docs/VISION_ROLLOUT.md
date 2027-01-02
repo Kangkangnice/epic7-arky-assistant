@@ -1,12 +1,12 @@
 # 双端共享视觉与业务一致性验收
 
-现行规范见[共享视觉契约](decisions/0009-universal-vision-contract.md)、[PC 接入指南](PC_TEMPLATE_MIGRATION.md)、[架构](ARCHITECTURE.md)和[安全矩阵](SAFETY_MATRIX.md)。识别方式按[模拟器模板移植到 PC 的分类规范](howto/pc_template_mapping.md)选择。各端支持范围见[现状速查](STATUS.md)，未解决的差异按[协作规范](howto/development_collaboration.md)在对应 Issue 跟踪。
+现行规范见[共享视觉契约](decisions/0009-universal-vision-contract.md)、[PC 接入指南](PC_TEMPLATE_MIGRATION.md)、[架构](ARCHITECTURE.md)和[安全矩阵](SAFETY_MATRIX.md)。识别方式按[国际服模拟器与 PC 共用的素材迁移规范](howto/pc_template_mapping.md)选择。各端支持范围见[现状速查](STATUS.md)，未解决的差异按[协作规范](howto/development_collaboration.md)在对应 Issue 跟踪。
 
 ## 一、验收边界
 
 - 当前生产模板只有共享目录，运行和打包不得读取或分发 PC 覆盖模板。测试夹具保持真实来源，不能以历史归档画面冒充本轮实机验收。
 - PC 与模拟器共用业务状态机、操作授权、前景及启用态、动作顺序、重试、回执、失败与停止契约。适配器负责目标窗口、原图、坐标域、截图、输入、权限等平台能力；平台标志不能直接替代业务事实。
-- 允许有正反例支撑的显示区域、字体、尺寸和渲染表示适配，沿用本锚点阈值并保持同一语义。真实客户端特有页面必须明确触发条件、证明证据及共用状态流，不假定某平台必然出现或不存在该页面。
+- 国际服模拟器以 PC 为准，仅截图和输入投递可因平台不同。相同原图、设置、资源和前序状态下，逐项核对搜索区、候选、文字、判页、游戏内落点、动作与停止原因。真实页面差异按画面证据进入共用流程，修复对两端同时生效。国服与未知渠道按原规则回归。
 - 无可靠视觉证据时拒绝输入，不为兼容盲点或降阈。识别成功不等于业务动作已授权；截图、输入投递和游戏回执分别验证。
 
 ## 二、执行顺序

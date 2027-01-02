@@ -55,8 +55,9 @@ from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 class ActivityStoryCleared(StaminaExhausted):
     """本期活动剧情已经全部看完。
 
-    免费胶片证据确认本期已看完时使用此自然终点。继承资源类退出通道，但 stop_label
-    明确区分剧情完成与生命之叶耗尽；无进展未确认另用 ActivityStoryProgressUnconfirmed。
+    免费胶片证据确认本期已看完时使用此业务终点；未确认推进另用子类。
+    当前两类仍继承 natural_end=False，汇总可将已看完归为未完成（#380）。
+    stop_label 区分剧情完成、未确认推进与生命之叶耗尽，不代替结构化结论标记。
     """
 
     stop_label = "本期活动剧情已看完"
@@ -523,10 +524,10 @@ class ActivityStoryRunner(StoryRunner):
         return _page_label(state)
 
     def run(self, max_cycles: int | None = None) -> int:
-        """跑完（本期看完）时留下结算证据。
+        """仅当 ActivityStoryCleared 类型从父类传播出时记录结束现场。
 
-        ⚠️ 不用 `try/finally` 包住整轮：只在**正常收工**这一条路上存图。
-        异常退出时页面可能是任何东西，存下来只会污染模板候选。
+        该类型包含未确认推进的子类，父类一般直接处理资源类终止并返回计数；
+        不以存在此诊断分支证明本期已完成，也不在所有异常路径保存完成候选。
         """
 
         try:

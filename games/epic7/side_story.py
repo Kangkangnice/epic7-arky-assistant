@@ -78,9 +78,8 @@ from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 class SideStoryCleared(StaminaExhausted):
     """本期支线故事的关卡已经全部打完。
 
-    与月塔的 ``FloorsConquered`` 同族（都继承 ``StaminaExhausted``，退出码 2「跑完了但
-    没得跑了」）：对用户来说这不是失败，是「这一期已经通到底」。走这条出口会让基类
-    顺手把游戏带回首页（``_close_out``），不用人工收拾。
+    与月塔 FloorsConquered 同属已确认内容自然终点的资源类业务出口（退出码 2）。
+    ModeRunnerBase 保留已完成计数，并进入公共回大厅收尾；收尾验收单独处理。
     """
 
     # 本期通到底是自然终点：汇总显示「完成」，理由（没有传单/已通完）留在明细。
@@ -90,11 +89,9 @@ class SideStoryCleared(StaminaExhausted):
 class SideStoryCountdownRead(ResourceExhausted):
     """【只读巡检】刷新倒计时已经读到了，本可以就此收工。
 
-    为什么借用 ``ResourceExhausted`` 这条通道（退出码 2 = 「没得干了」）：它是基类
-    主循环**唯一**认识的「正常业务终止」出口 —— 挂 ``RuntimeError`` 会被当成
-    「页面没认出来」，只 sleep 一轮然后 continue，同一帧反复抛、磨到状态超时才报错
-    （见 ``SideStoryCleared`` 与 ``MoonlightCleared`` 的同一段说明）。
-    走这条出口顺带把游戏带回首页，正是巡检收尾想要的效果。
+    ResourceExhausted 是基类独立处理的资源/自然终点/只读巡检结论异常。
+    巡检成功不应当作普通 RuntimeError 进入识别恢复；该出口保留已读取结论，
+    并调用公共回大厅收尾。
 
     ``stop_label`` 是写进日志 ``停止=`` 后面的文案，与其它路线的口径一致。
     """
@@ -112,13 +109,12 @@ class SideStoryCountdownRead(ResourceExhausted):
 class SideStoryCountdownEnded(ResourceExhausted):
     """【只读巡检】左下角变成「开启其他支线故事」= 本期已到期、可开启新一期。
 
-    与 ``SideStoryCountdownRead`` 同族（也走退出码 2 的正常业务终止通道）：对用户
-    这不是失败，是「这一期到期了，可以去打新支线」。差别只在 payload 带
-    ``ended=True``、没有 days/hours —— 上层据此写「已结束」而不是「剩余 0 天」。
+    与 SideStoryCountdownRead 同属资源类正常业务终止出口；payload 带
+    ended=True 而没有倒计时数值。上层据此记录已到期，不生成假读数。
 
-    为什么单独一类而不是塞进 ``SideStoryCountdownRead``：那类的 payload 契约是
-    ``days/hours`` 必有，``main._read_period_countdown`` 会直接取这两个键落盘。
-    结束态根本没有数字，硬塞 0 会变成假读数。
+    读数 payload 需有 days 及 hours/minutes 至少之一；main.inspect_side_story_countdown
+    从状态机账本读取并分别保存实际数值。到期 payload 走独立 ended 标记保存，
+    不将没有数字的结束态写成 0 天 0 小时。
     """
 
     stop_label = "支线本期已到期、可开启新支线"

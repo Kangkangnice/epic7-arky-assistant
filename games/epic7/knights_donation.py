@@ -717,9 +717,8 @@ class KnightsDonationStateMachine:
             tab = self._required(screen, "tab_resource_support")
             return self._action(
                 "scroll-support",
-                # ⚠️ 这个坐标是**空点**：主循环只认「点击」，滑动由 Runner 的
-                # `_after_action_click` 补发。点在「当前已选中的资源支援页签」上，
-                # 是这一页里唯一一个点下去一定没有副作用的落点。
+                # 由 Runner 普通点击入口发当前已选中的资源支援页签落点，
+                # 随后 _after_action_click 执行实际列表滑动；不在商品或其他页签上猜点。
                 point=tab.center,
                 source_page=state_label(KnightsDonationState.RESOURCE_SUPPORT),
                 in_page_evidence="列表整体上移（按钮行的 y 坐标变小 / 出现此前不可见的新行）",
@@ -1014,11 +1013,9 @@ class KnightsDonationRunner(ModeRunnerBase):
         return super()._action_retry_seconds(action_name)
 
     def _after_action_click(self, action: KnightsDonationAction) -> None:
-        """``scroll-support`` 的点击是**空点**，真正的下滑在这里补发。
+        """scroll-support 先沿普通点击入口定位当前已选资源支援页签，再在本钩子执行下滑。
 
-        为什么不让状态机直接滑：主循环的动作通道只有 ``runtime.click``，
-        状态机里做 I/O 又会被 ``preview()`` 每帧重放一遍（滑动会连发几十次）。
-        所以走「动作带一个没有副作用的落点 + 这里补手势」。
+        状态机和 preview 只产出候选动作，实际滑动由 Runner 执行；不能在试算中发送 I/O。
         """
         if action.name != "scroll-support":
             return

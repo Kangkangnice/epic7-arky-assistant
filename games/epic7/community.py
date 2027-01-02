@@ -502,11 +502,9 @@ REDEEM_OPEN_ATTEMPT_LIMIT = 5
 class CommunityAction(RouteAction):
     """社区路线的一次点击（或一次滑动）。
 
-    ⚠️ ``swipe_end`` 非空表示这一步是**滑动**：``point`` 是起点、``swipe_end`` 是终点。
-    为什么要单独一个字段而不是靠动作名猜：``runner_base`` 主循环只会 ``runtime.click``，
-    没有滑动通道（其它要滑动的路线都是自己直接调 ``runtime.swipe`` 绕开动作循环）。
-    而社区这几步是状态机产出的动作，绕不开 ⇒ 由 Runner 认这个字段换发滑动
-    （见 ``CommunityRunner._perform_action``）。
+    swipe_end 非空表示滑动，point 是起点、swipe_end 是终点。
+    CommunityRunner._perform_action 按明确字段派发返回键、滑动或普通点击；
+    状态机只声明意图，预览不执行设备输入。
     """
 
     point: tuple[int, int]
@@ -515,16 +513,10 @@ class CommunityAction(RouteAction):
     #: 出手之后**再停几秒**（0 = 不停）。浏览那一篇要用。睡眠由 Runner 去做 ——
     #: 与 ``swipe_end`` 同一条分工：状态机只声明意图，不碰 ``sleep``。
     dwell_seconds: float = 0.0
-    #: 这一步按**返回键**而不是点击（``point`` 只是兜底落点）。
-    #:
-    #: 目前只有「图片查看器」用它：那一屏上**没有任何可点的控件** —— 实测上下两条
-    #: 全黑带占 83%、中间只有一张帖子里的图，连返回箭头都没有，能消掉它的只有
-    #: 系统返回键（``runtime._back``，竖屏段走 ``portrait.back()``，
-    #: 与收尾那步用的是同一条通道）。
-    #:
-    #: ⚠️ 仍然要填 ``point``（``RouteAction`` 的契约，没有默认值）—— 填的是**图片正中**：
-    #: 万一这面旗子没被认出来，落在图片上（有可能顺手关掉查看器）也比落在 ``(0, 0)``
-    #: 强得多 ——「静默点 (0,0)」正是本文件明确要避免的那种最难查的失败。
+    #: 图片查看器以系统返回键关闭，无可确认的普通关闭按钮（实帧上下黑带占 83%）。
+    #: press_back 明确声明返回输入，CommunityRunner 调用 runtime.back 并按当前竖屏通道派发；
+    #: point 仍满足 RouteAction 的结构及原图边界要求，但在该分支不是实际点击落点。
+    #: 返回与普通点击/滑动互斥，不应将占位点当作替代关闭动作。
     press_back: bool = False
 
 

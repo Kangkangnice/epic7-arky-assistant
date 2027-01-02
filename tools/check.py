@@ -301,7 +301,7 @@ ROUTE_KEYWORDS = {
     "hero_synthesis": "hero",
     "shop_refresh": "shop_refresh",
     # 漏登记会失去路线定向。CI 全量仍保留，布局测试守住路线注册映射。
-    # 护栏：`test_project_layout.py::test_every_route_is_known_to_the_local_check_gate`。
+    # 护栏：`tests/test_project_layout.py::ProjectLayoutTests::test_every_route_is_known_to_the_local_check_gate`。
     "world_boss": "world_boss",
     "knights_donation": "knights_donation",
     # 骑士团独立读数模块归属同一路线测试。

@@ -584,9 +584,9 @@ class TransactionalRunnerBase:
     def _dry_run(self) -> int:
         """空跑：只观察一帧，**不点任何东西**。
 
-        与 ``ModeRunnerBase._dry_run`` 不同 —— 那边会真的点一下并在撞上结论时
-        复核两帧，因为它要回答「这一步会点哪」；本族的事务验收在干跑里没法验收
-        （点完要等到目标页稳定，而干跑不点），所以只报「下一步动作是什么」。
+        本族仅观察一帧并记录下一动作，不执行事务或验收实际落点。
+        ModeRunnerBase._dry_run 则可经 Runtime 的 dry_run 诊断路径记录候选动作，
+        遇结论异常尝试第二帧确认；两者都不发送真实设备输入。
         """
         screen = self.runtime.capture()
         action = self.machine.next_action(screen)

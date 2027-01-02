@@ -171,8 +171,8 @@ def return_home_v2(
 ) -> np.ndarray:
     """把游戏送回大厅（v2）。
 
-    与老 ``navigation.return_home`` 的接口差别：老流程依赖整个 navigator，
-    这里只吃 ``templates + runtime + observe``，所以它也能被没有导航器的场景复用。
+    接口以 templates、runtime 和页面观察回调为基础，不依赖完整导航器实例。
+    回大厅及接力观察共用同一输入和证据契约。
 
     ``observe`` 是**「长眼睛」的入口**：给一张画面，返回一个**页面身份字符串**
     （就是 ``navigator.observe(screen).name``）。它有两个用途：

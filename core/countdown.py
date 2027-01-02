@@ -100,7 +100,7 @@ def save_countdown(
     payload["read_at"] = datetime.now().strftime("%Y-%m-%d %H:%M")
     if account:
         # 首次保存具名账号时创建独立目录；创建失败交给调用方处理，
-        # 不影响整轮的倒计时巡检契约由 main._read_period_countdown 保证。
+        # 每日编排通过 daily_tasks._run_inspect 记录巡检异常，不覆盖已完成任务结论。
         path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"

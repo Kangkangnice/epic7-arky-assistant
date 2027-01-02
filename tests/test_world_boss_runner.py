@@ -1228,7 +1228,7 @@ class WorldBossTeamConfigTwoStageTests(unittest.TestCase):
         帧下标、真时间几乎不动，于是「同页重试窗口 45 秒」和「状态超时 45 秒」
         都永远到不了 —— 帧序列取完后 ``capture`` 一帧帧地喂同一张图，
         主循环会**无限循环**（2026-09-22 的死循环就是这么在测试里挂住的）。
-        （同类写法见 ``test_navigation.py::clocked_navigator``。）
+        （同类写法见 ``NavigationTests.clocked_navigator``。）
         """
 
         clock = _FakeClock(frames, hold=hold)

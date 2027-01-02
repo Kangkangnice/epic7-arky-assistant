@@ -1,6 +1,6 @@
 # 亚卡助手使用手册
 
-本手册对应 v0.1.11。面向玩家的新版手册：[PC 端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/RJSywG3M0iL9UVkFf8HcOSiKn0f)　·　[模拟器端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/AqF9wl2LZieKePkaIJBcWClWnSc)。以下保留仓库内的技术说明及既有章节链接。
+本页按当前仓库源码维护，可能包含尚未发版的开发状态。当前正式发行 v0.1.11 的说明见[对应发行版手册](https://github.com/Kangkangnice/epic7-arky-assistant/blob/v0.1.11/docs/USER_GUIDE.md)及[发行记录](https://github.com/Kangkangnice/epic7-arky-assistant/releases/tag/v0.1.11)，不得把当前源码功能直接视为该安装包已提供。面向玩家的手册：[PC 端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/RJSywG3M0iL9UVkFf8HcOSiKn0f)　·　[模拟器端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/AqF9wl2LZieKePkaIJBcWClWnSc)。以下保留仓库内的技术说明及既有章节链接。
 
 ## 一、使用前准备
 

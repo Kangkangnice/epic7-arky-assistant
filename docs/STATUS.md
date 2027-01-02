@@ -1,6 +1,8 @@
 # 现状速查
 
-**亚卡助手 v0.1.11**
+**当前仓库源码声明：亚卡助手 v0.1.11**
+
+本页随当前源码生成，记录开发路线与验收状态；版本字段相同不代表这些改动已发版。已下载的正式工件以对应 [GitHub Release](https://github.com/Kangkangnice/epic7-arky-assistant/releases) 及 Tag 的代码和说明为准。
 
 ## 一、路线总览（共 21 条）
 

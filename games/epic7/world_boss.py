@@ -608,7 +608,7 @@ class WorldBossStateMachine:
         self._confirmed_page = ""
         self._stamina_material_clicked = False
         # 「本轮别再碰那个宝箱了」的标记，由 Runner 在**点够次数仍不消失**后置位
-        # （见 ``WorldBossRunner._WEEKLY_CHEST_MAX_CLICKS``）。
+        # （见 ``WEEKLY_CHEST_MAX_CLICKS``）。
         # ⚠️ 计数不能做在状态机里：主循环在等重试窗口的那几秒里会反复调用
         # ``next_action``，状态机数的是「被问了几次」而不是「点了几次」，
         # 上限值对不上真实点击（实测 3 次上限会在第 2 次点击后就撒手）。

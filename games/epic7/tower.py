@@ -1200,7 +1200,7 @@ class TowerRunner(TransactionalRunnerBase):
 
         ⚠️ 这里必须复位，不能只放在 `commit()` 里：基类是**直接**
         `self.machine.state = self._RESULT_STATE` 赋值的（见
-        `transactional_runner_base._run_committed_battle`），**不走 `commit()`**。
+        `TransactionalRunnerBase._run_committed_battle`），**不走 `commit()`**。
         只在 `commit` 里复位的话，第 2 层开始闸门一直是 `True`
         ⇒ 「点中间卡」被整段跳过 ⇒ 卡没选、决定装置是暗的 ⇒ 白等到 60 秒超时。
         ⚠️ 闸门在**状态机**上（`machine.card_picked`），不是 Runner 的属性 ——

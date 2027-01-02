@@ -223,7 +223,7 @@ path = account_file(
 
 新增路线通过注册项声明导航链，不在 `Epic7Navigator.navigate()` 另加具名分派；只有公共判页或共享导航能力确需变化时才修改 `navigation.py`。`tests/test_navigation_plans.py` 检查分派与声明。
 
-**中文名以 `ModeSpec.label` 为来源**。CLI、QQ、导航和桌面名称由注册项派生；基类 Runner 必需的 `_MODE_LABEL` 须一致，不另建名称表。加载期由 `games/epic7/route_metadata.py` 核对。
+**中文名以 `ModeSpec.label` 为来源**。CLI、QQ、导航和桌面名称由注册项派生；基类 Runner 必需的 `_MODE_LABEL` 须一致，不另建名称表。运行装配收尾时由 `main._install_finish_home` 调用 `games/epic7/route_metadata.py` 的一致性检查。
 
 ⚠️ **默认次数同理**：只在 `ModeSpec.default_cycles` 定义一次，`main.py` / `desktop/**`
 里**不许**再出现 `if args.mode == "hunt": args.max_cycles = 3` 这种写法（同样会被
@@ -232,7 +232,7 @@ path = account_file(
 ⚠️ **总轮数上限只有一个来源：`Runner.run(max_cycles)` 收到的填写值**。状态机只在
 「一轮业务做完」时把 `completed_cycles` 加一，不许自己记一份总轮数、也不许判
 「跑够 N 轮就收工」。内部确实需要保留轮数口径时，Runner 必须在 `run()` 开跑前把
-`max_cycles` 同步给它（`shop_refresh.py::run`、`penguin_purchase.py::run` 是既有先例）。
+`max_cycles` 同步给它（`ShopRefreshRunner.run`、`PenguinPurchaseRunner.run` 是既有先例）。
 两处不一致的表现是：跑满默认轮数后状态机提前不给动作，主循环仍在等更大的填写值，
 等待至状态超时。新增可调次数路线
 必须验证「填写值 > 默认值」这一档，不能只测 1 轮、2 轮与默认值。

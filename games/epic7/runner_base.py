@@ -269,9 +269,9 @@ class ModeRunnerBase:
     ) -> bool:
         """判断上一个带目标契约的动作是否已看到目标证据。
 
-        ``advance_any``（推进型动作）只要求「认得出当前页面」：落到原页还是落到
-        下一阶段的页都算这一步结束。理由与代价见 ``RouteAction.advance_any`` ——
-        同一个点击在不同机器、不同角色站位下会落到不同页，固定名单必然有一边判不过。
+        advance_any 不限定已确认的目标页名单，允许仍在原页或进入新页；
+        两类动作一律要求 confirmed_page 非空，且当前决策无动作或动作名已改变。
+        推进转场通过后仍由状态机单独验收业务进度与下一步输入许可。
         """
         if not confirmed_page:
             return False

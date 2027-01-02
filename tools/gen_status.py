@@ -101,7 +101,9 @@ def render() -> str:
     return "\n".join([
         TITLE,
         "",
-        f"**{catalog.PRODUCT_NAME} v{catalog.PRODUCT_VERSION}**",
+        f"**当前仓库源码声明：{catalog.PRODUCT_NAME} v{catalog.PRODUCT_VERSION}**",
+        "",
+        "本页随当前源码生成，记录开发路线与验收状态；版本字段相同不代表这些改动已发版。已下载的正式工件以对应 [GitHub Release](https://github.com/Kangkangnice/epic7-arky-assistant/releases) 及 Tag 的代码和说明为准。",
         "",
         f"## 一、路线总览（共 {len(_listed_routes())} 条）",
         "",

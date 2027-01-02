@@ -56,17 +56,19 @@ class ActivityStoryCleared(StaminaExhausted):
     """本期活动剧情已经全部看完。
 
     免费胶片证据确认本期已看完时使用此业务终点；未确认推进另用子类。
-    当前两类仍继承 natural_end=False，汇总可将已看完归为未完成（#380）。
-    stop_label 区分剧情完成、未确认推进与生命之叶耗尽，不代替结构化结论标记。
+    仅确认本期已看完才是可信自然终点；stop_label 保留具体停止原因，
+    natural_end 负责结构化完成分类。
     """
 
     stop_label = "本期活动剧情已看完"
+    natural_end = True
 
 
 class ActivityStoryProgressUnconfirmed(ActivityStoryCleared):
-    """章节画面未确认推进，保留原退出类型。"""
+    """章节画面未确认推进，仍是资源类退出，不构成自然终点。"""
 
     stop_label = "未确认活动剧情推进"
+    natural_end = False
 
 
 # ── 观看故事页 ────────────────────────────────────────────────────────────────

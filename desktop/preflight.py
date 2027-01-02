@@ -13,7 +13,6 @@ import numpy as np
 
 from auto_game_unified.core import frame_geometry
 from auto_game_unified.core.adb_connection import AdbConnection
-from auto_game_unified.core.elevation import privilege_warning_for
 from auto_game_unified.core.environment_trace import ProbeError, finish_stage, note, stage
 from auto_game_unified.core.emulator_adb import REQUIRED_DISPLAY_DENSITY, DisplayDensity, region_for_package
 from auto_game_unified.core.pc_capture_wgc import WgcStartupError
@@ -40,8 +39,7 @@ class PreflightReport:
     screen_size: tuple[int, int] | None = None
     #: 模拟器后端命中的游戏包名；PC 后端与旧调用方为空。
     emulator_package: str = ""
-    #: 模拟器权限高于助手时，UIPI 可能拦截输入。警告不影响 can_start；
-    #: 提示用户以匹配的权限重启。空字符串与 None 表示无警告。
+    #: 非阻塞警告，不影响 can_start。空字符串与 None 表示无警告。
     warning: str | None = None
     error_code: str | None = None
     detection_id: str | None = None
@@ -471,19 +469,16 @@ def _probe_emulator(probe: Epic7Window) -> PreflightReport:
     except Exception as error:
         return _blocked(str(error), "ENV-CAP-001", error)
 
-    # 此分支返回非阻塞提示，截图检测结果仍为 PASS，不代表真实点击已验证。
-    # Epic7Window.process_id 返回 Android PID，现有宿主令牌查询的身份混用待修（#382）。
+    # ADB 在 Android 内部注入，不查询宿主窗口权限。抓帧成功不代表真实输入已验证。
     width, height = frame_geometry.RENDER_SIZE
     finish_stage(width=width, height=height)
     stage("input_condition")
-    warning = privilege_warning_for(probe) if probe is not None else None
-    note("input_condition", status="warning" if warning else "not_live_tested")
+    note("input_condition", status="not_live_tested")
     confirmed = getattr(probe, "confirmed_connection", None)
     return PreflightReport(
         PreflightStatus.PASS,
         "模拟器和截图检查通过",
         checked,
         emulator_package=getattr(probe, "game_package", "") if probe is not None else "",
-        warning=warning,
         adb_connection=(confirmed() if callable(confirmed) else getattr(probe, "connection", None)),
     )

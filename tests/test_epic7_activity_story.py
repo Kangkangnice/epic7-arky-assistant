@@ -14,6 +14,7 @@ from auto_game_unified.games.epic7.activity_story import (
     _PROGRESS_MISS_LIMIT,
     _SELECT_PAGE,
     ActivityStoryCleared,
+    ActivityStoryProgressUnconfirmed,
     ActivityStoryRunner,
     ActivityStoryStateMachine,
     build_activity_story_machine,
@@ -241,8 +242,10 @@ class ActivityStoryFinishTests(unittest.TestCase):
         finished = side_frame("pc_watch_story_list_live_20261129")
 
         self.assertIsNone(machine._locate(fixture("select_pending"), "ticket_free"))
-        with self.assertRaises(ActivityStoryCleared):
+        with self.assertRaises(ActivityStoryCleared) as caught:
             machine.next_action(finished)
+        assert type(caught.exception) is ActivityStoryCleared
+        assert caught.exception.natural_end is True
 
         self.assertFalse(machine._awaiting_return)
 
@@ -278,8 +281,9 @@ class ActivityStoryFinishTests(unittest.TestCase):
         machine.next_action(select)      # 回来，画面没变 ⇒ 第 1 次 miss，继续点
         self.assertEqual(1, machine._progress_misses)
         machine.next_action(story)       # 又离开
-        with self.assertRaises(ActivityStoryCleared) as caught:
+        with self.assertRaises(ActivityStoryProgressUnconfirmed) as caught:
             machine.next_action(select)
+        assert caught.exception.natural_end is False
         assert caught.exception.stop_label == "未确认活动剧情推进"
         assert "连续 2 次返回后，未确认剧情推进" in str(caught.exception)
         assert "已看完" not in str(caught.exception)
@@ -296,11 +300,15 @@ class ActivityStoryFinishTests(unittest.TestCase):
         self.assertEqual(0, machine._progress_misses)
 
     def test_the_finish_verdict_is_a_stamina_exhausted_family_exit(self):
-        """本期看完沿用资源类退出类型；自然终点的汇总分类当前另有 #380 待修。"""
+        """确认看完与未确认推进沿用资源类退出类型，只有前者是自然终点。"""
 
         from auto_game_unified.core.runtime import StaminaExhausted
 
         self.assertTrue(issubclass(ActivityStoryCleared, StaminaExhausted))
+        self.assertTrue(issubclass(ActivityStoryProgressUnconfirmed, StaminaExhausted))
+        self.assertIs(ActivityStoryCleared.natural_end, True)
+        self.assertIs(ActivityStoryProgressUnconfirmed.natural_end, False)
+        self.assertIs(StaminaExhausted.natural_end, False)
 
     def test_the_finish_label_does_not_say_stamina(self):
         """收工文案不许说成「生命之叶耗尽」—— 那会让用户跑去买叶子。"""

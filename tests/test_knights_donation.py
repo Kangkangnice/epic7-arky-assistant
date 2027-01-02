@@ -832,9 +832,8 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
     def test_a_row_without_a_receipt_is_retried_on_the_same_row_then_waits(self):
         """回到列表却没看到「获得奖励」⇒ 同一行绿按钮还在就按公共口径补点。
 
-        2026-12-09 用户拍板取消「只提交一次」：绿按钮仍在只说明这一下没生效，
-        与其余动作一样同名补点（主循环最多 4 次）；补点也只落在原来那一行，
-        绝不改挑下一行。行消失/变灰后回执未到则只等，不下滑。
+        绿按钮仍在且材料条件成立，只能说明当前仍可按公共规则补点（含首次最多 4 次），
+        不能证明此前提交结果。补点仍落在原来那一行；行消失或不可识别、回执未到则只等。
         """
         subject = machine()
         subject.request_done = True
@@ -850,11 +849,40 @@ class KnightsDonationStateMachineTests(unittest.TestCase):
         self.assertEqual(eligible.center, again.point)
         self.assertEqual(eligible.center[1], subject.pending_support_y)
         self.assertEqual(0, subject.support_scrolls)
+        self.assertEqual(0, subject.supported_count)
+        self.assertTrue(subject.support_receipt_pending)
+        self.assertIn("支援回执待确认", again.reason)
+        self.assertIn(f"绿色按钮@{eligible.center}", again.reason)
+        self.assertIn("按公共口径补点", again.reason)
+        self.assertIn(subject._row_numbers(frame, eligible.center).describe(), again.reason)
+        self.assertNotIn("被吞", again.reason)
 
         with patch.object(subject, "_support_candidates", return_value=[]):
             self.assertIsNone(subject.next_action(frame))
             self.assertTrue(subject.support_receipt_pending)
         self.assertEqual(0, subject.support_scrolls)
+
+    def test_a_pending_row_with_insufficient_or_unknown_material_is_not_retried(self):
+        from auto_game_unified.games.epic7.knights_support_digits import RowNumbers
+
+        for numbers in (RowNumbers(0, 1), RowNumbers(None, 1)):
+            with self.subTest(numbers=numbers):
+                subject = machine()
+                subject.request_done = True
+                frame = screen(SUP_TWO)
+                self.assertEqual("support-one", subject.next_action(frame).name)
+
+                with patch.object(subject, "_row_numbers", return_value=numbers):
+                    self.assertIsNone(subject.next_action(frame))
+
+                self.assertTrue(subject.support_receipt_pending)
+                self.assertIsNone(subject.pending_support_y)
+                self.assertEqual(0, subject.supported_count)
+                self.assertEqual(0, subject.support_scrolls)
+
+                subject.next_action(screen(REWARD))
+                subject.next_action(screen(REWARD))
+                self.assertEqual(1, subject.supported_count)
 
     def test_a_row_that_is_short_of_material_is_never_clicked(self):
         """材料不足的格子**连点都不点**：读「持有 0 < 需求 1」直接跳过，去点下一格。

@@ -235,6 +235,30 @@ class RecognitionTests(unittest.TestCase):
         # 其余两行按「积分最高」排：第 1 行 999 > 第 3 行 500。
         self.assertEqual([1, 0, 2], kept)
 
+    def test_all_unknown_points_keep_list_group_priority_and_reason(self):
+        machine = ArenaStateMachine(build_templates(TEMPLATES), choose_opponent=lambda safe: safe[-1])
+        ArenaRunner(
+            machine,
+            _FakeRuntime(),  # type: ignore[arg-type]
+            hero_whitelist=["维多丽卡"],
+            opponent_preference="highest",
+        )
+        teams = [
+            OpponentTeam(index=0, heroes=["甲"]),
+            OpponentTeam(index=1, heroes=["维多丽卡"]),
+            OpponentTeam(index=2, heroes=["丙"]),
+        ]
+        with (
+            patch.object(HeroMatcher, "identify_screen", return_value=teams),
+            patch("auto_game_unified.games.epic7.arena.read_opponent_points", return_value=(None, None, None)),
+        ):
+            action = machine.next_action(load_frame("weekly_reward_claimed_live_20261117"))
+
+        self.assertEqual("select-opponent", action.name)
+        self.assertEqual(1, machine._selected_opponent)
+        self.assertIn("优先名单组=[1]", action.reason)
+        self.assertNotIn("对手偏好未生效", action.reason)
+
 
 class NpcBattlePreferenceTests(unittest.TestCase):
     """NPC 对战不套用玩家名单与积分偏好（2026-12-09 日志误报回归）。"""
@@ -285,6 +309,7 @@ class NpcBattlePreferenceTests(unittest.TestCase):
         action = machine._list_action(frame)
 
         self.assertIn("NPC 对战不套用", action.reason)
+        self.assertNotIn("对手偏好未生效", action.reason)
         self.assertEqual(machine._opponent_point(frame, 0), action.point)
 
     def test_player_list_keeps_the_whitelist_sorting_note(self):

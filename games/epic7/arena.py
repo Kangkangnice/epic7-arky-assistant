@@ -1152,7 +1152,7 @@ class ArenaStateMachine:
     ) -> tuple[list[int], str]:
         """按积分偏好排序可挑战行，并返回可记录的依据。
         有读数时仅排序可读行；全无读数返回空列表，调用方使用注入的 choose_opponent
-        （默认 random.choice）。当前 reason 对回退方式的描述见 #379，不是选敌算法依据。
+        （默认 random.choice）；reason 描述积分读数与所用策略，不决定选敌算法。
         偏好不是安全判据，候选仍须满足挑战资格。
         """
         if (
@@ -1164,7 +1164,7 @@ class ArenaStateMachine:
         known = [(points[index], index) for index in safe if points[index] is not None]
         if not known:
             missing = "/".join(str(index + 1) for index in safe)
-            return [], f"对手偏好未生效：第{missing}行积分读不出，本页按原顺序挑选"
+            return [], f"对手偏好未生效：第{missing}行积分读不出，按当前选敌策略挑选"
         highest = self.opponent_preference == "highest"
         known.sort(key=lambda item: (item[0], item[1]), reverse=highest)
         ranked = [index for _value, index in known]
@@ -1517,6 +1517,8 @@ class ArenaStateMachine:
                 self._selected_opponent = (
                     ranked[0] if ranked else self.choose_opponent(safe)
                 )
+                if not ranked and self.opponent_preference != "none":
+                    why = f"{why}；选中第{self._selected_opponent + 1}行"
             else:
                 # NPC 页 / 显式 NPC / 切页签失败后：名单与积分偏好都不适用，
                 # 动作依据必须如实说明，不能借用「已按优先名单排序」的说法。

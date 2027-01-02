@@ -587,52 +587,64 @@ class ModeRunnerBase:
     # ---- 公共主循环 ----
 
     def _dry_run(self) -> int:
-        # 空跑普通动作只需一帧诊断；遇到终止性异常另取帧尝试 ConclusionGate。
-        # 现行未放行的待确认结论仍会进入下方处理（#381），不能将其等同正式运行门槛。
-        screen = self.runtime.capture()
+        # 普通动作只需一帧诊断；终止性结论必须通过两帧门槛。
+        self.conclusion_gate.reset()
         action = None
         confirmed: Optional[RuntimeError] = None
-        pending: Optional[RuntimeError] = None
+        pending: list[RuntimeError] = []
         for _ in range(2):
+            screen = self.runtime.capture()
             try:
                 action = self.machine.next_action(screen)
+                # 正常观测中断此前待确认的异常，即使没有候选动作。
+                self.conclusion_gate.reset()
+                pending.clear()
                 break
             except ManualStop:
-                # 空跑也必须能被 P 键/界面停止打断，且不能被下面那条「包装成运行失败」
-                # 的分支吞掉（ManualStop 是 RuntimeError 的子类）。
+                # 人工停止不是视觉结论，立即响应。
                 raise
             except RuntimeError as error:
-                pending = error
+                pending.append(error)
                 if self.conclusion_gate.admit(error):
                     confirmed = error
                     break
-                screen = self.runtime.capture()
-        if confirmed is None and pending is not None:
-            # 现行兼容分支把未放行的待确认异常交给后续结论处理；不是两帧通过的证据（#381）。
-            confirmed = pending
-        if confirmed is not None:
-            if isinstance(confirmed, ResourceExhausted):
-                # 资源类异常与识别失败输出区分；未通过门槛的空跑异常仍可能落入本分支（#381）。
-                self.resource_exhausted = True
-                self.natural_end = bool(getattr(confirmed, "natural_end", False))
-                self.resource_reason = str(confirmed) or confirmed.stop_label
                 self.runtime.log(
-                    f"模式={self._MODE_LABEL} 空跑 停止={confirmed.stop_label} "
-                    f"详情={confirmed}"
+                    f"模式={self._MODE_LABEL} 空跑 结论待确认={type(error).__name__} "
+                    f"依据=需连续两帧一致才采信 详情={error}"
                 )
-                return self.machine.completed_cycles
+        if isinstance(confirmed, ResourceExhausted):
+            # 仅已确认的资源结论记录资源退出，与未识别画面的诊断区分。
+            self.resource_exhausted = True
+            self.natural_end = bool(getattr(confirmed, "natural_end", False))
+            self.resource_reason = str(confirmed) or confirmed.stop_label
+            self.runtime.log(
+                f"模式={self._MODE_LABEL} 空跑 停止={confirmed.stop_label} "
+                f"详情={confirmed}"
+            )
+            return self.machine.completed_cycles
+        if pending:
+            if confirmed is not None:
+                title = "空跑未识别画面"
+                details = str(confirmed)
+            else:
+                title = "空跑结论未确认"
+                details = "；".join(
+                    f"{self.conclusion_gate.signature(error)} 详情={error}"
+                    for error in pending
+                )
+                self.conclusion_gate.reset()
             diagnostic = self.runtime.save_diagnostic(
                 f"dry_run_{self.machine.state.value}", screen
             )
             self._save_failure_diagnostic(
                 diagnostic,
                 screen,
-                conclusion=f"空跑未识别画面：{confirmed}",
+                conclusion=f"{title}：{details}",
             )
             raise RuntimeError(
-                f"空跑未识别画面[{self._state_label(self.machine.state)}]；"
+                f"{title}[{self._state_label(self.machine.state)}]；"
                 f"诊断={diagnostic}"
-            ) from confirmed
+            ) from pending[-1]
         if action is not None:
             self.runtime.log(
                 f"模式={self._MODE_LABEL} 页面={self._state_label(self.machine.state)} "

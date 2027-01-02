@@ -626,7 +626,7 @@ class KnightsDonationStateMachine:
                         state_label(KnightsDonationState.REWARD_POPUP),
                     ),
                     reason=(
-                        f"上一笔支援点击被吞（同一行绿色按钮仍在@{candidate.center}），"
+                        f"支援回执待确认（同一行当前绿色按钮@{candidate.center}仍可操作），"
                         f"按公共口径补点；{numbers.describe()}"
                     ),
                 )

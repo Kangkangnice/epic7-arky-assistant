@@ -150,6 +150,10 @@ class PreferenceDecisionTests(unittest.TestCase):
             action = machine.next_action(load_frame("weekly_reward_claimed_live_20261117"))
         self.assertEqual(2, machine._selected_opponent)
         self.assertIn("对手偏好未生效", action.reason)
+        self.assertIn("第1/2/3行积分读不出", action.reason)
+        self.assertIn("按当前选敌策略挑选", action.reason)
+        self.assertIn("选中第3行", action.reason)
+        self.assertNotIn("按原顺序", action.reason)
 
     def test_partially_readable_rows_still_rank_among_the_known(self):
         machine = build_machine(choose_opponent=lambda safe: safe[0])
@@ -162,6 +166,7 @@ class PreferenceDecisionTests(unittest.TestCase):
         # 第 1 行读不出 ⇒ 不参与；第 3 行 300 比第 2 行 900 低 ⇒ 选第 3 行。
         self.assertEqual(2, machine._selected_opponent)
         self.assertIn("未参与", action.reason)
+        self.assertNotIn("按当前选敌策略挑选", action.reason)
 
     def test_one_read_per_page_even_under_preview(self):
         """空跑 + 正式各调一次 ``next_action``，只许 OCR 一次。"""

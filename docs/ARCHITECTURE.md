@@ -80,7 +80,7 @@ auto_game_unified/
 │  ├─ content_target.py     # 任务原图输入目标及显式试验的一次性限时抓帧凭据
 │  ├─ visual_evidence.py    # 通用模板判据、动作证据及校验
 │  ├─ evidence_diagnostics.py # 视觉证据序列化（screen/source/target/evidence.json）
-│  ├─ elevation.py          # UIPI 提权判断（对方窗口权限更高时点击会被静默拦掉）
+│  ├─ elevation.py          # Windows 令牌查询公共声明、命令行自检的当前进程提升状态
 │  ├─ portrait.py           # 竖屏通道（H5 网页把模拟器切成竖屏时的取图与坐标）
 │  └─ data_paths.py         # 运行产物（日志/诊断/导出）目录
 ├─ games/epic7/

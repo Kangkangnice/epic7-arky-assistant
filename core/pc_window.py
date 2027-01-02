@@ -26,6 +26,7 @@ from .content_target import (
     BoundContentFrame, ContentFrameSlot, ContentObservationPair, observe_content_pair,
 )
 from .capture_timing import capture_part
+from .elevation import configure_host_token_queries
 from .pc_capture_wgc import WgcCaptureError, WgcSession, WgcStartupError, client_rgb
 from .environment_trace import ProbeError, note, tracing_environment
 from .runtime import PurchaseReceiptUnclear, SceneEvidenceUnconfirmed
@@ -141,6 +142,7 @@ class _Input(ctypes.Structure):
 
 
 def _is_process_elevated(pid: int) -> bool:
+    configure_host_token_queries()
     kernel32 = ctypes.windll.kernel32
     advapi32 = ctypes.windll.advapi32
     process = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
@@ -808,7 +810,8 @@ class Epic7PcWindow:
         if _is_process_elevated(pid.value) and not _is_process_elevated(os.getpid()):
             raise ProbeError(
                 "PC 客户端以管理员权限运行，而当前自动化未提升权限；"
-                "Windows 会拦截键鼠输入。需以相同权限级别重新启动两者。", "ENV-PC-003"
+                "已阻止自动化输入。仅需以管理员身份重新启动亚卡助手，然后重新检测。",
+                "ENV-PC-003",
             )
 
     def ensure_render_size(self) -> WindowCalibration:

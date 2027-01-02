@@ -127,3 +127,56 @@ def test_emulator_preflight_does_not_query_windows_for_guest_pid(
     advapi32.OpenProcessToken.assert_not_called()
     event = next(e for e in trace.events if e["event"] == "input_condition")
     assert event["status"] == "not_live_tested"
+
+
+@pytest.mark.parametrize("target_elevated", [False, True])
+def test_pc_host_token_query_configures_handle_types_without_emulator(
+    monkeypatch, target_elevated,
+):
+    from ctypes import wintypes
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from auto_game_unified.core import pc_window
+
+    host_pid = 4242
+    process_handle = 0x100001234
+    token_handle = 0x100005678
+
+    def open_process(access, inherit, pid):
+        assert kernel32.OpenProcess.restype is wintypes.HANDLE
+        assert kernel32.OpenProcess.argtypes == [
+            wintypes.DWORD, wintypes.BOOL, wintypes.DWORD,
+        ]
+        assert (access, inherit, pid) == (0x1000, False, host_pid)
+        return process_handle
+
+    def open_token(handle, access, output):
+        assert handle == process_handle
+        assert access == 0x0008
+        output._obj.value = token_handle
+        return 1
+
+    def token_information(token, _class, output, _size, _returned):
+        assert token.value == token_handle
+        output._obj.value = int(target_elevated)
+        return 1
+
+    kernel32 = SimpleNamespace(
+        GetCurrentProcess=Mock(),
+        OpenProcess=Mock(side_effect=open_process),
+        CloseHandle=Mock(return_value=True),
+    )
+    advapi32 = SimpleNamespace(
+        OpenProcessToken=Mock(side_effect=open_token),
+        GetTokenInformation=Mock(side_effect=token_information),
+    )
+    monkeypatch.setattr(pc_window.ctypes, "windll",
+                        SimpleNamespace(kernel32=kernel32, advapi32=advapi32),
+                        raising=False)
+
+    assert pc_window._is_process_elevated(host_pid) is target_elevated
+    assert kernel32.CloseHandle.call_count == 2
+    assert kernel32.CloseHandle.call_args_list[0].args[0].value == token_handle
+    assert kernel32.CloseHandle.call_args_list[1].args == (process_handle,)
+    kernel32.GetCurrentProcess.assert_not_called()

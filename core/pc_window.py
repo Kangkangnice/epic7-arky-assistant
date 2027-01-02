@@ -26,6 +26,7 @@ from .content_target import (
     BoundContentFrame, ContentFrameSlot, ContentObservationPair, observe_content_pair,
 )
 from .capture_timing import capture_part
+from .elevation import configure_host_token_queries
 from .pc_capture_wgc import WgcCaptureError, WgcSession, WgcStartupError, client_rgb
 from .environment_trace import ProbeError, note, tracing_environment
 from .runtime import PurchaseReceiptUnclear, SceneEvidenceUnconfirmed
@@ -141,6 +142,7 @@ class _Input(ctypes.Structure):
 
 
 def _is_process_elevated(pid: int) -> bool:
+    configure_host_token_queries()
     kernel32 = ctypes.windll.kernel32
     advapi32 = ctypes.windll.advapi32
     process = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)

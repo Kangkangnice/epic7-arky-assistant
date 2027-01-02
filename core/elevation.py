@@ -1,4 +1,4 @@
-"""查询当前 Windows 宿主进程的提升状态，供命令行自检报告。
+"""Windows 宿主令牌查询的公共 ctypes 声明与当前进程提升状态。
 
 PC 真实窗口的权限门槛由 core/pc_window.py 按宿主窗口所属进程执行；
 模拟器 ADB 输入不受 Windows 窗口消息的 UIPI 限制。
@@ -14,7 +14,7 @@ TOKEN_QUERY = 0x0008
 TOKEN_ELEVATION = 20
 
 
-def _configure_prototypes() -> None:
+def configure_host_token_queries() -> None:
     """把返回值类型写对。
 
     ⚠️ 不设 `restype` 时 ctypes 按 C `int`（32 位）返回句柄，64 位进程上会被截断 ——
@@ -24,6 +24,12 @@ def _configure_prototypes() -> None:
         return
     kernel32 = ctypes.windll.kernel32
     kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [
+        wintypes.DWORD,
+        wintypes.BOOL,
+        wintypes.DWORD,
+    ]
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     advapi32 = ctypes.windll.advapi32
     advapi32.OpenProcessToken.argtypes = [
@@ -60,7 +66,7 @@ def current_process_elevated() -> bool:
     """本进程是不是以管理员身份运行的。查不到一律当「不是」—— 这是保守的一侧。"""
     if not hasattr(ctypes, "windll"):
         return False
-    _configure_prototypes()
+    configure_host_token_queries()
     token = wintypes.HANDLE()
     if not ctypes.windll.advapi32.OpenProcessToken(
         ctypes.windll.kernel32.GetCurrentProcess(),
@@ -74,4 +80,4 @@ def current_process_elevated() -> bool:
         ctypes.windll.kernel32.CloseHandle(token)
 
 
-__all__ = ["current_process_elevated"]
+__all__ = ["configure_host_token_queries", "current_process_elevated"]

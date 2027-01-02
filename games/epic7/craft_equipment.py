@@ -201,8 +201,8 @@ class CraftEquipmentMachine:
         if page is CraftPage.UNKNOWN:
             return "stop-unknown"
         if self._craft_issued:
-            # 确认框还挂着 = 这一下没生效，按公共口径补点（最多 4 次）；
-            # 真做成了会落到结果页，再按「结果页第一帧」记这一炉。
+            # 原确认框仍可见仅说明尚未确认结果，按当前契约等待或提出同一动作；
+            # 公共预算含首次最多 4 次。进入结果页才按本轮条件登记，末轮可等待整理。
             if page is CraftPage.CONFIRM:
                 return "confirm-craft"
             if page is not CraftPage.RESULT:

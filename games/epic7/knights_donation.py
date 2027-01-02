@@ -604,8 +604,9 @@ class KnightsDonationStateMachine:
         # 支援关闭且无待确认事务时直接转每周任务。
         if self.support_receipt_pending and self.pending_support_y is None:
             return None
-        # 提交过支援又回到列表：同一行如果还是绿色可用按钮，说明这一下被吞了，
-        # 按公共口径补点（最多 4 次）；按钮已不在（成功变灰/重排）才记账等回执。
+        # 已尝试支援后回到列表：同一行仍有可用绿按钮且材料条件成立时，公共预算
+        # 允许当前证据下累计最多 4 次尝试（含首次）。该行不再可识别则只等回执，
+        # 既不证明已扣材料，也不证明没有提交。
         if self.pending_support_y is not None:
             pending_y = self.pending_support_y
             for candidate in self._support_candidates(screen):

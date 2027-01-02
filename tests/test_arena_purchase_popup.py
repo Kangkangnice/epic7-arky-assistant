@@ -376,7 +376,7 @@ class RegionSanityTests(unittest.TestCase):
 
 
 class PurchaseRefusalTests(unittest.TestCase):
-    """购买确认在原报价及当前可操作控件仍成立时按公共预算最多补点四次。
+    """购买确认在原报价及当前可操作控件仍成立时按公共预算累计最多尝试四次（含首次）。
 
     固定弹窗反例只证明未取得目标证据；它不等于已证实未发生扣费。
     验证尝试预算耗尽的失败出口，不按资源耗尽收尾。"""

@@ -1299,7 +1299,8 @@ class ArenaStateMachine:
 
     def action_source_visible(self, screen: np.ndarray, action: Action) -> bool:
         if action.name == "purchase-friendship-ticket":
-            # 购买提交后，标题或取消任一仍在即保留来源（弹窗还在 = 这一下没生效）。
+            # 购买确认已尝试发送后，标题或取消任一仍在即保留来源、等待回执。
+            # 这不是操作一定未生效的证据；实际补点还需核对原报价与当前购买键。
             # PC 样本标题/取消/报价均1.0、no_ticket缺失，底层开战分0.9379。
             # 关闭弹窗仍使用专有双锚点，不以此宽来源判据授权取消。
             popup_evidence = self._visible(screen, "purchase_title") or self._visible(
@@ -1732,7 +1733,7 @@ class ArenaStateMachine:
                         point=self._capture_point(pre_battle.quick_point),
                         source_state=ArenaState.TEAM,
                         # 先进入只读等待页；也可能直接进战斗或直接到结算页。
-                        # 等待页在 历史 PC 样本的等待页短暂出现，允许不经等待页直接确认**快速**结算页；
+                        # 历史 PC 样本中等待页短暂出现，允许不经等待页直接确认**快速**结算页；
                         # 胜/负都算这一下已生效，交给结算确认补记战绩。
                         target_states=(
                             ArenaState.QUICK_WAIT,
@@ -2417,10 +2418,11 @@ class ArenaRunner(TransactionalRunnerBase):
     ) -> Optional[str]:
         """只拦「重按会落到购买入口」的动作，其余动作沿用基类口径补点。
 
-        所有动作（含购旗两颗）来源页仍在时都按公共口径补点，最多 4 次。
+        友情点购旗及公共转场动作按各自声明和当前来源证据控制尝试次数；公共预算
+        累计最多 4 次（含首次）。刷新批次的确认另由 _wait_until_safe_list 限制为一次。
 
         快速战斗的两个入口（切换 / 开战）**允许补点**：点击可能被客户端卡顿吞掉，
-        来源页仍成立就该像其他动作一样重试，最多 4 次。唯一的例外是画面已经出现
+        来源页仍成立时允许按公共契约累计尝试最多 4 次（含首次）。出现
         「购买快速对战次数」弹窗或次数用尽角标 —— 那时同一片区域下有购买入口，
         只等不点，由状态机走弹窗的「取消」收尾，绝不买次数。
 
@@ -3158,7 +3160,8 @@ class ArenaRunner(TransactionalRunnerBase):
 
         翻牌动画未结束时头像不完整，可能遗漏避战英雄，因此只在画面
         连续两帧稳定后判断，每批仅记录一次互斥的业务结论。
-        每批独立验收期限，确认框补点不新开一批；总窗口和无进展超时独立。
+        每批独立验收期限；本批确认仅提交一次，未取得新名单证据不新开批。
+        总窗口和无进展超时独立。
         """
         if (
             action is None or source_list is None
@@ -3241,7 +3244,8 @@ class ArenaRunner(TransactionalRunnerBase):
                     self.sleep(self.poll_seconds)
                     continue
                 if confirm_retry is not None:
-                    # 同一批只能重试原报价类型；不因弹窗变更而授权另一种刷新。
+                    # 账本保持原报价类型，不因弹窗变更授权另一种刷新。
+                    # 已发送的原图确认由 native_confirm_sent 上面的闸门拦住重复提交。
                     confirm_retry.observe(using_paid == confirmed_paid)
                     if not confirm_retry.can_retry:
                         self.sleep(self.poll_seconds)

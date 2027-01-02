@@ -759,8 +759,8 @@ MODE_SPECS = {
             resume_action="跳过回大厅与进入竞技场",
             resume_state_done="直接进竞技场",
         ),
-        # 终点见 docs/maintenance/route_finish_points.md 表第 1 行与注①：
-        # 结算回对手列表（购买旗帜弹窗先取消），不是 result / confirming。
+        # 竞技场业务轮次在结算回对手列表后确认，不在 result / confirming 记完成。
+        # 购旗弹窗按 docs/maintenance/arena.md 的授权/回执规则处理，回执未明不收尾输入。
         # 覆盖层取全局守卫里竞技场自己会撞到的那几类，见 docs/maintenance/arena.md
         # 页面链路与判据节（每周排名两层、段位奖励、战斗记录、断网）。
         contract=RouteContract(
@@ -812,7 +812,7 @@ MODE_SPECS = {
             resume_action="跳过回大厅与进入主线",
             resume_state_done="已在关卡入口",
         ),
-        # 终点见 route_finish_points.md 表第 2 行：每轮结算后状态机回到 stage
+        # 主线终点见 docs/maintenance/story.md：每轮结算后状态机回到 stage
         # 再进下一关，跑满 max_cycles 就停在关卡入口（story.py 轮次记账处）。
         # 覆盖层见 docs/maintenance/story.md：给予协助的朋友
         # / 支线故事通知 / 获得奖励，外加断网；行动力不足是路线自己的两段式判据，
@@ -879,7 +879,7 @@ MODE_SPECS = {
             resume_action_middle="跳过回大厅与进入战斗菜单",
             resume_state_done="已在远征主页",
         ),
-        # 终点见 docs/maintenance/route_finish_points.md 表第 3 行：跑满轮次回到
+        # 远征终点见 docs/maintenance/expedition.md：跑满轮次回到
         # 远征主页（expedition.py 只在 return-to-expedition-home 落到 HOME 时记一轮）。
         # 空态是 posters：通缉传单耗尽即停列表页，退出码 2 不算失败。
         contract=RouteContract(
@@ -1060,8 +1060,8 @@ MODE_SPECS = {
             ),
             ready_note="支线故事页已就绪",
         ),
-        # route_finish_points.md 表第 11 行与手册：停「剧场选择页」，
-        # 「往右换不动」即收工；内部 FINISHED 只是记账，不是页面。
+        # 月光剧场终点见 docs/maintenance/moonlight_theater.md：剧场选择页确认右移后
+        # 中间海报无变化时达到本轮巡检停止条件；FINISHED 只是内部状态。
         contract=RouteContract(
             mode="moonlight_theater",
             terminal=MoonlightState.LIST.value,
@@ -1099,7 +1099,7 @@ MODE_SPECS = {
             ),
             ready_note="英雄信息页已就绪",
         ),
-        # 终点见 route_finish_points.md 表第 5 行：跑完一遍回到英雄列表，
+        # 英雄合成终点见 docs/maintenance/hero_synthesis.md：跑完一遍回到英雄列表，
         # 合成/传送不消耗门票类资源（周期不可改，见 cycles_editable=False）。
         # 覆盖层只登记全局守卫里会压住英雄列表的类别：本路线关掉了奖励通知守卫
         # 正是为了自己看到传送奖励层（reward_notice_guard=False 的理由见上）。
@@ -1266,7 +1266,7 @@ MODE_SPECS = {
             resume_state_done="已在世界首领战主页",
             ready_note="世界首领战主页已就绪",
         ),
-        # route_finish_points.md 表第 8 行：跑满次数或今日次数用完都停主页。
+        # 世界首领战声明终点为主页；正常结算与各类提前退出详见 docs/maintenance/world_boss.md。
         # 导航链必经骑士团主页（lobby → quick_menu → knights_home → wb_home），
         # 该页那五类全局弹窗都会把入口压住，另有进主页才弹的支援奖励层。
         contract=RouteContract(
@@ -1335,7 +1335,7 @@ MODE_SPECS = {
             resume_state_done="已在骑士团主页",
             ready_note="骑士团主页已就绪",
         ),
-        # route_finish_points.md 表第 9 行：每周任务无可领就停每周任务页。
+        # 骑士团捐赠终点见 docs/maintenance/knights_donation.md：每周任务无可领后交公共收尾。
         # 手册写明本路线关掉了「获得奖励」守卫（支援奖励层必须自己看到），
         # 骑士团主页另外四层由全局守卫处理，见 global_popups.py 各类注释。
         contract=RouteContract(
@@ -1405,8 +1405,8 @@ MODE_SPECS = {
             ),
             ready_note="战斗菜单「一般」页已就绪",
         ),
-        # route_finish_points.md 表第 10 行与第一节链路：放弃战斗后停在迷宫详情页，
-        # 再由 return home 接手；迷宫不消耗门票，没有资源耗尽出口。
+        # 迷宫强化石终点见 docs/maintenance/labyrinth_stone.md：放弃战斗并确认迷宫详情页，
+        # 然后交公共回大厅收尾；异常和背包阻塞按各自保护处理。
         contract=RouteContract(
             mode="labyrinth_stone",
             terminal=LabyrinthStoneState.LABYRINTH_DETAIL.value,

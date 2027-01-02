@@ -160,7 +160,7 @@ SHARED_TEXT_ANCHORS = {
 _TEMPLATE_PATHS = {key: f"{key}.png" for key in REGIONS}
 # 这三张不是本路线的图，是**同一个商品**在秘密商店里的那份（不另存第二份，会漂移）。
 # 运行时由 ``build_labyrinth_stone_templates`` 从 shop_refresh/ 载入；这里把路径写对，
-# 全库审计工具（report_scale_margin / audit_scale_fallback）才找得到它们。
+# 登记到共享画像后，包含本路线的尺度抽查或反例工具才可读取这些锚点。
 _SHARED_SHOP_ICON_KEYS = (
     "covenant_candidate",
     "mystic_candidate",

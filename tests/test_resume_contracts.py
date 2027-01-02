@@ -102,11 +102,9 @@ def _story_machine():
 
 
 def _legacy_home_return(navigator):
-    """造一个「照旧转发给导航器」的回大厅对象。
+    """构造当前 HomeReturn 包装，用替身验证 stop_probe 是否传给统一导航入口。
 
-    ``story`` 不在 ``HOME_RETURN_V2_MODES`` 里，所以 ``HomeReturn`` 走 legacy 分支、
-    原样把调用转给 ``navigator.return_home`` —— 正是这两条契约想测的东西
-    （它们只关心「探针有没有被传下去」，不关心回家本身怎么走）。
+    该用例不验实际回大厅输入，也不代表存在独立旧版返回实现。
     """
     return main_module.HomeReturn(navigator, MagicMock(), mode="story")
 
@@ -125,7 +123,7 @@ def test_enter_mode_refuses_a_navigator_that_swallows_the_resume_probe():
 
 
 def test_enter_mode_falls_back_to_the_old_route_when_the_probe_misses():
-    """问过了、但认不出 ⇒ 照旧「回大厅 → 按路线导航」，与接力挂上之前完全一致。"""
+    """接力探针未确认时通过公共回大厅入口，随后按路线导航。"""
 
     spec, machine = _story_machine()
     navigator = MagicMock()

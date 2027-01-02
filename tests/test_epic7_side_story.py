@@ -1,14 +1,12 @@
 """支线故事状态机回归测试。
 
-夹具是 2026-10-15 人工走查 5 关的实拍帧（`runtime_logs/_side_story/` 的副本，
-逐张 md5 对得上）。状态机是**状态驱动**的，所以帧顺序必须照现场顺序喂 ——
-本文件的序列就是那次走查的顺序。
+基础夹具来自 2026-10-15 人工走查实拍帧，按实际动作顺序及本文件的受控反例喂帧。
+后续扩展场景不必等同于首次采集顺序。
 
 覆盖四件事：
 
 1. **完整一期**：4 关 × 两种 CLEAR × 两种蓝箭头落点，动作名序列与轮次；
-2. **终点**：场景页连续看不到蓝箭头 ⇒ ``SideStoryCleared``（``StaminaExhausted``
-   那一族，退出码 2 + 基类顺手回首页）；
+2. **段落与终点**：普通关连续无箭头先离开回地图并查跨图/据点；最终段确认结束后才产生 SideStoryCleared。
 3. **两处「不能写死位置」的判据**确实靠画面定位（地图光标、场景页箭头），
    且**不在别的页面上误命中**；
 4. **每条本路线动作都带转场契约** —— 这条路打开了
@@ -100,8 +98,7 @@ PERIOD = (
 )
 
 PERIOD_ACTIONS = (
-    # 2026-11-12 起：支线故事页不再点「快速入场」（有活动会被顶掉），改点右侧
-    # 「支线故事」标签进列表，由 `enter_normal_sub_story` 挑普通支线。
+    # 本回放标签可见，按普通支线列表优先入口取动作；不覆盖标签缺失的快速入场回退。
     "open_sub_story_list",
     "enter_adventure",
     "pick_stage",
@@ -706,14 +703,9 @@ class SideStoryTerminalTests(unittest.TestCase):
         self.assertEqual(0, machine.completed_cycles)
 
     def test_consecutive_arrowless_frames_chain_into_boss_segment(self):
-        """① 打完（连续无箭头）⇒ **不再收工**（2026-11-01 语义更改）：点「离开」接力去 ②。
+        """普通关卡连续无箭头，先发离开并确认回地图，再确认跨图/据点推进。
 
-        旧断言是「抛 SideStoryCleared 收工」；连打链路下（用户明确要求一条龙）改为
-        点「离开」回地图、段落切到 `_SEG_OUTPOST_1`。
-
-        ⚠️ 2026-11-12 顺序订正：② 现在是**摩罗戈拉据点**（不是 BOSS 段）。
-        用户是按实跑顺序定的：摩罗戈拉 → 哥布林 → 骷髅头（BOSS 收尾）。
-        新的收工点只剩「④ BOSS 打满后点完离开回地图」。
+        此处无跨图传送门，接续摩罗戈拉据点，不能直接抛最终终点。
         """
 
         machine = SideStoryStateMachine(templates())

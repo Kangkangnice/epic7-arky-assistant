@@ -398,8 +398,8 @@ class QuickCountExhausted(ResourceExhausted):
         self.screen = screen
 
 
-# 「点下去就花资源」的两颗按钮。购买回执不看队伍页是否出现（弹窗还在时后面那层
-# 队伍页也能被 battle_start 命中），只认弹窗真正关闭，见 ``action_target_state``。
+# 友情点购旗提交由独立购买事务验收：前景弹窗仍在时不能把背景队伍页当作回执。
+# 按 action_target_state 及原事务证据处理。
 _PURCHASE_ACTIONS = ("purchase-friendship-ticket",)
 
 # 快速战斗的两个入口：点击可能被客户端卡顿吞掉，来源页仍成立时按基类口径补点到 4 次；
@@ -452,9 +452,8 @@ class ArenaTemplates:
     no_ticket: np.ndarray
     friendship_ticket_offer: np.ndarray
     ticket_purchase_button: np.ndarray
-    # 「购买旗帜」弹窗的双锚点。票耗尽时人**停在浮层里**，必须先点「取消」
-    # 退回对手列表，再从那里回家（终点必须在非浮层页上，见
-    # docs/maintenance/route_finish_points.md 注①）。
+    # 购买旗帜前景标题及取消键；先按本路线授权与回执规则处理弹窗。
+    # 仅允许取消时才取消；已提交回执不明须保留现场，见 docs/maintenance/arena.md。
     purchase_title: np.ndarray
     purchase_cancel: np.ndarray
     refresh_title: np.ndarray

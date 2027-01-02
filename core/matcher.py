@@ -208,29 +208,30 @@ SCALE_FALLBACK_ANCHORS: frozenset[str] = frozenset(
         "card_hint",
         "card_decide",
         # 战斗失败页用 FAILED 白字掩膜，打满 25 层的终点屏和赛季入口标题用文字模板，
-        # 平台半宽只有 ±0.00~0.01（`tools/report_scale_margin.py`）。
+        # 标定样本的最大单侧连续过阈跨度 0.00~0.01（tools/report_scale_margin.py）；
+        # 下列历史跨度仅供定位需复核锚点，不代表双向容差或实际兼容保证。
         "battle_failed",
         "conquer_title",
         "season_tower_title",
         # ── 主线 ────────────────────────────────────────────────────────────
-        "stamina_material",  # ±0.01
-        "next_stage",        # ±0.02
+        "stamina_material",  # 0.01
+        "next_stage",        # 0.02
         # ── 迷宫 ────────────────────────────────────────────────────────────
-        "battle_turn_bar",     # ±0.01
-        "lobby_episode_menu",  # ±0.02
+        "battle_turn_bar",     # 0.01
+        "lobby_episode_menu",  # 0.02
         # ── 月光剧场 ────────────────────────────────────────────────────────
-        "battle_clear",        # ±0.01
-        "entry_card",          # ±0.02
-        "reward_popup_close",  # ±0.02
+        "battle_clear",        # 0.01
+        "entry_card",          # 0.02
+        "reward_popup_close",  # 0.02
         # 分集页「进行观览」：PC 白字包围盒 123×30，模板 120×29。
         # 白掩膜原样 0.7658、×1.02 为 0.8504（阈 0.80）；反例 episode_fresh
         # 在 ×1.02 为 0.5859。raw 口径会在指南、购票、奖励覆盖帧上给出
         # 0.974~1.000，不用于此锚点。
-        "watch_button",        # ±0.03
+        "watch_button",        # 0.03
         # ── 世界首领战 ──────────────────────────────────────────────────────
-        "result_title",       # ±0.02
-        "team_select_title",  # ±0.02
-        "worldboss_title",    # ±0.02
+        "result_title",       # 0.02
+        "team_select_title",  # 0.02
+        "worldboss_title",    # 0.02
         # ── 跨路线共用 ──────────────────────────────────────────────────────
         # 自动战斗关闭标记共用尺度候选，各路线保留自己的模板、比对方式和搜索区。
         "auto_off",

@@ -7,7 +7,7 @@ PC 客户端不同启动实例可能出现 UI 尺寸漂移（标定样本：战�
 比例 0.9685）。TM_CCOEFF_NORMED 不归一化尺度；2% 漂移的标定分数为 0.6448。
 
 本工具从可读取且原样过阈的夹具选最高分帧，扫模板尺度，统计最佳档两侧连续过阈跨度的较大值。
-打印的“平台半宽”是单侧最大值，不保证正负两个方向同宽或真实客户端的兼容范围。
+打印的“最大单侧连续过阈跨度”不表示双侧保证；该值是单侧最大值，不保证正负两个方向同宽或真实客户端的兼容范围。
 低于 0.02 只是本工具标记的抽查候选；未登记路线、缺图、无合格正帧均不代表通过。
 
 新增尺度补偿须按现行视觉分类规则验证正反例及点击落点；audit_scale_fallback 为辅助
@@ -149,17 +149,17 @@ def main(argv: list[str]) -> int:
             if best_frame is None or best_score < atom.threshold:
                 continue
             top, half = plateau(atom, template, best_frame)
-            flag = "脆" if half < 0.02 else ("偏脆" if half < 0.03 else "稳")
+            flag = "窄" if half < 0.02 else ("中" if half < 0.03 else "宽")
             print(
                 f"  {flag:3s} {name:26s} 阈{atom.threshold:.2f} 最高{top:.4f} "
-                f"平台半宽±{half:.2f}"
+                f"最大单侧连续过阈跨度={half:.2f}"
             )
             if half < 0.02:
                 fragile.append((route, name, atom.threshold, top, half))
 
-    print("\n=== 平台半宽 < 0.02（±2% 漂移就可能认不出）===")
+    print("\n=== 当前夹具最大单侧连续过阈跨度 < 0.02 的抽查候选 ===")
     for route, name, threshold, top, half in fragile:
-        print(f"  {route:20s} {name:26s} 阈{threshold:.2f} 最高{top:.4f} ±{half:.2f}")
+        print(f"  {route:20s} {name:26s} 阈{threshold:.2f} 最高{top:.4f} 单侧跨度={half:.2f}")
     if not fragile:
         print("  无")
     return 0

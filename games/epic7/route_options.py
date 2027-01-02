@@ -81,7 +81,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             label="对战类型",
             kind="choice",
             default="player",
-            note="玩家对战不可挑战时，将自动切换为 NPC 对战。",
+            note="每轮开始尝试对齐所选对战类型，未成功则继续当前类型。玩家无合适对手时按刷新设置处理，不自动切换为 NPC 对战。",
             choices=(
                 ("player", "玩家对战"),
                 ("npc", "NPC 对战"),
@@ -336,7 +336,7 @@ def defaults_for(mode: str) -> dict[str, Any]:
 
 
 def clean(mode: str, raw: object) -> dict[str, Any]:
-    """按声明清洗：未知键丢弃，非法值退回默认，依赖未满足时数值归零。"""
+    """按声明清洗：未知键丢弃，非法值退回默认，依赖未满足时恢复声明默认值；实际启用由业务开关决定。"""
     values = defaults_for(mode)
     if not isinstance(raw, Mapping):
         return values

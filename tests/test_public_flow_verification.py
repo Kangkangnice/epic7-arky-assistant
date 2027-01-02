@@ -1,22 +1,13 @@
 """公共流程「动作验收」表态机制的护栏测试。
 
-## 为什么要这套东西
+## 当前检查边界
 
-2026-09-25 实跑翻车暴露一个盲区：项目早有「每个动作都要长眼睛」的硬规矩，
-但它的检查点是**路线 Runner 经 `machine.next_action()` 发的动作**
-（`runner_base._require_transition_contract`）。而
-`navigation` / `home_return` / `global_popups` 这些
-**公共流程**同样在发动作，却**不经过任何路线的状态机** ⇒ 完全在管辖外。
+navigation、home_return、global_popups 和 unknown_screen 的部分公共流程可直接发输入；
+公共声明应独立于路线 Runner 的转场契约。unknown_screen 的 LobbySpectatorWake 只在明确
+大厅来源及有界判据下产生输入，必须在公共声明中登记。
 
-（`unknown_screen` 当时也在这一串里：它靠「点屏幕中央」唤醒，那一下没有判据，
-只能给它开豁免。2026-09-26 把「点中央」整段删掉之后它已经不发动作了 ——
-它从清单和表态表里都划掉，豁免名单因此变成空的，见本文件末尾那条测试。）
-
-`return_home_v2` 重写时把老实现的验收整段丢了，实跑出现「同一层连按两次 ESC」，
-**没有任何机制拦下这个改动**。
-
-`games/epic7/public_flow_verification.py` 就是补这个洞：给公共流程建一张
-「表态表 + 加载期自查」，与 `modes.RESUME_EXEMPT` / `TRANSITION_EXEMPT` 同构。
+public_flow_verification 核查带实际输入的模块清单、机制声明及实际源码引用。
+声明一致不替代公共动作转场和负例测试。
 
 ## 这个文件守什么
 

@@ -194,6 +194,8 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "core/adb_detection_transport.py": ("maa_single_path", "adb_detection_transport", "emulator_adb", "desktop_preflight"),
     "core/adb_bound_stream.py": ("adb_detection_transport", "emulator_adb", "desktop_preflight", "content_target",
                                  "default_input_guards", "home_bound_adb", "fixed_point_targets", "autoclicker", "shop_refresh_runner"),
+    "tools/maa_control_probe.py": ("maa_control", "maa_discovery"),
+    "tests/maa_sdk_replay.py": ("maa_discovery",),
     "core/maa_compat.py": ("maa_compat", "maa_single_path", "maa_discovery", "emulator_discovery", "emulator_adb", "desktop_preflight"),
     "core/maa_discovery.py": ("maa_compat", "maa_single_path", "adb_service_owner", "maa_discovery", "emulator_discovery", "emulator_adb", "desktop_preflight", "adb_connection", "packaging_self_check"),
     "core/emulator_adb.py": ("maa_single_path", "adb_service_owner", "maa_discovery", "emulator_adb", "content_target", "default_input_guards",

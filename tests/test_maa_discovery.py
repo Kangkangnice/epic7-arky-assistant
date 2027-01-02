@@ -696,15 +696,7 @@ def test_connector_uses_read_only_controller_and_keeps_identity_private(tmp_path
         assert private not in str(trace.events)
 
 
-def test_native_sdk_controller_contract_with_isolated_adb(tmp_path):
-    """Run the pinned native SDK against a local test executable, never a device."""
-    import sys
-
-    pytest.importorskip("maa")
-    from auto_game_unified.core.adb_detection_transport import maa_shell_command, maa_shell_result
-    (tmp_path / "wrapped-query.txt").write_text(
-        maa_shell_command("pidof com.stove.epic7.google"), encoding="utf-8",
-    )
+def _write_isolated_adb(tmp_path):
     helper = tmp_path / "fake_adb.py"
     helper.write_text(
         """import json
@@ -725,12 +717,25 @@ elif args == ['monitor']:
     sys.stdin.buffer.read()
 elif args == ['uuid']:
     print('0123456789abcdef')
-elif args == ['frame']:
-    sys.stdout.buffer.write((base / 'frame.png').read_bytes())
+elif args == ['frame'] and (base / 'truncate').exists():
+    (base / 'truncate').rename(base / 'failed')
+    sys.stdout.buffer.write(b'truncated')
+elif args in (['frame'], ['gzip']):
+    sys.stdout.buffer.write((base / ('frame.png' if args == ['frame'] else 'frame.gz')).read_bytes())
 elif args == ['shell', 'echo arky_probe']:
     print('arky_probe')
-elif args == ['shell', (base / 'wrapped-query.txt').read_text(encoding='utf-8')]:
+elif args[0] == 'shell' and args == ['shell', (base / 'wrapped-query.txt').read_text(encoding='utf-8')]:
     sys.stdout.buffer.write(b'42\\n\\nARKY_READ_STATUS=0\\nPermission denied')
+elif args[0] == 'swipe' and (base / 'block').exists():
+    (base / 'block').rename(base / 'running')
+    deadline = time.monotonic() + 10
+    while not (base / 'release').exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    (base / 'completed').touch()
+elif args[0] == 'swipe' and (base / 'interrupt').exists():
+    (base / 'interrupt').rename(base / 'stopped')
+    time.sleep(0.35)
+    (base / 'finished').touch()
 elif args[0] in {'click', 'swipe', 'key'}:
     pass
 else:
@@ -738,6 +743,18 @@ else:
 """,
         encoding="utf-8",
     )
+
+
+def test_native_sdk_controller_contract_with_isolated_adb(tmp_path):
+    """Run the pinned native SDK against a local test executable, never a device."""
+    import sys
+
+    pytest.importorskip("maa")
+    from auto_game_unified.core.adb_detection_transport import maa_shell_command, maa_shell_result
+    (tmp_path / "wrapped-query.txt").write_text(
+        maa_shell_command("pidof com.stove.epic7.google"), encoding="utf-8",
+    )
+    _write_isolated_adb(tmp_path)
     experiment = tmp_path / "experiment.py"
     experiment.write_text(
         """from pathlib import Path
@@ -791,3 +808,33 @@ del controller
     receipt = maa_shell_result([], (tmp_path / "wrapped-receipt.txt").read_bytes().decode())
     assert receipt is not None
     assert (receipt.returncode, receipt.stdout, receipt.stderr) == (0, b"42\n", b"Permission denied")
+
+
+@pytest.mark.parametrize("mode", ["replay", "cancel"])
+def test_runtime_with_isolated_sdk(tmp_path, mode):
+    import os
+    from pathlib import Path
+    import sys
+
+    pytest.importorskip("maa")
+    _write_isolated_adb(tmp_path)
+    script = Path(__file__).with_name("maa_sdk_replay.py")
+    result = subprocess.run(
+        [sys.executable, str(script), mode], cwd=tmp_path, capture_output=True, timeout=90,
+        env={**os.environ, "PYTHONPATH": str(script.parents[2]), "PYTHONUTF8": "1"},
+    )
+    print(result.stdout.decode("utf-8", "replace")[-1500:])
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")[-2000:]
+    calls = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(tmp_path.glob("call-*.json"))]
+    inputs = [c for c in calls if c[0] in {"click", "swipe", "key"}]
+    assert ["kill-server"] not in calls
+    if mode == "cancel":
+        assert inputs == [["swipe", "100", "900", "100", "300", "350"]]
+        assert calls.count(["connect"]) == 1
+    else:
+        assert inputs == [
+            ["key", "4"], ["click", "1862", "54"], ["click", "1431", "758"],
+            ["click", "1858", "51"], ["click", "1689", "893"],
+            ["swipe", "1200", "900", "1200", "200", "350"],
+        ]
+        assert calls.count(["connect"]) == 2

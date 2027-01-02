@@ -10,8 +10,8 @@
 | ② 接线必须真通 | `main.py::_enter_mode` 校验 `_ResumeWatch.asked > 0`（本文件用替身 navigator 钉住「吃掉探针必须报错」） |
 | ③ 判据必须真认得准（且命中后状态机真被拨对） | 本文件拿每条路线**自己的夹具**跑**注册好的探针**（`spec.resume_probe`） |
 
-⚠️ 跨路线负例扫描（全库夹具取最高分）**不进门槛**：227 张要跑约半分钟，跟实跑抢内存。
-它留在 `runtime_logs/_audit_*_cross_route.py`，结论写进 `docs/RESUME_COVERAGE.md`。
+跨路线全库负例扫描属于另行开展的离线研究，不是本门槛的代表性探针回归。
+已登记的起点、回放范围和限制见 `docs/RESUME_COVERAGE.md`；早期研究范围与估时可追溯本文件的 Git 历史版本 f8a6258，不代表现行全库通过，也不依赖未随仓发布的研究脚本。
 """
 
 from collections.abc import Iterator

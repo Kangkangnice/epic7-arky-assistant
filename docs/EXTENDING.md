@@ -89,13 +89,14 @@ tests/test_hunt_runner.py
 
 - `_MODE_LABEL`：日志用模式名（中文）。**必须与 `ModeSpec.label` 一致** —— 它是
   唯一无法派生的那处副本（Runner 不能 import `modes`，会成环），由
-  `route_metadata.py` 在 import 阶段比对。
+  `main._install_finish_home` 在运行装配收尾时调用
+  `route_metadata.py::assert_route_metadata_consistent` 比对；这不是 import 阶段的自查。
 - `_TIMEOUT_SECONDS`：每个状态的页面超时表。
 - `_BATTLE_ENTRY_ACTION` + `_CLICK_BEFORE_BATTLE`：战斗移交方式。
 - `_run_committed_battle(cycle)`：战斗监控实现（`BattleSupervisor` 或自带循环）。
 - 需要时覆写 `_after_battle`、`_state_label`、`_on_action_exhausted` 等钩子。
 
-禁止在新模式中复制主循环代码：两帧稳定、公共动作重试、战斗锁和超时均由基类实现。普通转场与特殊等待的不同预算以[点击后的观测决策](TRANSITION_CONTRACTS.md#点击后的观测决策)及路线声明为准。只有交互模型根本不同时（如竞技场、远征的自定义流程）才允许独立 Runner，且状态轮询应复用 `core/supervisor.py` 的 `wait_until_target`。独立 Runner 必须自行声明重试额度，并保证日志分母和实际额度一致。
+禁止在新模式中复制主循环代码：两帧稳定、公共动作重试、战斗锁和超时均由基类实现。普通转场与特殊等待的不同预算以[点击后的观测决策](TRANSITION_CONTRACTS.md#点击后的观测决策)及路线声明为准。事务流程优先复用 `transactional_runner_base.py` 的 `TransactionalRunnerBase`，例如远征、月塔；竞技场同样继承事务执行器，但由自己的主循环管理对手与刷新策略。只有交互模型确实无法复用两类公共骨架时才另设独立 Runner（如刷书签），状态轮询应复用 `core/supervisor.py` 的 `wait_until_target`。独立 Runner 必须自行声明重试额度，并保证日志分母和实际额度一致。
 
 ## 3. 先写截图流程测试
 

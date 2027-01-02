@@ -288,11 +288,7 @@ class ArenaResumePointTests(unittest.TestCase):
                 self.assertIsNone(self.detect(ARENA_FIXTURES, name))
 
     def test_result_page_resumes_the_state_machine(self):
-        """结算页 2026-09-16 起可接力：补了竞技场专有锚点，不怕认成远征结算页。
-
-        （此前这里断言的是 ``assertIsNone`` —— 当时 ``confirm`` 是唯一判据，
-        而它和远征结算页共用，所以只能拒绝接力。）
-        """
+        """竞技场结算页须依靠路线专有判据确认接力；不把共用的确认按钮当作结算身份。"""
         point = self.detect(ARENA_FIXTURES, "result_defeat_live_20260925")
 
         self.assertEqual("战斗结果", point.page)
@@ -349,8 +345,7 @@ class ArenaResumeProbeTests(unittest.TestCase):
 
     def probe(self, machine, directory: Path, name: str):
         screen = _load(directory, name)
-        # 探针 2026-09-27 起由工厂 ``modes._resume_probe`` 在注册处现造（没有模块级
-        # 私有函数了）⇒ 直接取**注册好的那一个**，与生产用的是同一个对象。
+        # 直接调用 modes.MODE_SPECS 注册的接力探针，覆盖实际生产工厂及状态恢复。
         return get_mode("arena").resume_probe(machine, screen, self.navigator)
 
     def test_matching_frame_moves_the_machine_onto_that_step(self):
@@ -497,13 +492,10 @@ class ArenaResumedBattleTests(unittest.TestCase):
 
 
 class ArenaResumeEntryTests(unittest.TestCase):
-    """开局入口：接力命中就跳过「回大厅 → 按路线导航」。
+    """开局入口：接力命中后跳过已确认落点之前的导航。
 
-    ⚠️ 2026-09-25：竞技场切到「回大厅」新流程（v2）之后，这里替换的对象从
-    ``navigator.return_home`` 改成了 ``main.HomeReturn`` —— 因为「回大厅」现在
-    由后者分派（白名单路线走 v2、其余走老流程），再去替换导航器身上那个方法等于
-    什么也没替换到。``HomeReturn`` 本身就是这一步的正式接口，替换它才是对的。
-    """
+    HomeReturn 是正式回大厅入口；有接力和无接力都使用它，只是 stop_probe 参数及落点不同。
+    替换该入口才能验证真实导航/接力接线。"""
 
     def run_arena(self, screens: list[np.ndarray]):
         from auto_game_unified import main as main_module
@@ -600,12 +592,7 @@ class ArenaResumeEntryTests(unittest.TestCase):
         self.assertEqual(1, navigator.navigate.call_count)
 
     def test_routes_without_a_probe_call_the_same_return_home(self):
-        """⚠️ 2026-09-26 翻转：**所有路线走同一套回家流程**，没有「带探针 / 不带探针」两档。
-
-        以前这里是「非竞技场路线保持无参调用」——那是**白名单两套并存**时代的契约
-        （用户 2026-09-26 拍板删掉）。现在 ``HomeReturn`` 是纯转发，没接力的路线
-        传 ``stop_probe=None``，走的是同一个 v2 流程。
-        """
+        """未登记接力探针的路线也调用同一个 HomeReturn，stop_probe 为 None。"""
         from auto_game_unified import main as main_module
 
         spec = get_mode("hero_synthesis")

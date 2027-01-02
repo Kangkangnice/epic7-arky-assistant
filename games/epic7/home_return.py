@@ -171,8 +171,8 @@ def return_home_v2(
 ) -> np.ndarray:
     """把游戏送回大厅（v2）。
 
-    与老 ``navigation.return_home`` 的接口差别：老流程依赖整个 navigator，
-    这里只吃 ``templates + runtime + observe``，所以它也能被没有导航器的场景复用。
+    接口以 templates、runtime 和页面观察回调为基础，不依赖完整导航器实例。
+    回大厅及接力观察共用同一输入和证据契约。
 
     ``observe`` 是**「长眼睛」的入口**：给一张画面，返回一个**页面身份字符串**
     （就是 ``navigator.observe(screen).name``）。它有两个用途：
@@ -668,12 +668,13 @@ class _ActionVerifier:
 def _at_lobby(
     screen: np.ndarray, templates: HomeReturnTemplates,
 ) -> bool:
-    """大厅判定：**双锚点组合**，与 ``navigation.observe()`` 同一套口径。
+    """离线保留的大厅双锚点回归辅助判据，并非正式回大厅的页面判定入口。
 
-    单靠 ``lobby_story`` 不够 —— 它在大厅上 1.0000，但别的地方也可能像。
-    要求「主线入口」与（「竞技场」或「战斗」）**同时**命中，取两者的低分。
+    主线原样或白字锚点任一命中，还须竞技场或战斗辅锚点。本函数返回布尔结果，
+    不覆盖 Epic7Navigator._lobby_anchors_score 的其他已登记候选或前景排他。
+    正式 return_home_v2 必须注入 observe，不以本辅助判据授权输入。
     """
-    # 与 navigation.observe() 同构：原模板或抗背景白字模板任一命中即可。
+    # 本辅助判据只核对已声明的基础主辅锚点组合。
     story = _locate(screen, templates.lobby_story, "lobby_story") or _locate(
         screen, templates.lobby_story_tight_white, "lobby_story_tight_white",
     )
@@ -689,7 +690,7 @@ def _at_lobby(
     return False
 
 
-# 「点击关闭」这一行字的搜索区，与主线 ``story._COMPLETE_CLOSE_REGION`` 必须一致：
+# 「点击关闭」这一行字的搜索区，与主线 ``StoryStateMachine._COMPLETE_CLOSE_REGION`` 必须一致：
 # 同一张图、同一个控件，框换了就会两边各自漂移。
 _NOTICE_CLOSE_REGION = (820, 648, 270, 140)
 # 章节完成帧0.9553；远征胜利/等级提升/首领支援奖励反例0.9528/0.9145/0.8402。

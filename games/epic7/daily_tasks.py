@@ -748,8 +748,7 @@ def run_daily_tasks(
         label = spec.label
         cycles = overrides.get(mode, spec.default_cycles)
 
-        # 段间检查：这一段之前先确保人在大厅（第一条不用 —— 开局本来就该在大厅，
-        # 且第一条的 _enter_mode 自己会处理）。
+        # 自第二条起先确认段间大厅；第一条由自身入口和允许的接力契约处理。
         if report.outcomes:
             failure = None
             try:

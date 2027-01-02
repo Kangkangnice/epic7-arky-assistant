@@ -78,23 +78,21 @@ from auto_game_unified.games.epic7.unknown_screen import UnrecognizedScreen
 class SideStoryCleared(StaminaExhausted):
     """本期支线故事的关卡已经全部打完。
 
-    与月塔的 ``FloorsConquered`` 同族（都继承 ``StaminaExhausted``，退出码 2「跑完了但
-    没得跑了」）：对用户来说这不是失败，是「这一期已经通到底」。走这条出口会让基类
-    顺手把游戏带回首页（``_close_out``），不用人工收拾。
+    与月塔 FloorsConquered 同属已确认内容自然终点的资源类业务出口（退出码 2）。
+    ModeRunnerBase 保留已完成计数，并进入公共回大厅收尾；收尾验收单独处理。
     """
 
-    # 本期通到底是自然终点：汇总显示「完成」，理由（没有传单/已通完）留在明细。
+    # 已确认本期支线终点；停止标签与自然完成汇总均区分于生命之叶耗尽。
+    stop_label = "本期支线故事已完成"
     natural_end = True
 
 
 class SideStoryCountdownRead(ResourceExhausted):
     """【只读巡检】刷新倒计时已经读到了，本可以就此收工。
 
-    为什么借用 ``ResourceExhausted`` 这条通道（退出码 2 = 「没得干了」）：它是基类
-    主循环**唯一**认识的「正常业务终止」出口 —— 挂 ``RuntimeError`` 会被当成
-    「页面没认出来」，只 sleep 一轮然后 continue，同一帧反复抛、磨到状态超时才报错
-    （见 ``SideStoryCleared`` 与 ``MoonlightCleared`` 的同一段说明）。
-    走这条出口顺带把游戏带回首页，正是巡检收尾想要的效果。
+    ResourceExhausted 是基类独立处理的资源/自然终点/只读巡检结论异常。
+    巡检成功不应当作普通 RuntimeError 进入识别恢复；该出口保留已读取结论，
+    并调用公共回大厅收尾。
 
     ``stop_label`` 是写进日志 ``停止=`` 后面的文案，与其它路线的口径一致。
     """
@@ -112,13 +110,12 @@ class SideStoryCountdownRead(ResourceExhausted):
 class SideStoryCountdownEnded(ResourceExhausted):
     """【只读巡检】左下角变成「开启其他支线故事」= 本期已到期、可开启新一期。
 
-    与 ``SideStoryCountdownRead`` 同族（也走退出码 2 的正常业务终止通道）：对用户
-    这不是失败，是「这一期到期了，可以去打新支线」。差别只在 payload 带
-    ``ended=True``、没有 days/hours —— 上层据此写「已结束」而不是「剩余 0 天」。
+    与 SideStoryCountdownRead 同属资源类正常业务终止出口；payload 带
+    ended=True 而没有倒计时数值。上层据此记录已到期，不生成假读数。
 
-    为什么单独一类而不是塞进 ``SideStoryCountdownRead``：那类的 payload 契约是
-    ``days/hours`` 必有，``main._read_period_countdown`` 会直接取这两个键落盘。
-    结束态根本没有数字，硬塞 0 会变成假读数。
+    读数 payload 需有 days 及 hours/minutes 至少之一；main.inspect_side_story_countdown
+    从状态机账本读取并分别保存实际数值。到期 payload 走独立 ended 标记保存，
+    不将没有数字的结束态写成 0 天 0 小时。
     """
 
     stop_label = "支线本期已到期、可开启新支线"
@@ -347,7 +344,7 @@ _SIDE_THRESHOLDS = {
     "boss_select_team": 0.85,
     # boss_select_helper（193x46，白字「选择辅助英雄」+ 两侧留白）：
     # 空位态难度列表页 1.0000；同页「选择队伍」那版 0.5138。
-    # 全库 533 张夹具扫过（`_probe_eval_all.py`）：负例天花板 **0.6408**
+    # 历史 533 张夹具标定：最高负例 **0.6408**
     # （worldboss_support_reward 那张，支线走不到那页）⇒ 0.85 两头各留 0.15 / 0.21。
     # 两颗按钮**同一个落点**（都在右下那颗绿胶囊里），认错了也不会点歪；
     # 分用两张模板以便日志区分命中的状态。
@@ -365,7 +362,7 @@ _SIDE_MATCH_MODES: dict[str, str] = {
     "next_difficulty": MATCH_MODE_WHITE_MASK,
 }
 
-# 以文字/文字按钮为主体的支线锚点：PC 上原样不过阈时允许低通 + 近原生尺度。
+# 以文字/文字按钮为主体的支线锚点：PC 与已确认国际服模拟器在原样不过阈时允许公共低通和近原生尺度补偿。
 # 地图节点、箭头、图标和已声明白掩膜的锚点不在此列。
 # `helper_change` 也**不**在此列：它参与「BOSS 首次进场」排他判据，低通在
 # Episode 详情页会误命中 0.867，把普通页当成难度页接管（返回 (True, None)）。

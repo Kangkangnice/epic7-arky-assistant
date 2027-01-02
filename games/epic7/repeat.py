@@ -154,7 +154,7 @@ class RepeatStateMachine:
         self.completed_cycles = 0
         self._replay_counted = False
         self.stamina_replenished = 0
-        # 体力预算由 Runner 按路线选项注入；默认「使用、不限」= 改动前行为。
+        # 体力预算由 Runner 按当前路线选项注入；状态机初始为 StaminaBudget 的默认策略。
         self.stamina_budget = StaminaBudget()
         self._stamina_material_clicked = False
 

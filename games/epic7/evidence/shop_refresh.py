@@ -83,8 +83,9 @@ ROW_FINGERPRINT_BITS = ROW_FINGERPRINT_BLOCK * ROW_FINGERPRINT_BLOCK
 ROW_FINGERPRINT_CHANGE_BITS = 48
 ROW_FINGERPRINT_CHANGED_ROWS = 3
 ROW_FINGERPRINT_TOTAL_BITS = 240
-# Live spending stays disabled until both target types have current-client row
-# and purchase-price fixtures. Both target transactions are now verified.
+# The static transaction gate combines covenant and mystic fixture checks.
+# Each purchase still requires current row, kind, price and confirmation evidence;
+# the friendship target has its own evidence checks.
 MYSTIC_TRANSACTION_VERIFIED = True
 COVENANT_TRANSACTION_VERIFIED = True
 LIVE_TRANSACTIONS_VERIFIED = bool(

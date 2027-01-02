@@ -647,10 +647,9 @@ class ScaleFallbackTests(unittest.TestCase):
 
 class BackendIsolationTests(unittest.TestCase):
     def test_emulator_never_runs_pc_only_fallbacks(self):
-        """模拟器实跑时，PC 专属的低通 / 扫尺寸兜底一次都不许跑。
+        """未建立已确认国际服画像的模拟器保留原样匹配；PC 已登记补偿仍可用。
 
-        PC 移植的红线：模拟器原来判对 / 判错都要保持原样，不能因为
-        「多试一种口径」把原本不过阈的帧抬过阈。
+        本用例仅切换 backend，未配置海外画像；不否定已确认国际服的公共文字补偿。
         """
         rng = np.random.default_rng(0)
         screen = rng.integers(0, 256, (80, 100, 3), dtype=np.uint8)

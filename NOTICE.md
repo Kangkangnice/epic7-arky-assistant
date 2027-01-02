@@ -4,7 +4,7 @@
 
 ## 属于本项目、适用 MIT 的部分
 
-`core/`、`desktop/`、`games/`、`tests/`、`tools/`、`main.py` 中的原创源代码，以及 `docs/` 中的原创文字。
+项目的原创源代码（含 core、desktop、desktop_qt、games、tests、tools、packaging 及主入口）和原创文档；各目录内的独立第三方素材、代码与许可仍按其声明，不因所在目录而成为项目原创。
 
 ## 不属于本项目、MIT 不构成再授权的部分
 
@@ -18,7 +18,7 @@
 
 - [MaaFramework 6.0.0](https://github.com/MaaXYZ/MaaFramework/tree/v6.0.0)（LGPLv3）用于安卓模拟器自动发现与连接，随包提供 `LICENSE-MaaFramework.md`。原生库位于 `_internal/maa/bin`，可用兼容版本替换。参见[上游源码及构建说明](https://github.com/MaaXYZ/MaaFramework/tree/v6.0.0)、[发行包](https://pypi.org/project/MaaFw/6.0.0/)与 [GNU GPLv3](https://www.gnu.org/licenses/gpl-3.0.html)。
 
-- [adbutils](https://github.com/openatx/adbutils)（MIT）：用于模拟器环境只读检测和旧版 ADB 的持续连接，随分发包保留许可证。
+- [adbutils](https://github.com/openatx/adbutils)（MIT）：用于模拟器环境检测中的标准 ADB 服务、设备列表及 Shell 协议，以及缺少会话编号的旧 ADB 服务受限持续连接；随分发包保留许可证。
 
 - 桌面界面的 [PySide6-Fluent-Widgets 源码](https://github.com/zhiyiYo/PyQt-Fluent-Widgets/tree/PySide6)适用其独立许可。免安装版附有随构建所用发行包提供的 `LICENSE-Fluent-Widgets.txt`。[PySide6 的源代码与许可信息](https://pypi.org/project/PySide6/)见上游发行页。发行前按[发布手册](docs/howto/release.md)复核实际版本和分发条件。
 
@@ -42,7 +42,7 @@
 本项目是**非官方**的第三方工具，与 Smilegate、Super Creative、STOVE 均无关联，未获其授权或认可。
 
 **不使用官方图标、不使用容易让人误认为官方产品的名称与视觉，是本项目的明确约束**；
-也不得宣传「官方允许」「绝对不会封号」。本项目是免费、开源、非商业的 PVE 视觉辅助工具，
-仅通过窗口截图做识别并模拟普通鼠标点击，不读取或修改游戏内存、网络数据与客户端文件，
+也不得宣传「官方允许」「绝对不会封号」。本项目是免费、开源、非商业的视觉辅助工具，
+使用游戏原图识别并通过 PC 目标窗口或模拟器本地 ADB 执行点击、拖拽、返回等输入，不读取或修改游戏内存、游戏网络数据与客户端文件，
 不包含反检测或绕过安全机制的功能。使用者应自行阅读并遵守游戏服务条款，
 自行承担使用第三方工具可能带来的账号与资源风险。

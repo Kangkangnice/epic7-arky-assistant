@@ -10,8 +10,8 @@
 | ② 接线必须真通 | `main.py::_enter_mode` 校验 `_ResumeWatch.asked > 0`（本文件用替身 navigator 钉住「吃掉探针必须报错」） |
 | ③ 判据必须真认得准（且命中后状态机真被拨对） | 本文件拿每条路线**自己的夹具**跑**注册好的探针**（`spec.resume_probe`） |
 
-⚠️ 跨路线负例扫描（全库夹具取最高分）**不进门槛**：227 张要跑约半分钟，跟实跑抢内存。
-它留在 `runtime_logs/_audit_*_cross_route.py`，结论写进 `docs/RESUME_COVERAGE.md`。
+跨路线全库负例扫描属于另行开展的离线研究，不是本门槛的代表性探针回归。
+已登记的起点、回放范围和限制见 `docs/RESUME_COVERAGE.md`；早期研究范围与估时可追溯本文件的 Git 历史版本 f8a6258，不代表现行全库通过，也不依赖未随仓发布的研究脚本。
 """
 
 from collections.abc import Iterator
@@ -102,11 +102,9 @@ def _story_machine():
 
 
 def _legacy_home_return(navigator):
-    """造一个「照旧转发给导航器」的回大厅对象。
+    """构造当前 HomeReturn 包装，用替身验证 stop_probe 是否传给统一导航入口。
 
-    ``story`` 不在 ``HOME_RETURN_V2_MODES`` 里，所以 ``HomeReturn`` 走 legacy 分支、
-    原样把调用转给 ``navigator.return_home`` —— 正是这两条契约想测的东西
-    （它们只关心「探针有没有被传下去」，不关心回家本身怎么走）。
+    该用例不验实际回大厅输入，也不代表存在独立旧版返回实现。
     """
     return main_module.HomeReturn(navigator, MagicMock(), mode="story")
 
@@ -125,7 +123,7 @@ def test_enter_mode_refuses_a_navigator_that_swallows_the_resume_probe():
 
 
 def test_enter_mode_falls_back_to_the_old_route_when_the_probe_misses():
-    """问过了、但认不出 ⇒ 照旧「回大厅 → 按路线导航」，与接力挂上之前完全一致。"""
+    """接力探针未确认时通过公共回大厅入口，随后按路线导航。"""
 
     spec, machine = _story_machine()
     navigator = MagicMock()

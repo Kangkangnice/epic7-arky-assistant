@@ -80,11 +80,11 @@ def default_cycles_consistency_errors(*, main_defaults: dict[str, int]) -> list[
     return errors
 
 
-# ---- 加载期自查入口 -------------------------------------------------------
+# ---- 生产运行装配期自查入口 ---------------------------------------------------
 
 
 def assert_route_metadata_consistent() -> None:
-    """加载期自查入口：两块一致性都过才放行（fail-closed）。
+    """运行装配期自查入口：两块一致性都过才放行（fail-closed）。
 
     ⚠️ **延迟 import 是刻意的**：本模块会被 ``main`` 一侧引用，而这里要读
     ``desktop.catalog`` / ``navigation`` —— 顶层 import 会成环。
@@ -102,15 +102,9 @@ def assert_route_metadata_consistent() -> None:
         name for name, spec in mode_specs.items() if spec.needs_navigation
     )
 
-    # 各副本「该覆盖哪些」的划定 —— 每一条都对应一个真实现象，不是拍脑袋：
-    #
-    # ⚠️ 批次 2 之后，下面这几份里除 Runner 的 ``_MODE_LABEL`` 外**都是派生的**
-    # （``main`` / ``navigation`` / ``catalog`` 统统读 ``MODE_SPECS.label``）。
-    # 比对它们不再是为了「发现漂移」，而是**验证派生链没被谁改回写死的** ——
-    # 例如有人把 ``catalog.RouteInfo.label`` 从 property 改回一个字面量字段，
-    # 只要值改了这里就报错。``_MODE_LABEL`` 是唯一真副本（Runner 不能 import
-    # ``modes``，会成环）。
-    #
+    # MODE_SPECS.label 是 main/navigation/catalog 的派生来源，Runner 的
+    # _MODE_LABEL 是独立副本（Runner 不能反向 import modes 造成循环）。
+    # 按各消费者覆盖范围核对，一致性检查防止派生链退回独立写死。
     # - navigation：只服务导航完成的日志，不要求无需导航的路线。
     # - Runner 的 _MODE_LABEL：有该属性才核对；独立主循环不必声明。
     # - catalog：桌面助手的路线总览面板，必须全覆盖。

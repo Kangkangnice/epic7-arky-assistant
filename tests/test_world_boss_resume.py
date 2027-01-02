@@ -13,8 +13,8 @@
 
 ⚠️ 导航层 ``already_at`` 的行为（``worldboss_home`` 零点击 / ``knights_home`` 只走一级 /
 未登记的页面报错）已经在 ``tests/test_navigation.py`` 里逐个钉过，这里不重复。
-全库跨路线负例扫描单独放 ``runtime_logs/_audit_world_boss_cross_route.py``：单测只留
-代表帧，免得每次跑测试都读几百张大图跟实跑抢内存。
+此接力测试保留代表性的跨路线反例；全库扩展核查由共享视觉验收独立执行，
+不把本测试当全库扫描或依赖旧运行目录探针。
 """
 
 from pathlib import Path

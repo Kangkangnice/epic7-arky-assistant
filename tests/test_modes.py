@@ -144,12 +144,10 @@ class Epic7ModeRegistryTests(unittest.TestCase):
             donation.resolve_state("finished")
 
     def test_every_backend_shares_the_emulator_baseline_thresholds(self):
-        """平台差异收敛到图片之后，阈值只剩模拟器基线这一套。
+        """核对声明的共享阈值及英雄装配不提供独立 PC 坐标开关。
 
-        以前 story / arena / hero_synthesis 各有一份「PC 专用门槛表」，跑 PC 时
-        整体放宽一档。实测那些放宽只是拿模拟器图去认 PC 画面的止痛药（见
-        ``docs/PC_TEMPLATE_MIGRATION.md``），真要做 PC 应该换图而不是放门槛。
-        ⇒ 这里钉死「工厂不再接受平台参数、阈值恒为模拟器基线」。
+        已登记的跨端渲染补偿不改变共享阈值，也不是授权 PC 专用生产素材。
+        本用例核对列出的常量而非所有跨端视觉正反例。
         """
         story = get_mode("story").build_machine(TEMPLATES, "stage")
         arena = get_mode("arena").build_machine(TEMPLATES, "list")

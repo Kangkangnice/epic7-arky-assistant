@@ -2,14 +2,9 @@
 
 本指南面向后续接手的 Agent。新增路线时保持修改范围最小，不重构已通过实机验证的竞技场和主线模块。
 
-## 开工前：先建一份交接单
+## 开工前：先明确任务与协作范围
 
-新增一条路线通常不是一轮能做完的。**动手前先复制 [`wip/_TEMPLATE.md`](wip/_TEMPLATE.md)**，
-建成 `docs/wip/<日期>-<路线>.md`，每推进一步就更新一次。
-
-交接单记录当前证据、完成范围和下一步，供下一位开发者在交接目录中查看。
-
-**合并进 main 之后删掉交接单**。实施过程写进提交信息或 PR，仍适用的结论写回决策或路线维护手册。
+按[多人协作与开发管理规范](howto/development_collaboration.md)查重、认领现有 Issue，并从最新官方 main 创建独立主题分支。任务进度、证据和施工过程由 Issue、PR 和 Git 记录。仅当 Issue/PR 无法承载跨 Agent 或跨会话交接所需的现场时，使用[交接模板](wip/_TEMPLATE.md)；合并后移除交接单，将仍有效的观察和规则写回现行来源。
 
 **动手前先了解现状，别凭记忆猜要改哪些文档**：
 
@@ -47,7 +42,7 @@ python tools/check_evidence.py --mode arena --screen tests/fixtures/epic7_arena/
 
 检查器会输出 `config`、`template`、`region`、`reference_size`、`score`、`threshold`、`observed` 和 `center`。未达到阈值也必须保留数值 `score`，不能只显示“未命中”。当前命令行检查器只注册了竞技场；主线、远征和英雄合成通过正式失败出口生成同样字段的证据包。
 
-实跑失败后，先看原 `*.png` 旁边的同名目录：`screen.png` 是当时完整画面，`evidence.json` 是可复查的量化结论。先按其中的 `config` 和证据键定位维护文件，再决定替换模板、移动 `REGIONS` 或调整 `THRESHOLDS`；不得仅凭一次失败降低阈值。
+实跑失败后按[失败诊断包与排查流程](INCIDENT_TRIAGE.md)查看 ZIP 中的 `screen.png`、`evidence.json`（存在视觉证据且容量允许时）及实际操作帧。旧式非会话目录仅作兼容入口。先按其中的 `config` 和证据键定位维护文件，再决定替换模板、调整 `REGIONS` 或 `THRESHOLDS`；不得仅凭一次失败降低阈值。
 
 ## 1. 先手动走完整流程
 
@@ -83,8 +78,8 @@ tests/test_hunt_runner.py
 `hunt.py` 至少包含：
 
 - `HuntState(Enum)`：稳定页面/等待阶段。
-- `HuntAction`：动作名称与全局坐标。
-- `HuntTemplates` 和 `build_hunt_templates()`。
+- `HuntAction`：动作名称、原图物理像素点及转场验收证据。
+- `HuntTemplates` 和对应的模板构造函数（示例名 `build_hunt_templates`）。
 - `HuntStateMachine.next_action(screen)`：纯视觉决策，不直接点击。
 - `HuntRunner(ModeRunnerBase)`：继承公共主循环，只实现钩子，禁止复制 `run()` 主循环。
 
@@ -94,13 +89,14 @@ tests/test_hunt_runner.py
 
 - `_MODE_LABEL`：日志用模式名（中文）。**必须与 `ModeSpec.label` 一致** —— 它是
   唯一无法派生的那处副本（Runner 不能 import `modes`，会成环），由
-  `route_metadata.py` 在 import 阶段比对。
+  `main._install_finish_home` 在运行装配收尾时调用
+  `route_metadata.py::assert_route_metadata_consistent` 比对；这不是 import 阶段的自查。
 - `_TIMEOUT_SECONDS`：每个状态的页面超时表。
 - `_BATTLE_ENTRY_ACTION` + `_CLICK_BEFORE_BATTLE`：战斗移交方式。
 - `_run_committed_battle(cycle)`：战斗监控实现（`BattleSupervisor` 或自带循环）。
 - 需要时覆写 `_after_battle`、`_state_label`、`_on_action_exhausted` 等钩子。
 
-禁止在新模式中复制粘贴主循环代码（两帧稳定、45 秒转场等待、4 次点击上限、战斗锁、超时熔断均已由基类实现）。只有交互模型根本不同时（如竞技场、远征的自定义流程）才允许独立 Runner，且状态轮询应复用 `core/supervisor.py` 的 `wait_until_target`。独立 Runner 必须自行声明重试额度，并保证日志分母和实际额度一致。
+禁止在新模式中复制主循环代码：两帧稳定、公共动作重试、战斗锁和超时均由基类实现。普通转场与特殊等待的不同预算以[点击后的观测决策](TRANSITION_CONTRACTS.md#点击后的观测决策)及路线声明为准。事务流程优先复用 `transactional_runner_base.py` 的 `TransactionalRunnerBase`，例如远征、月塔；竞技场同样继承事务执行器，但由自己的主循环管理对手与刷新策略。只有交互模型确实无法复用两类公共骨架时才另设独立 Runner（如刷书签），状态轮询应复用 `core/supervisor.py` 的 `wait_until_target`。独立 Runner 必须自行声明重试额度，并保证日志分母和实际额度一致。
 
 ## 3. 先写截图流程测试
 
@@ -164,9 +160,7 @@ tests/test_hunt_runner.py
 （`_assert_route_contract_declared`），也不能用空 `RouteContract()` 或欠债名单蒙混过关；
 五项声明写在哪、怎么查见 [路线通用契约](ROUTE_CONTRACT.md)。
 
-⚠️ **路线专属的校验、路线专属的构造参数，走 `ModeSpec` 的两个可选钩子** ——
-2026-09-27 起 `main.run_mode` 只认「注册项上有没有钩子」，不认识任何具名路线；
-`route_metadata.py` 会扫 `main.py`，再冒出 `if spec.name == "hunt"` 这种分叉就报错。
+**路线专属校验与构造参数通过 `ModeSpec` 两个可选钩子声明。** `main.run_mode` 依据注册项装配；`route_metadata.py` 核对具名路线分支，禁止另加 `if spec.name == "hunt"` 式的附加分派。
 
 ```python
 "hunt": ModeSpec(
@@ -186,7 +180,7 @@ tests/test_hunt_runner.py
   同名键会被钩子覆盖 —— 别拿它改公共参数。
 - 没有专属需求的路线**不要挂钩子**（挂个空转的配置只会让读的人以为它有含义）。
 
-### 2.2 要记「这个号做过什么」时怎么落盘（2026-11-23）
+### 4.1 账号相关数据的存放
 
 账号 = 玩家在大厅左上角的昵称，由 `games/epic7/account_profile.py` 自动读出
 （昵称行 + 账号等级行**两行都在且左对齐、纵向相邻**才采信，等级格式为 `Rank.NN` 或带服务器前缀的 `X.Rank.NN`）。
@@ -206,18 +200,15 @@ from auto_game_unified.core.account import account_file, current_account
 path = account_file(
     current_account(),
     "xxx.json",
-    fallback=root / "runtime_logs" / "xxx.json",   # 未识别时回退到老位置
+    fallback=root / "runtime_logs" / "xxx.json",   # 未识别时用调用方明确的共用路径
 )
 ```
 
 三条硬约束：
 
-- **未识别（空账号）必须回到加账号之前的老路径**，不许自己造一个「默认账号」目录 ——
-  单号用户不该因为多了这个功能就换一套存档。未识别账号的共用巡检读数不得作为当前账号的 24 小时跳过依据。
+- **账号未识别时使用调用方明确的共用路径**，不造「默认账号」目录。共用巡检读数不得作为当前账号的 24 小时跳过依据。
 - **不许用「按本机日期记一笔，判断今天做过没有」**实现每日限次。国服/亚服/美服/欧服
-  的每日重置点不在本机零点，本地记账必然与游戏不同步；而且同一个号第二次去点，
-  游戏自己就会拒绝。正确做法是**看游戏的反应**：点完页面没推进就是游戏拒绝，按资源
-  耗尽收工（竞技场买旗就是这个模式，见 `ArenaRunner._transition_failure_message`）。
+  的每日重置点不在本机零点，本地记账可能与游戏不同步。按当前游戏额度、明确拒绝页和合法业务回执判断结束；画面未推进只说明转场尚未确认，不足以判定资源耗尽。依据[点击后的观测决策](TRANSITION_CONTRACTS.md#点击后的观测决策)等待、补点或留证停止。
 - **读不到就留空，不沿用上一次**。换了号又识别失败时，沿用等于把数据静默记到别人账上；
   写「未识别」虽然不精确，但看得见。
 
@@ -231,14 +222,9 @@ path = account_file(
   就等于声明「导航到得了那一页」），``NavigationPlan.__post_init__`` 在构造时就拦。
 - **顺序即优先级**：多目标步骤（远征 ``lobby → battle_menu|season_menu``）按「由浅到深」写。
 
-⚠️ 2026-09-30 之前这张链是 ``navigation.Epic7Navigator.navigate()`` 里一张
-``if mode == "story" / elif mode == "arena" / ...`` 的分派链（约 250 行）—— 新增路线必须回去改
-共享方法，漏一条还要等实跑开局才现形。现在 ``tests/test_navigation_plans.py`` 用源码级断言
-钉住「分派链不许长回来」，**新增路线不需要动 ``navigation.py``**。
+新增路线通过注册项声明导航链，不在 `Epic7Navigator.navigate()` 另加具名分派；只有公共判页或共享导航能力确需变化时才修改 `navigation.py`。`tests/test_navigation_plans.py` 检查分派与声明。
 
-⚠️ **中文名只在 `ModeSpec.label` 里写一次**。CLI 输出、QQ 通知、导航日志、桌面助手全都从它派生（2026-09-27 收敛）。以前这些地方各有一份，实测漂移过
-—— **别在别处再抄一份名字表**，
-`games/epic7/route_metadata.py` 会在 import 阶段比对，抄漏了直接报错。
+**中文名以 `ModeSpec.label` 为来源**。CLI、QQ、导航和桌面名称由注册项派生；基类 Runner 必需的 `_MODE_LABEL` 须一致，不另建名称表。运行装配收尾时由 `main._install_finish_home` 调用 `games/epic7/route_metadata.py` 的一致性检查。
 
 ⚠️ **默认次数同理**：只在 `ModeSpec.default_cycles` 定义一次，`main.py` / `desktop/**`
 里**不许**再出现 `if args.mode == "hunt": args.max_cycles = 3` 这种写法（同样会被
@@ -247,9 +233,9 @@ path = account_file(
 ⚠️ **总轮数上限只有一个来源：`Runner.run(max_cycles)` 收到的填写值**。状态机只在
 「一轮业务做完」时把 `completed_cycles` 加一，不许自己记一份总轮数、也不许判
 「跑够 N 轮就收工」。内部确实需要保留轮数口径时，Runner 必须在 `run()` 开跑前把
-`max_cycles` 同步给它（`shop_refresh.py::run`、`penguin_purchase.py::run` 是既有先例）。
+`max_cycles` 同步给它（`ShopRefreshRunner.run`、`PenguinPurchaseRunner.run` 是既有先例）。
 两处不一致的表现是：跑满默认轮数后状态机提前不给动作，主循环仍在等更大的填写值，
-安静等到状态超时（2026-11-15 企鹅购买填 20 轮的实跑事故）。新增可调次数路线
+等待至状态超时。新增可调次数路线
 必须验证「填写值 > 默认值」这一档，不能只测 1 轮、2 轮与默认值。
 
 ⚠️ **「接力」是注册模式的必填项**：新路线要么挂 `resume_probe`，要么进 `RESUME_EXEMPT` 并写明
@@ -266,12 +252,10 @@ path = account_file(
 
 - 自带独立主循环的裸定义（`class XxxRunner:`，`super()` 0 次）：`shop_refresh`；
 - 继承**事务型**主循环基类 `TransactionalRunnerBase`（它**不是** `ModeRunnerBase` 的子类）的：
-  `arena` / `expedition` / `tower`（`expedition` 2026-09-26 从裸定义搬过去，`arena` 同日迁完，
-  `tower` 2026-10-08 起同族）。
+  `arena` / `expedition` / `tower`。
 
 ⚠️ 判定规则只有一条：**打开开关 ⇄ 进豁免名单，二选一**（`_assert_transition_stance_declared`）。
-别把「它的动作没有 `target_pages`」直接推成「打开开关会抛错」—— 还要问一句
-「它的 runner 走得到那段代码吗」（2026-09-24 踩过这个坑，护栏测试有专门一条钉住它）。
+同时核查实际 Runner 是否经过开关读取点；只声明开关而未执行校验不能替代实际验收。
 
 写一条路线的接力要动哪些文件、「什么算可停靠环节」，见
 [TRANSITION_CONTRACTS.md](TRANSITION_CONTRACTS.md)「接力契约」；判据准不准由
@@ -285,7 +269,7 @@ path = account_file(
 已有模拟器路线的 PC 移植先走[一轮实机闭环](PC_TEMPLATE_MIGRATION.md#3-一句话移植到-pc)。
 开发通过后，按[路线开发与验收](howto/route_change.md)逐客户端复核真实回执、终点和受影响分支的回放反例，决定公开支持范围。
 
-1. 运行全量离线测试。
+1. 按[测试与回归规范](decisions/0020-cloud-regression.md)和[贡献指南](../CONTRIBUTING.md#按改动选测试)完成适用离线验证；满足 F1–F4 时送正式全量。
 2. 停在路线入口，运行默认干跑，确认只打印第一步。
 3. `--live --confirm RUN --max-cycles 1` 验证一轮。
 4. **停在路线半中间的某一页再启动**，确认就地接管（日志里应出现
@@ -310,13 +294,11 @@ path = account_file(
   `_REQUIRE_TRANSITION_CONTRACT = True`，要么进 `TRANSITION_EXEMPT` 写明「用自己的什么机制验收」；
   `tests/test_transition_contracts.py` 过（含「每条路线都表了态」「开开关的路线必须真的走得到那段校验」）。
   同页动作填 `in_page_evidence`（换页动作填 `target_pages`，二选一）。
-  ⚠️ **打开之前先跑一遍那个检查函数再决定**：字段名对不上（例如英雄合成用
-  `source_observation`）会让**所有**同页动作一起被拦，靠看代码看不出来 ——
-  现成范本见 `runtime_logs/_probe_world_boss_contract_switch.py`。
+  启用前用本路线已有正例、缺失同页证据的反例跑实际 Runner；字段不匹配时校验会拒绝输入，不能把只检查声明结构当作业务验收。
 - 日志不会在目标证据出现前写“成功”。
 - 每个状态有合理超时。
 - 干跑未知页面立即失败并保存截图。
-- 正式失败出口同时保留 原图 PNG 与同名目录内的 `evidence.json`；诊断失败不能覆盖原业务异常。
+- 正式会话失败按[诊断包契约](INCIDENT_TRIAGE.md)保留原图与视觉证据（若已取得，且符合容量）；诊断失败不能覆盖原业务异常。
 - 模式恢复状态只接受本模式 Enum。
 - **对「接力」表了态**：有导航的路线要么挂 `resume_probe`，要么进 `RESUME_EXEMPT` 写明理由；
   `tests/test_resume_contracts.py` 过（含「接线真通」与「拿自己的夹具跑真探针」两条）。
@@ -349,11 +331,6 @@ path = account_file(
   当前留出的是装备制作，见 `test_a_held_out_route_gets_the_same_assets_on_both_backends`
   （两端装配出的模板与证据画像必须逐个相等）。换留出路线前先读交接单里的拟合范围。
 
-## 7. 远征路线的当前边界
+## 7. 路线专属边界
 
-- 阶段选择优先第三阶段；解锁证据明确时按 3→2→1 回退，已选中的阶段可直接确认，不要 `--difficulty` 参数。
-- 一张传单只战斗一次；首领存活时公开招募，不重复挑战。
-- 萤火待机页只点击中央安全区域唤醒，并验证真正 UI 出现；最多尝试两次。
-- 公开招募后先返回远征队列表，再返回远征主页。
-- 通缉传单角标不参与判断；只有远征主页锚点稳定出现才增加循环计数。
-- 当前版本尚未采集传单耗尽和首领已击退页面，遇到未知画面时安全留证停止，拿到当前客户端截图后再补回归模板。
+各路线的当前业务、实际判据、循环与证据边界只在[路线维护手册索引](README.md#第四部分-各条路线如何维护)中的对应手册维护；例如[远征](maintenance/expedition.md)已声明传单空态、阶段选择与招募流程。

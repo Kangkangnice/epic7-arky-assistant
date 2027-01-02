@@ -15,15 +15,15 @@ from auto_game_unified.desktop.catalog import (
 
 
 def test_the_pc_backend_is_back_on_the_ui():
-    """PC 客户端 2026-11-01 重新露面：竞技场已通过 PC 真机验收。"""
+    """两个后端均有可见入口，不在本例证明路线稳定性。"""
     assert visible_backends() == ("emulator", "pc")
     assert BACKENDS == ("emulator", "pc")
 
 
 def test_pc_ready_routes_only_names_verified_ones():
-    """界面只放行**已验收**的路线 ⇒ 这条名单必须写真凭实据，不许写「估计能跑」。
+    """PC 允许选择的路线名必须在现役注册表中。
 
-    加一条进来的唯一依据：按 `docs/PC_TEMPLATE_MIGRATION.md` 第 3 节走完五步验收。
+    这组结构性检查只证明可启动名单有效；完整跨端实机验收与稳定发布范围见 STATUS。
     """
     assert "arena" in PC_READY_ROUTES
     for mode in PC_READY_ROUTES:
@@ -55,8 +55,7 @@ def test_catalog_lists_every_route_in_menu_order():
             "penguin_purchase",
             "craft_equipment",
         ]
-    # 2026-10-20 用户拍板：路线不再分「正式 / 实验」—— 十五条他都实机验证过了。
-    # 这条守着「分级彻底没有」：字段、属性都不该回来（不是把值都改成「正式功能」）。
+    # 桌面目录不以正式/实验字段分组；路线真实验收状态独立记录，不由字段缺失推断。
     assert all(not hasattr(route, "status") for route in ROUTES)
     assert all(not hasattr(route, "experimental") for route in ROUTES)
 

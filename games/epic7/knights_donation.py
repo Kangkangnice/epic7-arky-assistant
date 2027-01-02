@@ -122,7 +122,7 @@ MAX_SUPPORT_SCROLLS = 2
 # 这里只放关闭「获得奖励」弹窗时的纵向偏移（弹窗任意位置都能关，取标题下方一点）。
 REWARD_DISMISS_DY = 120
 
-# 支援列表一屏可能有多个「支援1个」：找全部匹配时的非极大值抑制半径。
+# 支援列表一屏可能有多个「支援 N 个」按钮：找全部匹配时的非极大值抑制半径。
 # 实测行距约 195、按钮自身 266×70 ⇒ 60 既不会把同一按钮报两次，也不会把相邻行并成一个。
 SUPPORT_PEAK_MIN_GAP = 60
 # 「已经被判定吃不下的行」的纵向匹配容差：新挑到的按钮中心离它这么近就视为同一行。
@@ -144,12 +144,12 @@ SUPPORT_ROW_LABEL = re.compile(r"支援\d+个")
 SUPPORT_LABEL_MIN_SCORE = 0.62
 # 明确的「不是支援行」：本人行写「本人」，已满行旁边写「持有：N」。
 # ⚠️ 只有**读成这几种已知非支援标签**才静默跳过；读成别的字（如「支覆1个」这类
-# 误读）一律算身份未确认 —— 否则一次误读就会把真按钮静默漏掉，正是要修的这个病。
+# 误读）一律算身份未确认 —— 否则一次误读会把真实候选静默漏掉。
 SUPPORT_NON_ROW_LABELS = ("本人", "持有", "已满")
 
 # 请求额度用完时按钮灰化，形状匹配仍可达 0.9846；不能用模板分数判断可用。
 # 相对亮度 = 按钮区域 V 的 99.9 分位 / 全画面 V 均值，避免整体淡入影响。
-# 标定：`runtime_logs/_probe_request_fade.py`，9 张真帧及 0.3~1.0 亮度缩放。
+# 历史标定：9 张真帧及 0.3~1.0 亮度缩放。
 # 可点 2.321~2.347，灰态 1.195~1.215，阈值 1.70；改阈值前须复测。
 REQUEST_BUTTON_ALIVE_RATIO = 1.70
 
@@ -323,7 +323,7 @@ class KnightsDonationStateMachine:
         # 本轮**累计**出现过「读不出身份」的位置（按行去重）：逐帧判据会覆盖上一帧，
         # 收尾要按这一张报出去 —— 只写进动作理由的话，不看日志的人永远不知道漏了行。
         self._support_unlabelled_seen: list[Match] = []
-        # 本次判帧里「像素没过阈、但文字确认是「支援1个」」被救回来的行。
+        # 本次判帧里原样未过阈、但完整「支援 N 个」文字身份确认的行。
         self._support_rescued: list[Match] = []
         # 本轮已经点下去、还在等结果的支援（按钮中心的 y）。它表达的是
         # 「这一下到底生效没有」的待结算状态，画面里看不出来。
@@ -604,8 +604,9 @@ class KnightsDonationStateMachine:
         # 支援关闭且无待确认事务时直接转每周任务。
         if self.support_receipt_pending and self.pending_support_y is None:
             return None
-        # 提交过支援又回到列表：同一行如果还是绿色可用按钮，说明这一下被吞了，
-        # 按公共口径补点（最多 4 次）；按钮已不在（成功变灰/重排）才记账等回执。
+        # 已尝试支援后回到列表：同一行仍有可用绿按钮且材料条件成立时，公共预算
+        # 允许当前证据下累计最多 4 次尝试（含首次）。该行不再可识别则只等回执，
+        # 既不证明已扣材料，也不证明没有提交。
         if self.pending_support_y is not None:
             pending_y = self.pending_support_y
             for candidate in self._support_candidates(screen):
@@ -625,7 +626,7 @@ class KnightsDonationStateMachine:
                         state_label(KnightsDonationState.REWARD_POPUP),
                     ),
                     reason=(
-                        f"上一笔支援点击被吞（同一行绿色按钮仍在@{candidate.center}），"
+                        f"支援回执待确认（同一行当前绿色按钮@{candidate.center}仍可操作），"
                         f"按公共口径补点；{numbers.describe()}"
                     ),
                 )
@@ -716,9 +717,8 @@ class KnightsDonationStateMachine:
             tab = self._required(screen, "tab_resource_support")
             return self._action(
                 "scroll-support",
-                # ⚠️ 这个坐标是**空点**：主循环只认「点击」，滑动由 Runner 的
-                # `_after_action_click` 补发。点在「当前已选中的资源支援页签」上，
-                # 是这一页里唯一一个点下去一定没有副作用的落点。
+                # 由 Runner 普通点击入口发当前已选中的资源支援页签落点，
+                # 随后 _after_action_click 执行实际列表滑动；不在商品或其他页签上猜点。
                 point=tab.center,
                 source_page=state_label(KnightsDonationState.RESOURCE_SUPPORT),
                 in_page_evidence="列表整体上移（按钮行的 y 坐标变小 / 出现此前不可见的新行）",
@@ -1013,11 +1013,9 @@ class KnightsDonationRunner(ModeRunnerBase):
         return super()._action_retry_seconds(action_name)
 
     def _after_action_click(self, action: KnightsDonationAction) -> None:
-        """``scroll-support`` 的点击是**空点**，真正的下滑在这里补发。
+        """scroll-support 先沿普通点击入口定位当前已选资源支援页签，再在本钩子执行下滑。
 
-        为什么不让状态机直接滑：主循环的动作通道只有 ``runtime.click``，
-        状态机里做 I/O 又会被 ``preview()`` 每帧重放一遍（滑动会连发几十次）。
-        所以走「动作带一个没有副作用的落点 + 这里补手势」。
+        状态机和 preview 只产出候选动作，实际滑动由 Runner 执行；不能在试算中发送 I/O。
         """
         if action.name != "scroll-support":
             return
@@ -1091,7 +1089,7 @@ def detect_resume_point(
     从这里接着导航能省掉一次「进入骑士团」的点击。
 
     ⚠️ 人停在**大厅**上时返回 None（``activity_entry`` 在骑士团主页上，大厅上不成立）⇒
-    照旧走「回大厅 → 进骑士团」，与接力挂上之前的行为完全一致。
+    由调用方从大厅按路线导航进入骑士团，不把大厅视为接力点。
     """
     return observe_page_probe(
         machine,

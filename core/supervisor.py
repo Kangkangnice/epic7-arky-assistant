@@ -200,7 +200,7 @@ def screens_are_identical_content(before: np.ndarray | None, after: np.ndarray) 
 def left_page(previous_page: str, current_page: str) -> bool:
     """「点一次、验收一次」的严格判据：只有页面身份变了才算这一下生效。
 
-    ⚠️ **不要用 ``meaningful_change`` 兜底**。实测（``runtime_logs/_probe_click_verify.py``）：
+    ⚠️ **不要用 ``meaningful_change`` 兜底**。历史本地标定（原探针未随仓收录）：
     同一页面的不同帧平均差 11.10 / 12.95 / 45.03，而真实转场的相邻帧可以低到 **0.00**
     —— 两个区间完全重叠，画面差区分不了「原地在动」和「换页」。大厅这类自带待机动画
     的页面上，画面兜底会把每一次点击都判成「生效」，机制等于没加。

@@ -214,7 +214,7 @@ MAX_SWEEP_LEFT_STEPS = 10
 #
 # ⚠️ 为什么不能拿整帧逐字节判等（``screens_are_identical``）来判「右边没了」：
 # 那条判据问的是「有没有一个像素变过」，而**只要版面还在动就不成立**。
-# 实机帧实测（``runtime_logs/_moon_frames/``）：
+# 历史实机海报区域测量（原始目录未入库）：
 #
 #   ==================================  ====================
 #   对比                                 海报区域的画面差
@@ -273,7 +273,8 @@ _VISUAL_KINDS = {
     "reward_popup_close": VisualKind.TEXT,
 }
 
-# PC 文字类锚点允许公共低通及近原生尺度补救，独立弹窗标题与按钮保留语义。
+# PC 与已确认外服按登记候选允许公共低通及近原生尺度补测；国服及未知保持原样。
+# 独立弹窗标题与按钮仍须保留语义。
 _TEXT_FALLBACK_ATOMS = frozenset({
     "enter_button",
     "watch_button",

@@ -82,15 +82,14 @@ from auto_game_unified.games.epic7.unknown_screen import UnknownPage, Unrecogniz
 
 
 class MoonlightCleared(ResourceExhausted):
-    """本周能看的都看完了：免费额度扫完，手上有的剧场门票也花完。
+    """本轮已达到列表巡检停止条件，按自然终点归类。
 
-    与支线故事的 ``SideStoryCleared``、月塔的 ``FloorsConquered`` 同族
-    （继承 ``ResourceExhausted``，退出码 2「跑完了但没得跑了」）：对用户来说不是
-    失败，是「本周已经清空」。走这条出口基类会顺手把游戏带回首页。
+    免费剧场仍按各自证据巡检，非免费探票可能因确认授权不足提前停止；
+    本异常不证明持有门票余额为零。基类保留处理计数并进入公共回大厅收尾。
     """
 
     stop_label = "本周免费与门票都已处理完"
-    # 「本周已经清空」是内容到底的自然终点，不是资源不足：结果词写「完成」。
+    # 列表巡检达到停止条件时按自然终点展示，不以它证明实际门票余额或奖励到账。
     natural_end = True
 
 
@@ -607,7 +606,7 @@ class MoonlightStateMachine:
                     fingerprint,
                     f"当前剧场可免费观览（{self.free_reason}），入场",
                 )
-            # 无免费额度且尚未确认券用尽时探券；券用尽不阻止其他免费剧场。
+            # 仅未关闭本轮非免费探票时尝试使用门票；该标记不影响免费剧场。
             if not self._tickets_exhausted:
                 return self._enter_theater(
                     screen,
@@ -615,7 +614,7 @@ class MoonlightStateMachine:
                     "当前剧场没有免费额度，入场看看有没有剧场门票可用",
                 )
 
-        # 没有免费额度、门票也用光了（或这个剧场已经处理过）⇒ 往右换一张。
+        # 无免费额度且本轮已停止探票，或该剧场已跳过/处理：往右切换。
         # 右边已经没有了就收工。
         #
         # 「右边没有了」的判据是**点了之后中间那张海报一模一样** —— 不是「点不动」
@@ -863,9 +862,8 @@ class MoonlightStateMachine:
         同时记三件事：①「这个剧场这个幕要花门票」⇒ 接下来在分集页**只许撤**
         （``must_leave``），否则会「取消 → 又点进行观览 → 又弹购买」；② 这个剧场
         拉进 ``_skip_posters``，退回列表后不再入场（角标没消失也挡得住）；
-        ③ **门票确认用光**（``_tickets_exhausted``）—— 这一下等于游戏亲口说
-        「你手上没有券了」，于是后面那些没有免费额度的剧场不必再一个一个进去探，
-        否则每个都会弹一次这个 500,000 金币的框。
+        ③ 置 _tickets_exhausted 停止本轮再探非免费门票；继续巡检免费剧场。
+        该标记表示后续探票策略，不是读取实际门票余额的结果。
         """
         cancel = self._required(screen, "purchase_cancel")
         self.must_leave = True
@@ -940,9 +938,8 @@ class MoonlightStateMachine:
         """点「取消」并放弃这个剧场。**已经决定不花之后，任何情况下都走这条。**"""
         cancel = self._required(screen, "ticket_cancel")
         self.must_leave = True
-        # 走到这里只有两种原因：①刚点过「购买」框的取消（那个框本身就说明没券）；
-        # ②「使用门票」框上的确认按钮点不动（券用光后按钮会变灰）。
-        # 两种都等于「手上没券了」⇒ 后面没有免费额度的剧场别再一个个进去探。
+        # 已决定离场，或当前确认按钮不可定位/缺蓝底授权，均取消并关闭本轮非免费探票。
+        # 不能从按钮识别失败推断实际剩余门票为零。
         self._tickets_exhausted = True
         self._skip_posters.add(self._current_poster)
         return self._action(
@@ -968,7 +965,7 @@ class MoonlightStateMachine:
     def next_action(self, screen: np.ndarray) -> Optional[MoonlightAction]:
         page = self.observe_page(screen)
         if self._ticket_submitted_at is not None and page not in _TICKET_RECEIPT_STATES:
-            # 提交后的灰按钮仍可能是转场帧，不能提前取消或登记门票耗尽。
+            # 提交后的灰按钮仍可能是转场帧，不能提前取消或切换为停止探票策略。
             return None
         if self._claim_sent_at is not None:
             if not self._claim_dismiss_sent and page is not MoonlightState.REWARD:

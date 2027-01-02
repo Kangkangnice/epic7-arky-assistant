@@ -1,17 +1,13 @@
 """「结论门槛」护栏：**不许拿一帧下结论**。
 
-背景（2026-09-25 实跑，用户当场抓到两条）：
-
-- 世界首领战：``next_action`` 里「今天没场次了」的异常从 ``preview()`` **直接穿到
-  主循环**，早于两帧稳定确认 ⇒ 一帧就宣布整条路线收工，宝箱还没看就说打完了；
-- 通用：``UnrecognizedScreen`` 同样一帧穿出去 ⇒ 一帧没认出画面就去点屏幕中间。
-
-动作要连续两帧一致才敢点，这条规矩早就有了；结论却一直只要一帧 —— 门只掩了一半，
-而真正会终止路线的恰恰是这些结论。本文件守三件事：
+实跑主循环不得消费未经两帧确认的终止性异常；否则可能遗漏正常后续业务，
+或因单帧未知画面而提前恢复输入。世界首领战资源结束与 UnrecognizedScreen 为反例。
+本文件守护门槛本体、正式主循环、普通基类空跑及路线准入：
 
 ① ``ConclusionGate`` 本身的判定（几帧放行、换结论要不要重新数、停止键豁免）；
 ② **跑真主循环**验证：单帧收工 / 单帧认不出画面都不许生效；
-③ 路线准入：每条路线要么走基类门槛、要么登记自己靠什么达标，漏了报错
+③ 普通基类空跑：只采信门槛放行的结论，未确认时保留诊断，不发送真实输入；
+④ 路线准入：每条路线要么走基类门槛、要么登记自己靠什么达标，漏了报错
    （``modes._assert_conclusion_gate_declared``），并且这条自查本身也有测试。
 
 规矩的定义与填写方式见 ``docs/TRANSITION_CONTRACTS.md``「结论门槛（全局强制）」。
@@ -20,10 +16,13 @@
 import contextlib
 import unittest
 import unittest.mock
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 import numpy as np
 
-from auto_game_unified.core.runtime import ManualStop, ResourceExhausted
+from auto_game_unified.core.runtime import ManualStop, ResourceExhausted, Runtime
 from auto_game_unified.core.supervisor import ConclusionGate
 from auto_game_unified.games.epic7 import modes
 from auto_game_unified.games.epic7.arena import ArenaRunner, ArenaState, TicketExhausted
@@ -510,6 +509,150 @@ class ConclusionGateRegistryTests(unittest.TestCase):
                     modes._assert_conclusion_gate_declared()
             finally:
                 modes.CONCLUSION_GATE_DECLARATION.pop(self.FAKE, None)
+
+
+class _DryRunMachine:
+    state = SimpleNamespace(value="fake.page")
+    completed_cycles = 0
+
+    def __init__(self, script):
+        self.script = iter(script)
+
+    def next_action(self, screen):
+        item = next(self.script)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+
+class _NaturalEnd(ResourceExhausted):
+    stop_label = "本期已完成"
+    natural_end = True
+
+
+class DryRunConclusionTests(unittest.TestCase):
+    """通过真实空跑入口核对诊断结论、截图与输入边界。"""
+
+    def _setup_run(self, script):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        frames = [np.full_like(FAKE_SCREEN, index + 1) for index in range(len(script) + 1)]
+        captures = []
+        clicks = []
+        messages = []
+
+        def capture():
+            frame = frames[len(captures)]
+            captures.append(frame)
+            return frame
+
+        runtime = Runtime(
+            capture, clicks.append, dry_run=True,
+            diagnostic_dir=Path(temporary.name), emit=messages.append,
+        )
+        runner = _GateRunner(_DryRunMachine(script), runtime, sleep=lambda _: None)
+        return runner, captures, clicks, messages
+
+    def test_identical_resource_conclusion_requires_two_observations(self):
+        runner, captures, clicks, messages = self._setup_run(
+            [_FakeExhausted("初次观察"), _FakeExhausted("再次观察")]
+        )
+        self.assertEqual(0, runner.run())
+        self.assertTrue(runner.resource_exhausted)
+        self.assertFalse(runner.natural_end)
+        self.assertEqual("再次观察", runner.resource_reason)
+        self.assertEqual(2, len(captures))
+        self.assertEqual([], clicks)
+        self.assertTrue(any("空跑 停止=" in line for line in messages))
+
+    def test_same_natural_end_is_preserved(self):
+        runner, captures, clicks, _ = self._setup_run(
+            [_NaturalEnd(), _NaturalEnd()]
+        )
+        self.assertEqual(0, runner.run())
+        self.assertTrue(runner.resource_exhausted)
+        self.assertTrue(runner.natural_end)
+        self.assertEqual("本期已完成", runner.resource_reason)
+        self.assertEqual(2, len(captures))
+        self.assertEqual([], clicks)
+
+    def test_mismatched_conclusions_are_unconfirmed_not_resource_stops(self):
+        for script in (
+            [_FakeExhausted(), _OtherExhausted()],
+            [UnrecognizedScreen("画面未识别"), _FakeExhausted()],
+            [_FakeExhausted(), UnrecognizedScreen("画面未识别")],
+        ):
+            with self.subTest(script=script):
+                runner, captures, clicks, messages = self._setup_run(script)
+                with unittest.mock.patch.object(
+                    runner, "_save_failure_diagnostic", wraps=runner._save_failure_diagnostic
+                ) as diagnostic:
+                    with self.assertRaisesRegex(RuntimeError, "空跑结论未确认"):
+                        runner.run()
+                    self.assertIs(diagnostic.call_args.args[1], captures[-1])
+                    conclusion = diagnostic.call_args.kwargs["conclusion"]
+                    self.assertIn(ConclusionGate.signature(script[0]), conclusion)
+                    self.assertIn(ConclusionGate.signature(script[1]), conclusion)
+                self.assertFalse(runner.resource_exhausted)
+                self.assertFalse(runner.natural_end)
+                self.assertIsNone(runner.resource_reason)
+                self.assertEqual(2, len(captures))
+                self.assertEqual([], clicks)
+                self.assertFalse(any("空跑 停止=" in line for line in messages))
+
+    def test_normal_action_interrupts_pending_resource_conclusion(self):
+        runner, captures, clicks, messages = self._setup_run(
+            [_FakeExhausted(), _FakeAction()]
+        )
+        self.assertEqual(0, runner.run())
+        self.assertFalse(runner.resource_exhausted)
+        self.assertIsNone(runner.resource_reason)
+        self.assertEqual(2, len(captures))
+        self.assertEqual([], clicks)
+        self.assertTrue(any("动作=fake_action 状态=诊断" in line for line in messages))
+        self.assertFalse(any("空跑 停止=" in line for line in messages))
+        self.assertFalse(runner.conclusion_gate.admit(_FakeExhausted()))
+
+    def test_normal_no_action_interrupts_pending_resource_conclusion(self):
+        runner, captures, clicks, messages = self._setup_run(
+            [_FakeExhausted(), None]
+        )
+        self.assertEqual(0, runner.run())
+        self.assertFalse(runner.resource_exhausted)
+        self.assertIsNone(runner.resource_reason)
+        self.assertEqual(2, len(captures))
+        self.assertEqual([], clicks)
+        self.assertFalse(any("空跑 停止=" in line for line in messages))
+        self.assertFalse(runner.conclusion_gate.admit(_FakeExhausted()))
+
+    def test_first_normal_action_needs_only_one_observation(self):
+        runner, captures, clicks, messages = self._setup_run([_FakeAction()])
+        self.assertEqual(0, runner.run())
+        self.assertFalse(runner.resource_exhausted)
+        self.assertEqual(1, len(captures))
+        self.assertEqual([], clicks)
+        self.assertTrue(any("动作=fake_action 状态=诊断" in line for line in messages))
+
+    def test_confirmed_unknown_still_reports_unrecognized_page(self):
+        runner, captures, clicks, _ = self._setup_run([
+            UnrecognizedScreen("画面未识别"), UnrecognizedScreen("画面未识别")
+        ])
+        with self.assertRaisesRegex(RuntimeError, "空跑未识别画面"):
+            runner.run()
+        self.assertFalse(runner.resource_exhausted)
+        self.assertEqual(2, len(captures))
+        self.assertEqual([], clicks)
+
+    def test_manual_stop_is_immediate_even_during_confirmation(self):
+        for script in ([ManualStop()], [_FakeExhausted(), ManualStop()]):
+            with self.subTest(script=script):
+                runner, captures, clicks, messages = self._setup_run(script)
+                with self.assertRaises(ManualStop):
+                    runner.run()
+                self.assertFalse(runner.resource_exhausted)
+                self.assertEqual(len(script), len(captures))
+                self.assertEqual([], clicks)
+                self.assertFalse(any("空跑 停止=" in line for line in messages))
 
 
 if __name__ == "__main__":

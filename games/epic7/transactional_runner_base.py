@@ -2,7 +2,7 @@
 
 ModeRunnerBase 每帧重新决策，以动作契约及页面对账确认转场；
 本类等待目标状态连续两帧成立，再调用 machine.commit()。
-来源稳定、尚未离开并满足重试门槛时允许补点（最多四次）。
+来源稳定、尚未离开并满足重试门槛时允许补点（总尝试最多四次，含首次）。
 可选画面冻结保护、无进展和绝对超时；业务差异由路线钩子负责。
 
 两种执行器的状态提交和结论门槛不同，本类不继承 ModeRunnerBase。
@@ -77,10 +77,9 @@ class TransactionalRunnerBase:
     # 静态夹具上的允许重试契约见 tests/test_arena_runner.py。
     _RETRY_REQUIRES_MOTION = False
 
-    # 点下去就花资源、提交后必须凭回执对账的动作名。
-    # 这些动作点击发出之后**读回执时取图超时**，按「已提交」收尾：停下对账、
-    # 保留现场，不回大厅。补点口径不受影响 —— 只有画面取不到、无法判断这一下
-    # 有没有生效时才走这条。
+    # 已登记需要资源回执的动作名。已尝试发送确认、读取回执时取图超时，
+    # 结果仍未知：停下对账、保留现场、不由该路线回大厅。不能据输入尝试断言实际扣费。
+    # 当前来源及操作许可仍能重新确认时，继续按既有受限补点契约处理。
     _RECEIPT_PENDING_ACTIONS: frozenset[str] = frozenset()
 
     # ---- 战斗移交 ----
@@ -164,11 +163,8 @@ class TransactionalRunnerBase:
     def _transition_budget(self, action: Any) -> tuple[float, float]:
         """转场验收的两条时限：``(绝对上限, 无进展上限)``，单位秒。
 
-        默认两档都取「当前状态超时」（远征口径：一个 45 秒走天下）。
-
-        ⚠️ 无进展上限**不小于**绝对上限时，主循环**不做**「画面有没有在动」的跟踪
-        —— 那条判据是给「分档 + 长时间转场」的路线（竞技场）准备的，默认关掉是为了
-        让默认行为与抽取之前**逐帧一致**（抽取不允许顺手改行为）。
+        默认两档均为当前状态超时。仅在无进展预算比绝对预算更短时，
+        才额外跟踪画面变化；两档相等或者无进展预算更长时只需绝对预算。
         """
         limit = self._timeout_for(self.machine.state)
         return limit, limit
@@ -286,20 +282,9 @@ class TransactionalRunnerBase:
     def _close_out(self) -> None:
         """收尾回首页。
 
-        ⚠️ **只挂在「正常跑完」这一条路上** —— ``run()`` 里四处 return 前面统一调用它。
-        三类出口**刻意不接**：
-
-        - **``ManualStop``（退出码 130）**：用户喊停，这时候再动游戏是添乱。
-        - **异常退出（退出码 1）**：跑到一半挂了，硬按 Back 可能把已承诺的战斗弄丢。
-          安全 > 整齐。
-        - 干跑（``runtime.dry_run``）：``run()`` 在**调用本方法之前**就 return 了
-          （只观察一帧的诊断路径，不点任何东西，也就不该动游戏）。
-
-        ``ResourceExhausted``（退出码 2）**接**：那是「还能干、但没本钱了」的
-        正常业务退出，停在购买弹窗/次数用完页上都该回家。
-
-        ⚠️ 收尾失败**绝不改退出码**：任务本身已经成功了，不能因为「没走回家」
-        就报失败。失败由 ``finish_home`` 实现方记日志并返回原因，这里只记账。
+        正常业务完成及已确认资源限制的退出执行收尾；手动停止、异常退出
+        与干跑不再追加游戏输入。收尾错误作为独立警告报告，不抹去已确认
+        业务计数；上层另按收尾结果和段间大厅确认决定能否继续。
         """
         if self.finish_home is None:
             return
@@ -398,8 +383,8 @@ class TransactionalRunnerBase:
     ) -> None:
         """每轮转场轮询的观察钩子，默认不记。
 
-        失败日志只覆盖「最后一帧」，而等待页这类只停数秒的中间页可能整段
-        窗口一帧都没落盘（12-10 竞技场就是如此）。需要过程数据的路线自行覆写。
+        中间画面可能在最终诊断帧前消失；需要过程观察的路线可覆写此钩子，
+        不依赖最后一帧反推整段转场。
         """
         del action, screen, source_left
 
@@ -426,7 +411,7 @@ class TransactionalRunnerBase:
     def _execute_transition(self, action: Any) -> None:
         """执行事务动作，目标状态连续两帧成立后提交状态。
 
-        仅来源仍稳定、未曾离开且满足重试契约时允许补点，最多四次。
+        仅来源仍稳定、未曾离开且满足重试契约时允许补点，总尝试最多四次（含首次）。
         失败由 _transition_failure_message 决定抛错或记录诊断。
         started 从点击前起算绝对预算；progressed 从静置后起算无进展预算。
         各路线预算见 _transition_budget。
@@ -529,9 +514,7 @@ class TransactionalRunnerBase:
                     f"目标={'/'.join(target_pages)}待稳定"
                 )
             self._on_transition_poll(action, screen, retry.source_left)
-            # 「画面一动不动」判据只在它**严于**绝对上限时才生效（见
-            # ``_transition_budget``）：远征两档相等 ⇒ 这条分支根本不跑，
-            # 行为与抽取之前**逐帧一致**；竞技场 ``no_progress`` 更短，才真的在兜底。
+            # 无进展计时仅在它比绝对预算更短时生效；预算相等时无需重复计时。
             if no_progress < absolute:
                 if meaningful_change(previous, screen):
                     progressed = self.now()
@@ -601,9 +584,9 @@ class TransactionalRunnerBase:
     def _dry_run(self) -> int:
         """空跑：只观察一帧，**不点任何东西**。
 
-        与 ``ModeRunnerBase._dry_run`` 不同 —— 那边会真的点一下并在撞上结论时
-        复核两帧，因为它要回答「这一步会点哪」；本族的事务验收在干跑里没法验收
-        （点完要等到目标页稳定，而干跑不点），所以只报「下一步动作是什么」。
+        本族仅观察一帧并记录下一动作，不执行事务或验收实际落点。
+        ModeRunnerBase._dry_run 则可经 Runtime 的 dry_run 诊断路径记录候选动作，
+        遇结论异常尝试第二帧确认；两者都不发送真实设备输入。
         """
         screen = self.runtime.capture()
         action = self.machine.next_action(screen)

@@ -85,8 +85,8 @@ class ModeRunnerBase:
     # 明确登记的证据不足，会在公共结论门槛通过后原样交给入口保留现场。
     _PRESERVE_SCENE_ERRORS: tuple[type[SceneEvidenceUnconfirmed], ...] = ()
     # True=每个动作必须声明「来源 + 去处/页内证据」，缺声明直接拒绝发出。
-    # 默认 False：现有路线行为完全不变。新路线子类打开，见
-    # docs/TRANSITION_CONTRACTS.md「新路线准入（强制）」。
+    # 默认 False；子类的强制声明或独立转场机制须经 modes.TRANSITION_EXEMPT 等注册契约核对，
+    # 不能把默认值当作新增路线的豁免。
     _REQUIRE_TRANSITION_CONTRACT = False
     # 「收尾回首页」钩子：由 main.run_mode 在 runner.run() 正常返回后注入。
     #
@@ -269,9 +269,9 @@ class ModeRunnerBase:
     ) -> bool:
         """判断上一个带目标契约的动作是否已看到目标证据。
 
-        ``advance_any``（推进型动作）只要求「认得出当前页面」：落到原页还是落到
-        下一阶段的页都算这一步结束。理由与代价见 ``RouteAction.advance_any`` ——
-        同一个点击在不同机器、不同角色站位下会落到不同页，固定名单必然有一边判不过。
+        advance_any 不限定已确认的目标页名单，允许仍在原页或进入新页；
+        两类动作一律要求 confirmed_page 非空，且当前决策无动作或动作名已改变。
+        推进转场通过后仍由状态机单独验收业务进度与下一步输入许可。
         """
         if not confirmed_page:
             return False
@@ -587,54 +587,64 @@ class ModeRunnerBase:
     # ---- 公共主循环 ----
 
     def _dry_run(self) -> int:
-        # 空跑只跑一帧，但**结论不能只看一帧**：撞上终止性结论就再截一帧复核，
-        # 两帧一致才采信（规矩同实跑，见 core.supervisor.ConclusionGate）。
-        screen = self.runtime.capture()
+        # 普通动作只需一帧诊断；终止性结论必须通过两帧门槛。
+        self.conclusion_gate.reset()
         action = None
         confirmed: Optional[RuntimeError] = None
-        pending: Optional[RuntimeError] = None
+        pending: list[RuntimeError] = []
         for _ in range(2):
+            screen = self.runtime.capture()
             try:
                 action = self.machine.next_action(screen)
+                # 正常观测中断此前待确认的异常，即使没有候选动作。
+                self.conclusion_gate.reset()
+                pending.clear()
                 break
             except ManualStop:
-                # 空跑也必须能被 P 键/界面停止打断，且不能被下面那条「包装成运行失败」
-                # 的分支吞掉（ManualStop 是 RuntimeError 的子类）。
+                # 人工停止不是视觉结论，立即响应。
                 raise
             except RuntimeError as error:
-                pending = error
+                pending.append(error)
                 if self.conclusion_gate.admit(error):
                     confirmed = error
                     break
-                screen = self.runtime.capture()
-        if confirmed is None and pending is not None:
-            # 结论门槛未通过时保留最近的异常供后续处理。
-            confirmed = pending
-        if confirmed is not None:
-            if isinstance(confirmed, ResourceExhausted):
-                # 空跑碰上「没本钱了」也是一个正常结论，别被下面那条包装成
-                # 「空跑未识别画面」—— 空跑本来就是给用户先看一眼用的，
-                # 报「认不出这一页」会把人往错的方向带。
-                self.resource_exhausted = True
-                self.natural_end = bool(getattr(confirmed, "natural_end", False))
-                self.resource_reason = str(confirmed) or confirmed.stop_label
                 self.runtime.log(
-                    f"模式={self._MODE_LABEL} 空跑 停止={confirmed.stop_label} "
-                    f"详情={confirmed}"
+                    f"模式={self._MODE_LABEL} 空跑 结论待确认={type(error).__name__} "
+                    f"依据=需连续两帧一致才采信 详情={error}"
                 )
-                return self.machine.completed_cycles
+        if isinstance(confirmed, ResourceExhausted):
+            # 仅已确认的资源结论记录资源退出，与未识别画面的诊断区分。
+            self.resource_exhausted = True
+            self.natural_end = bool(getattr(confirmed, "natural_end", False))
+            self.resource_reason = str(confirmed) or confirmed.stop_label
+            self.runtime.log(
+                f"模式={self._MODE_LABEL} 空跑 停止={confirmed.stop_label} "
+                f"详情={confirmed}"
+            )
+            return self.machine.completed_cycles
+        if pending:
+            if confirmed is not None:
+                title = "空跑未识别画面"
+                details = str(confirmed)
+            else:
+                title = "空跑结论未确认"
+                details = "；".join(
+                    f"{self.conclusion_gate.signature(error)} 详情={error}"
+                    for error in pending
+                )
+                self.conclusion_gate.reset()
             diagnostic = self.runtime.save_diagnostic(
                 f"dry_run_{self.machine.state.value}", screen
             )
             self._save_failure_diagnostic(
                 diagnostic,
                 screen,
-                conclusion=f"空跑未识别画面：{confirmed}",
+                conclusion=f"{title}：{details}",
             )
             raise RuntimeError(
-                f"空跑未识别画面[{self._state_label(self.machine.state)}]；"
+                f"{title}[{self._state_label(self.machine.state)}]；"
                 f"诊断={diagnostic}"
-            ) from confirmed
+            ) from pending[-1]
         if action is not None:
             self.runtime.log(
                 f"模式={self._MODE_LABEL} 页面={self._state_label(self.machine.state)} "
@@ -785,9 +795,8 @@ class ModeRunnerBase:
                     raise EquipmentBagFull(blocked)
                 action = self._stable_next_action_checked(screen, stable)
             except ResourceExhausted as error:
-                # 「还能干、但没本钱了」：生命之叶 / 通缉传单 / 挑战次数……
-                # 各路线缺的东西不一样，所以「停止=」后面的文案由异常自己带
-                # （``stop_label``），这里不写死 —— 日志要能一眼看出缺的是什么。
+                # 资源限制、自然终点和只读巡检共用该出口；按异常的 stop_label 和
+                # 详情记录具体结论，以 natural_end 区分自然完成与提前业务停止。
                 self.resource_exhausted = True
                 self.natural_end = bool(getattr(error, "natural_end", False))
                 self.resource_reason = str(error) or error.stop_label

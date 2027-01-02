@@ -1,7 +1,8 @@
-"""只读审计：列出全部路线证据画像的锚点、模板尺寸与比对口径。
+"""只读抽查：列出 BUILDERS 中登记画像的锚点、模板尺寸与比对口径。
 
 用途：判断哪些锚点**只用了图标**、而同一控件上其实还有文字可用。
-本脚本不改任何东西，只打印一张表（可选 `--csv` 落盘）。
+本脚本打印模板形态候选（可选 --csv 落盘），未登记路线/其他共享读图器不在本表；
+形态比例不等于视觉分类，不能代替生产 catalog、图片正反例或画像校验。
 
 用法（仓库父目录）：
     python -m auto_game_unified.tools._audit_icon_vs_text
@@ -94,7 +95,10 @@ def _white_ratio(image: np.ndarray) -> float:
 
 
 def _missing(profile, root: Path) -> list[str]:
-    """只看「模板不存在」这一类；「引用不存在」是 PC-only 原子的正常现象。"""
+    """仅统计缺少模板以比较候选根路径；不批准其他画像错误。
+
+    validate_profile 的引用不存在等错误仍须单独核实，不能视作 PC 覆盖素材许可。
+    """
     return [e for e in validate_profile(profile, root) if "模板不存在" in e]
 
 

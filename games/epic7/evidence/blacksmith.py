@@ -22,7 +22,7 @@ LEVEL 分值、银币金币、箱数、狂热百分比、锻造进度、挑战�
 
 ## 跨端
 
-所有锚点直接使用游戏原图坐标。PC 文字锚点沿用受限多尺度匹配及原阈值。
+所有锚点直接使用游戏原图坐标。PC 与已确认国际服模拟器对登记的文字候选及明确复合例外沿用公共受限多尺度匹配和原阈值；国服及未知模拟器保持原样。
 
 ## 已知缺口
 
@@ -129,7 +129,7 @@ _VISUAL_KINDS = {
     "battle_retry_button": VisualKind.COMPOSITE,
 }
 
-# 文字类锚点：PC 上局部尺寸变化时靠受限多尺度兜底。
+# 已登记文字候选及 challenge_bar 复合例外：PC/已确认外服按公共闸门补测。
 _TEXT_FALLBACK_ATOMS = frozenset({
     "home_title",
     "challenge_bar",

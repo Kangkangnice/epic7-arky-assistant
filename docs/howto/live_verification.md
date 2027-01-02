@@ -51,7 +51,7 @@ python -m auto_game_unified.main --daily --daily-tasks story:2,arena:1 --live --
 | 点击后到了另一页，却始终等不到成功 | 核对出手前来源、真实落点和应有回执，保留正例和相似反例。 |
 | 结果已发生，无法确认已回到终点 | 保留实际完成量、最后画面与收尾失败证据。已发生的业务先对账。 |
 
-源码运行的过程日志在 `runtime_logs/`。正式会话的现场帧与当前检查点在 `runtime_diagnostics/` 内的诊断 ZIP；非会话嵌入 Runtime 可仍写独立诊断目录。运行详情按每次启动边界核对。常见退出码为 `0` 完成、`1` 故障、`2` 可解释的资源耗尽、`130` 人工停止；正式验收还须确认真实业务和终点。
+源码运行的过程日志在 `runtime_logs/`。正式 CLI 和桌面会话的现场帧、故障与当前检查点先进入 `diagnostic_sessions/` 临时 ZIP，经报告入口发布至 `reports/`；直接嵌入 Runtime 且未开启诊断会话时仍可在 `runtime_diagnostics/` 写旧式独立诊断目录。运行详情按每次启动边界核对。常见退出码为 `0` 完成、`1` 故障、`2` 可解释的资源耗尽、`130` 人工停止；正式验收还须确认真实业务和终点。
 
 [失败诊断包排查](../INCIDENT_TRIAGE.md) · [填写验收记录](route_acceptance.md)
 

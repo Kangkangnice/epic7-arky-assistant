@@ -151,9 +151,9 @@ def unavailable_note(
 ) -> str:
     """这条路线在当前后端会不会被跳过：能跑返回空串。
 
-    判据与 ``desktop/controller.py::resolve_plan`` **同一份名单**
-    （``PC_READY_ROUTES``）及同一份外服限制，不在这里另立标准 ——
-    否则会出现「界面说不跳过、跑起来却被跳过」。
+    复用 PC_READY_ROUTES 和客户端区域限制；检测明确具体国服包时，
+    DesktopController.region_allows 还检查公共 COMMUNITY_PACKAGES 集合。
+    界面置灰和运行计划均应按当前控制器准入解释，不新增独立业务白名单。
     """
     if backend == "pc":
         if not route_by_name(mode).visible_on(backend):

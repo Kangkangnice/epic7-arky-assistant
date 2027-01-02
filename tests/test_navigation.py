@@ -599,11 +599,7 @@ class NavigationTests(unittest.TestCase):
         )
 
     def test_navigator_uses_the_single_emulator_baseline_thresholds(self):
-        """导航阈值只剩模拟器基线一套 —— 平台差异改由图片承担。
-
-        以前导航器内部按平台挑两张门槛表（PC 整体放宽一档），那是拿模拟器图
-        去认 PC 画面的止痛药。现在没有第二张表可挑，这里钉死「只有一套」。
-        """
+        """导航两端使用共享模拟器基线阈值，渲染差异走已登记共享视觉补偿而非另一套门槛或独立生产图片。"""
         runtime = Runtime(lambda: fixture("lobby"), lambda _point: None)
         navigator = Epic7Navigator(build_navigation_templates(TEMPLATES), runtime)
 

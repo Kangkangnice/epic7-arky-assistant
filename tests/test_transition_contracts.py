@@ -1,17 +1,11 @@
 """新路线「转场契约」护栏。
 
-背景：8 条路线的判据是历史上各长各的 —— 字段名叫法有两种、还有 3 条自带独立主循环，
-所以**搜索任何一个字段名都判不出某条路线到底有没有长眼睛**（竞技场和刷书签都有眼睛，
-却都不含 ``target_pages``）。本文件守三件事：
-
-① 现状登记表必须覆盖全部路线（防新路线悄悄加进来却没人登记）；
-② **每条路线都必须对「动作的出口验收」表态** —— 打开开关，或进豁免名单写明
-   用自己的什么机制。漏了在 import 阶段就报错（``modes._assert_transition_stance_declared``），
-   这里是第二道（那道自查被人删了也得红）；
-③ 强制开关打开后，缺声明的动作一步都点不出去（跑真主循环验证，不是只调校验方法）。
-
-契约本身的定义与填写方式见 ``docs/TRANSITION_CONTRACTS.md``。
-"""
+各路线的实际转场验证由声明和相应执行器决定，不能仅搜索某个字段推断有无验收。
+本文件守住现役路线登记、转场表态和强制开关执行路径三项：
+- 每条路线必须打开 ModeRunnerBase 的转场强制开关，或在豁免表登记具体机制。
+- modes._assert_transition_stance_declared 在加载时检查结构；这里独立复核。
+- 缺少声明的动作被实际主循环拦下，而不是只调用校验函数。
+契约定义与填写方式见 docs/TRANSITION_CONTRACTS.md。"""
 
 import contextlib
 import unittest
@@ -308,15 +302,10 @@ class TransitionStanceTests(unittest.TestCase):
             )
 
     def test_the_switch_only_counts_for_routes_that_use_the_base_loop(self):
-        """打开开关的路线，必须真的**走得到**那段校验。
+        """强制开关必须由实际执行的主循环读取。
 
-        这个开关只在 ``ModeRunnerBase.run()`` 里被读。``arena`` / ``expedition`` /
-        ``shop_refresh`` 是自带独立主循环的裸定义（``super()`` 0 次），
-        给它们设这个属性**没人读** —— 既不拦也不报错，是个摆设。
-
-        ⚠️ 2026-09-24 实测踩过：我一度把「动作没有 ``target_pages``」直接推成
-        「给竞技场打开会全挂」，其实它根本走不到那段代码。这条测试把这个形状钉住。
-        """
+        ModeRunnerBase.run 读取该开关；事务基类和独立执行器的转场验收须按各自契约核对，
+        不能仅设属性就认定该检查实际生效。"""
         for name, spec in MODE_SPECS.items():
             with self.subTest(route=name):
                 if (

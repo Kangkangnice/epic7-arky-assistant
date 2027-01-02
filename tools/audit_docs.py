@@ -33,8 +33,8 @@ PATH_EXTS = (".py", ".png", ".md", ".json", ".iss", ".spec", ".txt", ".svg", ".y
 # 只识别显式仓库/生成产物根的路径，不猜测普通文本中的文件名、URL 或运行字符串。
 SOURCE_PATH_RE = re.compile(
     r"(?<![A-Za-z0-9_./-])(?:auto_game_unified/)?(?:docs|games|tests|tools|core|desktop|desktop_qt|packaging|"
-    r"runtime_logs|runtime_diagnostics)/[A-Za-z0-9_./-]+"
-    r"\.(?:py|md|png|txt|json|svg|ya?ml|spec|iss)(?![A-Za-z0-9_.-])"
+    r"runtime_logs|runtime_diagnostics)/[\w./-]+"
+    r"\.(?:py|md|png|txt|json|svg|ya?ml|spec|iss)(?![\w.-])"
 )
 # 这些是当前运行/发布入口生成的成员，不是仓库静态文件。
 # 只有明确同名且生产者仍在当前 Git 清单中，才分类为生成工件。
@@ -57,6 +57,7 @@ GENERATED_ARTIFACTS = {
     "LICENSE-Fluent-Widgets.txt": "packaging/build.py",
     "SHA256SUMS.txt": "packaging/build.py",
     "environment.txt": "desktop/report.py",
+    "metadata.json": "desktop/diagnostics.py",
     "runtime_logs/self_check.txt": "packaging/entry.py",
     "runtime_logs/_test_timings.json": "tools/check.py",
     "docs/WORKSPACE_TIDY.md": "tools/report_workspace_tidy.py",
@@ -67,12 +68,12 @@ GENERATED_ARTIFACTS = {
 BUILTIN_SYMBOLS = {"super", "zip", "print", "len", "open", "time", "get", "format"}
 
 # 不设整份文档历史豁免；仅按明确同行词或小节标题分类。
-SECTION_MARKERS = ("存档", "快照", "只供追溯", "施工记录", "仅留")
+SECTION_MARKERS = ("历史存档", "历史快照", "只供追溯", "已退役")
 # 同行出现这些词 ⇒ 讲已删掉的东西、或拿错误路径当反例，不是活引用
 TOMBSTONE_WORDS = (
     "已删除", "已作废", "已废弃", "已清掉", "已移除", "已删", "一并删除", "整套已删除",
-    "别照着", "别去找", "不要另开", "不要再", "刻意不存在", "（文件不存在）", "读不到",
-    "传错", "写错目录", "曾经", "当时", "快照", "旧名", "历史做法", "已随", "整体删除",
+    "别照着", "别去找", "不要另开", "刻意不存在", "（文件不存在）",
+    "传错", "写错目录", "旧名", "整体删除",
     "退役", "历史本地标定", "仅作历史来源", "不入库", "未随仓",
 )
 # 这些前缀本身就是「工作区外」的意思，不必靠同名文件碰运气
@@ -90,7 +91,7 @@ CATEGORY_DESC = {
     "placeholder": "泛指 / 教学占位 / 反例命名，本就不是文件",
     "historical-snapshot": "已标快照·存档·只供追溯的文档或小节（墓碑式引用）",
     "historical-frame": "一次性探针与历史现场帧名，脚本 / 帧不入库",
-    "generated-artifact": "运行/构建生成的明确工件，生产者仍在仓库",
+    "generated-artifact": "人工登记的生成工件，当前生产者仍有代码字面量或报告写入入口（不证明实际生成）",
     "historical-git-ref": "明确的 Git 历史版本引用，非现行文件指引（需按 Git 核实对象）",
 }
 
@@ -147,6 +148,62 @@ def is_temp_probe(token: str) -> bool:
     return token.startswith(("runtime_logs/", "runtime_diagnostics/"))
 
 
+def _historical_reference(line: str, raw: str, section: str) -> bool:
+    """历史措辞必须与该引用相关，不能让同一行其他现行指引一起获豁免。"""
+    clauses = [clause for clause in re.split(r"[。；;|，,]", line) if raw in clause]
+    # 同一片段同时包含现行指令时，宁可留下人工候选也不推断历史豁免。
+    if not clauses or any(
+        verb in clause for clause in clauses
+        for verb in ("执行", "运行", "当前", "现行", "使用", "打开", "读取", "查看", "访问", "调用")
+    ):
+        return False
+    return (all(any(word in clause for word in TOMBSTONE_WORDS) for clause in clauses)
+            or any(mark in section for mark in SECTION_MARKERS))
+
+
+# 这两个示例文件名由调用者指定，而不是硬编码在生成器中。
+CLI_REPORT_ARTIFACTS = {
+    "runtime_logs/vision_baseline.json", "runtime_logs/vision_shadow.json",
+}
+
+
+def _has_producer_reference(raw: str, producer: Path) -> bool:
+    """核对人工登记仍有现行源码依据，不以生产者自己的 docstring 自证。"""
+    name = raw.rsplit("/", 1)[-1]
+    source = producer.read_text(encoding="utf-8")
+    if producer.suffix != ".py":
+        # 非 Python 生成器仅检查登记的字面引用确实存在；不冒充数据流分析。
+        return any(name in line for line in source.splitlines()
+                   if not line.lstrip().startswith(("#", "//", "*")))
+    tree = ast.parse(source, filename=str(producer))
+    docstrings = {
+        id(node.body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.body and isinstance(node.body[0], ast.Expr)
+        and isinstance(node.body[0].value, ast.Constant)
+        and isinstance(node.body[0].value.value, str)
+    }
+    if raw in CLI_REPORT_ARTIFACTS:
+        # 报告文件名任意，核对参数声明及对应报告路径的真实写入调用。
+        return (
+            any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "add_argument"
+                and any(isinstance(arg, ast.Constant) and arg.value == "--report" for arg in node.args)
+                for node in ast.walk(tree))
+            and any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "write_text"
+                    and isinstance(node.func.value, ast.Attribute)
+                    and node.func.value.attr == "report"
+                    and isinstance(node.func.value.value, ast.Name)
+                    and node.func.value.value.id == "args" for node in ast.walk(tree))
+        )
+    return any(isinstance(node, ast.Constant) and isinstance(node.value, str)
+               and id(node) not in docstrings
+               and (node.value == name or node.value.endswith("/" + name))
+               for node in ast.walk(tree))
+
+
 def classify(rel: str, line: str, raw: str, section: str,
              paths: frozenset[Path]) -> str | None:
     """给明确的非仓库活路径分类；不能确认的缺失引用保留给人工检查。"""
@@ -159,16 +216,15 @@ def classify(rel: str, line: str, raw: str, section: str,
             or "模板根/路线名" in raw or "时间戳_原因" in name
             or (rel, raw) in PLACEHOLDER_REFERENCES):
         return "placeholder"
-    producer = GENERATED_ARTIFACTS.get(raw.removeprefix("auto_game_unified/"))
+    producer_key = raw.removeprefix("auto_game_unified/")
+    producer = GENERATED_ARTIFACTS.get(producer_key)
     if producer is not None:
         source = REPO / producer
-        if source in paths and source.is_file() and raw in source.read_text(encoding="utf-8"):
+        if source in paths and source.is_file() and _has_producer_reference(producer_key, source):
             return "generated-artifact"
     if re.fullmatch(r"[0-9a-f]{7,40}:[^:]+", raw):
         return "historical-git-ref"
-    historical = (any(mark in section for mark in SECTION_MARKERS)
-                  or any(word in line for word in TOMBSTONE_WORDS))
-    if historical:
+    if _historical_reference(line, raw, section):
         return "historical-frame" if is_temp_probe(raw) else "historical-snapshot"
     return None
 
@@ -235,8 +291,7 @@ def main() -> None:
                     if name in BUILTIN_SYMBOLS or name in symbols:
                         continue
                     # 决策中的概念、历史函数也需明确语境；不整份豁免。
-                    if (any(mark in section for mark in SECTION_MARKERS)
-                            or any(word in line for word in TOMBSTONE_WORDS)):
+                    if _historical_reference(line, raw, section):
                         continue
                     missing_symbols.append((rel, lineno, raw))
 

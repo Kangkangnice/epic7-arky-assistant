@@ -80,11 +80,11 @@ def default_cycles_consistency_errors(*, main_defaults: dict[str, int]) -> list[
     return errors
 
 
-# ---- 加载期自查入口 -------------------------------------------------------
+# ---- 生产运行装配期自查入口 ---------------------------------------------------
 
 
 def assert_route_metadata_consistent() -> None:
-    """加载期自查入口：两块一致性都过才放行（fail-closed）。
+    """运行装配期自查入口：两块一致性都过才放行（fail-closed）。
 
     ⚠️ **延迟 import 是刻意的**：本模块会被 ``main`` 一侧引用，而这里要读
     ``desktop.catalog`` / ``navigation`` —— 顶层 import 会成环。

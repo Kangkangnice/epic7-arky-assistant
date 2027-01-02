@@ -178,14 +178,7 @@ class WorldBossCountTests(unittest.TestCase):
         )
 
     def test_exhausted_home_stops_instead_of_asking_for_the_team_button(self):
-        """次数用完时**不许**再报「点选择队伍」，必须当场以资源退出收场。
-
-        这就是 2026-09-23 实跑反馈的「按钮明明 0/2 了还在一直点」：
-        判据（``select_team_enabled``）早就写好并有单测，但 ``next_action``
-        **从来没调用过它** ⇒ 主页在 0/2 时照样返回 ``open-team-select`` ⇒
-        灰按钮点不动 ⇒ 45 秒转场超时 ⇒ 重试 4 次 ⇒ 回大厅恢复 ⇒ 再点……
-        所以这条用例守的不是判据，而是**判据有没有被接到决策路径上**。
-        """
+        """已确认 0/2 的画面停止出战；验证次数判据接入真实决策路径而不再发选队动作。"""
 
         machine = WorldBossStateMachine(TEMPLATES)
 
@@ -193,12 +186,10 @@ class WorldBossCountTests(unittest.TestCase):
             machine.next_action(fixture("worldboss_home_exhausted"))
 
     def test_manage_support_team_button_stops_without_claiming_a_zero_count(self):
-        """右下角换成「管理辅助队伍」时也是正常次数耗尽，不是认不出页面。
+        """右下角管理辅助队伍是独立合法停止形态，不证明剩余次数为零。
 
-        2026-11-23 早上用户明确提出两者的区分：次数用完是正常终点，
-        认不出画面才是异常。这张帧的按钮高亮带相对亮度很高，颜色判据会误判成
-        「还有次数」，因此必须由按钮变体本身给出耗尽结论。
-        """
+        该帧按钮高亮足以让颜色可用性判据过线，必须优先识别按钮身份，
+        停止结果为「本次无法进入首领战」而非声称次数耗尽。"""
 
         machine = WorldBossStateMachine(TEMPLATES)
         screen = fixture("worldboss_home_manage_support_team")

@@ -370,8 +370,8 @@ def read_select_team_attempts(
 def load_select_team_digits(template_dir) -> dict[int, np.ndarray]:
     """读 ``<template_dir>/digits/{0,1,2}.png`` 的次数字模。
 
-    缺一个就抛：字模是判据的一部分，缺了会让「读数字」安静失效、退回那条会误判的
-    颜色判据（「判据不许静默降级」）。
+    缺一个就抛：字模是明确次数字段的必要判据，不能因缺素材让读数静默退回
+    仅用于按钮可用性的颜色候选。
     """
     directory = template_dir / "digits"
     glyphs: dict[int, np.ndarray] = {}
@@ -379,8 +379,8 @@ def load_select_team_digits(template_dir) -> dict[int, np.ndarray]:
         path = directory / f"{digit}.png"
         if not path.exists():
             raise FileNotFoundError(
-                f"缺世界首领战次数字模 {path}；「x/2 读到 0 才收工」这条判据依赖它，"
-                "请用 runtime_logs/_wb_digits_build.py 重新生成"
+                f"缺世界首领战次数字模 {path}；明确 0/2 的次数字模判据依赖它，"
+                "请核对完整安装包或当前源码对应字模文件，不得为继续执行而跳过该判据"
             )
         image = load_template(str(path))
         glyphs[digit] = (image[:, :, 0] >= 128).astype(np.uint8) * 255

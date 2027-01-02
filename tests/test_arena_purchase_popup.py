@@ -376,12 +376,10 @@ class RegionSanityTests(unittest.TestCase):
 
 
 class PurchaseRefusalTests(unittest.TestCase):
-    """购买点击没反应：按公共口径补点到 4 次，仍不前进才失败收工。
+    """购买确认在原报价及当前可操作控件仍成立时按公共预算最多补点四次。
 
-    2026-12-09 用户拍板：不再区分「不可逆购买只提交一次」。弹窗还在只说明
-    这一下没生效（进入/退出标志都认得），与其余动作一样补点最多 4 次；
-    仍停在来源页才失败，不按资源耗尽收尾。
-    """
+    固定弹窗反例只证明未取得目标证据；它不等于已证实未发生扣费。
+    验证尝试预算耗尽的失败出口，不按资源耗尽收尾。"""
 
     def test_purchase_retries_four_times_then_fails(self):
         popup = canvas(ARENA_FIXTURES / "friendship_ticket_offer_live_20260826.png")

@@ -57,12 +57,14 @@ def test_explicit_historical_context_and_generated_producer(tmp_path, monkeypatc
     missing = "runtime_logs/_probe_20261231.py"
     paths = frozenset()
     assert audit_docs.classify("docs/current.md", "运行探针", missing, "", paths) is None
-    assert audit_docs.classify("docs/current.md", "历史本地标定，不入库", missing, "", paths) == "historical-frame"
+    assert audit_docs.classify("docs/current.md", f"仅历史本地标定 {missing} 不入库", missing, "", paths) == "historical-frame"
     source = repo / "desktop" / "report.py"
     source.parent.mkdir()
     source.write_text('output = "report.json"\n', encoding="utf-8")
     assert audit_docs.classify("README.md", "诊断成员", "report.json", "", frozenset({source})) == "generated-artifact"
     assert audit_docs.classify("README.md", "诊断成员", "report.json", "", paths) is None
+    source.write_text('"""旧报告 report.json"""\npass\n', encoding="utf-8")
+    assert audit_docs.classify("README.md", "诊断成员", "report.json", "", frozenset({source})) is None
     assert audit_docs.classify("README.md", "历史版本", "abcd123:old/file.py", "", paths) == "historical-git-ref"
 
 
@@ -114,3 +116,55 @@ def test_teaching_placeholder_is_only_allowed_at_known_reference(tmp_path, monke
     paths = frozenset()
     assert audit_docs.classify("docs/EXTENDING.md", "示例路线", "hunt.py", "", paths) == "placeholder"
     assert audit_docs.classify("docs/current.md", "运行", "hunt.py", "", paths) is None
+
+
+def test_historical_word_elsewhere_does_not_exempt_active_reference(tmp_path, monkeypatch):
+    _layout(monkeypatch, tmp_path)
+    paths = frozenset()
+    line = "已删除 tools/old.py；当前执行 tools/new.py。"
+    assert audit_docs.classify("docs/current.md", line, "tools/old.py", "", paths) == "historical-snapshot"
+    assert audit_docs.classify("docs/current.md", line, "tools/new.py", "", paths) is None
+    assert audit_docs.classify(
+        "docs/current.md", "当时故障，当前执行 tools/new.py", "tools/new.py", "", paths
+    ) is None
+    assert audit_docs.classify(
+        "docs/current.md", "执行 tools/new.py", "tools/new.py", "## 历史快照", paths
+    ) is None
+
+
+def test_generated_cli_report_requires_actual_report_writer(tmp_path, monkeypatch):
+    repo = _layout(monkeypatch, tmp_path)
+    source = repo / "tools" / "vision_shadow_replay.py"
+    source.parent.mkdir()
+    raw = "runtime_logs/vision_shadow.json"
+    paths = frozenset({source})
+    source.write_text(f'"""示例 {raw}"""\npass\n', encoding="utf-8")
+    assert audit_docs.classify("README.md", raw, raw, "", paths) is None
+    source.write_text('parser.add_argument("--report")\nargs.report.write_text("result")\n', encoding="utf-8")
+    assert audit_docs.classify("README.md", raw, raw, "", paths) == "generated-artifact"
+
+
+def test_same_clause_current_instruction_cannot_be_treated_as_tombstone(tmp_path, monkeypatch):
+    _layout(monkeypatch, tmp_path)
+    raw = "tools/new.py"
+    paths = frozenset()
+    for line in (
+        "已删除 tools/old.py，但当前执行 tools/new.py",
+        "当前可在 tools/new.py 查看已删除的记录",
+        "执行 tools/new.py 查看已删除的记录",
+    ):
+        assert audit_docs.classify("docs/current.md", line, raw, "", paths) is None
+
+
+def test_source_notes_resolve_unicode_material_paths(tmp_path, monkeypatch):
+    repo = _layout(monkeypatch, tmp_path)
+    source = repo / "main.py"
+    asset = repo / "games" / "模板.png"
+    asset.parent.mkdir()
+    asset.write_bytes(b"fixture")
+    source.write_text("# 核对 games/模板.png 和 games/失效素材.png。\n", encoding="utf-8")
+    candidates = audit_docs.source_note_paths(source)
+    assert {raw for _, _, raw in candidates} == {"games/模板.png", "games/失效素材.png"}
+    paths = frozenset({source, asset})
+    assert audit_docs.resolve_path("games/模板.png", source, paths) == asset
+    assert audit_docs.resolve_path("games/失效素材.png", source, paths) is None

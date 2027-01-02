@@ -1180,11 +1180,9 @@ class Epic7Navigator:
     @staticmethod
     def _lobby_anchors_score(shadow_anchor: Callable[..., Match | None]) -> float | None:
         """Read the primary and secondary original-frame lobby anchors."""
-        # 两张**不同**模板各带各的阈值，任一过阈即认大厅：
-        #   lobby_story 310×60 / 原样口径 / 0.80
-        #   紧模板 tight_white 60×170 / 白字口径 / 0.90（只认「Episode」四字，不受底图影响）
-        # 不做「取两张的最高分、按一条线判」：两种口径的分数不在同一量纲，
-        # 并到一条线上就等于让其中一张按别人的尺子判（项目红线：换口径必须重定阈值）。
+        # 两张不同模板各带自己的口径和阈值：原样 310×60/0.80，
+        # Episode 紧模板 170×60/白字掩膜/0.90；任一命中只建立主证据。
+        # 大厅还需要一个独立有效的辅锚点；不混用两种口径的分数或阈值。
         lobby_story_orig = shadow_anchor("lobby_story", LOBBY_STORY_THRESHOLD)
         lobby_story_white = shadow_anchor("lobby_story_tight_white", 0.90)
         lobby_story = lobby_story_orig or lobby_story_white

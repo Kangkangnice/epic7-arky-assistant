@@ -1,9 +1,9 @@
 """只读文档引用体检，不是提交门禁。
 
-检查反引号文件路径及函数/类名，报告无法解析的候选。
+检查 Markdown 反引号路径/函数类名及源码注释、docstring 中的显式仓库路径，报告无法解析的候选。
 单文件名允许仓内同名搜索；临时产物、运行诊断、决策记录、工作区外引用、
 链接显示文字、占位符、明确历史证据及有生产者的生成工件按分类规则处理。
-只扫描 Git 索引中的 Markdown 与 Python，不将未跟踪文件、错误的同名路径或日期命名当作有效引用。
+只扫描 Git 索引中的 Markdown、Python 和打包 spec，不将未跟踪文件、错误的同名路径或日期命名当作有效引用。
 活引用必须指向当前真实文件或符号；历史证据不得冒充现行指引。
 分类不是全量语义验收，无法确定的候选保留给人工判断，不以清零报告为目标。
 
@@ -16,9 +16,11 @@
 from __future__ import annotations
 
 import ast
+import io
 import re
 import subprocess
 import sys
+import tokenize
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -27,7 +29,13 @@ DOCS = REPO / "docs"
 
 TEMPLATE_ROOT = REPO / "games" / "epic7" / "templates"
 
-PATH_EXTS = (".py", ".png", ".md", ".json", ".iss", ".spec")
+PATH_EXTS = (".py", ".png", ".md", ".json", ".iss", ".spec", ".txt", ".svg", ".yml", ".yaml")
+# 只识别显式仓库/生成产物根的路径，不猜测普通文本中的文件名、URL 或运行字符串。
+SOURCE_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_./-])(?:auto_game_unified/)?(?:docs|games|tests|tools|core|desktop|desktop_qt|packaging|"
+    r"runtime_logs|runtime_diagnostics)/[A-Za-z0-9_./-]+"
+    r"\.(?:py|md|png|txt|json|svg|ya?ml|spec|iss)(?![A-Za-z0-9_.-])"
+)
 # 这些是当前运行/发布入口生成的成员，不是仓库静态文件。
 # 只有明确同名且生产者仍在当前 Git 清单中，才分类为生成工件。
 GENERATED_ARTIFACTS = {
@@ -46,6 +54,14 @@ GENERATED_ARTIFACTS = {
     "build_identity.json": "core/build_identity.py",
     "updater-frozen-pair.json": ".github/workflows/package-smoke.yml",
     "LICENSE-MaaFramework.md": "packaging/build.py",
+    "LICENSE-Fluent-Widgets.txt": "packaging/build.py",
+    "SHA256SUMS.txt": "packaging/build.py",
+    "environment.txt": "desktop/report.py",
+    "runtime_logs/self_check.txt": "packaging/entry.py",
+    "runtime_logs/_test_timings.json": "tools/check.py",
+    "docs/WORKSPACE_TIDY.md": "tools/report_workspace_tidy.py",
+    "runtime_logs/vision_baseline.json": "tools/vision_baseline.py",
+    "runtime_logs/vision_shadow.json": "tools/vision_shadow_replay.py",
 }
 # 内置 / 标准库 / 教学占位，不当项目符号
 BUILTIN_SYMBOLS = {"super", "zip", "print", "len", "open", "time", "get", "format"}
@@ -62,14 +78,11 @@ TOMBSTONE_WORDS = (
 # 这些前缀本身就是「工作区外」的意思，不必靠同名文件碰运气
 WORKSPACE_PREFIXES = ("topics/", ".workbuddy/", ".reverse/", "e7lua/", "e7out/", "reatest/")
 # 教学占位 / 反例命名：本来就不是仓库里的文件
-PLACEHOLDER_TOKENS = {
-    "hunt.py",                              # EXTENDING 里虚构的示例路线
-    "live_verification_v2.md",              # 「不要另开第二份」的反例名
-    "实机验证新方案.md",
-    "docs/wip/2026-11-08-arena-refresh.md",  # wip 模板里的示例文件名
-    "sanctuary_title.png",                  # 文档明说「刻意不存在」
-    "maintenance/fodder.md",                # 文档明说「别去找」
-    "get_qq_openid.py",                     # QQ 教程中要求用户保存的独立示例脚本
+PLACEHOLDER_REFERENCES = {
+    ("docs/EXTENDING.md", "hunt.py"),  # 虚构示例路线
+    ("docs/QQ_NOTIFICATION.md", "get_qq_openid.py"),  # 教程中另存的用户示例脚本
+    ("docs/wip/_TEMPLATE.md", "docs/wip/2026-11-08-arena-refresh.md"),
+    ("tests/test_core_import_boundary.py", "core/sub/x.py"),  # 临时测试树
 }
 CATEGORY_DESC = {
     "workspace-external": "明确指向工作区外部的引用，非仓库路径",
@@ -78,7 +91,7 @@ CATEGORY_DESC = {
     "historical-snapshot": "已标快照·存档·只供追溯的文档或小节（墓碑式引用）",
     "historical-frame": "一次性探针与历史现场帧名，脚本 / 帧不入库",
     "generated-artifact": "运行/构建生成的明确工件，生产者仍在仓库",
-    "historical-git-ref": "明确的 Git 历史版本引用，非现行文件指引",
+    "historical-git-ref": "明确的 Git 历史版本引用，非现行文件指引（需按 Git 核实对象）",
 }
 
 
@@ -106,6 +119,11 @@ def code_symbols(paths: frozenset[Path]) -> set[str]:
 
 
 def resolve_path(token: str, doc: Path, paths: frozenset[Path]) -> Path | None:
+    token = token.removeprefix("auto_game_unified/")
+    if SOURCE_PATH_RE.fullmatch(token):
+        # 显式仓库根路径不允许被另一层的同名路径救回。
+        candidate = (REPO / token).resolve()
+        return candidate if candidate in paths and candidate.is_file() else None
     candidates = [
         ROOT / token,
         REPO / token,
@@ -132,7 +150,6 @@ def is_temp_probe(token: str) -> bool:
 def classify(rel: str, line: str, raw: str, section: str,
              paths: frozenset[Path]) -> str | None:
     """给明确的非仓库活路径分类；不能确认的缺失引用保留给人工检查。"""
-    del rel
     name = raw.rsplit("/", 1)[-1]
     if raw.startswith(WORKSPACE_PREFIXES):
         return "workspace-external"
@@ -140,9 +157,9 @@ def classify(rel: str, line: str, raw: str, section: str,
         return "link-label"
     if ((name.startswith(".") and len(name) <= 4) or "xxx" in name
             or "模板根/路线名" in raw or "时间戳_原因" in name
-            or raw in PLACEHOLDER_TOKENS):
+            or (rel, raw) in PLACEHOLDER_REFERENCES):
         return "placeholder"
-    producer = GENERATED_ARTIFACTS.get(raw)
+    producer = GENERATED_ARTIFACTS.get(raw.removeprefix("auto_game_unified/"))
     if producer is not None:
         source = REPO / producer
         if source in paths and source.is_file() and raw in source.read_text(encoding="utf-8"):
@@ -154,6 +171,31 @@ def classify(rel: str, line: str, raw: str, section: str,
     if historical:
         return "historical-frame" if is_temp_probe(raw) else "historical-snapshot"
     return None
+
+
+def source_note_paths(source: Path) -> list[tuple[int, str, str]]:
+    """真实注释/docstring 中的显式路径候选；不扫描业务字符串或日志文案。"""
+    text = source.read_text(encoding="utf-8")
+    note_lines: set[tuple[int, str]] = set()
+    for token in tokenize.generate_tokens(io.StringIO(text).readline):
+        if token.type == tokenize.COMMENT:
+            note_lines.add((token.start[0], token.string))
+    tree = ast.parse(text, filename=str(source))
+    lines = text.splitlines()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not node.body or not isinstance(node.body[0], ast.Expr):
+            continue
+        value = node.body[0].value
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            for lineno in range(value.lineno, (value.end_lineno or value.lineno) + 1):
+                note_lines.add((lineno, lines[lineno - 1]))
+    return [
+        (lineno, line, match)
+        for lineno, line in sorted(note_lines)
+        for match in sorted(set(SOURCE_PATH_RE.findall(line)))
+    ]
 
 
 def main() -> None:
@@ -198,6 +240,22 @@ def main() -> None:
                         continue
                     missing_symbols.append((rel, lineno, raw))
 
+
+    if only in (None, "path"):
+        for source in sorted(
+            path for path in paths if path.suffix in (".py", ".spec") and path.is_file()
+        ):
+            rel = source.relative_to(REPO).as_posix()
+            for lineno, line, raw in source_note_paths(source):
+                if resolve_path(raw, source, paths) is not None:
+                    continue
+                category = classify(rel, line, raw, "", paths)
+                if category is None:
+                    unreviewed.append((rel, lineno, raw))
+                else:
+                    reviewed.append((category, rel, lineno, raw))
+        unreviewed.sort()
+        reviewed.sort(key=lambda item: item[1:])
     if only in (None, "path"):
         print(f"=== 待人工判断的路径漂移（{len(unreviewed)} 处，值得修）===")
         for rel, line, token in unreviewed:

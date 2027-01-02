@@ -178,7 +178,7 @@ class RouteInfo:
 
     mode: str
     description: str
-    # 「每日任务」面板里的分组（见 `docs/maintenance/daily_tasks_grouping.md`）。
+    # 任务中心的展示分组，由 catalog 的分组描述与 grouped_routes() 统一维护。
     # ⚠️ 这个字段是**界面分组**，不是路线本身的属性 —— 所以留在 catalog，
     # 不进 `ModeSpec`（模式名 / 次数 / 状态机那些才是路线的属性）。
     group: str = GROUP_DAILY

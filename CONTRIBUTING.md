@@ -63,7 +63,7 @@ $base = git -C auto_game_unified merge-base origin/main HEAD
 手动送测选择 Run workflow 和已推送分支，默认按开发范围。Agent 的同等入口为 `gh workflow run tests.yml --ref <分支>`。发布候选加 `-f release=true`。仅维护者明确要求复测时使用 `-f force_full=true -f reason="复测原因"`。主线日常只做快速检查，发布前仍需验证实际工件。不得把已取消或过期结果视为通过。
 提交含需要复审的修改时，按钩子提示在提交消息加入 `Doc-reviewed:` 和实际复审结果。
 在仓库根目录可用 `python tools/doc_review.py --staged` 查看清单。
-进行文档/注释专项时，在包父目录运行 `python -m auto_game_unified.tools.audit_docs --verbose` 检查当前 Git 索引中的路径和符号候选；逐项核实实际实现、有效决策和证据。机器体检不证明语义正确，不为清零删除历史依据，也不因注释不一致擅改业务。生成页改事实来源后复建。
+进行文档/注释专项时，在包父目录运行 `python -m auto_game_unified.tools.audit_docs --verbose` 检查当前 Git 索引中的 Markdown 路径和符号候选，以及源码注释/docstring 中的显式仓库路径；逐项核实实际实现、有效决策和证据。机器体检不证明语义正确，不为清零删除历史依据，也不因注释不一致擅改业务。生成页改事实来源后复建。
 
 ### 手工全量测试
 

@@ -914,7 +914,7 @@ class ArenaStateMachine:
         return self._quick_wait_visible(screen) or self._quick_result_visible(screen)
 
     def _quick_count_title_visible(self, screen: np.ndarray) -> bool:
-        """弹窗标题：模板匹配不过阈时，PC 后端按同类型映射退回精确文字。
+        """弹窗标题：模板未命中时，已启用的公共渲染补偿画像可用限区精确文字。
 
         与 ``purchase_title`` 一样，PC 文案渲染原样约 0.73，模板过不了 0.90；
         标题是这张弹窗的专有判据，必须认得出，否则只能落到未知画面停止。
@@ -933,8 +933,8 @@ class ArenaStateMachine:
 
         ⚠️ 单靠「取消」会串门（宠物领养 / 商店刷新 / 迷宫都能 1.0000），
         标题是专有判据（全库反例 ≤0.3067）。认出来也**绝不点「购买」**。
-        先量「取消」再量标题：PC 标题要在认不出时退回 OCR（约 1.3 秒），
-        用按钮先做便宜的预筛，别让每帧队伍页都去读字。
+        先检查「取消」再核对标题；在启用补偿的画像中，标题可能需要限区文字读取。
+        以双锚点顺序避免每帧队伍页触发不必要的 OCR。
         """
         if not self._visible(screen, "quick_count_cancel"):
             return False

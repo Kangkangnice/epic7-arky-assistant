@@ -74,3 +74,43 @@ def test_local_check_maps_audit_tool_to_its_own_regression():
     )
     assert selected == ["test_audit_docs.py"]
     assert not warnings
+
+
+def test_explicit_source_path_only_checks_notes(tmp_path, monkeypatch):
+    repo = _layout(monkeypatch, tmp_path)
+    source = repo / "main.py"
+    source.write_text(
+        '"""执行 tools/current.py。\n证据：tests/fixtures/frame.png。"""\n'
+        '# 检查 docs/missing.md 和 docs/missing.md\n'
+        'text = "runtime_logs/ordinary_business_value.txt"\n'
+        'def entry():\n'
+        '    """运行 auto_game_unified/tools/next.py。"""\n'
+        '    # 外链 https://example.invalid/docs/outside.md 不是仓库路径。\n'
+        '    return None\n',
+        encoding="utf-8",
+    )
+    assert audit_docs.source_note_paths(source) == [
+        (1, '"""执行 tools/current.py。', "tools/current.py"),
+        (2, '证据：tests/fixtures/frame.png。"""', "tests/fixtures/frame.png"),
+        (3, "# 检查 docs/missing.md 和 docs/missing.md", "docs/missing.md"),
+        (6, '    """运行 auto_game_unified/tools/next.py。"""', "auto_game_unified/tools/next.py"),
+    ]
+
+
+def test_explicit_source_root_cannot_be_rescued_by_another_layer(tmp_path, monkeypatch):
+    repo = _layout(monkeypatch, tmp_path)
+    source = repo / "tests" / "main.py"
+    nested = source.parent / "tools" / "entry.py"
+    nested.parent.mkdir(parents=True)
+    nested.write_text("pass\n", encoding="utf-8")
+    paths = frozenset({nested})
+    assert audit_docs.resolve_path("tools/entry.py", source, paths) is None
+    assert audit_docs.resolve_path("auto_game_unified/tools/entry.py", source, paths) is None
+    assert audit_docs.resolve_path("tests/tools/entry.py", source, paths) == nested
+
+
+def test_teaching_placeholder_is_only_allowed_at_known_reference(tmp_path, monkeypatch):
+    _layout(monkeypatch, tmp_path)
+    paths = frozenset()
+    assert audit_docs.classify("docs/EXTENDING.md", "示例路线", "hunt.py", "", paths) == "placeholder"
+    assert audit_docs.classify("docs/current.md", "运行", "hunt.py", "", paths) is None

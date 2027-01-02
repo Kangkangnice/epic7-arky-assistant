@@ -2173,8 +2173,8 @@ class QtDesktopWindow(FluentWindow):
         self._refresh_actions()
         backend = self.controller.selected_backend
         connection = self.controller.recheck_connection() if backend == "emulator" else None
-        # 复检与实跑必须看同一套图（见 preflight.template_root_for_backend）：
-        # 普通 Path 会让只有 PC 素材的成就领取被误判成缺图。
+        # 复检与实跑使用同一共享素材目录及所选端的视觉画像。
+        # 普通 Path 不能表达 PC 画像；不得另取 PC 专属素材。
         template_root = template_root_for_backend(self.template_root, backend)
 
         def job() -> None:

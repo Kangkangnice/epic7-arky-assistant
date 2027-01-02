@@ -131,15 +131,9 @@ def test_resolve_template_agrees_with_the_directory_rule(tmp_path):
 def test_no_platform_threshold_table_is_left_in_the_business_code():
     """平台门槛表不许复活。
 
-    以前 7 个证据模块各有一张 ``PC_THRESHOLD_OVERRIDES`` 加一个 ``thresholds_for()``，
-    另有就地写死的 ``if backend == "pc"``。它们让「改 PC」变成满仓库找分叉，
-    而且实测（``runtime_logs/pc_template_scores.md``）那些放宽几乎救不回任何锚点 ——
-    只是把「认不出」推迟成「认错」。这里扫源码把它们钉死在门外。
-
-    ⚠️ 只扫**真代码**：``evidence/arena.py`` 等处的 docstring 里会点名
-    ``PC_THRESHOLD_OVERRIDES`` 解释「为什么删掉它」，那是说明不是复活。
-    所以先把注释和字符串 token 剔掉再扫（同 ``route_metadata`` 用 AST 而不是
-    文本匹配的道理一样：文本匹配会把文档里的话当成真代码）。
+    平台素材适配使用共享模板与登记的视觉画像，不复活独立平台阈值表。
+    只扫描实际源码 token，注释和字符串里的示例名不是可执行实现。
+    当前守护规则与模板分类/迁移规范一致，不用手工放宽门槛来解决误识别。
     """
     banned = (
         "PC_THRESHOLD_OVERRIDES",

@@ -144,15 +144,10 @@ class WorldBossCountTests(unittest.TestCase):
     def test_faded_home_with_attempts_left_is_not_read_as_exhausted(self):
         """页面淡入变暗时**不许**把「还有次数」读成「次数用完」。
 
-        这是 2026-09-23 接上次数判据时差点埋下的破坏性回归：页面识别用的
-        ``TM_CCOEFF_NORMED`` 对亮度缩放**不敏感**（暗帧照样认得出主页），
-        而绿条的**绝对**亮度判据很敏感 —— 两边一凑，淡入暗帧会同时满足
-        「是主页」+「绿条判灰」⇒ 提前退出，**还有次数却把这一轮收摊了**。
-
-        实测（``runtime_logs/_wb_fade_probe.py``）：``worldboss_home.png``（1/2）
-        压到 50% 亮度时绿占比从 0.5924 掉到 0.0102（低于 0.10 阈值），
-        而页面**仍被识别成主页** —— 所以这里先把旧判据塌掉这件事钉住，
-        再断言新判据（绝对 + 相对取或）不会上当。
+        模板页面识别对整屏亮度比例变化不敏感，单一绝对绿量会把淡入暗帧误认成灰态。
+        历史标定以 1/2 次数主页压到 50% 亮度，绿占比 0.5924 → 0.0102（阈 0.10），
+        页面仍识别为主页。此处先断言绝对判据确实不足，再核相对亮度及合并判据，
+        不把暗帧误认为次数用尽；不依赖历史本地探针。
         """
 
         screen = darkened(fixture("worldboss_home"), 0.5)
@@ -340,10 +335,9 @@ class WorldBossWeeklyChestTests(unittest.TestCase):
     def test_no_other_world_boss_page_looks_claimable(self):
         """本路线其它页一张都不许被判成「有宝箱可领」。
 
-        误判的后果不是灾难性的（多点一下箱子），但会让每一轮都白点一次，
-        而且会把「宝箱」这个信号变得不可信。全库 194 张的扫描是探针做的
-        （`runtime_logs/_wb_chest_build_assets.py`：其它路线最高 0.4878），
-        这里守住本路线这 18 张 —— **包含「已领（绿勾）」那一张**。
+        历史 194 张样本跨路线标定的其他页最高分 0.4878，不代表现行全库大小。
+        本测试扫描当前路线目录和竞技场战斗反例，只允许实际可领宝箱命中，
+        含已经领取的绿勾，不把额外输入当作无害。
         """
 
         machine = WorldBossStateMachine(TEMPLATES)
@@ -361,8 +355,7 @@ class WorldBossWeeklyChestTests(unittest.TestCase):
 
         绿勾底下还架着宝箱本体，所以它比全暗的两版未点亮主页**更像**可领
         （0.7085 对 0.6559）。余量比那两版薄，所以这条用 0.05 而不是 0.10 的
-        余量；全库证据在 `runtime_logs/_wb_chest_build_assets.py` 的输出里
-        （阈值 0.80 下命中 1 张 = 只有「可领」那张）。
+        余量；历史标定阈 0.80 下只命中可领正例，本测试直接复核已领反例。
         """
 
         template = WorldBossStateMachine(TEMPLATES).templates.weekly_chest
@@ -501,10 +494,10 @@ class WorldBossWeeklyChestTests(unittest.TestCase):
 class WorldBossWeeklyChest2Tests(unittest.TestCase):
     """第二档宝箱（44,000,000）：定位、槽位排他性和未点亮反例。
 
-    标定中心(1824,527)，第二档发光态对第一档模板仅0.5161。
+    当前原图标定中心 (1824, 475)，第二档发光态对第一档模板历史标定仅 0.5161。
     """
 
-    #: 宝箱 #2 实测中心（画布坐标，由亮度峰值定位，见 `runtime_logs/_wb_chest2_assets.py`）。
+    #: 宝箱 #2 原图标定中心，当前可领夹具匹配位置及区域尺寸共同校验。
     CHEST2_POINT = (1824, 475)
 
     def _find2(self, name: str):

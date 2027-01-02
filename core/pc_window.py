@@ -808,7 +808,8 @@ class Epic7PcWindow:
         if _is_process_elevated(pid.value) and not _is_process_elevated(os.getpid()):
             raise ProbeError(
                 "PC 客户端以管理员权限运行，而当前自动化未提升权限；"
-                "Windows 会拦截键鼠输入。需以相同权限级别重新启动两者。", "ENV-PC-003"
+                "已阻止自动化输入。仅需以管理员身份重新启动亚卡助手，然后重新检测。",
+                "ENV-PC-003",
             )
 
     def ensure_render_size(self) -> WindowCalibration:

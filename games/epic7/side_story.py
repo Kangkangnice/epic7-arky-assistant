@@ -82,8 +82,8 @@ class SideStoryCleared(StaminaExhausted):
     ModeRunnerBase 保留已完成计数，并进入公共回大厅收尾；收尾验收单独处理。
     """
 
-    # 本期已确认到达支线终点，按自然完成汇总；当前继承的停止标签待修（#379），
-    # 不把实际本期到期/次数结束理解为生命之叶耗尽。
+    # 已确认本期支线终点；停止标签与自然完成汇总均区分于生命之叶耗尽。
+    stop_label = "本期支线故事已完成"
     natural_end = True
 
 

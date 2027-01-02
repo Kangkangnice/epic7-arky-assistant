@@ -285,6 +285,8 @@ def test_pc_preflight_uses_the_real_permission_gate(
         assert dpi.call_args_list[1].args == (default_context,)
     else:
         assert "客户端以管理员权限运行" in report.message
+        assert "仅需以管理员身份重新启动亚卡助手" in report.message
+        assert "重新启动两者" not in report.message
         assert report.error_code == "ENV-PC-003"
         hint = preflight_module.preflight_failure_hint(report.message, error_code=report.error_code)
         assert hint == "游戏已使用管理员权限运行。请关闭亚卡助手，右键点击程序，选择「以管理员身份运行」，然后重新检测。"

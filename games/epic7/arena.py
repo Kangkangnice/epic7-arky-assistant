@@ -1732,7 +1732,7 @@ class ArenaStateMachine:
                         point=self._capture_point(pre_battle.quick_point),
                         source_state=ArenaState.TEAM,
                         # 先进入只读等待页；也可能直接进战斗或直接到结算页。
-                        # 等待页在 PC 上只亮 1~3 秒，错过时屏幕已在**快速**结算页；
+                        # 等待页在 历史 PC 样本的等待页短暂出现，允许不经等待页直接确认**快速**结算页；
                         # 胜/负都算这一下已生效，交给结算确认补记战绩。
                         target_states=(
                             ArenaState.QUICK_WAIT,
@@ -2122,15 +2122,15 @@ class ArenaRunner(TransactionalRunnerBase):
     _REFRESH_BATCH_SECONDS = 30.0
     # 进第一批之前的余量：点击生效 + 首帧取图 + 名单首次识别。
     _REFRESH_LEAD_SECONDS = 5.0
-    # 免费模式最多两批：首批免费，第二批冷却未好会弹金币框，那时就收工。
-    # 现场截图「剩余时间：7 分」⇒ 一次运行内等不到第二次免费，不需要按次计。
+    # 免费模式总时间预算按两个刷新批次的时长计算，并非免费刷新次数上限。
+    # 实际冷却/金币确认由当前游戏画面判断；非免费结果不能授权金币支出。
     _FREE_REFRESH_BATCHES = 2
 
     # 战斗看护的落点，基类 ``_run_committed_battle`` 读这两个。
     _BATTLE_STATE = ArenaState.BATTLE
     _RESULT_STATE = ArenaState.RESULT
 
-    # 购旗点下去就花友情点/天空石：提交后读回执时取图超时，按「已提交」停下对账。
+    # 友情点购旗的确认已尝试发送后，若取图超时无法核对回执，保留现场并报待确认。
     _RECEIPT_PENDING_ACTIONS = frozenset(_PURCHASE_ACTIONS)
 
     def _retry_point(self, action: Action, screen: np.ndarray) -> Optional[tuple[int, int]]:
@@ -2476,7 +2476,7 @@ class ArenaRunner(TransactionalRunnerBase):
             reference_size=reference_size,
         )
         if cancel_match is None and render_compensation:
-            # PC「取消」原样约 0.78，低通再量。
+            # 历史 PC「取消」原样约 0.78；PC/已确认外服按已登记映射复测。
             cancel_match = find_template(
                 screen,
                 cancel,
@@ -3059,7 +3059,7 @@ class ArenaRunner(TransactionalRunnerBase):
                 action.name == "start-quick-battle"
                 and self.machine.state is ArenaState.QUICK_RESULT
             ):
-                # 等待页只亮 1~3 秒，错过时已停在**快速**结算页（胜/负都认）：
+                # 等待页可能来不及观察，允许直接停在**快速**结算页（胜/负都认）：
                 # 这一下视为已开战并打完，就地补记一次战绩；落 QUICK_WAIT 的那条路
                 # 由等待器自己记账，两处互斥，不会记两笔。
                 self._record_outcome(
@@ -3181,8 +3181,8 @@ class ArenaRunner(TransactionalRunnerBase):
         confirmed_paid: bool | None = None
         pending_gold_refresh = False
         refresh_attempts = 1 if action is not None else 0
-        # 总批次 = 免费首批 + 用户设的金币次数（金币模式）。免费模式不限批次：
-        # 免费是冷却制，冷却没好时会弹金币确认框，那时按业务空态收工，绝不花金币。
+        # 金币模式按 1 + 用户设定金币次数限制刷新尝试；免费模式无独立次数上限，
+        # 但仍受 _refresh_window_seconds 总时间预算和每批验收限制。遇到金币框则按免费冷却收尾。
         max_refresh_attempts = (
             1 + self.max_gold_refreshes if self.refresh_mode == "gold" else None
         )

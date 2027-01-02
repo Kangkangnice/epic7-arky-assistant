@@ -177,7 +177,7 @@ _TEXT_FALLBACK_ATOMS = frozenset({
 def build_tower_evidence(template_dir: Path) -> EvidenceProfile:
     """月塔证据画像。阈值只有共享基线一套。
 
-    两端共用同一批素材，PC 差异由共享判据（原样 / 低通 / 受限尺度）处理。
+    两端共用同一批素材，PC 与已确认国际服的登记渲染差异由共享判据（原样、低通、受限尺度）处理；国服及未知不启用外服补测。
     """
     thresholds = THRESHOLDS
     atoms = {

@@ -85,8 +85,8 @@ class ModeRunnerBase:
     # 明确登记的证据不足，会在公共结论门槛通过后原样交给入口保留现场。
     _PRESERVE_SCENE_ERRORS: tuple[type[SceneEvidenceUnconfirmed], ...] = ()
     # True=每个动作必须声明「来源 + 去处/页内证据」，缺声明直接拒绝发出。
-    # 默认 False：现有路线行为完全不变。新路线子类打开，见
-    # docs/TRANSITION_CONTRACTS.md「新路线准入（强制）」。
+    # 默认 False；子类的强制声明或独立转场机制须经 modes.TRANSITION_EXEMPT 等注册契约核对，
+    # 不能把默认值当作新增路线的豁免。
     _REQUIRE_TRANSITION_CONTRACT = False
     # 「收尾回首页」钩子：由 main.run_mode 在 runner.run() 正常返回后注入。
     #

@@ -399,7 +399,7 @@ def _module(result, path, symbols):
             result.add(PACK)
         if symbols - {"verify_ocr_installation"}:
             result.add("account vision_text_mapping pc_text_transitions repeated_row_identity global_popups navigation")
-            _routes(result, TEXT)
+            _routes(result, TEXT + " blacksmith penguin_purchase tower")
     elif path == "games/epic7/shared_text.py":
         result.add("vision_ocr vision_text_mapping pc_text_transitions")
         if "read_text_backed_atom" in symbols:

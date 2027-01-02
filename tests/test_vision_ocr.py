@@ -9,7 +9,7 @@ from auto_game_unified.core import vision_ocr
 from auto_game_unified.games.epic7 import account_profile, arena_points, shared_text, side_story
 
 
-def test_same_profile_reused_without_changing_numeric_or_literal_parameters(monkeypatch):
+def test_same_profile_reused_with_explicit_upright_literal_parameters(monkeypatch):
     calls = []
 
     def factory(**kwargs):
@@ -26,7 +26,9 @@ def test_same_profile_reused_without_changing_numeric_or_literal_parameters(monk
     assert account_profile._engine() is account_profile._engine()
     assert len(calls) == 3
     assert calls[0] == {"det_limit_type": "max", "det_model_path": None}
-    assert calls[1] == {**calls[0], "intra_op_num_threads": 1, "inter_op_num_threads": 1}
+    assert calls[1] == {
+        **calls[0], "intra_op_num_threads": 1, "inter_op_num_threads": 1, "use_angle_cls": False,
+    }
     assert calls[2] == {}
 
 
@@ -208,16 +210,40 @@ def test_default_account_crop_matches_original_pixels_and_keeps_two_line_require
     assert content == [(279, 1410, 3)] * 3
 
 
-def test_real_literal_sessions_are_single_threaded(monkeypatch):
+@pytest.mark.parametrize("name", [
+    "epic7_navigation/lobby_battle_event_badge_pc_live_20261203.png",
+    "epic7_daily_shop/emu_lobby.png",
+])
+def test_upright_battle_literal_is_read_in_its_own_row(name):
+    from pathlib import Path
+
+    from auto_game_unified.core.matcher import load_template
+    from auto_game_unified.games.epic7.lobby_text_evidence import battle_content_region
+
+    frame = load_template(str(Path(__file__).parent / "fixtures" / name))
+    hit = shared_text.find_exact_text(frame, battle_content_region(), "战斗", (1920, 1080), white_text=True)
+    assert hit is not None
+    x, y = hit.center
+    assert 1775 <= x <= 1860 and 465 <= y <= 508
+
+
+@pytest.mark.parametrize("shop_fast_literal", [False, True])
+def test_real_literal_sessions_are_single_threaded(monkeypatch, shop_fast_literal):
     pytest.importorskip("rapidocr_onnxruntime")
     from rapidocr_onnxruntime import utils
     from onnxruntime import SessionOptions
 
     # Undo the test suite's own thread override for this production check.
     monkeypatch.setattr(utils, "SessionOptions", SessionOptions)
-    engine = vision_ocr.get_ocr_engine(single_threaded=True, fresh=True, strict=True, shop_fast_literal=True)
+    engine = vision_ocr.get_ocr_engine(
+        single_threaded=True, fresh=True, strict=True, shop_fast_literal=shop_fast_literal,
+    )
     assert utils.SessionOptions is SessionOptions
-    for holder in (engine.text_detector.infer, engine.text_cls.infer, engine.text_recognizer.session):
+    assert engine.use_angle_cls is shop_fast_literal
+    holders = [engine.text_detector.infer, engine.text_recognizer.session]
+    if shop_fast_literal:
+        holders.append(engine.text_cls.infer)
+    for holder in holders:
         options = holder.session.get_session_options()
         assert (options.intra_op_num_threads, options.inter_op_num_threads) == (1, 1)
 

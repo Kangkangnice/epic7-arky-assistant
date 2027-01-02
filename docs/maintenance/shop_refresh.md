@@ -122,7 +122,7 @@ flowchart TD
 | 转场稳定帧一次性交给紧接的扫描 | 避免对已完成确认的同一货架重复取图识别 | 仅同一动作、同一货架，未发送后续输入且可读；不得跨动作沿用旧帧 |
 | 下滑候选快速筛除、完整顶底槽位及单帧转场确认 | 已知未移动或指纹变化不足的帧不可能确认下滑；版面与实际运动共同判断回执 | 仅秘密商店，不降低目标商品、价格或指纹阈值；四/五个固定槽位都须存在；中段相位可能与端点重合，不作为任意接力位置的保证 |
 | 商店内弹窗快速检查 | 进入后先全量检查，循环优先网络、网页网络错误、日期变更、登录奖励，省去不适用检查；日期与登录提示仅沿用既有文字识别画像，原生画像不新增 OCR 路径 | 仅秘密商店运行阶段；离店、正常返回大厅及异常收尾恢复完整公共守卫 |
-| 白字掩膜文字识别及短文字 OCR 加速 | PC 商店标题和刷新标签背景复杂，白字掩膜缩小检测工作；调整短文字 OCR 线程减少竞争 | 仅秘密商店显式启用掩膜及独立短文字 OCR 引擎配置；其他路线维持原公共文字识别和引擎默认设置 |
+| 白字掩膜文字识别及短文字 OCR 加速 | PC 商店标题和刷新标签背景复杂，白字掩膜缩小检测工作 | 秘密商店显式选用独立单线程引擎，保留方向分类。公共短文字和数字也用单线程，按画面原方向读取 |
 | 模拟器原始帧试验 | 用无损像素减少 PNG 编码解码耗时 | 模拟器秘密商店首帧直接 Raw，其他路线默认 PNG；Raw 每帧和路线输入都复核同一传输、启动实例、前台游戏窗口会话、显示器；身份不明停止，仅获取失败或格式不兼容回退同源 PNG，禁止换目标 |
 | 同行控件更严格匹配 | 区分购买提示层图标和实际货架，减少跨行误匹配 | 商品模板分数与报价不变；无同行购买或售罄控件的单独图标不属于货架行，按非货架候选忽略 |
 
@@ -136,7 +136,7 @@ flowchart TD
 | --- | --- | --- | --- |
 | `ModeSpec.emulator_raw_capture_trial_env` / `EPIC7_SHOP_ADB_RAW_TRIAL` | 仅模拟器实跑注册，未设置或 1 时直接 Raw；0 关闭 | 未登记；公共 PNG（PC 公共 WGC） | `test_main_story.py` |
 | `shop_trial=True`、`capture_shop_trial` / `click_shop_trial` 等 | 同源 Raw 与已绑定 PNG、公共视口及商店输入复核 | 默认 False；使用公共视口判据、PNG 和普通输入 | `test_emulator_adb.py`、`test_content_target.py` |
-| `prefer_white_mask`、`shop_fast_literal` | 商店 PC 共享标签及轻量日期/登录标题显式选择，短文字引擎独立缓存 | 默认 False；公共 OCR 构造、表示和回退不变 | `test_vision_ocr.py`、`test_global_popups.py` |
+| `prefer_white_mask`、`shop_fast_literal` | 商店 PC 共享标签及轻量日期/登录标题显式选择，短文字引擎独立缓存 | 默认 False，公共短文字保留原图、白字掩膜与缩小回退顺序 | `test_vision_ocr.py`、`test_global_popups.py` |
 | `popup_guard_light` / `popup_full_check_pending` | 首次商店抓帧完整检查，随后只检查登记的四类；Runner 的作用域结束即关闭 | 默认 False；正常离店、异常退出及其他路线调用完整守卫 | `test_global_popups.py`、`test_shop_refresh_runner.py` |
 | `ShopRefreshRunner._wait_after_frame`、单次货架帧交接、未动帧跳过识别 | 仅本路线节省重复取图、识别和轮询等待，交易成功仍需相应证据 | 原公共重试账本、轮询与视觉判定不变 | `test_shop_refresh_runner.py`、`test_runtime.py` |
 | `EPIC7_SHOP_TIMING=1`、`CaptureTiming.collect()` | 双端可选性能诊断；默认关闭，不改变取图次数、业务确认或输入权限 | 公共计时钩子无采集上下文时只透传，不变更其他路线 | `test_analyze_shop_timing.py`、`test_runtime.py`、`test_pc_window.py` |

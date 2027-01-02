@@ -14,7 +14,7 @@
 ![QQ 交流群 173919378](https://img.shields.io/badge/QQ%20群-173919378-blue)
 [![GitHub Stars](https://img.shields.io/github/stars/Kangkangnice/epic7-arky-assistant?style=social)](https://github.com/Kangkangnice/epic7-arky-assistant/stargazers)
 
-**下载最新版免安装包（Windows x64）：** [GitHub](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)　·　[CNB 国内镜像](https://cnb.cool/Kangkangnice/epic7-arky-assistant/-/releases)　·　[百度网盘](https://pan.baidu.com/s/1CpcyCDHPp6YTLXT1l0uV_A?pwd=cgqf)（提取码：`cgqf`）
+**下载最新版免安装包（Windows x64）：** [GitHub](https://github.com/Kangkangnice/epic7-arky-assistant/releases/latest)　·　[百度网盘](https://pan.baidu.com/s/1CpcyCDHPp6YTLXT1l0uV_A?pwd=cgqf)（提取码：`cgqf`）
 
 [快速开始](#快速开始)　·　[界面预览](#界面预览)　·　[PC 端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/RJSywG3M0iL9UVkFf8HcOSiKn0f)　·　[模拟器端使用手册](https://hcnjvsxvem97.feishu.cn/wiki/AqF9wl2LZieKePkaIJBcWClWnSc)
 
@@ -24,9 +24,9 @@
 
 ## v0.1.11 更新内容
 
-- 修复国内网络下的一键更新：优先直连 CNB 查询版本并下载完整安装包，无需依赖 GitHub API 或 VPN。
-- 国内源连接失败时可尝试系统代理或 GitHub 后备，检查失败时显示具体网络原因。
-- 已安装旧版且无法检查更新的用户，请先手动下载 v0.1.11，后续即可使用新版一键更新。
+- 修复国内网络下的一键更新：优先使用国内下载源查询版本并下载完整安装包，国内源失败时回退 GitHub。
+- 检查失败时显示对应来源和网络阶段，取消下载不会切换来源或启动安装。
+- 已安装旧版且无法检查更新的用户，请先从上方下载最新版，完整解压到新文件夹，后续即可使用新版一键更新。
 
 ## 界面预览
 

@@ -180,7 +180,7 @@ def test_no_fixture_resumes_into_the_activity_panel_fallback():
 
 @pytest.mark.parametrize("name", ["lobby_activity_updated_live_20261105_1909", "lobby"])
 def test_the_lobby_is_not_a_resume_point(name):
-    """停在大厅上照旧走「回大厅 → 进骑士团」—— 与接力挂上之前完全一致。"""
+    """大厅不是骑士团接力点；由调用方执行正常导航。"""
 
     assert detect_resume_point(_machine(), _screen("epic7_navigation", name)) is None
 

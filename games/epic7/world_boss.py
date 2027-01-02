@@ -165,7 +165,7 @@ SELECT_TEAM_ENABLED_GREEN_RATIO = 0.10
 
 # 绝对绿占比在淡入暗帧会下降：亮度减半时 0.5924→0.0102，低于 0.10。
 # 相对亮度标定：可点约 1.76~1.80、不可点约 0.52~0.57，以实际原图平均亮度作为分母。
-# 两者为次数 OCR 未知时的颜色兜底，不等于可靠读到 0/2。
+# 两者为次数字模读数未知时的颜色兜底，不等于可靠读到 0/2。
 SELECT_TEAM_BAR_RELATIVE_V = 1.1090628376234164
 
 # HSV 绿色范围，与 fodder 判「亮色按钮」用的是同一套。
@@ -214,7 +214,7 @@ def select_team_bar_relative_v(
 
     淡入会把高亮带和背景**一起**压暗，比值几乎不变；按钮真变灰则是
     「背景照旧、高亮带塌掉」，比值掉到 0.6 上下。实测数据见
-    ``SELECT_TEAM_BAR_RELATIVE_V`` 的注释与 ``runtime_logs/_wb_fade_probe.py``。
+    ``SELECT_TEAM_BAR_RELATIVE_V`` 的历史标定注释。
     """
     patch = _content_crop(screen, SELECT_TEAM_BAR)
     if patch.size == 0:
@@ -232,9 +232,9 @@ WEEKLY_CHEST_BOX = (1594, 256, 126, 128)
 # 搜索窗口的宽度就是锚点的一部分：放宽会把「是不是宝箱 #1 可领」变成赌注。
 WEEKLY_CHEST_REGION = (1535, 198, 250, 250)
 
-# 可领 / 未点亮的阈值。全库 193 张夹具实测（`runtime_logs/_wb_chest_build_assets.py`）：
+# 可领 / 未点亮的阈值。历史 193 张夹具标定：
 # 可领 1.0000、未点亮的主页两版都是 0.6559、其它路线最高 0.4878。
-# ⇒ 0.80 下方余量 0.14、上方余量 0.31。**改这个数前先重跑那个探针。**
+# ⇒ 0.80 下方余量 0.14、上方余量 0.31。调整阈值前须复测可领、未点亮及跨页反例。
 WEEKLY_CHEST_THRESHOLD = 0.80
 
 # 宝箱形状与亮度须同时满足：已领宝箱形状分实测 0.8069，高于 0.80。
@@ -328,8 +328,7 @@ def select_team_count_glyph(
     """切出「x/2」里**最左边那个数字**并归一化到统一画布；切不出返回 None。
 
     这里只负责「切字形」，不认识数字 —— 字形模板由 ``load_select_team_digits`` 提供，
-    生成脚本 ``runtime_logs/_wb_digits_build.py`` 也调这个函数切样本，
-    保证「造模板」与「读画面」走同一条路。
+    字模采集与复验须使用同一字形提取、归一化口径，保证采样与运行读取一致。
     """
     x0, y0, x1, y1 = SELECT_TEAM_COUNT_REGION
     region = (x0, y0, x1 - x0, y1 - y0)
@@ -389,7 +388,7 @@ def load_select_team_digits(template_dir) -> dict[int, np.ndarray]:
 
 
 def select_team_enabled(screen: np.ndarray) -> bool:
-    """次数 OCR 未知时，按绿占比或相对亮度判断按钮可用性。
+    """次数字模读数未知时，按绿占比或相对亮度判断按钮可用性。
     两项为或关系；暗帧可能压低绝对绿占比，不能改为同时满足。
     """
     if select_team_green_ratio(screen) >= SELECT_TEAM_ENABLED_GREEN_RATIO:
@@ -438,7 +437,7 @@ def team_configured(screen: np.ndarray) -> bool:
 # 剧情页从 0.8585 掉到 0.2803，而真实战斗帧仍是 0.9086 —— 间距 0.63。
 BATTLE_SKIP_REGION = (1500, 3, 260, 110)
 
-# 「跳过」阈值。全库 192 张夹具实测（`runtime_logs/_wb_battle_anchor_probe.py`）：
+# 「跳过」阈值。历史 192 张夹具标定：
 # 真实战斗帧 0.9086、boss 技能演出帧 0.2529（UI 整块隐藏，预期不命中）、
 # 本路线其它页最高 0.3607（knights_signin_popup）、跨路线最高 0.3815。
 # ⇒ 0.80 下方余量 0.44，上方余量 0.11。
@@ -1030,14 +1029,14 @@ class WorldBossStateMachine:
             # 宝箱点击预算耗尽后不再追加输入，转入次数判定。
             # 判据及自然收工仍受主循环稳定确认约束。
             note, self._chest_scan_note = self._chest_scan_note, ""
-            # 管理辅助队伍是独立按钮形态，优先于次数 OCR 与颜色兜底。
+            # 管理辅助队伍是独立按钮形态，优先于次数字模与颜色兜底。
             if self._locate(screen, "manage_support_team") is not None:
                 self.stop_basis = "主页按钮为「管理辅助队伍」"
                 raise AttemptsExhausted(
                     "主页按钮为「管理辅助队伍」，未提供出战入口"
                     + (f"；{note}" if note else "")
                 )
-            # 优先读次数；仅 OCR 未知时使用颜色判据。
+            # 优先读取次数字模；仅读数未知时使用颜色判据。
             attempts = read_select_team_attempts(
                 screen, self.templates.digits,
             )
@@ -1135,7 +1134,7 @@ def detect_resume_point(
 
     判据就是 ``machine.observe_page`` —— **与运行期同源**，不另定阈值、不加新锚点，
     所以不存在「接力认得出、跑起来认不出」的第二种口径。停在大厅 / 别的路线上返回
-    None，调用方照旧走「回大厅 → 按路线导航」（失败关闭，与加这个功能之前一致）。
+    None，调用方走「回大厅 → 按路线导航」，不从未知页面接力。
 
     **局内排第一**：``observe_page`` 内部先判战斗画面（``battle_scene_visible`` 或
     右上角「跳过」），所以「已经在打的那一局」不会被某个残留锚点抢走。落点状态是

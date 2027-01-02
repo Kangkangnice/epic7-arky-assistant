@@ -260,7 +260,7 @@ class TowerStateMachine:
     # ⚠️ 项目纪律：裁剪会带动点击点。本路线的判据模板都是「按钮文字」，
     # 若拿 `match.center` 当点击点，将来任何一次重新裁模板都会**静默挪动**点击位置。
     # ⇒ 判据与点击点分离：模板只回答「在不在」，点在哪儿由下面的常量说了算。
-    # 全部坐标来自 2026-10-08 实机测量（见 `_tower_stage/MEASUREMENTS.md`）。
+    # 固定点位有历史实机测量依据；当前入库回放在 tests/test_epic7_tower.py 核对动作落点。
     _POINT_ENTER = (1640, 1003)
     # 「确认重置阶段」弹窗里的「确认」按钮（2026-10-30 实测：文字 x 1094~1149 / y 742）。
     # 它就在弹窗正中偏右，位置由弹窗布局决定、不随阶段变。
@@ -274,7 +274,7 @@ class TowerStateMachine:
     _POINT_BATTLE_GUIDE_CONFIRM = (1122, 742)
     # 「英雄恢复」页的「恢复」按钮。实测（2026-10-31 第 22 层诊断帧）绿色胶囊
     # 中心约 (1130, 836)；按钮上那个蓝色光点是粒子特效，不影响点击。
-    # ⚠️ 点它会**消耗雌蕊圣叶**（本次实测 200），日志里必须记一笔。
+    # 恢复消耗雌蕊圣叶（历史实测 200）；动作日志记录恢复操作，不据此声明本次扣减金额。
     _POINT_HERO_RESTORE_CONFIRM = (1130, 836)
     # 战斗失败结算页（FAILED）上的「大厅」按钮。实测中心 (395, 1003)；
     # 左边那个「离开」是回楼层列表，(158, 1003) —— 这里选「大厅」：
@@ -628,18 +628,12 @@ class TowerStateMachine:
     def _overlay_kind(self, screen: np.ndarray) -> Optional[str]:
         """准备战斗页上是不是**盖了一层子页面**（目前三种，都是半透明的）。
 
-        ⚠️ 这两种子页面底下那一页原样可见 ⇒ 只按 TEAM 的两个锚点判，就会永远
-        以为「还在准备战斗」，然后一次次点「战斗开始」（点在子页面上，无效）：
-        连点 4 次后报 `动作[battle-start]未稳定进入[战斗中]`。
+        覆盖层可能保留底层 TEAM 锚点，须单独判定以阻止失去来源后的开战补点：
+        - battle-guide：战力差警告，确认后交回当前状态。
+        - hero-restore：阵亡角色恢复，消耗雌蕊圣叶。
+        - stamina-shortage：体力不足，交 _handle_stamina 按用户设置和预算补充或停止。
 
-        - ``battle-guide``：敌方战力远高于我方时的战力差警告 → 点「确认」继续
-        - ``hero-restore``：队伍里有**阵亡角色** → 点「恢复」（**消耗雌蕊圣叶**）
-        - ``stamina-shortage``：行动力不足 → **什么都不点**，按资源耗尽收工
-
-        ⚠️ 第三种必须在这一层认出来：``_execute_transition`` 等待期间**不会**
-        重新问 ``next_action``，只问 ``action_source_visible`` / ``action_target_state``；
-        这两处都靠 ``_overlay_kind`` 判。漏了它，主循环会照旧把「来源=准备战斗仍在」
-        当成「这一下没点动」，对已被弹窗盖住的按钮补点 4 次。
+        来源与目标判定均复用此覆盖层识别；转场等待期间不得透过覆盖层重发开战。
         """
         if self._locate(screen, "battle_guide_title") is not None:
             return "battle-guide"
@@ -685,7 +679,7 @@ class TowerStateMachine:
             return action.source_state if self._stamina_shortage(screen) else None
         if action.name == "stamina-confirm":
             # 弹窗关掉才算买成功。关掉之后落到哪一页，交给合同里的候选自己分：
-            # 停在准备战斗页（还要重新点战斗开始）与直接开打两种都合法。
+            # 准备战斗、战斗中与已进入装置选择均为声明的合法目标。
             if self._stamina_shortage(screen):
                 return None
             for target in action.target_states:
@@ -904,8 +898,7 @@ class TowerStateMachine:
             self._required(screen, "team_battle_start")
             self._required(screen, "prepare_title")
             return self._action(
-                # 双端共用固定点；PC 夹具 prepare_pc_live_20261103 / prepare_pc_live_small_20261104
-                # 按钮框 280x76，中心 (1751,1055)/(1737,1046)，固定点 (1726,1040) 均在框内。
+                # 双端共用当前原图固定点 _POINT_BATTLE_START，历史 PC 准备页夹具用于回放核对。
                 # 固定点不替代按钮可见证据，未确认开战锚点不得点击。
                 "battle-start", self._POINT_BATTLE_START,
                 source_page="准备战斗",

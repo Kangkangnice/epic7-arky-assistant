@@ -117,8 +117,8 @@ class AchievementStateMachine:
     ) -> None:
         self.templates = templates
         self.state = initial_state
-        # 业务进度：只在「4 个分类全都没有角标」那一刻 +1，且只加一次
-        # （主循环每帧都会再问一次 next_action，不加锁会重复计数）。
+        # 完成进度：四个分类均已实际访问且当前页无待执行领取或效果升级动作时 +1。
+        # 只增加一次，红点仅用于优先选择未访问分类，不代表完成。
         self.completed_cycles = 0
         self._finished = False
         # 「视觉确认我现在站在哪一页」，供主循环对账转场契约。

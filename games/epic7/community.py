@@ -493,10 +493,8 @@ STRANGER_ACTIONS = frozenset({"stranger_back", "stranger_back_arrow"})
 
 #: 「打开商品 → 陌生页 → 返回 → 再打开」这个循环的**硬上限**。
 #:
-#: 现场那次它转了几十圈（旧代码 400 帧里开了 25 次单），因为每圈都回到
-#: ``EXCHANGE`` 再把 ``state_started`` 重置一次 ⇒ 60 秒状态超时永远等不到。
-#: 正常流程里「点开商品」下一帧就该判出 ``item_detail``（判出即清零），
-#: 所以连开 5 次都没到商品详情 = 这一页根本认不出，收手留证据。
+#: 返回 EXCHANGE 可重置状态计时，必须独立限制实际打开商品次数。
+#: 仅确认 item_detail 后清零；达到上限仍无详情证据时停止并留证。
 REDEEM_OPEN_ATTEMPT_LIMIT = 5
 
 
@@ -1578,7 +1576,7 @@ class CommunityStateMachine:
         """点这一行的「去完成」，并把**这一轮**的脚本从头排上。
 
         ``point`` 是这一行按钮的**实际中心点**（``observe_task_rows`` 现找）。
-        ⚠️ 行距随网页排版变（2026-12-13 现场 128px vs 标定 144px），写死坐标会整行点空；
+        行距随网页排版变化（历史样本 128px、144px），固定坐标可能点空；
         ``point`` 缺了宁可停也不盲点。
 
         ⚠️ 一轮 = 把 ``TASK_ROUND_TIMES`` 次连续做完（见 ``TASK_SCRIPT``）。

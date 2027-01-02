@@ -1390,11 +1390,8 @@ class ArenaStateMachine:
                 return ArenaState.BATTLE
             if self.is_in_state(screen, ArenaState.RESULT):
                 return ArenaState.RESULT
-            # 旗帜用完时客户端**不切页**，只在队伍页上弹「购买旗帜」浮层 —— 这一下
-            # 已被拒绝，不是「等待页还没渲染」。当场确认落点、交回决策，由
-            # ``next_action`` 顶部那套「买 / 不买 / 体面停」按用户选项收尾。
-            # 留在这里只会按「来源仍在」补点到超时：2026-12-12 模拟器实跑连点 4 次、
-            # 47 秒后报转场失败，而画面一直是压着购买浮层的队伍页。
+            # 旗帜不足可在队伍页出现「购买旗帜」浮层；确认该合法落点后交回
+            # next_action 按用户选项决策，不将浮层误作仍可补点的开战来源。
             if self._ticket_popup_visible(screen):
                 return ArenaState.TEAM
             return None

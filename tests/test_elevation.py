@@ -1,11 +1,8 @@
-"""模拟器权限比助手高时的提示（UIPI 会静默拦掉点击）。
+"""Windows 令牌查询与预检非阻塞提示的回归。
 
-分两层：
-- `core/elevation.py` 的判定逻辑（不碰 Win32，全部注入替身）；
-- `run_preflight` 会不会把提示带出来（且**不影响** `can_start`）。
-
-⚠️ 2026-11-09 删掉 Tk 界面时，「那一行会不会显示」的那条测试随之删除 ——
-它测的是 `DesktopApp`，那个类已经不存在。提示本身的产生逻辑（上面两层）没动。
+覆盖注入式权限判断、真实平台读数的返回类型，以及预检返回 warning 但 can_start 仍为 True。
+通用 PID 测试对象不证明 Android 与 Windows PID 身份一致，也不证明模拟器 ADB 输入受 UIPI
+限制；当前模拟器调用的身份来源缺口见 #382。PC 权限限制另由 PC 窗口回归覆盖。
 """
 
 from __future__ import annotations

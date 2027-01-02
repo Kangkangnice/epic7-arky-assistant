@@ -1,4 +1,4 @@
-"""量每条已放行路线的每颗锚点「对 UI 尺寸漂移有多脆」。
+"""对 ROUTES 中登记画像的现有夹具做模板尺度敏感性抽样。
 
 用法：
     python -m auto_game_unified.tools.report_scale_margin [backend]
@@ -6,14 +6,12 @@
 PC 客户端不同启动实例可能出现 UI 尺寸漂移（标定样本：战斗开始 476x69 → 461x67，
 比例 0.9685）。TM_CCOEFF_NORMED 不归一化尺度；2% 漂移的标定分数为 0.6448。
 
-本工具对每颗锚点，在「它自己那条路线里最能代表它」的一帧上，扫一遍模板尺寸，
-量出「阈值以上有多宽」这个平台宽度：
+本工具从可读取且原样过阈的夹具选最高分帧，扫模板尺度，统计最佳档两侧连续过阈跨度的较大值。
+打印的“平台半宽”是单侧最大值，不保证正负两个方向同宽或真实客户端的兼容范围。
+低于 0.02 只是本工具标记的抽查候选；未登记路线、缺图、无合格正帧均不代表通过。
 
-* 平台半宽 ≥ 0.03 ⇒ 稳（±3% 漂移都还能认出来）
-* 平台半宽 < 0.02 ⇒ 脆
-
-脆的锚点才需要考虑加进 ``core.matcher.SCALE_FALLBACK_ANCHORS``。加之前必须跑
-``python -m auto_game_unified.tools.audit_scale_fallback`` 证明不放冒牌。
+新增尺度补偿须按现行视觉分类规则验证正反例及点击落点；audit_scale_fallback 为辅助
+回归入口之一，不能只按抽样分数向 SCALE_FALLBACK_ANCHORS 增加全局例外。
 """
 
 from __future__ import annotations
@@ -66,8 +64,11 @@ def load_rgb(path: Path):
 
 
 def fits_reference(screen, reference_size) -> bool:
-    """宽高比与基准对不上的帧直接跳过 —— ``find_best_template`` 对它们会抛错，
-    而实跑里这种帧到不了判据这一步（抓帧层就先拒了）。"""
+    """先筛宽高比例；同宽高比不同尺寸也可能通过本筛选。
+
+    完整游戏原图实际尺寸、通道及 dtype 仍由公共 matcher 严格验证；
+    本筛选不能据以确认帧适用于原图判据。
+    """
     if reference_size is None:
         return True
     return (

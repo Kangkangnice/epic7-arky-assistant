@@ -1,11 +1,11 @@
-"""竞技场「对手偏好」：积分读数 + 按偏好挑行（2026-11-15）。
+"""竞技场对手积分读数与无名单条件下的积分排序回归。
 
 判据分两层，用例也按两层写：
 
 1. **读数层**（``games/epic7/arena_points.py``）：两张真帧上六个数字必须全对，
    空白帧必须三行全是 ``None`` —— 读不出时**不许拿 0 顶替**。
 2. **决策层**（``ArenaStateMachine.rank_opponents``）：偏好只排序、不否决；
-   一个都读不出就退回原来的随机挑选，并在动作依据里写明原因。
+   全部读不出则采用注入的选择器（默认随机），动作依据应记录积分读数缺失。
 
 ⚠️ 读数依赖可选依赖 ``rapidocr-onnxruntime``：没装就整组跳过，与支线倒计时同一步调。
 """
@@ -140,7 +140,7 @@ class PreferenceDecisionTests(unittest.TestCase):
         self.assertIn("未指定对手偏好", action.reason)
 
     def test_unreadable_points_fall_back_to_the_old_pick_and_say_so(self):
-        """三行都读不出 ⇒ 退回原来的随机挑选，但依据里必须写明原因。"""
+        """三行都读不出时调用注入选择器，原因记录积分偏好未生效。"""
         machine = build_machine(choose_opponent=lambda safe: max(safe))
         machine.opponent_preference = "highest"
         with patch(

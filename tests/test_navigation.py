@@ -1002,7 +1002,7 @@ class NavigationTests(unittest.TestCase):
                 self.assertGreaterEqual(match.score, 0.90)
 
     def test_lobby_side_story_falls_back_to_white_text_on_new_art(self):
-        """支线入口 New Substory 与绿色角标变体：原样 0.7048（阈值 0.82），白字 0.8987，通道互换 0.7040；白字候选须识别真实渲染差异。"""
+        """确保支线入口的白字候选已登记和装配；本用例只查结构，不验证真实渲染命中率。"""
         from auto_game_unified.games.epic7.navigation import EXTRA_WHITE_CANDIDATES
 
         self.assertIn("lobby_side_story", EXTRA_WHITE_CANDIDATES)

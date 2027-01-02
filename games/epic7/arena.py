@@ -650,8 +650,8 @@ class ArenaStateMachine:
         self.completed_cycles = 0
         self.choose_opponent = choose_opponent
         # 名单筛选：给 (当前帧, 可挑战行号) 返回其中**通过名单**的行号。
-        # None = 未启用，行为与从前逐字相同。由 ``ArenaRunner`` 在拿到用户参数后注入
-        # （机器工厂不接参数，这条通道是 ``ModeSpec.runner_options`` 设计好的落点）。
+        # None = 未启用名单过滤；由 ArenaRunner 按运行参数装配，
+        # 与无名单时的挑战资格及积分偏好选择分开。
         # ⚠️ 过滤器只许**收窄**集合：返回入参之外的行号等于越过安全分类点人。
         self.opponent_filter = opponent_filter
         if templates.evidence is not None:
@@ -1152,7 +1152,8 @@ class ArenaStateMachine:
         self, screen: np.ndarray, safe: Sequence[int]
     ) -> tuple[list[int], str]:
         """按积分偏好排序可挑战行，并返回可记录的依据。
-        有读数时仅排序可读行；全无读数返回空列表，调用方随机挑选。
+        有读数时仅排序可读行；全无读数返回空列表，调用方使用注入的 choose_opponent
+        （默认 random.choice）。当前 reason 对回退方式的描述见 #379，不是选敌算法依据。
         偏好不是安全判据，候选仍须满足挑战资格。
         """
         if (

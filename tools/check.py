@@ -234,6 +234,7 @@ TEST_KEYWORD_OVERRIDES: dict[str, tuple[str, ...]] = {
     "tools/full_regression.py": ("full_regression",),
     "tools/doc_review.py": ("doc_review", "governance_selfcheck"),
     "tools/audit_docs.py": ("audit_docs",),
+    "tools/report_scale_margin.py": ("report_scale_margin",),
     "games/epic7/daily_shop.py": ("daily_shop", "modes", "navigation"),
     "games/epic7/evidence/daily_shop.py": ("daily_shop", "navigation"),
     # 导航复用宠物屋标题素材。领养流程和自己的回放帧只由路线消费。

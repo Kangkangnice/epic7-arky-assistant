@@ -81,7 +81,7 @@ ROUTE_OPTIONS: dict[str, tuple[RouteOption, ...]] = {
             label="对战类型",
             kind="choice",
             default="player",
-            note="每轮开始尝试对齐所选对战类型，未成功则继续当前类型。玩家无合适对手时按刷新设置处理，不自动切换为 NPC 对战。",
+            note="本次运行在对手列表最多尝试一次对齐所选对战类型，未成功则继续当前类型。玩家无合适对手时按刷新设置处理，不自动切换为 NPC 对战。",
             choices=(
                 ("player", "玩家对战"),
                 ("npc", "NPC 对战"),

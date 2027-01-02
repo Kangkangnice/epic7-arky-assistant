@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from auto_game_unified.tools import report_scale_margin as report
+from auto_game_unified.tools import check, report_scale_margin as report
 
 
 def _measurement(_screen, template, *, template_scale=1.0, **_kwargs):
@@ -66,3 +66,11 @@ def test_report_output_keeps_numeric_band_and_labels_actual_one_sided_scope(
     assert "narrow" in narrow_candidates and "wide" not in narrow_candidates
     assert "单侧跨度=0.00" in narrow_candidates
     assert "±" not in output
+
+
+def test_tool_only_change_selects_its_specific_regression():
+    picked, _, warnings = check.plan_tests(
+        ["tools/report_scale_margin.py"], ["test_report_scale_margin.py", "test_route_compliance.py"],
+    )
+    assert picked == ["test_report_scale_margin.py"]
+    assert not warnings

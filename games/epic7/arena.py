@@ -960,8 +960,8 @@ class ArenaStateMachine:
     def _player_preferences_active(self, screen: np.ndarray) -> bool:
         """当前这一页是否允许应用玩家对战偏好。
 
-        积分与英雄名单只服务于「交战对手」页签。显式 NPC 对战、自动切换后的 NPC 页，
-        以及尝试切回玩家页却失败的那轮，都按原顺序挑人，不把玩家偏好套到 NPC 对手上。
+        积分与英雄名单只服务于确证的玩家对战页签。显式 NPC、NPC 页或本次运行
+        已发起过页签切换时不套用玩家偏好，仅从已确认的可挑战行中选择。
         """
         return (
             self.opponent_source == "player"
@@ -1831,7 +1831,7 @@ class ArenaStateMachine:
                     reason="每周对战奖励红点仍在，先领取再选对手",
                 )
 
-        # 仅在列表状态对齐页签，每轮尝试一次。
+        # 仅在列表状态对齐不一致的页签，本次机器生命周期最多发起一次。
         # 切回玩家页若仍停 NPC，则按 NPC 兜底；不在详情或队伍页切页签。
         if self.state is ArenaState.LIST:
             wants_npc = self.opponent_source == "npc"
@@ -1840,7 +1840,7 @@ class ArenaStateMachine:
                 self._npc_tab_checked = True
                 # 只要发生过页签切换，就不把玩家偏好当成对 NPC 页也生效：
                 # 显式切到 NPC 时助手本身就在 NPC 页；尝试切回玩家页时，
-                # 结算日可能点不动而留在 NPC 页，保守起见这一轮都按原顺序挑。
+                # 结算日可能点不动而留在 NPC 页，之后本次运行不再应用玩家偏好。
                 self._npc_fallback = True
                 if wants_npc:
                     return Action(
@@ -2254,8 +2254,8 @@ class ArenaRunner(TransactionalRunnerBase):
             """排除避战候选后，优先名单组在前，普通组在后，组内按积分偏好。
             未命中优先名单仍可挑战，两名单同时命中按用户设置处理，默认避战。
             """
-            # 玩家偏好只应用于玩家对战；显式 NPC、自动切换后的 NPC 页和切回玩家
-            # 失败的那轮都按原顺序挑人，不把英雄名单套到 NPC 固定阵容上。
+            # 玩家偏好只应用于确证的玩家对战页签；不适用时原样返回可挑战行，
+            # 由选敌入口按已安装的策略选择，不把英雄名单套到 NPC 固定阵容上。
             if not self.machine._player_preferences_active(screen):
                 return list(safe)
             last = cache["screen"]

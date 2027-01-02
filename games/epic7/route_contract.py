@@ -33,7 +33,7 @@ def validate_contract(
     popup_kinds: Collection[str] = POPUP_KINDS,
     transition_exempt: Collection[str] = (),
 ) -> list[str]:
-    """返回声明里的问题列表；空列表表示通过。抛异常是 WP2 加载期断言的事。
+    """返回声明里的问题列表；空列表表示通过。加载期异常由 modes 的断言负责。
 
     覆盖层类别默认就是全局弹窗守卫登记表；传入别的表只为测试用假数据。
     """

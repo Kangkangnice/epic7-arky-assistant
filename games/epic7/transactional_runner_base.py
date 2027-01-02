@@ -164,11 +164,8 @@ class TransactionalRunnerBase:
     def _transition_budget(self, action: Any) -> tuple[float, float]:
         """转场验收的两条时限：``(绝对上限, 无进展上限)``，单位秒。
 
-        默认两档都取「当前状态超时」（远征口径：一个 45 秒走天下）。
-
-        ⚠️ 无进展上限**不小于**绝对上限时，主循环**不做**「画面有没有在动」的跟踪
-        —— 那条判据是给「分档 + 长时间转场」的路线（竞技场）准备的，默认关掉是为了
-        让默认行为与抽取之前**逐帧一致**（抽取不允许顺手改行为）。
+        默认两档均为当前状态超时。仅在无进展预算比绝对预算更短时，
+        才额外跟踪画面变化；两档相等或者无进展预算更长时只需绝对预算。
         """
         limit = self._timeout_for(self.machine.state)
         return limit, limit
@@ -286,20 +283,9 @@ class TransactionalRunnerBase:
     def _close_out(self) -> None:
         """收尾回首页。
 
-        ⚠️ **只挂在「正常跑完」这一条路上** —— ``run()`` 里四处 return 前面统一调用它。
-        三类出口**刻意不接**：
-
-        - **``ManualStop``（退出码 130）**：用户喊停，这时候再动游戏是添乱。
-        - **异常退出（退出码 1）**：跑到一半挂了，硬按 Back 可能把已承诺的战斗弄丢。
-          安全 > 整齐。
-        - 干跑（``runtime.dry_run``）：``run()`` 在**调用本方法之前**就 return 了
-          （只观察一帧的诊断路径，不点任何东西，也就不该动游戏）。
-
-        ``ResourceExhausted``（退出码 2）**接**：那是「还能干、但没本钱了」的
-        正常业务退出，停在购买弹窗/次数用完页上都该回家。
-
-        ⚠️ 收尾失败**绝不改退出码**：任务本身已经成功了，不能因为「没走回家」
-        就报失败。失败由 ``finish_home`` 实现方记日志并返回原因，这里只记账。
+        正常业务完成及已确认资源限制的退出执行收尾；手动停止、异常退出
+        与干跑不再追加游戏输入。收尾错误作为独立警告报告，不抹去已确认
+        业务计数；上层另按收尾结果和段间大厅确认决定能否继续。
         """
         if self.finish_home is None:
             return
@@ -398,8 +384,8 @@ class TransactionalRunnerBase:
     ) -> None:
         """每轮转场轮询的观察钩子，默认不记。
 
-        失败日志只覆盖「最后一帧」，而等待页这类只停数秒的中间页可能整段
-        窗口一帧都没落盘（12-10 竞技场就是如此）。需要过程数据的路线自行覆写。
+        中间画面可能在最终诊断帧前消失；需要过程观察的路线可覆写此钩子，
+        不依赖最后一帧反推整段转场。
         """
         del action, screen, source_left
 
@@ -529,9 +515,7 @@ class TransactionalRunnerBase:
                     f"目标={'/'.join(target_pages)}待稳定"
                 )
             self._on_transition_poll(action, screen, retry.source_left)
-            # 「画面一动不动」判据只在它**严于**绝对上限时才生效（见
-            # ``_transition_budget``）：远征两档相等 ⇒ 这条分支根本不跑，
-            # 行为与抽取之前**逐帧一致**；竞技场 ``no_progress`` 更短，才真的在兜底。
+            # 无进展计时仅在它比绝对预算更短时生效；预算相等时无需重复计时。
             if no_progress < absolute:
                 if meaningful_change(previous, screen):
                     progressed = self.now()

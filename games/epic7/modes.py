@@ -372,23 +372,12 @@ def _resume_probe(
     *,
     use_navigator: bool = False,
 ) -> ResumeProbe:
-    """接力探针工厂：把「认出落点 → 拨状态机 → 交回落点」这套固定流程写死一次。
+    """路线接力探针：确认落点后恢复状态机并返回归一化的 ResumePoint。
 
-    ⚠️ 它存在的理由是**一个真发生过的错**：手抄这段流程时最容易漏掉
-    ``machine.resume_from(found.state)`` —— 漏了之后接力**看起来**是命中的
-    （日志照打「开局=接力」），但状态机没拨过去，Runner 会原地干等到超时，而不是自愈。
-    这个错当年**没有任何测试能发现**（见 ``docs/maintenance/route_extensibility_review.md``
-    第四节）。⇒ 把那句话做成**代码**，新路线就不可能再漏。
-
-    参数：
-
-    - ``detect``：这条路线自己的 ``detect_resume_point``。
-    - ``use_navigator``：判据要用导航器认出的页面名。**只有三条路线的判据接受
-      ``observed_page=`` 参数**（arena / story / expedition —— 它们的接力点里有
-      「导航链中间站」），所以这个开关同时决定「要不要问导航器」和「怎么调用判据」。
-
-    落点状态一律**归一成字符串**再放进 ``ResumePoint.state``（判据那边给的可能是 Enum）；
-    ``state is None`` 表示「这个落点不需要拨状态」（如骑士团捐赠/迷宫的落点）。
+    ``detect`` 为路线自己的落点判据；``use_navigator`` 表示向判据传入导航器
+    的 ``observed_page``，没有导航器时传 None。判据返回状态时先调用
+    ``machine.resume_from``，再将 Enum 等状态归一成字符串；None 表示该落点
+    不需要更新状态机。不得将落点识别成功当成已完成状态恢复。
     """
     def probe(
         machine: Any,
@@ -700,8 +689,8 @@ RESUME_EXEMPT = {
 # 判定规则见 ``_assert_transition_stance_declared``：**打开开关、或进本名单，二选一**。
 # 漏了在 **import 阶段**就报错，不会等到实跑才发现某个动作点了不回头。
 #
-# ⚠️ 名单里标着「**已知欠债**」的两条是真缺判据，不是「用了别的机制」——
-# 把缺口写在明处，比假装它不存在强。它们各自的补法写在理由里。
+# 每项豁免须区分独立验收机制、仅构造期约束与实际缺少的动作级判据；
+# 具体限制以对应理由为准。
 TRANSITION_EXEMPT = {
     "arena": (
         "继承**事务型主循环基类** `TransactionalRunnerBase`，但**保留自己的 `run()`**"
@@ -1408,9 +1397,8 @@ MODE_SPECS = {
                 ),
                 # 迷宫入口只在「一般」页；从**赛季页或第三页**切回就这一步。
                 #
-                # ``source`` 写 ``season_menu`` 只是沿用，它**不参与等页**（``navigate``
-                # 把上一跳返回的帧直接喂进来）—— 落到第三页时日志里的「页面=赛季菜单」
-                # 指的是「这一步本来是为赛季页准备的」，别据此判断实际在哪一页。
+                # source 描述导航步骤声明；上一跳返回帧仍须按当前页面确认。
+                # 目标已是一般页时直接跳过；否则按实际页签控件切换。
                 NavigationStep(
                     "season_menu",
                     ("battle_menu",),
@@ -1429,8 +1417,7 @@ MODE_SPECS = {
             mode="labyrinth_stone",
             terminal=LabyrinthStoneState.LABYRINTH_DETAIL.value,
             finish_at_home=True,
-            # docs/maintenance/labyrinth_stone.md：装备背包已满会盖住准备页，
-            # 模拟器缺模板时守卫整段跳过是历史故障原因。
+            # 装备背包已满可能盖住准备页；须登记该共享覆盖层。
             overlays=frozenset({"equipment_bag_full"}),
             empty_states=(),
             action_evidence="transition_contract",

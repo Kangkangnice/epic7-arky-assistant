@@ -3036,7 +3036,7 @@ def _apply_cjk_font(app: QApplication) -> None:
 
 
 def configure_qt() -> None:
-    """必须在 QApplication 实例化**之前**调用（参考项目同位置）。"""
+    """在 QApplication 实例化之前设置 DPI 缩放策略。"""
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )

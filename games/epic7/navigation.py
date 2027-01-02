@@ -194,7 +194,8 @@ EXTRA_WHITE_CANDIDATES = {
     "pet_house_entry": ("pet_house_entry_text_white",),
 }
 
-# 仅已标定的文字类锚点允许 PC 低通及近原生尺度兜底。
+# 仅已登记的文字类锚点允许公共低通及近原生尺度补偿；
+# PC 或已确认国际服模拟器按视觉画像启用，国服/未知模拟器保持原样。
 # 远征入口0.7606→0.9434，主页0.7827→0.9632（1.01）。
 # 赛季/一般页签及战斗标题不能直接加入：低通会使部分队伍页误判为赛季。
 # 扩展登记须有现场帧、正反回归及点击位置验收。
@@ -367,8 +368,7 @@ class NavigationTemplates:
     achievement_entry: np.ndarray
     # 成就页左上角「成就」标题 —— 给 ``observe()`` 认「现在是成就页」。
     # 复用 ``templates/achievement/page_title.png``（不另存第二份）。
-    # ⚠️ 同理：``achievement/page_title.png`` 也是 PC 图副本，只为让共享导航器
-    # 能构建；模拟器那条路线在构造期就会因缺图报错。
+    # 两端导航均加载共享标题；资产来源以实际采集记录为准。
     achievement_page_title: np.ndarray
     # 宠物小屋图标排除红点；与英雄休息室城堡图标交叉0.5610，正例1.0000。
     pet_house_entry: np.ndarray
@@ -513,7 +513,7 @@ class NavigationTemplates:
     # 横屏「网页活动列表」页右侧的「游戏社区」按钮 —— **竖屏社区就从这里进**。
     web_community: np.ndarray
     shop_refresh_observer: ShopRefreshObserver
-    # PC 后端标记，控制明确登记的平台定位分支。
+    # 视觉补偿画像，控制已登记的定位分支，不授予业务动作权限。
     render_compensation: bool = False
 
     @property
@@ -2145,10 +2145,8 @@ class Epic7Navigator:
                     self.sleep(self.poll_seconds)
                     continue
                 if is_stable and observation.name == "unknown":
-                    # 2026-12-23 现场（E7-20261223-1952-5596）：大厅点秘密商店
-                    # （lobby_shop_entry 0.9946 / 阈 0.82）后落入观赏模式，原转场等待
-                    # 只观察不唤醒 ⇒ 15 帧后超时。仅「从大厅出发」的转场复用同一套
-                    # 有界唤醒；点中心退出展示后由既有「提前重试」重新点原动作。
+                    # 从大厅出发且当前未知页稳定时才尝试已有的观赏模式有界唤醒。
+                    # 退出后重新确认来源，再按原导航动作的提前重试规则处理。
                     if source == "lobby":
                         spectator = self.lobby_spectator_wake.handle(
                             screen, context="等大厅"
@@ -2171,8 +2169,7 @@ class Epic7Navigator:
                         self.sleep(self.poll_seconds)
                         continue
                     # 来源已离开、目标未稳定时只等待；静止白屏也可能是正常加载。
-                    # H5实测加载29秒；handle() 仍负责未知画面记账及诊断，
-                    # 不因等待分支跳过留证。
+                    # handle() 保持未知画面记账与诊断；等待加载不跳过观察预算或留证。
                     if (
                         wake_result is UnknownWakeResult.EXHAUSTED
                         and verify_started is not None
